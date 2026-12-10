@@ -1,6 +1,6 @@
 """What an everyday pull request's check must run (build.yml's "decide" job asks; the table of cases is below).
 
-usage: what_changed.py <from> <head>   prints build=, game=, setup=, package=, tools= lines for $GITHUB_OUTPUT
+usage: what_changed.py <from> <head>   prints build=, game=, setup=, package=, tools=, shaders= lines for $GITHUB_OUTPUT
        what_changed.py --test          runs the table of cases (no git)
 
 The comparison is from the commit the branch was CUT at (the merge base), never from the base's newest commit: compared
@@ -46,42 +46,55 @@ def decide(names, readme_same):
     own = [n for n in code if re.match(r'installer/(src/|assets/|build\.rs$|Cargo\.(toml|lock)$)', n)]
     # playtest-route.json is the play test's own table and playtest-results.json its result (read by tests/readme_facts.rs);
     # Setup ships neither.
-    beside = [n for n in ours if n.startswith('rust-prototype/') and n not in PLAY_TEST_FILES and not re.match(r'rust-prototype/(src|tests)/', n)]
+    beside = [n for n in ours if n.startswith('rust-prototype/') and n not in PLAY_TEST_FILES and not re.match(r'rust-prototype/(src|tests|app-base/src)/', n)]
     package = bool(workflow or beside or 'VERSION' in names or [n for n in code if n.startswith('installer/') and n not in own])
     setup = bool(package or own or readme)
     tools = workflow or any(
         re.match(r'rust-prototype/tools/((run-smoke|smokes|pc-lock|playtest|tour-plan|run-slow-tests|test-run-smoke|test-pc-lock|test-playtest|test-tour-plan|test-run-slow-tests)\.ps1|smoke-map\.json)$', n) for n in names)
     build = bool(code or readme)
     game = package or readme or any(n not in own for n in code)
-    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools}
+    # The test that compiles every shader of the game (cargo feature shader-check) runs for a change to a shader or a Cargo file of the game, or to
+    # the test itself; a release build runs it whatever changed (build.yml).
+    # (The game's own passes keep their WGSL in a const of their source file: battle_start, darkness, mosaic, versus_backdrop, weather_screen.)
+    shaders = any(re.match(r'rust-prototype/(shaders/|((app|app-base)/)?Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
+    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders}
 
 
 CASES = [
-    # what changed, the README's checked lines as they were?      build  game   setup  package tools
-    (['README.md', 'docs/PICTURES.md', 'docs/screenshots/a.jpg'], True, (0, 0, 0, 0, 0)),  # words and pictures
-    (['docs/DEVELOPMENT.md', '.github/release/NOTES.md'], True, (0, 0, 0, 0, 0)),
-    (['README.md'], False, (1, 1, 1, 0, 0)),                        # a line the tests read: those tests
-    (['README.md', 'docs/how-far-you-can-go.json'], False, (1, 1, 1, 0, 0)),
-    (['rust-prototype/src/free.rs'], True, (1, 1, 0, 0, 0)),        # the game only: no Setup
-    (['rust-prototype/tests/readme_facts.rs'], True, (1, 1, 0, 0, 0)),
-    (['rust-prototype/src/free.rs', 'README.md'], True, (1, 1, 0, 0, 0)),
-    (['installer/src/ui.rs'], True, (1, 0, 1, 0, 0)),               # Setup's own source: its tests and build, no game
-    (['installer/src/ui.rs', 'rust-prototype/src/free.rs'], True, (1, 1, 1, 0, 0)),
-    (['installer/make_payload.py'], True, (1, 1, 1, 1, 0)),         # what Setup ships: the whole Setup file
-    (['installer/recipes.json'], True, (1, 1, 1, 1, 0)),
-    (['installer/test-setup.ps1'], True, (1, 1, 1, 1, 0)),
-    (['rust-prototype/tools/letsgo/rooms.py'], True, (1, 1, 1, 1, 0)),
-    (['rust-prototype/rooms.json'], True, (1, 1, 1, 1, 0)),
-    (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0)),
-    (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1)),  # the smoke runner or the machine lock
-    (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1)),  # the play test runner
-    (['rust-prototype/tools/tour-plan.ps1'], True, (1, 1, 1, 1, 1)),  # the tour's plan, its own test
-    (['rust-prototype/tools/run-slow-tests.ps1'], True, (1, 1, 1, 1, 1)),  # the slow tests' runner: its own test
-    (['rust-prototype/playtest-route.json'], True, (1, 1, 0, 0, 0)),  # the play test's route: Setup does not ship it
-    (['rust-prototype/playtest-results.json'], True, (1, 1, 0, 0, 0)),  # the play test's result: the README test reads it
-    (['VERSION', '.github/release/NOTES.md', 'README.md'], True, (1, 1, 1, 1, 0)),
-    (['.github/workflows/build.yml'], True, (1, 1, 1, 1, 1)),       # this check itself: everything
-    (['LICENSE'], True, (1, 1, 0, 0, 0)),
+    # what changed, the README's checked lines as they were?      build  game   setup  package tools  shaders
+    (['README.md', 'docs/PICTURES.md', 'docs/screenshots/a.jpg'], True, (0, 0, 0, 0, 0, 0)),  # words and pictures
+    (['docs/DEVELOPMENT.md', '.github/release/NOTES.md'], True, (0, 0, 0, 0, 0, 0)),
+    (['README.md'], False, (1, 1, 1, 0, 0, 0)),                        # a line the tests read: those tests
+    (['README.md', 'docs/how-far-you-can-go.json'], False, (1, 1, 1, 0, 0, 0)),
+    (['rust-prototype/src/free.rs'], True, (1, 1, 0, 0, 0, 0)),        # the game only: no Setup
+    (['rust-prototype/tests/readme_facts.rs'], True, (1, 1, 0, 0, 0, 0)),
+    (['rust-prototype/src/free.rs', 'README.md'], True, (1, 1, 0, 0, 0, 0)),
+    (['installer/src/ui.rs'], True, (1, 0, 1, 0, 0, 0)),               # Setup's own source: its tests and build, no game
+    (['installer/src/ui.rs', 'rust-prototype/src/free.rs'], True, (1, 1, 1, 0, 0, 0)),
+    (['installer/make_payload.py'], True, (1, 1, 1, 1, 0, 0)),         # what Setup ships: the whole Setup file
+    (['installer/recipes.json'], True, (1, 1, 1, 1, 0, 0)),
+    (['installer/test-setup.ps1'], True, (1, 1, 1, 1, 0, 0)),
+    (['rust-prototype/tools/letsgo/rooms.py'], True, (1, 1, 1, 1, 0, 0)),
+    (['rust-prototype/rooms.json'], True, (1, 1, 1, 1, 0, 0)),
+    (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0, 1)),
+    (['rust-prototype/src/darkness.rs'], True, (1, 1, 0, 0, 0, 1)),        # a pass whose WGSL is a const in its source file
+    (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the smoke runner or the machine lock
+    (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the play test runner
+    (['rust-prototype/tools/tour-plan.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the tour's plan, its own test
+    (['rust-prototype/tools/run-slow-tests.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the slow tests' runner: its own test
+    (['rust-prototype/playtest-route.json'], True, (1, 1, 0, 0, 0, 0)),  # the play test's route: Setup does not ship it
+    (['rust-prototype/playtest-results.json'], True, (1, 1, 0, 0, 0, 0)),  # the play test's result: the README test reads it
+    (['VERSION', '.github/release/NOTES.md', 'README.md'], True, (1, 1, 1, 1, 0, 0)),
+    (['.github/workflows/build.yml'], True, (1, 1, 1, 1, 1, 0)),       # this check itself: everything
+    (['rust-prototype/Cargo.toml'], True, (1, 1, 1, 1, 0, 1)),      # the shader check: a Cargo file, the test itself, a shader of any folder
+    (['rust-prototype/Cargo.lock'], True, (1, 1, 1, 1, 0, 1)),
+    (['rust-prototype/app/Cargo.toml'], True, (1, 1, 1, 1, 0, 1)),  # the game app's Cargo file (the workspace's second package)
+    (['rust-prototype/app-base/Cargo.toml'], True, (1, 1, 1, 1, 0, 1)),  # the shared types' Cargo file (the third)
+    (['rust-prototype/app-base/src/lib.rs'], True, (1, 1, 0, 0, 0, 0)),  # the shared types: the game only, as src/free.rs
+    (['rust-prototype/src/shader_compile.rs'], True, (1, 1, 0, 0, 0, 1)),
+    (['rust-prototype/src/free.rs', 'rust-prototype/src/free.wgsl'], True, (1, 1, 0, 0, 0, 1)),
+    (['installer/Cargo.toml'], True, (1, 0, 1, 0, 0, 0)),            # Setup's Cargo file is not the game's
+    (['LICENSE'], True, (1, 1, 0, 0, 0, 0)),
 ]
 
 

@@ -16,7 +16,7 @@ use bevy::window::PrimaryWindow;
 
 const SHADER: Handle<Shader> = uuid_handle!("2b7e5a91-4c3d-4e08-8f16-d95a0c7b3e24");
 
-const WGSL: &str = r#"
+pub(crate) const WGSL: &str = r#"
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
 // grow, smear, white, wipe

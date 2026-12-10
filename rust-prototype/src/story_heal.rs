@@ -1,0 +1,89 @@
+//! D-1014: the story walker plays as a player does when its lead is hurt. In a battle, with the lead under half its HP and a healing item in
+//! the bag, it uses the item through the game's own BAG screen (7 opens it, a digit takes the row of the page, the team screen asks who);
+//! no shortcut sets an HP. These are the walker's decisions, kept apart from the screens so a made bag and a made Mart list can test them.
+use super::battle_screen::BAG_PAGE;
+
+/// An item of the ITEMS pocket as the walker weighs it: its id, its price, and whether it restores HP (a potion, not a revive).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Heal {
+    pub id: u16,
+    pub price: u32,
+}
+
+/// The lead needs a healing item now: under half its HP (still up: a fainted lead is the game's own switch, not an item).
+pub(super) fn lead_hurt(hp: u16, max: u16) -> bool {
+    hp > 0 && u32::from(hp) * 2 < u32::from(max)
+}
+
+/// The best of the healing items: the dearest (a dearer potion restores more), the lower id on a tie.
+pub(super) fn best_heal(items: &[Heal]) -> Option<Heal> {
+    items.iter().copied().max_by_key(|h| (h.price, std::cmp::Reverse(h.id)))
+}
+
+/// The digit (0..BAG_PAGE) that takes `item` from the battle BAG's list while the cursor stands on `cursor`: the page the cursor is on shows
+/// BAG_PAGE rows (the game's own `BagItem(i)` takes row `i` of that page). None when the item is on another page.
+pub(super) fn row_on_page(list: &[(u16, u16)], item: u16, cursor: usize) -> Option<usize> {
+    let start = cursor.min(list.len().saturating_sub(1)) / BAG_PAGE * BAG_PAGE;
+    let at = list.iter().position(|(id, _)| *id == item)?;
+    (at >= start && at < start + BAG_PAGE).then(|| at - start)
+}
+
+/// What a Mart visit buys: the dearest healing item it sells that the money pays for at least once, as many as bring the bag to `want` of
+/// healing items (the ones already held count). None when the bag already holds `want`, or nothing sold is affordable.
+pub(super) fn buy_plan(sells: &[Heal], money: u32, held: u32, want: u32) -> Option<(u16, u32)> {
+    let missing = want.checked_sub(held).filter(|m| *m > 0)?;
+    let best = best_heal(&sells.iter().copied().filter(|h| h.price > 0 && h.price <= money).collect::<Vec<_>>())?;
+    Some((best.id, missing.min(money / best.price)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const POTION: Heal = Heal { id: 13, price: 300 };
+    const SUPER: Heal = Heal { id: 22, price: 700 };
+    const HYPER: Heal = Heal { id: 21, price: 1200 };
+
+    /// D-1014: under half the HP is hurt; exactly half is not; a fainted lead (HP 0) is not an item's business.
+    #[test]
+    fn the_lead_is_hurt_under_half_its_hp_and_still_up() {
+        assert!(lead_hurt(25, 52));
+        assert!(!lead_hurt(26, 52));
+        assert!(!lead_hurt(52, 52));
+        assert!(!lead_hurt(0, 52));
+    }
+
+    /// D-1014: of the healing items in the bag the dearest is used; none in the bag is no item.
+    #[test]
+    fn the_dearest_healing_item_is_the_one_used() {
+        assert_eq!(best_heal(&[POTION, HYPER, SUPER]), Some(HYPER));
+        assert_eq!(best_heal(&[POTION]), Some(POTION));
+        assert_eq!(best_heal(&[]), None);
+        assert_eq!(best_heal(&[Heal { id: 9, price: 300 }, Heal { id: 4, price: 300 }]), Some(Heal { id: 4, price: 300 }));
+    }
+
+    /// D-1014: the row digit is the item's place on the page the BAG's cursor is on; an item on another page is not reachable by a digit.
+    #[test]
+    fn the_item_is_taken_by_its_row_of_the_page_the_cursor_is_on() {
+        let list: Vec<(u16, u16)> = (1..=9).map(|i| (i * 10, 1)).collect();
+        assert_eq!(row_on_page(&list, 10, 0), Some(0));
+        assert_eq!(row_on_page(&list, 60, 0), Some(5));
+        assert_eq!(row_on_page(&list, 70, 0), None, "row 7 is on the second page");
+        assert_eq!(row_on_page(&list, 70, 6), Some(0), "with the cursor on the second page");
+        assert_eq!(row_on_page(&list, 10, 6), None);
+        assert_eq!(row_on_page(&list, 99, 0), None);
+    }
+
+    /// D-1014: a Mart visit buys the dearest healing item the money pays for, up to five held; five held buy nothing; no money buys nothing.
+    #[test]
+    fn the_mart_visit_buys_the_best_affordable_item_up_to_five() {
+        let sold = [POTION, SUPER, HYPER];
+        assert_eq!(buy_plan(&sold, 10000, 0, 5), Some((21, 5)));
+        assert_eq!(buy_plan(&sold, 10000, 3, 5), Some((21, 2)));
+        assert_eq!(buy_plan(&sold, 10000, 5, 5), None);
+        assert_eq!(buy_plan(&sold, 2000, 0, 5), Some((21, 1)), "money for one HYPER: 1200 buys one");
+        assert_eq!(buy_plan(&sold, 1000, 0, 5), Some((22, 1)), "HYPER is out of reach, SUPER is the best the money pays for");
+        assert_eq!(buy_plan(&sold, 299, 0, 5), None);
+        assert_eq!(buy_plan(&[], 5000, 0, 5), None);
+    }
+}
