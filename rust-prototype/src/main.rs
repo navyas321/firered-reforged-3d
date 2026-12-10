@@ -2082,9 +2082,13 @@ fn input(
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);
-            let (map, cell) = s.world.respawn(session.state.respawn);
-            let home = map == "home";
-            s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+            match s.world.respawn(session.state.respawn) {
+                Ok((map, cell)) => {
+                    let home = map == "home";
+                    s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+                }
+                Err(e) => session.error = e,
+            }
             p.menu = false;
         }
         return;

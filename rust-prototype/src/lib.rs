@@ -14,6 +14,8 @@ pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 /// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files differed from it (build.rs; the game's smoke
 /// reports and crash log carry it).
 pub const COMMIT: &str = env!("FR3D_COMMIT");
+/// Setup's recipe table (D-1039): the row files of installer/recipes, joined by build.rs into the build's own output folder; in no commit.
+pub const RECIPES: &str = include_str!(concat!(env!("OUT_DIR"), "/recipes.json"));
 /// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket (smoke_report.rs keeps it in the exe).
 pub const BUILD_STAMP: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 /// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
@@ -603,14 +605,19 @@ impl World {
         w.validate()?;
         Ok(w)
     }
-    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). Never fails:
-    /// an unknown index, or a place whose map is not in the game yet, wakes them at home (BL-2926).
-    pub fn respawn(&self, index: u16) -> (String, Cell) {
-        let found = usize::from(index)
+    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). An unknown index,
+    /// a heal location the data gives no map, or a map that is not loaded is an error naming it: the
+    /// player is never woken somewhere they did not heal (no home fallback).
+    pub fn respawn(&self, index: u16) -> Result<(String, Cell), String> {
+        let r = usize::from(index)
             .checked_sub(1)
             .and_then(|i| self.respawns.get(i))
-            .and_then(|r| r.map.clone().filter(|m| self.maps.iter().any(|x| &x.id == m)).map(|m| (m, Cell(r.x, r.y))));
-        found.unwrap_or_else(|| ("home".into(), Cell(8, 5)))
+            .ok_or_else(|| format!("Whiteout: heal location {index} is not one of the game's {} heal locations", self.respawns.len()))?;
+        let map = r.map.clone().ok_or_else(|| format!("Whiteout: heal location {index} has no map in the game data"))?;
+        if !self.maps.iter().any(|x| x.id == map) {
+            return Err(format!("Whiteout: heal location {index} wakes the player in map {map}, which is not loaded"));
+        }
+        Ok((map, Cell(r.x, r.y)))
     }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
@@ -2523,20 +2530,42 @@ mod tests {
         g.interact(&w);
         assert!(!g.pending_pc);
     }
-    // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
-    // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.
+    // BL-2926: a whiteout wakes the player on a walkable tile of the map they healed in; the list is
+    // the decompilation's 20 heal locations. A place that is not loaded (or an unknown index) is a
+    // named error, never home.
     #[test]
-    fn whiteout_always_wakes_somewhere_walkable() {
+    fn whiteout_wakes_where_healed_or_is_a_named_error() {
         let w = world();
         assert_eq!(w.respawns.len(), 20);
         assert_eq!(w.respawns[0].map.as_deref(), Some("home"));
-        for index in 0..=25u16 {
-            let (map, cell) = w.respawn(index);
-            assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}");
+        for index in 1..=20u16 {
+            match w.respawn(index) {
+                Ok((map, cell)) => assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}"),
+                Err(e) => {
+                    let place = w.respawns[usize::from(index) - 1].map.clone().expect("a heal location with a map");
+                    assert_eq!(e, format!("Whiteout: heal location {index} wakes the player in map {place}, which is not loaded"));
+                }
+            }
         }
-        assert_eq!(w.respawn(2), ("viridian_center".into(), Cell(7, 4)));
-        assert_eq!(w.respawn(8), ("fuchsia_center".into(), Cell(7, 4)), "Fuchsia was missing from the old list");
-        assert_eq!(w.respawn(99).0, "home");
+        let mut no_map = world();
+        no_map.respawns[3].map = None;
+        assert_eq!(no_map.respawn(4), Err("Whiteout: heal location 4 has no map in the game data".to_string()));
+        assert_eq!(w.respawn(2), Ok(("viridian_center".into(), Cell(7, 4))));
+        assert_eq!(w.respawn(8), Ok(("fuchsia_center".into(), Cell(7, 4))), "Fuchsia was missing from the old list");
+        assert_eq!(w.respawn(99), Err("Whiteout: heal location 99 is not one of the game's 20 heal locations".into()));
+        assert_eq!(w.respawn(0), Err("Whiteout: heal location 0 is not one of the game's 20 heal locations".into()));
+    }
+    // The pin run of 12-10: the saved respawn (Cerulean's Center, index 4) with that map missing woke the
+    // player at home. With the map there they wake in it; without it the error names the map.
+    #[test]
+    fn whiteout_respawn_map_present_wakes_there_and_absent_is_a_named_error() {
+        let w = world();
+        let index = 1 + w.respawns.iter().position(|r| r.map.as_deref() == Some("cerulean_center")).expect("a heal location at Cerulean's Center") as u16;
+        let r = &w.respawns[usize::from(index) - 1];
+        assert_eq!(w.respawn(index), Ok(("cerulean_center".into(), Cell(r.x, r.y))));
+        let mut without = w.clone();
+        without.maps.retain(|m| m.id != "cerulean_center");
+        assert_eq!(without.respawn(index), Err(format!("Whiteout: heal location {index} wakes the player in map cerulean_center, which is not loaded")));
     }
     fn complete(g: &mut Game, w: &World, d: Cell, run: bool) {
         g.facing = d;
