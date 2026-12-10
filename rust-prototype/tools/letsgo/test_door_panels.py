@@ -95,21 +95,22 @@ def test_the_door_instances_of_a_placement_file_are_read():
     assert sorted(got) == ['town001', 'town002']
     assert [(i['model'], i['x'], i['y'], i['z']) for i in got['town001']] == [('town001_door01', 1588.0, 0.0, 595.0), ('town001_door02', 2629.0, 0.0, 1285.0)]
     assert [(i['model'], i['x'], i['y'], i['z']) for i in got['town002']] == [('combldg_pc_door01', 2350.0, 350.0, -5250.0)]
-    assert got['town001'][0]['rot'] == (0.0, 0.0, 0.0) and got['town001'][0]['scale'] == 1.0
+    assert got['town001'][0]['rot'] == (0.0, 0.0, 0.0) and got['town001'][0]['scale'] == (1.0, 1.0, 1.0)
 
 
-def frame(cx, cz, front):
-    return dict(opening='down', centre=(cx, cz), bbox=(cx - 50, cx + 50, front - 100, front))
+def frame(x0, x1, z0, z1):
+    return dict(opening='down', centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=(x0, x1, z0, z1))
 
 
 def inst(model, x, z):
-    return dict(model=model, x=x, y=0.0, z=z, rot=(0.0, 0.0, 0.0), scale=1.0)
+    return dict(model=model, x=x, y=0.0, z=z, rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0))
 
 
-# The game's own numbers (its placement file and the area models' doorway frames, model units): where each door stands and where its frame's middle and front are.
-PALLET_FRAMES = [frame(1536.80, 550.71, 597.3), frame(2336.02, 550.71, 597.3), frame(2578.99, 1247.02, 1293.6)]
+# The game's own numbers (its placement file and the area models' doorway frames' boxes, model units).
+PALLET_FRAMES = [frame(1487.8, 1585.8, 504.1, 597.3), frame(2287.0, 2385.0, 504.1, 597.3), frame(2530.0, 2628.0, 1200.4, 1293.6)]
 PALLET_DOORS = [inst('town001_door01', 1588.0, 595.0), inst('town001_door01', 2386.0, 595.0), inst('town001_door02', 2629.0, 1285.0)]
-VIRIDIAN_FRAMES = [frame(2250.0, -7383.52, -7336.93), frame(2250.0, -6283.52, -6236.93), frame(3250.0, -7476.59, -7420.24), frame(3300.0, -6276.59, -6230.0), frame(2350.0, -5315.46, -5246.41)]
+VIRIDIAN_FRAMES = [frame(2200.0, 2300.0, -7430.1, -7336.9), frame(2200.0, 2300.0, -6330.1, -6236.9), frame(3184.0, 3316.0, -7532.9, -7420.2),
+                   frame(3250.0, 3350.0, -6323.2, -6230.0), frame(2284.0, 2416.0, -5384.5, -5246.4)]
 VIRIDIAN_DOORS = [inst('town002_door01', 2300.0, -7338.0), inst('town002_door01', 2300.0, -6238.0), inst('combldg_gym_door01', 3250.0, -7425.0),
                   inst('combldg_shop_door01', 3300.0, -6233.0), inst('combldg_pc_door01', 2350.0, -5250.0)]
 # A single door's origin is its right-hand hinge (its middle 50 units to the left); a pair of leaves is centred on it.
@@ -132,14 +133,20 @@ def test_a_door_left_over_on_either_side_is_returned_not_guessed_at():
     pairs, no_instance, no_frame = dp.pair(PALLET_FRAMES, PALLET_DOORS[:2], CENTRE_X)
     assert len(pairs) == 2 and no_instance == [2] and no_frame == []
     pairs, no_instance, no_frame = dp.pair(PALLET_FRAMES[:2], PALLET_DOORS, CENTRE_X)
-    assert len(pairs) == 2 and no_instance == [] and no_frame == [2]
-    turned = [dict(frame(0.0, 0.0, 10.0), opening='left')]
-    assert dp.pair(turned, [inst('town001_door01', 50.0, 10.0)], CENTRE_X) == ([], [0], [0])
+    assert len(pairs) == 2 and no_instance == [] and no_frame == [2]      # the lab's door is in no frame held: no frame is near enough to take it
+    turned = [dict(frame(0.0, 100.0, 0.0, 10.0), opening='left')]
+    assert dp.pair(turned, [inst('town001_door01', 50.0, 5.0)], CENTRE_X) == ([], [0], [0])
+    # a door in two frames' boxes, a frame holding two doors: none of them is paired
+    both = [frame(0.0, 100.0, 0.0, 10.0), frame(40.0, 140.0, 0.0, 10.0)]
+    assert dp.pair(both, [inst('combldg_pc_door01', 60.0, 5.0)], CENTRE_X) == ([], [0, 1], [0])
+    assert dp.pair(both[:1], [inst('combldg_pc_door01', 30.0, 5.0), inst('combldg_pc_door01', 60.0, 5.0)], CENTRE_X) == ([], [0], [0, 1])
+    # the nearest door elsewhere is never taken for a frame that holds none
+    assert dp.pair(PALLET_FRAMES[:1], [PALLET_DOORS[1]], CENTRE_X) == ([], [0], [0])
 
 
 def test_a_door_set_turned_or_scaled_stops_with_its_name():
     dp.check_rotation(inst('town001_door01', 1.0, 2.0))
-    for bad in (dict(inst('town001_door01', 1.0, 2.0), rot=(0.0, 90.0, 0.0)), dict(inst('town001_door01', 1.0, 2.0), scale=2.0)):
+    for bad in (dict(inst('town001_door01', 1.0, 2.0), rot=(0.0, 90.0, 0.0)), dict(inst('town001_door01', 1.0, 2.0), scale=(1.0, 2.0, 1.0))):
         try:
             dp.check_rotation(bad)
         except dp.DoorPanelError as e:
@@ -158,6 +165,83 @@ def test_a_doorway_of_the_importer_is_read_in_the_models_own_units():
 
 def test_zone_of_an_area_model():
     assert dp.zone_of('town001_00') == 'town001' and dp.zone_of('road002_1_00') == 'road002_1'
+
+
+import import_letsgo_field as field  # noqa: E402
+
+
+class FakeModels:
+    """The two things door_panel_entry asks of the models read: a zone's door instances and a door model's file and middle."""
+
+    def __init__(self, insts):
+        self.insts = insts
+
+    def door_instances(self, zone):
+        return self.insts
+
+    def door_model(self, mid, name):
+        return dict(file='%s.glb' % name, centre_x=CENTRE_X[name])
+
+
+def importer_door(i, fr, kind='house'):
+    """The importer's own door of a model read with root (0, 0, 0.01): in cells."""
+    x0, x1, z0, z1 = [v * 0.01 for v in fr['bbox']]
+    return dict(node='door%d' % i, centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=(x0, x1, z0, z1), opening='down', kind=kind)
+
+
+def run_entry(name, frames, doors, monkeypatch_log):
+    rec = dict(name=name, root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(frames)])
+    seen = {}
+    real = field.glb_merge.merge
+    def merge(sources, path):
+        seen.update(sources=sources)
+        open(path, 'wb').write(b'glb')
+    field.glb_merge.merge = merge
+    try:
+        import tempfile
+        with tempfile.TemporaryDirectory() as out:
+            jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None) for d in rec['doors']]
+            return field.door_panel_entry('town', jobs, FakeModels(doors), out, monkeypatch_log.append), seen
+    finally:
+        field.glb_merge.merge = real
+
+
+def test_every_drawn_doorway_of_pallet_and_viridian_gets_its_panel_through_the_one_function():
+    for town, name, frames, doors in (('Pallet Town', 'town001_00', PALLET_FRAMES, PALLET_DOORS), ('Viridian City', 'town002_00', VIRIDIAN_FRAMES, VIRIDIAN_DOORS)):
+        log = []
+        (scene, rep), seen = run_entry(name, frames, doors, log)
+        print(town, log[-1])
+        assert rep['paired'] == len(frames) == len(doors) and rep['frames_without'] == [] and rep['instances_without'] == [] and rep['not_drawn'] == []
+        points = sorted(p for _, pts in seen['sources'] for p in pts)
+        # the transform of the building: cell = (10, 20) + 0.01 * unit, height 0.01 * unit + 0.5
+        assert points == sorted((10.0 + 0.01 * d['x'], round(0.01 * d['y'] + 0.5, 3), 20.0 + 0.01 * d['z'], 1.0) for d in doors)
+
+
+def test_a_building_scaled_along_one_axis_is_listed_not_drawn():
+    log = []
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    jobs = [(rec, rec['doors'][0], (0.0, 0.0, 0.01), 0.0, 'its building is scaled along one axis')]
+    scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), '.', log.append)
+    assert scene is None and rep['not_drawn'][0][0] == 'town001_00'
+
+
+def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(0, PALLET_FRAMES[0])])
+    other = dict(importer_door(0, PALLET_FRAMES[0]), centre=(1.0, 2.0))
+    try:
+        field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None)], FakeModels(PALLET_DOORS), '.', print)
+    except dp.DoorPanelError as e:
+        assert 'town001_00' in str(e)
+    else:
+        raise AssertionError('a door on no frame was taken')
+
+
+def test_the_released_maps_the_pass_touches_are_the_importers_own():
+    released = sorted(m for m, v in field.MAPS.items() if v.get('released'))
+    assert released == sorted(field.RELEASED_MODEL) == ['pallet', 'route1']
+    text = open(os.path.join(HERE, '..', 'letsgo_released', 'import_letsgo_field.py'), encoding='utf-8').read()
+    assert 'PALLET = %r' % (field.RELEASED_ROOT,) in text
+    assert "('town001_00', None)" in text and "('road001_00', None)" in text
 
 
 if __name__ == '__main__':

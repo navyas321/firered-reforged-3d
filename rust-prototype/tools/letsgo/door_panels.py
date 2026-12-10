@@ -7,8 +7,7 @@ x = f0, y = f1, z = f2, rotation f3 to f5, scale f6 to f8), in the area model's 
 A door model is drawn with its origin at that point: a single door's origin is its right-hand hinge (its middle stands `centre_x` from it),
 a pair of leaves (the Center, the Gym, the Mart) is centred on it, and z is the doorway's front face.
 
-The pairing of frames and instances is the nearest one in the doorway's own plane (the middle across the face, the front along it), taken
-one frame to one instance; what is left over on either side is returned, never guessed at (the import lists it, and the test on the
+A door belongs to the doorway whose box holds it, one frame to one instance; what is left over on either side is returned, never guessed at (the import lists it, and the test on the
 game's own data for Pallet Town and Viridian City requires none).
 """
 import os
@@ -51,17 +50,20 @@ def instances(romfs):
 
 
 def instances_of(b, names):
-    """The door instances of one placement file `b`: the warps (a zone's field 4) whose table names a door model (its field 10)."""
+    """The door instances of one placement file `b`: the warps (a zone's field 4) whose table names a door model (its field 10; a warp to a
+    cave or a gate names no model of a door and is not one). A file with no zone list (the area_test collision table) holds none."""
     out = {}
-    try:
-        zones = _vec(b, _tab(b, _u32(b, 0))[0])
-    except (struct.error, KeyError, IndexError):
-        return out   # not a zone file (the area_test collision table)
-    for z in zones:
+    root = _tab(b, _u32(b, 0))
+    if 0 not in root:
+        return out
+    for z in _vec(b, root[0]):
         zt = _tab(b, z)
-        name = names.get(_q(b, _tab(b, _ref(b, zt[0])), 1)) if 0 in zt else None
-        if name is None or 4 not in zt:
+        if 0 not in zt or 4 not in zt:
             continue
+        hash_ = _q(b, _tab(b, _ref(b, zt[0])), 1)
+        if hash_ not in names:
+            raise DoorPanelError('a placement zone with the name hash %s is in no ZoneNameHashTable.tbl row' % hash_)
+        name = names[hash_]
         for w in _vec(b, zt[4]):
             wt = _tab(b, _ref(b, _tab(b, w)[0]))
             if 10 not in wt or 0 not in wt:
@@ -71,9 +73,11 @@ def instances_of(b, names):
             if not path.startswith(MODEL_DIR) or 'door' not in path:
                 continue
             tr = _tab(b, _ref(b, wt[0]))
-            f = lambda k: struct.unpack_from('<f', b, tr[k])[0] if k in tr else 0.0
+            if 0 not in tr or 2 not in tr:
+                raise DoorPanelError('the door %s in zone %s has no x or no z' % (path, name))
+            f = lambda k: struct.unpack_from('<f', b, tr[k])[0] if k in tr else 0.0   # an absent number is 0 (a flatbuffer's default): y of a door on the zone's floor
             out.setdefault(name, []).append(dict(model=os.path.basename(path)[:-len('.gfbmdl')], x=f(0), y=f(1), z=f(2),
-                                                 rot=(f(3), f(4), f(5)), scale=(f(6) or 1.0)))
+                                                 rot=(f(3), f(4), f(5)), scale=tuple(f(k) if k in tr else 1.0 for k in (6, 7, 8))))
     return out
 
 
@@ -102,27 +106,30 @@ def frame_raw(door, root):
 
 def pair(frames, insts, centre_x):
     """(pairs [(frame index, instance index)], frames with no instance, instances with no frame).
-    A frame facing south ('down') takes the instance whose middle (origin x plus the model's `centre_x`) and z are nearest the frame's
-    middle and its front (the box's far z edge), one to one, nearest first. Frames that face another way take none: a door model is set
-    unturned (rotation 0), so only a south-facing doorway is one it fits."""
-    cost = []
+    A door belongs to the doorway whose box holds it: its middle (origin x plus the model's `centre_x`) across the box and its z within the
+    box's depth (Let's Go sets a door in the frame's own opening). A pair is made only where a frame holds exactly one door and the door
+    lies in exactly one frame; a frame that holds two, a door that lies in two, a frame facing another way than south (a door model is set
+    unturned: only a south-facing doorway is one it fits) and what holds nothing are returned as left over on both sides, never guessed at."""
+    holds = {}
     for fi, f in enumerate(frames):
         if f['opening'] != 'down':
             continue
+        x0, x1, z0, z1 = f['bbox']
         for ii, i in enumerate(insts):
-            cost.append((abs(f['centre'][0] - (i['x'] + centre_x[i['model']])) + abs(f['bbox'][3] - i['z']), fi, ii))
-    pairs, used_f, used_i = [], set(), set()
-    for _, fi, ii in sorted(cost):
-        if fi not in used_f and ii not in used_i:
-            pairs.append((fi, ii))
-            used_f.add(fi)
-            used_i.add(ii)
+            if x0 <= i['x'] + centre_x[i['model']] <= x1 and z0 <= i['z'] <= z1:
+                holds.setdefault(fi, []).append(ii)
+    taken = {}
+    for fi, found in holds.items():
+        for ii in found:
+            taken.setdefault(ii, []).append(fi)
+    pairs = [(fi, found[0]) for fi, found in sorted(holds.items()) if len(found) == 1 and len(taken[found[0]]) == 1]
+    used_f, used_i = {f for f, _ in pairs}, {i for _, i in pairs}
     return pairs, [i for i in range(len(frames)) if i not in used_f], [i for i in range(len(insts)) if i not in used_i]
 
 
 def check_rotation(inst):
     """A door set turned is not placed (the kit's doors are laid unturned): stop, naming it."""
-    if any(abs(r) > 1e-6 for r in inst['rot']) or abs(inst['scale'] - 1.0) > 1e-6:
+    if any(abs(r) > 1e-6 for r in inst['rot']) or any(abs(k - 1.0) > 1e-6 for k in inst['scale']):
         raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s or scaled %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot'], inst['scale']))
 
 
