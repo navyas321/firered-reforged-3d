@@ -1772,7 +1772,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -2483,6 +2483,19 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
+/// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
+/// what was already on screen.
+fn with_printed_page(printed: String, body: &str, said: usize, box_of_a_line: bool) -> String {
+    if box_of_a_line {
+        return printed;
+    }
+    let mut shown = printed;
+    if let Some(rest) = body.get(said..).filter(|r| !r.is_empty()) {
+        add_line(&mut shown, rest.trim_start_matches('\n'));
+    }
+    shown
+}
 /// One more line for the text box (no empty first line when the box holds only this one).
 fn add_line(body: &mut String, line: &str) {
     if !body.is_empty() {
@@ -2608,7 +2621,7 @@ fn hud(
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
             let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
-            if box_of_a_line { printed } else { body }
+            with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
             printer.clear();
@@ -3082,4 +3095,31 @@ mod play_tests {
 /// and the extra friendship when it grows fond there).
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
+}
+
+#[cfg(test)]
+mod with_printed_page_tests {
+    use super::with_printed_page;
+
+    /// A hint or notice in the box: the page part is what the printer has printed, the hint lines come whole after it.
+    #[test]
+    fn a_hint_comes_whole_after_the_printed_part_of_the_page() {
+        let page = "Hello there!\nHow are you?";
+        let body = format!("{page}\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        let said = page.len();
+        let shown = with_printed_page("Hello th".to_string(), &body, said, false);
+        assert_eq!(shown, "Hello th\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        assert!(!shown.contains("How are you?"), "the rest of the page is not shown before it is printed");
+        // Printed whole: the page, then the lines.
+        assert_eq!(with_printed_page(page.to_string(), &body, said, false), body);
+        // Nothing printed yet: the lines alone.
+        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+    }
+
+    /// A box of one FireRed line and nothing else is the printer's text alone; a box with no page shows its lines as they are.
+    #[test]
+    fn a_box_of_a_line_is_the_printed_text_alone() {
+        assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
+        assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
 }

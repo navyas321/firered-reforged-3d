@@ -28,12 +28,18 @@ FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
 
 
-def partition(order, v1_maps, size=4):
-    """The parts, as they always were: the maps up to Route 25, then V-1's maps (Vermilion City and Routes 5, 6 and 11), then the rest in parts of `size`."""
+def partition(order, v1_maps, size=1):
+    """The parts: by default every map its own part (row setup-areas-stage-chain: the longest wait was a chain of PARTS, 2662 s, while the chain of
+    MAPS with today's edges is 1666 s; what a map reads of another is that map's files, so a part of one map reads the same). The maps are in the order
+    the parts always held them: the maps up to Route 25, then V-1's maps (Vermilion City and Routes 5, 6 and 11), then the rest. With `size` above 1
+    (FR3D_LETSGO_FIELD_PART_SIZE, for a byte-for-byte comparison with the older cut) the maps up to Route 25 are one part, V-1's another, and the rest are
+    in parts of `size`."""
     cut = order.index('route25') + 1 if 'route25' in order else len(order)
     rest = order[cut:]
     v1 = [m for m in rest if m in v1_maps]
     later = [m for m in rest if m not in v1_maps]
+    if size <= 1:
+        return [[m] for m in order[:cut] + v1 + later]
     return [p for p in [order[:cut], v1] + [later[i:i + size] for i in range(0, len(later), size)] if p]
 
 

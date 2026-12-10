@@ -1551,7 +1551,13 @@ pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", 
 
 /// A map the builder makes: listed in rooms.json, and its plan has every fixture named.
 pub fn built(map: &Map) -> bool {
-    map.indoor && room(map).is_some() && plan(map).complete()
+    // The answer is a fact of the map's data, and the camera asks it every frame (presentation::clear_boom_up_to): made once per map.
+    static ANSWERS: OnceLock<std::sync::Mutex<HashMap<String, bool>>> = OnceLock::new();
+    if !map.indoor || room(map).is_none() {
+        return false;
+    }
+    let mut answers = ANSWERS.get_or_init(Default::default).lock().expect("the answers of rooms::built");
+    *answers.entry(map.source.clone()).or_insert_with(|| plan(map).complete())
 }
 
 /// How a map is drawn (the one answer the census asks, and what presentation.rs does with it): outdoors by the scenery (the kit, or the

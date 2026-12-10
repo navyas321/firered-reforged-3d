@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import import_item_icons as ii
+import game_data
 
 REF = ii.ROOT / 'reference' / 'pokefirered'
 
@@ -17,7 +18,7 @@ REF = ii.ROOT / 'reference' / 'pokefirered'
 class Icons(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        core = ii.ROOT / 'data/core.json'
+        core = Path(game_data.data_file('core.json', ii.ROOT))
         if not core.exists() or not REF.exists():
             if os.environ.get('CI'):
                 raise AssertionError('CI: data/core.json or reference/pokefirered is missing')
