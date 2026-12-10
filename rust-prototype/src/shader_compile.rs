@@ -22,7 +22,7 @@ const FIELD: &str = include_str!("../shaders/letsgo_field.wgsl");
 /// registry (CARGO_HOME, else the user's .cargo): the build has downloaded them, which is why this reads the lock and does not ask
 /// `cargo metadata` (that wants every crate of every platform downloaded).
 fn bevy_shader_files() -> Vec<(String, String)> {
-    let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).expect("Cargo.lock is read");
+    let lock = std::fs::read_to_string(Path::new(firered_native_prototype::PROJECT_ROOT).join("Cargo.lock")).expect("Cargo.lock is read");
     let home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".cargo")))

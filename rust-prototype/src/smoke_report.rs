@@ -9,13 +9,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files
 /// differed from it (build.rs).
-pub const COMMIT: &str = env!("FR3D_COMMIT");
+pub const COMMIT: &str = firered_native_prototype::COMMIT;
 
 /// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket: the one place a tool
 /// reads which build a game file is, without starting it (tools/exe-stamp.ps1 `Get-ExeStamp` finds this text).
 /// Nothing else says it; no script computes or types a stamp.
 #[used]
-pub static BUILD_STAMP_BLOCK: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
+pub static BUILD_STAMP_BLOCK: &str = firered_native_prototype::BUILD_STAMP;
 
 /// Each smoke's flag and its result file, next to the exe.
 pub const RESULTS: [(&str, &str); 26] = [

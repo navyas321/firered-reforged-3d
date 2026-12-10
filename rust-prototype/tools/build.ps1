@@ -64,7 +64,7 @@ try {
         # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
         $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
         # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-        $q = @{}; if (git -C $root status --porcelain -- src shaders build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
+        $q = @{}; if (git -C $root status --porcelain -- src shaders app build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
         & $run -Mode check -Exe $packageExe -NoResult @q | Out-Null
         & $run -Mode field-smoke -Exe $packageExe @q | Out-Null
         & $run -Mode scene-smoke -Exe $packageExe @q | Out-Null
