@@ -241,26 +241,47 @@ fn story() -> bool {
     STORY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// MOVE FREELY is on (D-1053): set from the player's switch each frame OPTION runs (`controls`, `draw`).
-static FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The three movement switches as the player set them (D-1053), set each frame OPTION runs (`controls`, `draw`).
+static SWITCHES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+const SW_FREE: u8 = 1;
+const SW_THIRD: u8 = 2;
 
-fn set_free(free: bool) {
-    FREE.store(free, std::sync::atomic::Ordering::Relaxed);
+fn set_switches(free_move: bool, third_person: bool) {
+    SWITCHES.store(u8::from(free_move) * SW_FREE | u8::from(third_person) * SW_THIRD, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn free() -> bool {
-    FREE.load(std::sync::atomic::Ordering::Relaxed)
+/// What the switches do to walking (`Walk`): whether the game walks freely (`free_walk_active`), and so which of the two rows change a step.
+/// The answers come from the movement code's own functions (main.rs), never restated here.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) struct Walk {
+    pub free_move: bool,
+    pub third_person: bool,
 }
 
-/// The rows that are tile-by-tile choices, shown only while MOVE FREELY is OFF (owner D-1053). While it is on, DIAGONAL STEPS changes nothing
-/// (`main.rs` gives the game `allow_diagonal` only with the third-person camera, and free movement walks by `free::Controller`, never the grid
-/// step that reads it); the saved values are kept. (SMOOTH MOVEMENT is not hidden: with MOVE FREELY on and the camera off the mouse or stick the game still walks tile by tile, and the glide shows.)
-const FREE_HIDES: &str = "DIAGONAL STEPS";
+impl Walk {
+    fn now() -> Walk {
+        let v = SWITCHES.load(std::sync::atomic::Ordering::Relaxed);
+        Walk { free_move: v & SW_FREE != 0, third_person: v & SW_THIRD != 0 }
+    }
+    fn free_active(self) -> bool {
+        super::free_walk_active(self.free_move, self.third_person)
+    }
+}
+
+/// Rows shown exactly when toggling them changes movement (owner D-1053): DIAGONAL STEPS and SMOOTH MOVEMENT, each by the movement code's predicate.
+/// The saved values are kept while a row is not shown.
+const DIAGONAL_ROW: &str = "DIAGONAL STEPS";
+const SMOOTH_ROW: &str = "SMOOTH MOVEMENT";
 
 /// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8), and not DIAGONAL STEPS
-/// while MOVE FREELY is on (`free`).
-pub(super) fn visible(row: &Row, story: bool, free: bool) -> bool {
-    !(story && row.label == STORY_HIDES) && !(free && row.label == FREE_HIDES)
+/// when toggling it would change nothing (`walk`).
+pub(super) fn visible(row: &Row, story: bool, walk: Walk) -> bool {
+    let changes_walk = match row.label {
+        DIAGONAL_ROW => super::diagonal_steps_apply(walk.third_person, walk.free_active()),
+        SMOOTH_ROW => super::smooth_movement_applies(walk.free_active()),
+        _ => true,
+    };
+    !(story && row.label == STORY_HIDES) && changes_walk
 }
 
 pub(super) fn at(i: usize) -> &'static Row {
@@ -281,15 +302,15 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
 /// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
 /// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
-    step_in(i, d, story(), free())
+    step_in(i, d, story(), Walk::now())
 }
-fn step_in(i: usize, d: i32, story: bool, free: bool) -> usize {
+fn step_in(i: usize, d: i32, story: bool, walk: Walk) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
     let mut k = (i - first) as i32;
     for _ in 0..n {
         k = (k + d).rem_euclid(n);
-        if visible(&GROUPS[g].1[k as usize], story, free) {
+        if visible(&GROUPS[g].1[k as usize], story, walk) {
             break;
         }
         if d == 0 {
@@ -341,13 +362,13 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
-    shown_in(i, on, special, pad_ui, pad, story(), free())
+    shown_in(i, on, special, pad_ui, pad, story(), Walk::now())
 }
-fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool, free: bool) -> Shown {
-    let i = step_in(i % count(), 0, story, free);
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool, walk: Walk) -> Shown {
+    let i = step_in(i % count(), 0, story, walk);
     let (g, first) = group_of(i);
     // The group's rows the game shows (`visible`), the cursor counted among them.
-    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story, free)).collect();
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story, walk)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
     let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
@@ -388,7 +409,7 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
 /// group, left, right, Space or Enter change the highlighted row (the settings handler in `input` reads
 /// the pick the same frame). Tab, Esc and the R reset stay with `input`.
 pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode>>, mut pad: ResMut<Pad>) {
-    set_free(p.free_move);
+    set_switches(p.free_move, p.third_person);
     if !p.menu {
         return;
     }
@@ -508,7 +529,7 @@ pub(super) fn draw(
         "SOUND VOLUME" => Some(p.sound_volume.to_string()),
         _ => special_value(label, p.battle_set, p.game_speed, p.roaming, rules),
     };
-    set_free(p.free_move);
+    set_switches(p.free_move, p.third_person);
     let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
@@ -575,37 +596,44 @@ mod tests {
     fn a_story_game_does_not_show_map_scenes() {
         let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
         let (g, first) = group_of(m);
-        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story, false).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story, Walk::default()).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
         assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
         assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
         let n = GROUPS[g].1.len();
         let mut i = first;
         for _ in 0..2 * n {
-            i = step_in(i, 1, true, false);
+            i = step_in(i, 1, true, Walk::default());
             assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
         }
-        assert_ne!(step_in(m, 0, true, false), m, "a cursor left on it moves off");
-        assert_eq!(step_in(m, 0, false, false), m);
+        assert_ne!(step_in(m, 0, true, Walk::default()), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false, Walk::default()), m);
     }
 
-    /// D-1053: DIAGONAL STEPS (a tile-by-tile choice) is not shown while MOVE FREELY is on, the cursor steps over it, and it is shown again when
-    /// MOVE FREELY is off; SMOOTH MOVEMENT and every other CONTROLS row stay.
+    /// D-1053: each of the two rows is shown exactly when the movement code's own predicate says toggling it changes movement, over every
+    /// combination of MOVE FREELY, the third-person camera and the row's own switch; the cursor never stops on a row not shown.
     #[test]
-    fn diagonal_steps_is_not_shown_while_move_freely_is_on() {
-        let m = all().position(|r| r.label == FREE_HIDES).expect("DIAGONAL STEPS");
-        let (g, first) = group_of(m);
-        let labels = |free: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), false, free).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
-        assert!(labels(false).iter().any(|l| l == "DIAGONAL STEPS"));
-        assert_eq!(labels(false).len(), labels(true).len() + 1);
-        assert!(!labels(true).iter().any(|l| l == "DIAGONAL STEPS"), "{:?}", labels(true));
-        assert!(labels(true).iter().any(|l| l == "SMOOTH MOVEMENT") && labels(true).iter().any(|l| l == "MOVE FREELY"));
-        let mut i = first;
-        for _ in 0..2 * GROUPS[g].1.len() {
-            i = step_in(i, 1, false, true);
-            assert_ne!(i, m, "the cursor never stops on DIAGONAL STEPS while MOVE FREELY is on");
+    fn walk_rows_are_shown_exactly_when_they_change_movement() {
+        let d = all().position(|r| r.label == DIAGONAL_ROW).expect("DIAGONAL STEPS");
+        let sm = all().position(|r| r.label == SMOOTH_ROW).expect("SMOOTH MOVEMENT");
+        let (g, first) = group_of(d);
+        assert_eq!(g, group_of(sm).0);
+        for free_move in [false, true] {
+            for third_person in [false, true] {
+                let walk = Walk { free_move, third_person };
+                let free_active = free_move && third_person;
+                let labels = shown_in(first, |_| false, |_| None, false, &Pad::default(), false, walk).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+                let has = |l: &str| labels.iter().any(|x| x == l);
+                assert_eq!(has("DIAGONAL STEPS"), third_person && !free_active, "{walk:?}");
+                assert_eq!(has("SMOOTH MOVEMENT"), !free_active, "{walk:?}");
+                assert!(has("MOVE FREELY"), "{walk:?}: the other rows stay");
+                let mut i = first;
+                for _ in 0..2 * GROUPS[g].1.len() {
+                    i = step_in(i, 1, false, walk);
+                    assert!(i != d || has("DIAGONAL STEPS"), "{walk:?}: the cursor stops on DIAGONAL STEPS only when shown");
+                    assert!(i != sm || has("SMOOTH MOVEMENT"), "{walk:?}: the cursor stops on SMOOTH MOVEMENT only when shown");
+                }
+            }
         }
-        assert_ne!(step_in(m, 0, false, true), m);
-        assert_eq!(step_in(m, 0, false, false), m);
     }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
