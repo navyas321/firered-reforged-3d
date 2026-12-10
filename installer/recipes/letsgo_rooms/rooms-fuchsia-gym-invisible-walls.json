@@ -1,7 +1,7 @@
 {
   "id": "rooms-fuchsia-gym-invisible-walls",
   "areas": [
-    "fuchsia_gym"
+    "fuchsia_city_gym"
   ],
   "changes": "Koga's Gym in Fuchsia City: its maze is drawn as FireRed draws it, plain floor you cannot step onto, no longer visible walls",
   "gains": "Koga's invisible maze in the Fuchsia Gym",
