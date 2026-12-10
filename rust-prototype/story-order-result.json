@@ -469,13 +469,6 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
-    "beat": "The ferry home to Vermilion City",
-    "map": "one_island_harbor",
-    "result": "no gated branch",
-    "who": "Sailor",
-    "why": "no branch of the script that does something stands behind a gate"
-  },
-  {
     "beat": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
     "map": "viridian_gym",
     "result": "in order",
