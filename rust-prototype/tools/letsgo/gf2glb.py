@@ -721,6 +721,34 @@ def _keep_side(poly, xz, f):
     return out
 
 
+def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
+    """A new vertex between the three corners `tri` by the weights `ws` (or the corner itself when one weight is 1). A corner may itself be
+    a vertex added earlier (id >= n_old: its pictures and colour are in uv_ext / col_ext), the mesh's own vertices' are in src_cols."""
+    for q in range(3):
+        if ws[q] == 1.0:
+            return tri[q]
+    i = len(pos)
+    pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
+    nv = tuple(sum(ws[q] * nrm[tri[q]][r] for q in range(3)) for r in range(3))
+    ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+    nrm.append(tuple(x / ln for x in nv))
+    colr.append(sum(ws[q] * colr[tri[q]] for q in range(3)))
+    for k in uv_ext:
+        tab = src_cols[k] or src_cols[3]
+        if tab:
+            uvs = [tab[v] if v < n_old else uv_ext[k][v - n_old] for v in tri]
+            uv_ext[k].append(tuple(sum(ws[q] * uvs[q][r] for q in range(3)) for r in range(2)))
+        else:
+            uv_ext[k].append((0.0, 0.0))
+    if src_cols[7]:
+        # (the stored colours of added vertices are already 0..1; the mesh's own are 0..255)
+        cs = [tuple(x / 255.0 for x in src_cols[7][v]) if v < n_old else col_ext[v - n_old] for v in tri]
+        col_ext.append(tuple(sum(ws[q] * cs[q][r] for q in range(3)) for r in range(4)))
+    else:
+        col_ext.append((1.0, 1.0, 1.0, 1.0))
+    return i
+
+
 def cut_piece_triangles(tri3, pos, squares, mix):
     """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
     (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
@@ -1012,26 +1040,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
         if open_cut and cut_ground is not None:
             def _mix(tri, ws):
-                for q in range(3):
-                    if ws[q] == 1.0:
-                        return tri[q]
-                i = len(pos)
-                pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
-                nv = tuple(sum(ws[q] * nrm[tri[q]][r] for q in range(3)) for r in range(3))
-                ln = math.sqrt(sum(x * x for x in nv)) or 1.0
-                nrm.append(tuple(x / ln for x in nv))
-                colr.append(sum(ws[q] * colr[tri[q]] for q in range(3)))
-                for k in uv_ext:
-                    tab = src_cols[k] or src_cols[3]
-                    if tab:
-                        uv_ext[k].append(tuple(sum(ws[q] * tab[tri[q]][r] for q in range(3)) for r in range(2)))
-                    else:
-                        uv_ext[k].append((0.0, 0.0))
-                if src_cols[7]:
-                    col_ext.append(tuple(sum(ws[q] * src_cols[7][tri[q]][r] for q in range(3)) / 255.0 for r in range(4)))
-                else:
-                    col_ext.append((1.0, 1.0, 1.0, 1.0))
-                return i
+                return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
                 mat_name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']

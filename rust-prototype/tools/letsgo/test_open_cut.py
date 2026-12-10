@@ -162,3 +162,19 @@ def test_a_re_cut_face_under_an_opening_is_cut_out_piece_by_piece_and_a_face_no_
         cx, cz = sum(xs) / 3, sum(zs) / 3
         assert not (0.0 < cx < 1.0 and 0.0 < cz < 1.0), 'a piece stands in the opening'
 
+
+def test_a_vertex_mixed_from_corners_that_were_themselves_added_takes_their_pictures_and_colour_from_the_added_tables():
+    # Victory Road 3F: the pieces of a re-cut face have NEW vertices (ids from n_old on) as corners; their pictures and colour are in uv_ext /
+    # col_ext, not in the mesh's own tables, which they run past.
+    n_old = 2
+    pos = [(0.0, 0.0, 0.0), (2.0, 0.0, 0.0), (0.0, 0.0, 2.0)]
+    nrm = [(0.0, 1.0, 0.0)] * 3
+    colr = [0.0, 1.0, 1.0]
+    src = {1: None, 3: [(0.0, 0.0), (1.0, 0.0)], 4: None, 7: [(255, 0, 0, 255), (0, 255, 0, 255)]}
+    uv_ext = {3: [(0.0, 1.0)], 4: [(0.0, 1.0)]}   # vertex 2 was added: picture (0, 1)
+    col_ext = [(0.0, 0.0, 1.0, 1.0)]               # and wears blue
+    i = gf2glb.mix_vertex((0, 1, 2), (0.5, 0.0, 0.5), pos, nrm, colr, uv_ext, col_ext, src, n_old)
+    assert i == 3 and pos[3] == (0.0, 0.0, 1.0)
+    assert uv_ext[3][1] == (0.0, 0.5) and uv_ext[4][1] == (0.0, 0.5)
+    assert col_ext[1] == (0.5, 0.0, 0.5, 1.0)
+    assert colr[3] == 0.5
