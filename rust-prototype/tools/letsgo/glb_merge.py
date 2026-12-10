@@ -183,7 +183,10 @@ def _add(out, j, b):
             if 'material' in p:
                 q['material'] = mat(p['material'])
             prims.append(q)
-        out.j['meshes'].append(dict(name=mesh.get('name', ''), primitives=prims))
+        kept = dict(name=mesh.get('name', ''), primitives=prims)
+        if mesh.get('extras'):
+            kept['extras'] = _extras(mesh, {tuple(sorted(used[tuple(sorted(p['attributes'].items()))])) for p in mesh['primitives']})
+        out.j['meshes'].append(kept)
         mesh_map[mi] = len(out.j['meshes']) - 1
     nodes = j.get('nodes', [])
     parent = {c: i for i, nd in enumerate(nodes) for c in nd.get('children', [])}
@@ -195,6 +198,32 @@ def _add(out, j, b):
                 keep.add(k)
                 k = parent.get(k)
     return nodes, keep, mesh_map, j['scenes'][j.get('scene', 0)]['nodes']
+
+
+def _extras(mesh, keeps):
+    """A mesh's extras as the merged file keeps them: `lg_mesh` as it is; `lg_crowns` ([[first vertex, count, trunk vertex]], gf2glb.owner_runs) in the
+    numbers the vertices have once only those used are kept (_add), as the unchanged file's every primitive shares one set of them. A crown vertex
+    no triangle uses is dropped; a trunk vertex no triangle uses, or primitives that keep different vertices, stop the merge by name."""
+    extras = dict(mesh['extras'])
+    if 'lg_crowns' in extras:
+        if len(keeps) != 1:
+            raise ValueError('%s: lg_crowns of a mesh whose primitives keep different vertices' % mesh.get('name', ''))
+        new = {old: i for i, old in enumerate(next(iter(keeps)))}
+        owner = {}
+        for first, count, trunk in extras['lg_crowns']:
+            for v in range(first, first + count):
+                if v in new:
+                    if trunk not in new:
+                        raise ValueError('%s: crown vertex %d hangs from trunk vertex %d, which no triangle uses' % (mesh.get('name', ''), v, trunk))
+                    owner[new[v]] = new[trunk]
+        runs = []
+        for v in sorted(owner):
+            if runs and runs[-1][0] + runs[-1][1] == v and runs[-1][2] == owner[v]:
+                runs[-1][1] += 1
+            else:
+                runs.append([v, 1, owner[v]])
+        extras['lg_crowns'] = runs
+    return extras
 
 
 def merge(sources, path):

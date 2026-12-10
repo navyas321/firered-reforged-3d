@@ -10,7 +10,7 @@ import tempfile
 import glb_merge
 
 
-def _source(path):
+def _source(path, extras=None):
     """Twelve vertices (position, normal, colour); mesh 0 draws vertices 2, 3, 4 and 9, 10, 11 in two primitives, mesh 1 draws 7, 5, 6."""
     o = glb_merge.Out()
     pos = [(float(i), float(i % 3), -float(i)) for i in range(12)]
@@ -30,6 +30,8 @@ def _source(path):
     tri = lambda ix: acc(ix, 'SCALAR', 5125, 'I', 34963)
     o.j['meshes'] = [dict(name='part', primitives=[dict(attributes=attrs, indices=tri([4, 2, 3])), dict(attributes=attrs, indices=tri([9, 11, 10]))]),
                      dict(name='other', primitives=[dict(attributes=attrs, indices=tri([7, 5, 6]))])]
+    if extras:
+        o.j['meshes'][0]['extras'] = extras
     o.j['nodes'] = [dict(mesh=0), dict(mesh=1)]
     o.j['scenes'][0]['nodes'] = [0, 1]
     o.save(path)
@@ -102,3 +104,20 @@ def test_an_accessor_it_cannot_read_whole_is_refused_by_name():
         bad['accessors'][pos]['count'] = 13
         with pytest.raises(ValueError, match='runs past the end'):
             glb_merge.accessor_values(bad, b, pos)
+
+
+def test_a_meshs_crown_owners_are_kept_in_the_numbers_of_the_vertices_it_keeps():
+    """gf2glb's `lg_crowns` ([[first vertex, count, trunk vertex]]) name vertices of the whole list; the merged mesh keeps vertices 2, 3, 4, 9, 10, 11
+    as 0..5, so the runs are renumbered (a crown vertex nothing draws is dropped, `lg_mesh` stays) and float_census / standing_glb read the owners."""
+    import pytest
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, 'thing.glb'), os.path.join(d, 'fills.glb')
+        _source(src, dict(lg_mesh=7, lg_crowns=[[3, 2, 2], [6, 1, 2], [10, 2, 9]]))
+        glb_merge.merge([(src, [(1.0, 0.0, 2.0)])], dst)
+        j, _ = glb_merge.read(dst)
+        assert j['meshes'][0]['extras'] == dict(lg_mesh=7, lg_crowns=[[1, 2, 0], [4, 2, 3]])
+        assert 'extras' not in j['meshes'][1]
+        _source(src, dict(lg_crowns=[[3, 1, 6]]))
+        with pytest.raises(ValueError, match='trunk vertex 6, which no triangle uses'):
+            glb_merge.merge([(src, [(1.0, 0.0, 2.0)])], dst)
+
