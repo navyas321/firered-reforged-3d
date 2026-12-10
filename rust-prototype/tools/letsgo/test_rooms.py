@@ -710,6 +710,18 @@ class Rules(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
             R.squeeze_pairs(e, 0, groups, "food", "stove")
 
+    def test_rc19_a_pinned_joined_piece_is_checked_on_the_cells_of_every_touching_pair(self):
+        # The one pinned joined piece the release holds is PalletTown_PlayersHouse_2F's PC (joins the desk): D-505 keeps or drops a pinned piece by
+        # its squeeze, and a joined one is laid over each touching pair, so it is checked on those cells (not on its own sizes alone).
+        import import_letsgo_rooms as R
+        groups = {"food": [{(0, 0), (1, 0)}, {(8, 0)}], "counter": [{(0, 1), (1, 1), (2, 1)}, {(8, 1)}]}
+        e = ([0, 300], [0, 80], [0, 200])   # 3.0 wide: whole on the 3 x 2 pair, a third of its width on the 1 x 2 pair
+        self.assertEqual(R.pin_worst(e, 0, [(3, 2)], groups, "food", None), 1.0)
+        self.assertEqual(round(R.pin_worst(e, 0, [(3, 2)], groups, "food", "counter"), 3), 0.333)
+        self.assertLess(R.pin_worst(e, 0, [(3, 2)], groups, "food", "counter"), 0.5)
+        with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
+            R.pin_worst(e, 0, [(3, 2)], {"food": [{(0, 0)}], "stove": [{(5, 5)}]}, "food", "stove")
+
     def test_the_pinned_rooms_are_the_released_rooms(self):
         # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,
         # and each pinned piece names its part (and a fitted size unless it is drawn with another).
