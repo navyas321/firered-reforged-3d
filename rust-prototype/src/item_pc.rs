@@ -60,7 +60,8 @@ pub enum Phase {
 
 impl Phase {
     /// What this phase says is printed at once (speed 0 in pret/pokefirered 037335f4 src/item_pc.c: the quantity question 960, a list row's description
-    /// 537, "X is selected." 846, the WITHDRAW header 580); the top menu's own line and the messages are typed at TEXT SPEED.
+    /// 537, "X is selected." 846, the WITHDRAW header 580); the top menu's own line and the messages are typed at TEXT SPEED here. Not ported yet (a separate find): the game prints
+    /// "Withdrew X" and "no more room in the BAG" (item_pc.c 904, 910) at speed 0 too, so those two stay typed at TEXT SPEED for now.
     pub fn prints_at_once(&self) -> bool {
         matches!(self, Phase::Ask { .. } | Phase::Storage(_) | Phase::Withdraw(_) | Phase::WithdrawMenu { .. } | Phase::Deposit(_))
     }
@@ -290,8 +291,8 @@ mod tests {
         flow.answer(row, data, state);
     }
 
-    /// The quantity prompt and the PC's lists, FireRed's way: from the BAG, two of five POTIONs are deposited (up once, A); the lines
-    /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves; and only the ITEMS pocket is offered.
+    /// The quantity question is printed at once (item_pc.c 960) and its amount is apart (964, 973): the phases that print at once, and what each
+    /// shows of the amount.
     #[test]
     fn the_quantity_question_is_printed_at_once_and_its_amount_is_apart() {
         let data = CoreData::source();
@@ -321,6 +322,8 @@ mod tests {
         assert_eq!(at(Phase::Done), (false, None));
     }
 
+    /// The quantity prompt and the PC's lists, FireRed's way: from the BAG, two of five POTIONs are deposited (up once, A); the lines
+    /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves; and only the ITEMS pocket is offered.
     #[test]
     fn two_of_five_are_deposited_with_the_count_prompt_and_a_full_store_refuses() {
         let data = CoreData::source();
