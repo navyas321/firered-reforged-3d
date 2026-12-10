@@ -1160,9 +1160,9 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     // league-rooms-doors (stills-11): a warp reached from the floor through a run of open cells one cell wide with wall on both sides is a
-    // passage through a thick wall (the Elite Four rooms' way in: two cells long at the map's edge). Its door stands at the passage's floor
+    // passage through a thick wall (the Elite Four rooms' way in: two cells long at the map's edge). The warp has wall behind it (or lies on the map's edge), so the passage is a way into the map, not a corridor open at both ends. Its door stands at the passage's floor
     // end, with its mat on the room's floor beyond; the passage cells are floor and take no wall. By structure, no room is named: the
-    // test `a_passage_through_a_thick_wall_has_its_door` counts the rooms it fires in.
+    // test `a_passage_through_a_thick_wall_has_its_door` pins the exact rooms it fires in.
     for w in map.warps.iter().filter(|w| w.source_index != LANE) {
         let c = w.at;
         if !map.in_bounds(c) || out.openings.contains(&c) || out.door_cells.contains(&c) || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c)) {
@@ -1194,7 +1194,7 @@ pub fn plan(map: &Map) -> Plan {
     if map.source == BROKEN_WALL_MAP {
         broken_wall(&mut out);
     }
-    out.marked =cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
+    out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     if map.source.starts_with("SSAnne_") {
         ship_doors(map, &mut out);
     }
@@ -2652,8 +2652,21 @@ mod tests {
                     for c in &d.mat {
                         assert!(p.floor.contains(c), "{}: the mat cell {:?} of the passage door {:?} is not on the floor", m.source, c, d.row);
                     }
-                    for c in &d.row {
-                        assert!(!p.walls.iter().any(|b| b.rect.covers(*c) > 0.), "{}: the passage cell {:?} lies under a wall", m.source, c);
+                    // every cell of the passage, from the warp to the door, lies on the floor and under no wall
+                    for wp in m.warps.iter().filter(|wp| wp.source_index != LANE && (wp.at.0 == d.row[0].0 || wp.at.1 == d.row[0].1)) {
+                        let (dx, dy) = ((d.row[0].0 - wp.at.0).signum(), (d.row[0].1 - wp.at.1).signum());
+                        if (dx, dy) != (-d.toward.0, -d.toward.1) {
+                            continue;
+                        }
+                        let mut c = wp.at;
+                        loop {
+                            assert!(p.floor.contains(&c), "{}: the passage cell {:?} is not on the floor", m.source, c);
+                            assert!(!p.walls.iter().any(|b| b.rect.covers(c) > 0.), "{}: the passage cell {:?} lies under a wall", m.source, c);
+                            if c == d.row[0] {
+                                break;
+                            }
+                            c = Cell(c.0 + dx, c.1 + dy);
+                        }
                     }
                 }
                 fired.insert(m.source.clone(), p.passage_doors.clone());
