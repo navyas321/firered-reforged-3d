@@ -297,7 +297,7 @@ try {
     $k2c = @($tc.rows) | Where-Object { $_.id -eq 'K02' }
     $k3c = @($tc.rows) | Where-Object { $_.id -eq 'K03' }
     $k2c.state = 'not-run'
-    $k3c.state = 'partial'; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
+    $k3c.state = 'partial'; $k3c.commit = $goodStamp; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
     (ConvertTo-Json -InputObject $tc -Depth 12) | Set-Content -Encoding ascii $tp
     $env:FR3D_TEST_K02 = 'good'
     [void](Run-Playtest @('-Round', '-Only', 'K02'))
@@ -561,6 +561,50 @@ try {
     $env:FR3D_TEST_CUT = $null
     $env:FR3D_TEST_LABEL = $null
 
+    # D-1033 (12-10, K05 on 6c05e96 resumed from a state the pin build wrote): a resume state belongs to the build that wrote it. A round on another
+    # build marks it void by name and plays the leg from its start; a round on the same build keeps it.
+    $tpv = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $statesV = Join-Path $env:FR3D_PLAYTEST_DIR 'states'; New-Item -ItemType Directory -Force $statesV | Out-Null
+    $resV = Join-Path $statesV 'K01.resume.json'
+    $setPartial = {
+        param($commit)
+        Set-Content -Encoding ascii $resV '{"state":{"map":"m1","position":[1,1]}}'
+        $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+        $kv = @($tv.rows) | Where-Object { $_.id -eq 'K01' }
+        $kv.state = 'partial'; $kv.resume_state = $resV; $kv.resume_after = 'Beat one'; $kv.commit = $commit; $kv.runs = 1
+        (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    }
+    $legRow = { param($id) @((Get-Content -Raw $tpv | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
+    $otherBuild = '1' * 40
+    & $setPartial $otherBuild
+    $vo = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1v = & $legRow 'K01'
+    Check ($vo -match 'leg K01: resume state .*K01\.resume\.json was written by build' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "a round on another build marks the resume state void by name ($resV.void)"
+    Check ([int]$k1v.runs -eq 2 -and "$($k1v.commit)" -eq $goodStamp) "and plays the leg again from its start on the round's build (runs $($k1v.runs), commit $($k1v.commit))"
+    Remove-Item -LiteralPath "$resV.void" -Force
+    & $setPartial $goodStamp
+    $vs = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vs -notmatch 'void' -and (Test-Path $resV)) 'a round on the build that wrote the resume state keeps it'
+    # A leg refuses to start, by name, when its start state stands on another map than the end of the leg it starts from (where its first act stands).
+    $env:FR3D_TEST_K02 = 'good'
+    $endV = Join-Path $statesV 'K01.end.json'; Set-Content -Encoding ascii $endV '{"state":{"map":"m1","position":[1,1]}}'
+    $wrongV = Join-Path $statesV 'K02.wrongmap.json'; Set-Content -Encoding ascii $wrongV '{"state":{"map":"zz","position":[1,1]}}'
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.state = 'reached'; $kk1.end_state = $endV; $kk1.resume_state = $null
+    $kk2.state = 'not-run'; $kk2.start_state = $wrongV; $kk2.start_after = "$($kk1.end)"; $kk2.start_made = $false; $kk2.resume_state = $null; $kk2.runs = 0
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rf = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2f = & $legRow 'K02'
+    Check ($rf -match 'K02: REFUSED, its start state .*K02\.wrongmap\.json stands on map zz but its first act stands on m1' -and [int]$k2f.runs -eq 0 -and $k2f.state -eq 'not-run') "a leg whose start state stands on another map than its first act is refused by name (runs $($k2f.runs), row $($k2f.state))"
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rg = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2g = & $legRow 'K02'
+    Check ($rg -notmatch 'REFUSED' -and [int]$k2g.runs -eq 1) "a start state on the right map plays (runs $($k2g.runs))"
+
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
 param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
@@ -623,22 +667,6 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($closedOld.closed_reason -match $shaB -and $closedOld.closed_reason -match $shaA) "a pass on the newer build closes the record filed on the older one and names both builds ($($closedOld.closed_reason))"
     Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
     Check (Test-Path (Join-Path $openDir 'BUG-0ld00004.json')) 'a device-lost record filed on the older build stays open when the leg it was first seen on passes (a loss is not that leg''s)'
-    # D-1033: a leg's result belongs to the build it ran on. K01 was reached on the good build; the round's exe now carries shaB: -Only K01 plays it
-    # again from its own start on that build; the same build does not play it twice; a leg nobody names is not played by the new exe.
-    $legRow = { param($id) @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
-    $k1Old = & $legRow 'K01'
-    $k2Old = & $legRow 'K02'
-    $env:FR3D_TEST_COMMIT = $shaB
-    $env:FR3D_TEST_BEAT = 'Beat one'
-    $nb1 = Run-Playtest @('-Round', '-Only', 'K01')
-    $k1New = & $legRow 'K01'
-    Check ("$($k1Old.commit)" -eq $goodStamp -and "$($k1New.commit)" -eq $shaB -and $k1New.state -eq 'reached' -and [int]$k1New.runs -eq [int]$k1Old.runs + 1) "a leg reached on another build and named by -Only plays again on the round's build (commit $($k1Old.commit) -> $($k1New.commit), runs $($k1Old.runs) -> $($k1New.runs), row $($k1New.state))"
-    $nb2 = Run-Playtest @('-Round', '-Only', 'K01')
-    $k1Same = & $legRow 'K01'
-    Check ($nb2 -match 'nothing to play' -and [int]$k1Same.runs -eq [int]$k1New.runs) 'the same build never plays the leg again ("nothing to play", runs unchanged)'
-    $k2New = & $legRow 'K02'
-    Check ("$($k2New.commit)" -eq "$($k2Old.commit)" -and [int]$k2New.runs -eq [int]$k2Old.runs) 'a leg nobody named is not played again by the new build'
-    $env:FR3D_TEST_COMMIT = $goodStamp
     # A check whose game loses its graphics device files the device-lost record with that run's loss and memory lines, not a check record.
     $c01RecsBefore = @(Get-ChildItem $openDir -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'check-failed' -and $_.leg -eq 'C01' } | ForEach-Object { "$($_.id):$(@($_.seen).Count)" }) -join ','
     $env:FR3D_TEST_CHECK = 'lost'

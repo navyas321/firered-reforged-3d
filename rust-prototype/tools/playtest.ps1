@@ -1116,12 +1116,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if ($jobs.Count + $(if ($probePlace) { 1 } else { 0 }) -ge $Places) { break }
             if ($r.kind -ne 'leg') { continue }
             if ($Only -and $Only -notcontains $r.id) { continue }
-            if ($r.state -notin 'not-run', 'partial') {
-                # A leg's result belongs to the build it ran on (D-1033): a leg NAMED by -Only whose row holds a bug or reached result of ANOTHER build
-                # plays again from its own start on this build. The same build never replays; a leg nobody named is never played again by a new exe.
-                $again = $Only -and ($Only -contains $r.id) -and $r.state -in 'bug', 'reached' -and "$($r.commit)" -and "$($r.commit)" -ne $script:RoundStamp
-                if (-not $again) { continue }
-            }
+            if ($r.state -notin 'not-run', 'partial') { continue }
             if ($jobs | Where-Object { $_.leg -eq $r.id }) { continue }
             $rr = $Route | Where-Object { $_.id -eq $r.id } | Select-Object -First 1
             if (-not $rr) { continue }
@@ -1136,6 +1131,14 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
                 # A state with no beat to start after would be played from the game's own default (Cerulean City): never.
                 if (-not $after) { Say "$($r.id): its start state names no beat it stands after; not played"; continue }
+                # The first act of a leg stands on the map its start leg ended on: a start state on another map would send the walker from a place the
+                # route never left (12-10: K05 ran from a state in Pewter, its first act Go(route25) stands in Cerulean).
+                $srcRow = Get-StartSource $T $r
+                if ($srcRow -and $srcRow.end_state -and (Test-Path -LiteralPath "$($srcRow.end_state)")) {
+                    $wantMap = (Get-StartPosition "$($srcRow.end_state)").map
+                    $haveMap = (Get-StartPosition $start).map
+                    if ($haveMap -ne $wantMap) { Say "$($r.id): REFUSED, its start state $start stands on map $haveMap but its first act stands on $wantMap (the end of $($srcRow.id)); not played"; continue }
+                }
             }
             $n = [int]$r.runs + 1
             $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
@@ -1631,6 +1634,28 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
         $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
     }
 }
+# A resume state belongs to the build that wrote it (12-10: K05 resumed on 6c05e96 from a state the pin build 17fb4c6 wrote, with Pewter's story var
+# at 0, and circled Pewter's Gym Guide). A round on another build does not resume from it: the file is marked void by name (<file>.void, as the
+# states folder already does) and the leg plays from its start state.
+function Void-ForeignResumes {
+    Use-Table {
+        param($t)
+        foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'partial' -and "$($_.resume_state)" })) {
+            if (-not "$($r.commit)") { throw "leg $($r.id) is partial with a resume state but its row names no build: cannot tell whether $($r.resume_state) is this build's" }
+            if ("$($r.commit)" -eq $script:RoundStamp) { continue }
+            $from = "$($r.resume_state)"
+            if (Test-Path -LiteralPath $from) {
+                $void = "$from.void"
+                if (Test-Path -LiteralPath $void) { $void = "$from.void-$("$($r.commit)".Substring(0, 8))" }
+                Move-Item -LiteralPath $from -Destination $void
+            }
+            Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'resume_progress' $null
+            Set-Prop $r 'state' 'not-run'
+            Set-Prop $r 'note' "its resume state was written by build $($r.commit), not $($script:RoundStamp): marked void ($from.void), plays from its start state"
+            Say "round: leg $($r.id): resume state $from was written by build $($r.commit), the round's build is $($script:RoundStamp): void, the leg plays from its start state"
+        }
+    }
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
@@ -1643,6 +1668,7 @@ function Invoke-Round {
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
     $script:RoundStamp = if ($script:RoundExe -and -not $NoLegs) { Get-BuildStamp "$($script:RoundExe)" } else { '' }
+    if ($script:RoundStamp) { Void-ForeignResumes }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
     $peek = @(Select-Jobs (Read-Table) $route 2)
     if (-not $peek.Count) { Say 'round: nothing to play (no waiting proof, no leg with a start state that has not run)'; return }
