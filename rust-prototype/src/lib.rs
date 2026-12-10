@@ -3633,7 +3633,7 @@ mod tests {
 
     /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
     /// its gate with `setmetatile`; applied to the gym's own map they leave every cell it names walkable (impassable 0) except the one barrier
-    /// cell the script itself marks impassable, and the gates the map has when it loads are shut (some cell of each is blocked before).
+    /// cell the script itself marks impassable, and every cell a script opens is blocked as the map loads. A script that does not reach its end fails the test.
     #[test]
     fn the_cinnabar_gym_quiz_scripts_open_their_gates_in_the_map() {
         use crate::field::{Data as FieldData, Host, Step, Vm};
@@ -3645,21 +3645,31 @@ mod tests {
             let label = format!("CinnabarIsland_Gym_EventScript_OpenDoor{door}");
             let mut vm = Vm::start(&field, &label).unwrap();
             let mut sets = Vec::new();
+            let mut ended = false;
             for _ in 0..64 {
                 match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
-                    Step::End => break,
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
                     Step::Budget => {}
                     Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
                     Step::Host(h) => panic!("{label}: {h:?}"),
                 }
             }
+            assert!(ended, "{label}: the script did not reach its end");
             let want = decomp_cinnabar_door(door);
             assert_eq!(sets.iter().map(|(c, m, i)| (c.0, c.1, *m, *i)).collect::<Vec<_>>(), want, "{label}: the decomp's own setmetatile lines");
-            assert!(sets.iter().any(|(c, _, i)| !i && !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
+            // The map as it loads has every cell the script opens shut (FireRed's map.bin blocks the gates); the script's own impassable flag
+            // (checked above against the decomp's line) is what the cell is after.
+            for (c, _, impassable) in &sets {
+                if !impassable {
+                    assert!(!map.terrain_walkable(*c), "{label}: {c:?} is open before the script runs");
+                }
+            }
             for (c, metatile, impassable) in &sets {
                 map.set_metatile(*c, *metatile, *impassable);
                 assert_eq!(map.cell(*c) & 0x3ff, *metatile, "{label}: {c:?}");
-                assert!(*impassable || map.terrain_walkable(*c), "{label}: {c:?} is open after");
             }
         }
     }
@@ -3677,14 +3687,19 @@ mod tests {
         let run = |state: &mut crate::core::State, label: &str| -> Vec<(i32, i32, u16, bool)> {
             let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
             let mut sets = Vec::new();
+            let mut ended = false;
             for _ in 0..256 {
                 match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
-                    Step::End => break,
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
                     Step::Budget => {}
                     Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
-                    Step::Host(_) => {}
+                    Step::Host(h) => panic!("{label}: {h:?}"),
                 }
             }
+            assert!(ended, "{label}: the script did not reach its end");
             sets
         };
         let fresh = || crate::core::State::new(&core, 1, 2);
@@ -3715,11 +3730,13 @@ mod tests {
         let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
         for (n, door) in doors.iter().enumerate() {
             assert_eq!(*door, decomp_cinnabar_door(n + 1), "door {} against the decomp's own lines", n + 1);
-            assert!(door.iter().any(|(x, y, _, i)| !i && !map.terrain_walkable(Cell(*x, *y))), "door {} is shut as the map loads", n + 1);
+            for (x, y, _, i) in door {
+                assert!(*i || !map.terrain_walkable(Cell(*x, *y)), "door {}: ({x}, {y}) is shut as the map loads", n + 1);
+            }
         }
         for (x, y, metatile, impassable) in &all {
             map.set_metatile(Cell(*x, *y), *metatile, *impassable);
-            assert!(*impassable || map.terrain_walkable(Cell(*x, *y)), "({x}, {y}) is open after");
+            assert_eq!(map.cell(Cell(*x, *y)) & 0x3ff, *metatile, "({x}, {y}) shows the script's metatile");
         }
     }
 
