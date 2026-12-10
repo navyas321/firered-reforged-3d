@@ -2055,7 +2055,7 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "firered-native-prototype"
-version = "0.19.4"
+version = "0.20.0"
 dependencies = [
  "bevy",
  "bevy_hanabi",
@@ -2163,7 +2163,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "fr3d-app-base"
-version = "0.19.4"
+version = "0.20.0"
 dependencies = [
  "bevy",
  "fr3d-core",
@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "fr3d-core"
-version = "0.19.4"
+version = "0.20.0"
 dependencies = [
  "serde",
  "serde_json",

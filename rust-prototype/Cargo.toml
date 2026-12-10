@@ -6,7 +6,7 @@ default-members = [".", "app", "app-base"]
 # The one version of the whole workspace: the line the release pull request bumps, CI checks against ../VERSION and Setup's test reads.
 [workspace.package]
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.19.4"
+version = "0.20.0"
 
 [package]
 name = "fr3d-core"

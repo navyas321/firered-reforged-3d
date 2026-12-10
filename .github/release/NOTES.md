@@ -6,50 +6,71 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.19.4
+### What's new in 0.20.0: Many places in Kanto look right now, and an update imports only the maps that changed
 
-- Sevii harbours: the nine harbour rooms' piers and sea are laid as FireRed has them: rails and posts are walls, and the water under the pier's end is sea, not floor.
-- Battle camera: RED never stands over a battler nor under the cards; in a double battle's versus shot the two foe trainers are drawn whole and the camera never sits nearer RED than designed.
-- Camera: a Let's Go building is solid for the camera up to its roof, so the view no longer ends up inside one (Viridian Forest's gate, Pewter's south entry); leaves right at the lens are cleared, and a built room's back wall is cut away while the view turns.
-- Diglett's Cave: both entrances have a way out again, and the player no longer starts inside the hiker or the old man.
-- CI only: the build workflow is named Build (it was Tests on every change, releases on a tag) and the Cache Warmer follows it by that name. Nothing a player sees.
-- Setup: a map's buildings no longer depend on which maps the same run made before it, and every map is made as a part of its own, so Setup makes the same world in any order. Nothing a player sees changes.
-- Tools: the importers and their tests read the game's data from the folder CI names, so an old copy of the data in a work folder can no longer make a local check disagree with CI; nothing in the game changes.
-- Tools: the table of room kinds is made from a names list kept in the repo, and a test regenerates it and compares; nothing in the game changes.
-- Battles: a line's wait is counted in game frames, so text stays up the right time at any speed (a 120-frame wait had been run as 120 seconds).
-- Controls guide: the controller drawing keeps its parts apart (the left stick no longer sits on the D-pad, Start no longer touches a button) and the label D-pad stays on one line.
-- On start the window shows its loading cover in the first frame and builds the world from the second, and the start log names what takes the time; the long wait on a busy PC is not yet removed.
-- Tests: the picture-chain test no longer fails now and then on a fast machine; it checks the one-level start before the chain is built. Nothing in the game changes.
-- Memory: when an old model file is read again, its pictures are shrunk and moved to the graphics card again; they no longer stay full size in memory. No change in how anything looks.
-- Tests: the Tanoby Key boulder room is now proven solvable by the game's own rules: all seven boulders can each be pushed onto their switch (32 pushes). Nothing in the game changes.
-- Tools: the play-test tool no longer wipes its saved-pictures list when that list file is damaged; it stops and names the file. Nothing in the game changes.
-- Text: with a game-speed hint, notice or error showing in the field text box, the page now types out letter by letter with the hint lines whole under it, so A speeds up the page as it should.
-- Battle camera: a very large foe no longer makes the waiting camera swing fast; it holds still and only breathes in and out.
-- Field: walking with a held key no longer skips a cell's trigger, wild encounter roll or step count on a frame that runs two game ticks.
-- Tools: an import run asked for a few maps now makes only those maps; the Sevii maps are no longer added to it. Nothing a player sees changes.
-- Field: walking free on a slope, a frame that only spends the held key is now counted, as it is on the grid, so the clock and the sky keep the same pace in both ways of walking.
-- Setup's recipe list: each row is now its own file, joined into the same list Setup reads, so two changes no longer collide in one file. Nothing a player sees changes and nothing is imported again.
-- Tools: the play-test tool records the exact commit a no-game check ran on and refuses to record a result from uncommitted files. Nothing in the game changes.
-- Walking: a step onto a 0-height tile now sets your height to 0, as FireRed does.
-- Setup: the Pokemon and trainer imports size their worker pools by the memory the workers really use, as the rooms import does; no hand-set figure. Nothing a player sees changes.
-- Setup: when the Brilliant Diamond import fails on one kind of Pokemon, it now names that kind and leaves no half-written files behind.
-- Tests: the boulder solver now also smashes rocks and cuts trees, and proves Mt. Ember's exterior and the way up to the Summit can be walked by the game's own rules. Nothing in the game changes.
-- Tools: the Python tools read the game's battle, move and encounter data from the one data folder CI names; a stale copy in a work folder can no longer make them disagree. Nothing a player sees changes.
-- Tests: the hidden field smoke runs count their frames only while nothing is loading, so they no longer time out on a loaded PC. Nothing a player sees changes.
-- Item PC: the question is no longer typed out again each time you press an arrow to change the amount.
-- Code only: the step-event code moves into one function so the tick loop can call it (part 1 of 2). Nothing a player sees changes.
-- Tools: the Pokedex area pictures are made the same as before, with their red read from the picture itself (checked byte for byte on FireRed's own file). Nothing a player sees changes.
-- Pressing A at a TV, a PC, a sign, a bookshelf and the other special tiles now starts what FireRed starts there, by the tile and the way you face (32 kinds, each tested).
-- Tests: the text-speed check now prints a real field message through the game's own printer: a letter a frame under Modern, one every four frames under FireRed original. Nothing a player sees changes.
-- Build only: the cave-exits recipe row gets its own file, so the joined recipe list checks clean again. Nothing a player sees changes.
-- Tests: ten hidden menu test runs no longer count frames spent loading against their limits. Nothing a player sees changes.
-- Data: the world data now carries each map's FireRed floor number, so stairs rooms can tell a way down from a way up. Nothing a player sees changes yet.
-- At 4x game speed the walk runs at four times, and encounters and trigger cells still happen once, on the cell you reach
-- Tests: the dense smoke's waits end on their own done or failed signal, with no 300-second limit. Nothing a player sees changes.
-- Setup no longer stops at Route 17: the lane's two fence cells and bare ground cells are written to Setup's log and the import goes on to its end.
-- Setup no longer stops at Saffron City: five buildings fitted differently from the record are written to Setup's log and the import goes on to its end.
-- The game now tells you at every start when Setup never made FireRed's battle pictures, music or item pictures, instead of staying silent.
-- Item PC: Withdrew and the no more room in the BAG line print at once, and the amount shows three digits, as in FireRed.
-- The saved-the-game line now stays up for 60 game frames, as FireRed counts it, and does not count down while the box is still printing.
+This release fixes how many places look, among them the S.S. Anne's deck, Pewter City's arrival view, Route 18's water and several rooms and doors. An update that changes a few maps now imports only those maps again, not every map. The automatic story test has played three of the twenty Kanto legs on this version; playing the whole story to the credits is the headline of the next release. The list below is everything that changed since 0.19.4.
+
+- Rooms: counters in the Celadon store, the Route 11 and 12 gates, the Underground Path entrances and the Trainer Tower lobby stand where FireRed's own counter tiles are.
+- Koga's Gym: the maze's walls are invisible again, as in FireRed: they block you but are not drawn, so the puzzle is no longer shown.
+- Room walls repeat their patterns at the right height, measured from each wall itself
+- CI only: the game's shaders are compiled in CI as the game compiles them, on every release build and on any change that touches a shader or a Cargo file, so a broken shader is caught before a release. Nothing a player sees.
+- Town Map: the FLY screen shows the Sevii Islands pages and flies you to each island's heal spot.
+- A message shown twice in a row now prints again from its first letter instead of passing on one press.
+- Town Map: the screen follows FireRed: your icon sits where you stand, and the switch button shows only on the map it belongs to.
+- Setup: its log now shows the importer's progress lines as they come, each with its seconds, so a slow import looks different from a stuck one.
+- Tools only: a build started from a builder's shell makes the same game data folder as every other build. Nothing a player sees.
+- Tests only: the Cinnabar Gym's gates are tested against FireRed's own quiz scripts (a right answer or a beaten quiz trainer opens that door, an answered quiz stays open, all six open once Blaine is beaten). Nothing a player sees.
+- Route ledges draw their face on both sides of the jump edge, read from FireRed's ledge cells.
+- The Lorelei, Bruno and Agatha rooms and the S.S. Anne corridor show their door at the way in, with the mat inside the room.
+- In the old man's catching lesson, the bag's question fits its message box, its keys show in the hint pill, and the bag's buttons sit above the bar.
+- Route 18 no longer lists a water file with no pieces left, so the map tour stops failing there.
+- The Sea Cottage's machine pods and the Route 11 binoculars are drawn whole
+- Test tool: the hidden battle-look run now saves every picture it is asked for, one a frame, before it ends (it had saved 1 of 12).
+- Test tool: story pictures wait until a script's fade and a legendary battle's opening black have lifted, so none is taken dark. Nothing a player sees.
+- A building in Saffron City and the road gates stand on the doorway FireRed has, the same in every import.
+- Test tool: the ride smoke demands the exact step lengths from FireRed's movement table (8 ticks surfing, 6 on the bicycle), not a range. Nothing a player sees.
+- Play-test runs: a run that places the player on a map now counts as a warp and reloads the map's people, so nobody stands inside the player; landing from flight is not a warp. Also fixed: a script warp onto the same map loaded the map twice.
+- Test tool: the ride smoke no longer fails a run only for being slow, and a hung run now shows which step it is on. Nothing a player sees.
+- Test tool: the play-test tools no longer give up on a busy table or exe-copy lock after a fixed time; a holder that dies still frees the lock. The pause between two game starts stays: it protects memory. Nothing a player sees.
+- Test tool: the play-test probe's clock starts when the game shows its first sign of life, so a slow start no longer reads as a hang. Nothing a player sees.
+- Test tool: a ride smoke step that runs out of time now fails by name, and no smoke can pass having checked nothing. Nothing a player sees.
+- Caves: a ladder that is moved onto its warp now takes its floor opening with it, so no cave ladder stands on plain floor.
+- Rocket Hideout B1F's stairs are drawn going the way they lead: up to the Game Corner, down to B2F
+- The S.S. Anne's deck tables, crates and barrels are their own pieces, placed on their FireRed cells.
+- Cave ladders now stand exactly on the spot that takes you up or down.
+- Nothing a player sees changes: the game is now built from two packages (first step of the split that will make builds and tests faster).
+- Importer: a failed import run can no longer leave the Let's Go roots table half written: it is written whole at the end of a good step. Nothing a player sees.
+- An update that changes a few maps now re-imports only those maps, not every map.
+- Sevii story: the METEORITE beat now comes after the rescue, as in FireRed's own scripts.
+- Team screens: the HP bar no longer shows a stale value after healing, the judge's hexagon shows the IVs its words describe, and a stray SIGN tag is gone.
+- Six rooms (the S.S. Anne kitchen, the four Safari Zone rest houses, Copycat's house) keep the furniture Let's Go draws there.
+- Ledge ends (Route 1 and elsewhere) no longer flip between the grass and the cliff picture inside one cell.
+- After you swap two Pokemon, the main menu shows each name with its own Pokemon's picture.
+- The cloud over a closed-sky map is laid in an even grid inside the map's edge, so puffs no longer pile up on a far edge.
+- In the player's room in Pallet Town the PC and its desk now draw together; before, the PC was left out.
+- Loading a save into an outdoor map could come up without its trees and houses (Viridian Forest drawn bare); the game now waits for the map's scenery and always draws it.
+- Where two maps meet, the map that holds a cell draws its ground and both sides meet at the edge (Pewter and Route 2, Cerulean and Route 24, Saffron and Route 7, Lavender and Route 12).
+- Celadon's fountain basin can no longer be walked into from outside its rim.
+- The Cerulean Gym pool shows as real water instead of black.
+- The Cinnabar Gym's long ledge no longer shows a black gap at its foot once the Gym is built.
+- In Oak's lab the blue sky no longer shows above the walls while the rival battle's rings play.
+- A white-out with a missing respawn map now stops with a named error instead of waking the player at home
+- Vermilion's quay paving runs whole along the water, without jagged dirt gaps
+- Birth Island and the Sevii Islands' piers no longer have floating roofs and window frames over the water
+- The S.S. Anne's cabin doors are real doors, not flat slabs of light, and a mat lies only where a door leads somewhere
+- RED stands close enough to his Pokemon to stay in view in every battle, and the battle camera moves gently around the field
+- The S.S. Anne 1F corridor's staircase is one whole flight from the floor to the wall
+- The trainer-battle intro panel fills the whole screen at any window shape: no more blue bars at the sides
+- Room exits glow with the light outside instead of showing a solid panel
+- OAK's "a battle is won by reducing your opponent's HP to zero" line appears only in the first rival battle, not in every battle
+- The party card's field-move button now reads FIELD instead of HM
+- People hidden behind a battle are hidden whole: no pair of shoes is left standing in Oak's Lab
+- You can no longer walk on Pallet Town's pond, and every pond, river and shore shows one kind of water
+- On OPTION, pressing Left or Right on I'M STUCK and the other one-press rows does nothing; only A runs them
+- Route 6's dirt no longer flickers as the camera moves
+- Modern: TOWN MAP is on the main menu once you have the map, and with HM02 and its badge you can fly from it; a Pokemon's card lists only field moves it knows
+- OWNER D-1062 adds to #1033: (1) the game's tests (Build and test the game (release) and the quick 'Test the game') run only when game code changes (rust-prototype/src, app, app-base, tests, Cargo.*, build.rs, shaders, data the tests read); otherwise build.ps1 -Release -CI -NoTests where an exe is needed; (2) decide job sets busy=true when any OTHER Build run is queued (waiting for a runner) and compile-check is skipped then; (7) a push to next/** builds the game exe only when game files changed; (10) remove the four local smokes block from rust-prototype/tools/build.ps1. Tests of what_changed.py per case.
+- OPTION shows DIAGONAL STEPS and SMOOTH MOVEMENT only when they change how you move
+- Route 19 is drawn on Let's Go's own sea with its waves, not a flat blue sheet
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
