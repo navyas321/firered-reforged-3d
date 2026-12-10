@@ -2947,7 +2947,9 @@ mod tests {
             .collect();
         assert!(!between.is_empty(), "the ledge has cells between two runs of floor");
         for c in &between {
-            assert!(under.contains(c), "{c:?}: the ledge's cell has floor under its partition");
+            let here: Vec<(WallBox, bool)> = drawn_walls(m, &p).into_iter().filter(|d| d.rect.lo[0] >= c.0 as f32 - 0.51 && d.rect.hi[0] <= c.0 as f32 + 0.51 && d.rect.lo[1] >= c.1 as f32 - 0.51 && d.rect.hi[1] <= c.1 as f32 + 0.51).map(|d| (d.clone(), d.height == LEDGE)).collect();
+            let pieces: Vec<(String, Class)> = p.pieces.iter().filter(|q| q.cells.contains(c) || q.rect.covers(*c) > 0.5).map(|q| (q.kind.clone(), q.class)).collect();
+            assert!(under.contains(c), "{c:?}: the ledge's cell has floor under its partition; drawn there {here:?}; pieces {pieces:?}");
         }
         for c in &under {
             assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(*c)), "{c:?}: only a wall cell");
