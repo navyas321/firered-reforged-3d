@@ -706,7 +706,10 @@ class Model:
             # A piece centred on the plane (within TWIN_JOIN of it) is a tube that joins the twins (BILL's machine): neither twin's, as
             # `half` leaves it out. Every other piece lies wholly on one side.
             twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if abs(cx - cut) >= TWIN_JOIN]
-            if all(hi < cut or lo > cut for _, _, lo, hi in twin_pieces):
+            tubes = [(lo, hi) for g, cx, lo, hi in pieces if abs(cx - cut) < TWIN_JOIN]
+            # ...and only a piece that lies BETWEEN the twins is a tube: one that reaches into either twin's extent is a body, not a joint.
+            between = (max([hi for _, _, lo, hi in twin_pieces if hi < cut] or [cut]), min([lo for _, _, lo, hi in twin_pieces if lo > cut] or [cut]))
+            if all(hi < cut or lo > cut for _, _, lo, hi in twin_pieces) and all(lo >= between[0] and hi <= between[1] for lo, hi in tubes):
                 left = sum(len(g) for g, cx, _, _ in twin_pieces if cx < cut)
                 right = sum(len(g) for g, cx, _, _ in twin_pieces if cx > cut)
                 if left and left == right:

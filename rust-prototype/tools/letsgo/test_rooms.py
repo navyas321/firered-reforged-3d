@@ -713,6 +713,7 @@ class Rules(unittest.TestCase):
         self.assertEqual([tube.name(t) for t in pods], ["counter02#left", "counter02#right"])
         self.assertEqual([tube.extent([t])[0] for t in pods], [(0, 100), (300, 400)], "each twin without the tube that joins them")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(190, 340) + tri(360, 380) + tri(300, 400)).twins(0), [], "a piece off the plane that crosses it is no tube")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(40, 360) + tri(360, 380) + tri(300, 400)).twins(0), [], "a wide body centred on the plane reaches into the twins: no tube")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
