@@ -56,7 +56,7 @@ def decide(names, readme_same):
     # The test that compiles every shader of the game (cargo feature shader-check) runs for a change to a shader or a Cargo file of the game, or to
     # the test itself; a release build runs it whatever changed (build.yml).
     # (The game's own passes keep their WGSL in a const of their source file: battle_start, darkness, mosaic, versus_backdrop, weather_screen.)
-    shaders = any(re.match(r'rust-prototype/(shaders/|Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
+    shaders = any(re.match(r'rust-prototype/(shaders/|(app/)?Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders}
 
 
@@ -88,6 +88,7 @@ CASES = [
     (['.github/workflows/build.yml'], True, (1, 1, 1, 1, 1, 0)),       # this check itself: everything
     (['rust-prototype/Cargo.toml'], True, (1, 1, 1, 1, 0, 1)),      # the shader check: a Cargo file, the test itself, a shader of any folder
     (['rust-prototype/Cargo.lock'], True, (1, 1, 1, 1, 0, 1)),
+    (['rust-prototype/app/Cargo.toml'], True, (1, 1, 1, 1, 0, 1)),  # the game app's Cargo file (the workspace's second package)
     (['rust-prototype/src/shader_compile.rs'], True, (1, 1, 0, 0, 0, 1)),
     (['rust-prototype/src/free.rs', 'rust-prototype/src/free.wgsl'], True, (1, 1, 0, 0, 0, 1)),
     (['installer/Cargo.toml'], True, (1, 0, 1, 0, 0, 0)),            # Setup's Cargo file is not the game's

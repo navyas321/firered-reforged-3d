@@ -2964,7 +2964,7 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {

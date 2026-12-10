@@ -343,7 +343,7 @@ fn every_player_facing_binding_is_on_the_guide() {
 /// no screen hands the cue a keyboard constant or a key word. Every source file is read, so a new screen that spawns a cue is covered.
 #[test]
 fn no_screen_gives_a_wait_cue_a_keyboard_label() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let dir = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");
     let mut bad = Vec::new();
     for entry in std::fs::read_dir(dir).unwrap().flatten() {
         let path = entry.path();
