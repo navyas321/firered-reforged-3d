@@ -81,10 +81,14 @@ Command line, for tests and for Windows' Add/Remove Programs:
 
 ```
 Setup.exe --unattended --dir <folder> [--rom <gba>] [--letsgo <nsp> --keys <prod.keys> [--update <nsp>]]
-          [--no-shortcuts] [--no-register] [--fullscreen] --result <json>
+          [--no-shortcuts] [--no-register | --register-as <name>] [--fullscreen] --result <json>
 Setup.exe --unattended --uninstall --dir <folder> [--keep-save] --result <json>
 Setup.exe --uninstall          # opens on the remove page
 ```
+
+A test or proof run of Setup never writes the player's Add/Remove Programs entry: it passes `--register-as <name>` (with `--unattended`),
+which registers, reads and removes the entry HKCU\Software\FR3DSetupTest-<name> through the same code the player's run uses, or `--no-register`
+(no entry). The player's key is read by no other name.
 
 ### Setup speed
 
