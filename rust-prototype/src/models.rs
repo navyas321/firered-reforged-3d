@@ -1158,6 +1158,27 @@ pub(super) struct RoomArt {
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
     /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
     pub rails: HashMap<String, DeckRail>,
+    /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
+    pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
+}
+/// One piece of the deck cut from the scene (`rooms::DeckPieceEntry`) with its model loaded.
+pub(super) struct DeckPiece {
+    pub scene: Handle<Scene>,
+    pub x: f32,
+    pub z: f32,
+    pub turn: f32,
+    pub scale: f32,
+}
+impl DeckPiece {
+    /// The piece of a manifest entry with its model loaded (`scene`).
+    pub fn from_entry(e: firered_native_prototype::rooms::DeckPieceEntry, scene: Handle<Scene>) -> Self {
+        Self { scene, x: e.x, z: e.z, turn: e.turn, scale: e.scale }
+    }
+    /// Where the game puts the piece: over its FireRed cells (cell units from the map's origin, `origin` the map's place), turned as the scene is turned
+    /// (the piece was cut in the scene's own frame), at the one scale that fits it into its cells, standing on y = 0. The scene's own `at` is not read.
+    pub fn placed(&self, origin: Vec3) -> Transform {
+        Transform::from_translation(Vec3::new(self.x, 0., self.z) + origin).with_rotation(Quat::from_rotation_y(self.turn.to_radians())).with_scale(Vec3::splat(self.scale))
+    }
 }
 /// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
 /// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
@@ -1392,6 +1413,16 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
                 out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
+            if !r["deck_pieces"].is_null() {
+                match firered_native_prototype::rooms::deck_piece_entries(&r["deck_pieces"]) {
+                    Ok(list) => {
+                        let pieces = list.into_iter().map(|e| { let scene = server.load(GltfAssetLabel::Scene(0).from_asset(e.path.clone())); DeckPiece::from_entry(e, scene) }).collect();
+                        out.deck_pieces.insert(map.clone(), pieces);
+                    }
+                    // The import cut these parts out of the whole scene: a list that cannot be read would leave the furniture drawn nowhere.
+                    Err(why) => panic!("{map}: the manifest's deck_pieces cannot be read ({why}); run the import again"),
+                }
             }
             continue;
         }
@@ -5319,5 +5350,27 @@ mod foe_hiding_tests {
         }
         assert!(basin.iter().all(|&c| walkable(&world, c)));
         assert!(world.maps.iter().enumerate().all(|(i, m)| m.cells == before[i]));
+    }
+}
+
+#[cfg(test)]
+mod deck_piece_tests {
+    use super::*;
+    use firered_native_prototype::rooms::deck_piece_entries;
+
+    /// A made manifest with a turned piece: read by the game's own reader, made into a piece, placed: the transform is the cell's middle plus the
+    /// map's origin, the scene's quarter turn about y, the piece's scale, and nothing of the scene's own `at`.
+    #[test]
+    fn a_turned_piece_of_a_made_manifest_is_placed_over_its_cell_turned_as_the_scene() {
+        let list = serde_json::json!([{"kind": "table", "cells": [[12, 7], [13, 7]], "part": "p", "at": [12.5, 7.0], "turn": 90, "scale": 0.5, "path": "letsgo/rooms/x_piece_00_table.glb"}]);
+        let e = deck_piece_entries(&list).unwrap().remove(0);
+        let piece = DeckPiece::from_entry(e, Handle::default());
+        assert_eq!((piece.x, piece.z, piece.turn, piece.scale), (12.5, 7.0, 90., 0.5));
+        let t = piece.placed(Vec3::new(1., 0., 2.));
+        assert_eq!(t.translation, Vec3::new(13.5, 0., 9.));
+        assert_eq!(t.scale, Vec3::splat(0.5));
+        assert!(t.rotation.abs_diff_eq(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), 1e-6));
+        // Turned a quarter, the piece's own +x points where the scene's +x goes: along -z.
+        assert!((t.rotation * Vec3::X).abs_diff_eq(Vec3::new(0., 0., -1.), 1e-6));
     }
 }
