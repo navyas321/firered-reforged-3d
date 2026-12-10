@@ -2671,12 +2671,14 @@ pub(super) fn drive(
                 // the ground, and "Gotcha!".
                 use super::battle_director::Ball;
                 let last = director.player.shown.last().cloned().unwrap_or_default();
+                // (The close shot's still waits for the ball's Fall clip to end: the clip starts the ball high above the ground, far above the
+                // shot, and drops it into frame; at its first frame the shot shows bare ground.)
                 let stills: [(u32, &str, bool); 6] = [
                     (1, "a-appeared", last.starts_with("Wild ") && director.player.fx.is_none()),
                     (2, "b-menu", fight.demo.as_ref().is_some_and(|d| d.highlight) && fight.bag.is_none() && last.starts_with("What will the")),
                     (4, "c-bag", fight.bag.as_ref().is_some_and(|b| b.pocket == 2 && b.cursors[2] == 0) && fight.demo.is_some()),
                     (8, "d-throw", matches!(director.player.ball, Some(Ball::Flying(k)) if k > 0.4)),
-                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_)))),
+                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_))) && matches!(director.player.ball_clip, Some((super::battle_director::BallClip::Fall, t)) if t == super::battle_director::FALL_SECS)),
                     (32, "f-gotcha", last.starts_with("Gotcha!")),
                 ];
                 for (bit, name, now) in stills {
