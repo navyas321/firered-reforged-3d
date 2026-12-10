@@ -63,6 +63,8 @@ pub(super) struct BillSmoke {
     stage: Stage,
     /// Frames in this stage and in all.
     t: u32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// A is pressed once to begin a part (the talk); then only to read on.
     begun: bool,
@@ -173,13 +175,18 @@ pub(super) fn drive(
     prefs: Res<super::Preferences>,
     mut exit: MessageWriter<AppExit>,
     (loaded, fade): (Res<super::scenery_loaded::SceneryLoaded>, Res<super::fade::Fade>),
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.stage == Stage::Done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     keys.release(KeyCode::Space);
     let text = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|l| l.replace('\n', " ").to_lowercase());
