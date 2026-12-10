@@ -1230,10 +1230,11 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
-/// Whether the map's own black stands round the picture: a room or a cave on the field, and in a battle too when the battle stands on the
-/// map's world (the far stage draws its own set).
-pub(super) fn black_round(indoor: bool, battle_active: bool, world_battle: bool) -> bool {
-    indoor && (!battle_active || world_battle)
+/// Whether the map's own black stands round the picture: a room or a cave on the field (and through a battle's opening, whose rings and smear are the
+/// field's picture: `scene_up` is only true once they have covered it), and in a battle too when the battle stands on the map's world (the far stage
+/// draws its own set).
+pub(super) fn black_round(indoor: bool, scene_up: bool, world_battle: bool) -> bool {
+    indoor && (!scene_up || world_battle)
 }
 #[cfg(test)]
 mod outside_tests {
@@ -1241,6 +1242,31 @@ mod outside_tests {
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// `look-oak-lab-sky-above-walls-in-the-batt` (K01 replay, story-06): a trainer's battle in a room opens with rings over the FIELD's picture; the
+    /// field's black round the room stays until the far stage is up, never the sky behind the lab's walls while the rings play.
+    #[test]
+    fn a_rooms_black_stays_through_the_openings_rings() {
+        use super::super::battle_director::{start_beats_from, opening_lines, Director};
+        use super::super::battle_stage::scene_is_up;
+        let mut d = Director::default();
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        let (mut over_the_field, mut far_stage) = (0, 0);
+        for _ in 0..4000 {
+            d.player.step(1. / 60., d.player.waiting_for_button(), false);
+            let up = scene_is_up(true, true, d.directing(), d.player.over_field);
+            let clear = outside_at(black_round(true, up, false), false, crate::FIELD_SKY);
+            if up {
+                far_stage += 1;
+                assert_eq!(clear, crate::FIELD_SKY, "once the far stage is up it has its own sky");
+            } else {
+                over_the_field += 1;
+                assert_eq!(clear, Color::BLACK, "the field is still what shows: the room's black stays");
+            }
+        }
+        assert!(over_the_field > 0 && far_stage > 0, "the opening has frames over the field ({over_the_field}) and frames on the far stage ({far_stage})");
     }
 
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
@@ -1342,6 +1368,7 @@ pub(super) fn sky(
     p: Res<Preferences>,
     s: Res<Simulation>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     server: Res<AssetServer>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
@@ -1361,7 +1388,8 @@ pub(super) fn sky(
     let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
-        let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
+        // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
+        let want = outside_at(black_round(indoor, super::battle_stage::scene_up(&battle, &director), super::battle_stage::world_battle()), cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
