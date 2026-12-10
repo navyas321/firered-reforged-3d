@@ -86,4 +86,91 @@ mod tests {
         assert_eq!(buy_plan(&sold, 299, 0, 5), None);
         assert_eq!(buy_plan(&[], 5000, 0, 5), None);
     }
+
+    /// story-heal-act-stalls-at-the-move-menu (K05.3, 12-10: the lead at 24/52 with 5 SUPER POTIONs stood 7000+ frames at the move menu, the BAG
+    /// never used): the walker's own presses (story_smoke.rs, the battle branch: every 20 frames; at a multiple of 40 the BAG key while the lead
+    /// is hurt and a healing item is carried; the BAG's pocket and row; the team chooser's row), played through the game's real battle controls,
+    /// from a move menu with its buttons up, heal the lead and leave no BAG or chooser open.
+    #[test]
+    fn the_walkers_presses_heal_a_hurt_lead_through_the_real_battle_screen() {
+        use bevy::prelude::*;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let path = std::env::temp_dir().join(format!("fr3d-heal-act-{}.json", std::process::id()));
+        let mut s = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        super::super::slice_start::give(&mut s, 0).unwrap();
+        let super_potion = s.data.ids["ITEM_SUPER_POTION"];
+        {
+            let super::super::persistence::Session { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, super_potion, 5));
+        }
+        let mut screen = super::super::battle_screen::Screen::new(true);
+        screen.integrated = true;
+        screen.battle = firered_native_prototype::battle::Battle::new(&screen.data, 5);
+        screen.battle.begin().unwrap();
+        let max = screen.battle.mons[0].stats[0];
+        screen.battle.mons[0].hp = max * 24 / 52;
+        let hurt = screen.battle.mons[0].hp;
+        assert!(lead_hurt(hurt, max), "the lead is under half its HP");
+        let mut director = super::super::battle_director::Director::default();
+        director.buttons_up();
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.insert_resource(screen)
+            .insert_resource(super::super::Preferences::load(Default::default()))
+            .insert_resource(director)
+            .insert_resource(s)
+            .insert_resource(ButtonInput::<KeyCode>::default());
+        app.add_systems(Update, super::super::battle_screen::controls);
+        let mut trace = Vec::new();
+        let mut healed = false;
+        for frames in (0..400u32).step_by(20) {
+            let (key, hp) = {
+                let screen = app.world().resource::<super::super::battle_screen::Screen>();
+                let session = app.world().resource::<super::super::persistence::Session>();
+                let lead = &screen.battle.mons[0];
+                let rows = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                let key = if let (Some(open), None) = (&screen.bag, &screen.team) {
+                    let list = super::super::battle_screen::battle_items(session, 0);
+                    match best_heal(&super::super::story_smoke::bag_heals(session, &list)) {
+                        None => KeyCode::Escape,
+                        Some(_) if open.pocket != 0 => KeyCode::ArrowRight,
+                        Some(h) => match row_on_page(&list, h.id, open.cursor()) {
+                            Some(row) => rows[row],
+                            None => KeyCode::ArrowDown,
+                        },
+                    }
+                } else if let Some(pick) = &screen.team {
+                    match pick.item {
+                        Some(_) => rows[screen.party_slot],
+                        None => rows[(frames / 20 % 6) as usize],
+                    }
+                } else if frames % 40 == 0 {
+                    if screen.battle.winner.is_none() && lead_hurt(lead.hp, lead.stats[0]) && !super::super::story_smoke::bag_heals(session, &super::super::battle_screen::battle_items(session, 0)).is_empty() {
+                        KeyCode::Digit7
+                    } else {
+                        KeyCode::Digit1
+                    }
+                } else {
+                    KeyCode::Space
+                };
+                (key, lead.hp)
+            };
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(key);
+            app.update();
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.release(key);
+            keys.clear();
+            let screen = app.world().resource::<super::super::battle_screen::Screen>();
+            trace.push(format!("frame {frames}: {key:?} (lead hp {hp}) -> bag {:?}, team {}, lead hp {}", screen.bag.as_ref().map(|b| (b.pocket, b.cursor())), screen.team.is_some(), screen.battle.mons[0].hp));
+            if screen.battle.mons[0].hp > hurt {
+                healed = true;
+                break;
+            }
+        }
+        let screen = app.world().resource::<super::super::battle_screen::Screen>();
+        assert!(healed, "the lead was never healed:\n{}", trace.join("\n"));
+        assert!(screen.bag.is_none() && screen.team.is_none(), "no BAG or chooser is left open:\n{}", trace.join("\n"));
+    }
 }

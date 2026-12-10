@@ -29,6 +29,12 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "C02", "title": "a check with no smoke", "written": false, "owed": "a smoke that plays it" }
 ] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
+# The route is a real commit of the test's own tree: the build the runs below carry is that commit, so a reached leg's route at its run's commit is readable (-Init compares
+# its proofs with the route as it is now) and unchanged.
+& git -C $wt init -q
+& git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+& git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the route'
+$routeCommit = (& git -C $wt rev-parse HEAD).Trim()
 $stub = Join-Path $top 'stand-in.ps1'
 @'
 $leg = $env:FR3D_STORY_LEG
@@ -120,7 +126,7 @@ New-Item -ItemType Directory -Force $gameData | Out-Null
 '{ "maps": [ { "id": "alpha_town" }, { "id": "beta_cave" }, { "id": "gamma_road" }, { "id": "test_map" } ] }' | Set-Content -Encoding ascii (Join-Path $gameData 'world.json')
 $env:FR3D_GAME_DATA = $gameData
 # The build is what the exe says: the stand-in carries no stamp, so the test makes a file that does (the stamp is made here, never typed).
-$goodStamp = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
+$goodStamp = $routeCommit
 function New-StampFile([string]$Name, [string]$Stamp) {
     $f = Join-Path $top $Name
     [IO.File]::WriteAllBytes($f, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$Stamp] padding"))
@@ -136,7 +142,9 @@ function Run-Playtest([string[]]$Args2) {
     # A child process, as the planner starts it: the runner's own parameters bind as they do from a command line.
     $shell = (Get-Command powershell.exe).Source
     $ErrorActionPreference = "Continue"
-    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt 2>&1 | Out-String
+    # the runner has no default assets folder (find picture-tools-silent-fallback-to-output-smoke): a stand-in game needs none, so a made empty folder is named
+    $stAssets = Join-Path $top 'st-assets'; New-Item -ItemType Directory -Force $stAssets | Out-Null
+    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Assets $stAssets -Wt $wt 2>&1 | Out-String
     Write-Host ("  [playtest " + ($Args2 -join " ") + "]"); Write-Host (($out -split "`n" | ForEach-Object { "    " + $_.TrimEnd() }) -join "`n")
     return $out
 }
@@ -172,6 +180,38 @@ try {
     Check ($files.Count -eq 1 -and [int]$died2.count -eq 2 -and @($died2.seen).Count -eq 2) "round 2: the same game-died file, count 2, two seen rows (count $($died2.count))"
     $assets2 = Read-Rec 'open' $assets[0].id
     Check ([int]$assets2.count -eq 1) 'a leg that did not run again adds no row to the missing-asset record'
+
+    # A run whose game log holds a shader or asset loading error is not a played leg (Get-ShaderErrors), except for the lines of a file or model the game
+    # could not FIND: those are the missing-asset record's (Get-MissingAssets), one per path. The real functions, taken out of playtest.ps1 by their syntax tree
+    # and run over made logs: a missing .glb is no shader fault and is a missing-asset path; a .glb that is there and fails to load, a missing-file-free
+    # bevy_render error and a .wgsl that does not compile each ARE shader faults; a missing .wgsl is a missing-asset path.
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'playtest.ps1'), [ref]$null, [ref]$null)
+    foreach ($fn in 'Get-Plain', 'Get-Oneline', 'Get-ErrorLogs', 'Test-MissingAssetLine', 'Get-MissingAssets', 'Get-ShaderErrors') {
+        $def = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)
+        if (-not $def) { throw "playtest.ps1 has no function $fn" }
+        . ([scriptblock]::Create($def.Extent.Text))
+    }
+    $pats = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$MissingAssetPatterns' }, $true)
+    . ([scriptblock]::Create($pats.Extent.Text))
+    $esc = [char]27
+    $cases = [ordered]@{
+        'a missing .glb'                 = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\letsgo\rooms\vermilion_table.glb", 0, 'letsgo/rooms/vermilion_table.glb')
+        'a missing .wgsl'                = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\shaders\letsgo_field.wgsl", 0, 'shaders/letsgo_field.wgsl')
+        'a .glb that fails to load'      = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Failed to load asset 'letsgo/rooms/vermilion_table.glb' with asset loader 'GltfLoader': invalid JSON", 1, '')
+        'a render error'                 = @("${esc}[31mERROR${esc}[0m bevy_render::render_resource::pipeline_cache: failed to create render pipeline", 1, '')
+    }
+    foreach ($k in $cases.Keys) {
+        $dirA = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $dirA | Out-Null
+        Set-Content -LiteralPath (Join-Path $dirA 'story-smoke-errors.log') -Value $cases[$k][0] -Encoding ascii
+        $sh = @(Get-ShaderErrors $dirA); $ma = @(Get-MissingAssets $dirA)
+        $want = [int]$cases[$k][1]
+        Check ($sh.Count -eq $want -and ($want -eq 1 -or ($ma.Count -eq 1 -and $ma[0].path -eq $cases[$k][2])) -and ($want -eq 0 -or $ma.Count -eq 0)) "${k}: shader faults $($sh.Count) (want $want), missing-asset paths $(@($ma | ForEach-Object { $_.path }) -join ',')"
+    }
+    $dirB = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $dirB | Out-Null
+    Set-Content -LiteralPath (Join-Path $dirB 'story-smoke-errors.log') -Value @('error: redefinition of srgb_decode', '  --> shaders/letsgo_field.wgsl:201:4') -Encoding ascii
+    Check (@(Get-ShaderErrors $dirB).Count -eq 1) 'a .wgsl that does not compile is a shader fault'
     $spikeRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { (Get-Content -Raw $_.FullName) -match '"signature":\s*"spike\|m1"' })
     Check ($spikeRec.Count -eq 1) 'story-spikes.json is read: one spike record for map m1'
     $t0 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
@@ -426,11 +466,28 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
-    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    # -Seeds never replaces a real start: K05 starts from K03's end (above), so its seed is not made and the row keeps that start.
+    $k5real = "$($k5r.start_state)"
+    $sk5 = Run-Playtest @('-Seeds')
+    $tSk = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5k = @($tSk.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5real -and "$($k5k.start_state)" -eq $k5real -and $k5k.start_made -ne $true -and $sk5 -match ('seed K05: not made, the leg keeps its real start ' + [regex]::Escape($k5real))) "-Seeds leaves a leg's real start alone ($($k5k.start_state), made $($k5k.start_made))"
+    # With no start, -Seeds makes the route's seed over a new game and puts it in the leg's start.
+    # The row's start is derived from the reached K03's end state at every start of the runner (-Init), so for this check K03 is not reached; the table as it
+    # was is put back after it.
+    $tableFile = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tableKept = Get-Content -Raw $tableFile
+    $tNo = $tableKept | ConvertFrom-Json
+    $k3n = @($tNo.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3n.state = 'not-run'; $k3n.end_state = $null; $k3n.end_after = $null; $k3n.end_made = $false
+    $k5n = @($tNo.rows) | Where-Object { $_.id -eq 'K05' }
+    $k5n.start_state = $null; $k5n.start_after = $null; $k5n.start_made = $false
+    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii $tableFile
     $sd = Run-Playtest @('-Seeds')
     $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5d.start_made -eq $true -and "$($k5d.start_state)" -like '*seed-K05.json' -and (Test-Path -LiteralPath "$($k5d.start_state)")) "-Seeds made K05's seed state and set it as the leg's start ($($k5d.start_state))"
+    Set-Content -Encoding ascii $tableFile $tableKept
 
     # -AddRead with no -File files the committed read list (playtest-read-faults.json of the worktree).
     Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') '[ {"kind":"stuck","signature":"stuck|test_map|read-one","leg":"K03","beat":"D1","map":"test_map","text":"Known from reading."} ]'
@@ -605,7 +662,9 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
         [ordered]@{ id = 'K03'; kind = 'leg'; state = 'held'; start_made = $false; end_made = $true; commit = $shaR; at = '2026-12-07T01:00:00Z'; bug = 'BUG-0pub0002'; note = 'held: the same fault outside the game twice' },
         [ordered]@{ id = 'K04'; kind = 'leg'; state = 'partial'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T02:00:00Z'; bug = $null; note = '' },
         [ordered]@{ id = 'C01'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T03:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest of it' },
-        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' }
+        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' },
+        [ordered]@{ id = 'C03'; kind = 'check'; state = 'reached'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T05:00:00Z'; bug = $null; note = '' },
+        [ordered]@{ id = 'C04'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T06:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest' }
     )
     [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
     $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc; its files could NOT be copied to runs-failed: Access to the path (C:\x) is denied)"
@@ -619,10 +678,11 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pubRaw = if (Test-Path -LiteralPath $pubFile) { [IO.File]::ReadAllText($pubFile) } else { '' }
     $pub = if ($pubRaw) { $pubRaw | ConvertFrom-Json } else { $null }
     $pr = @{}; if ($pub) { foreach ($x in @($pub.rows)) { $pr["$($x.id)"] = $x } }
-    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
+    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run C03=reached C04=owes') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
     Check ($pr['K01'].commit -eq $shaR -and $pr['K01'].date -eq '2026-12-05' -and $pr['K01'].made_start -eq $false -and $pr['K02'].made_start -eq $true) 'a result row carries the commit of its exe, the day of its run, and whether its leg started from a made state'
     Check ((@($pr['K01'].proofs) -join ',') -eq 'FLAG_ONE' -and (@($pr['K02'].proofs) -join ',') -eq 'FLAG_TWO' -and -not $pr['C01'].PSObject.Properties['proofs']) "a leg with a result carries its proofs as the route at its commit has them; a check has none ($(@($pr['K01'].proofs) -join ','))"
     Check ($null -eq $pr['C02'].commit -and $null -eq $pr['C02'].date -and $null -eq $pr['K03'].commit -and -not $pr['K03'].PSObject.Properties['bug'] -and -not $pr['K03'].PSObject.Properties['made_start'] -and -not $pr['K03'].PSObject.Properties['proofs']) 'a row with no result carries no build, no day, no bug, no made start and no proofs'
+    Check ($null -eq $pr['C03'].commit -and $pr['C03'].date -eq '2026-12-07' -and $null -eq $pr['C04'].commit -and $pr['C04'].date -eq '2026-12-07' -and $pr['C04'].owes -like 'ran what exists*') 'a check that runs no game (no-exe) publishes its result with the day it ran and no commit'
     Check ($pr['K02'].bug -eq 'BUG-0pub0001' -and $pr['K02'].cause -eq 'C09 failed: the result says it did not pass at x.rs:12 and y.png') "a bug carries its record and its cause in one line, its paths cut to the file name and run-smoke's notes on the PC left out ($($pr['K02'].cause))"
     Check ($pr['C01'].owes -eq 'ran what exists; still owes: the rest of it') 'a check that owes says what it owes'
     Check ($pubRaw -and $pubRaw -notmatch '(?i)[a-z]:\\|/c/|someone|Users') 'the published file holds no path of the PC that ran it'
@@ -630,17 +690,24 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     # The exe's build is a commit of a worktree; the recipes it carries are that commit's (the worktree's file moved on after it: not read).
     $pfDir = Join-Path $top 'pf-playtest'
     $pfWt = Join-Path $top 'pf-wt'; $pfAssets = Join-Path $top 'pf-assets'; $pfData = Join-Path $top 'pf-data'; $pfNoData = Join-Path $top 'pf-no-data'
-    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
-    $pfRecipes = Join-Path $pfWt 'installer\recipes.json'
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer\recipes\g1'), (Join-Path $pfWt 'tools'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
+    # D-1039: the table is the join of installer\recipes at the exe's commit (that commit's own tools\join_recipes.py): row files, no joined file.
+    $pfRows = Join-Path $pfWt 'installer\recipes'
+    '{"_comment":"fixture","groups":["g1"]}' | Set-Content -Encoding ascii (Join-Path $pfRows '_order.json')
+    '{"group":"g1","folder":"assets/grp"}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\_group.json')
+    '{"id":"r1","was":1,"at":0}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r1.json')
+    '{"id":"r2","was":2,"gains":"GAINS-TWO","at":1}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r2.json')
+    '{"id":"r3","was":3,"at":2}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r3.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\join_recipes.py') -Destination (Join-Path $pfWt 'tools\join_recipes.py')
     '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
     $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
     & git -C $pfWt init -q
-    & git -C $pfWt add installer/recipes.json rust-prototype/playtest-route.json
+    & git -C $pfWt add installer/recipes tools/join_recipes.py rust-prototype/playtest-route.json
     & git @pfGit commit -q -m 'the build'
     $pfSha = (& git -C $pfWt rev-parse HEAD).Trim()
     # After the build: the worktree's table gains a row the exe does not carry.
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3},{"id":"r4","was":4,"gains":"GAINS-FOUR"}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    '{"id":"r4","was":4,"gains":"GAINS-FOUR","at":3}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json')
+    & git -C $pfWt add installer/recipes/g1/r4.json
     # The map data the runner reads is FR3D_GAME_DATA's (the worktree has no checked-in data at all).
     '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfData 'world.json')
     $pfNote = Join-Path $pfAssets 'assets\grp\import.json'
@@ -666,11 +733,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode4 = $LASTEXITCODE
     Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
     # A check that runs no game names the code it ran on: the worktree's own clean commit (never an exe's stamp, never 'no-exe'); uncommitted changes are refused.
-    # The worktree's recipes.json was changed after the build commit above: it is dirty here.
-    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'recipes\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
+    # The worktree's row file r4.json was added (staged) after the build commit above: it is dirty here.
+    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'r4\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
     $pfRow4 = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
     Check (-not $pfRow4 -or "$($pfRow4.commit)" -ne 'no-exe') "the refused check wrote no 'no-exe' commit on its row"
-    & git -C $pfWt add installer/recipes.json
     & git @pfGit commit -q -m 'the recipes moved on'
     $pfHead = (& git -C $pfWt rev-parse HEAD).Trim()
     $null = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -681,10 +747,14 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     New-Item -ItemType Directory -Force $pfOpen | Out-Null
     $pfRecPath = Join-Path $pfOpen 'BUG-0pf0c090.json'
     '{"id":"BUG-0pf0c090","leg":"C09","kind":"check-failed","signature":"check|C09|the made models measured","count":1,"commit":"' + $pfHead + '","text":"planted"}' | Set-Content -Encoding ascii $pfRecPath
-    Add-Content -Encoding ascii (Join-Path $pfWt 'installer/recipes.json') ' '
+    Add-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json') ' '
     $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
-    & git -C $pfWt checkout -q -- installer/recipes.json
+    & git -C $pfWt checkout -q -- installer/recipes/g1/r4.json
+    $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
+    $pfProveNoCode = $LASTEXITCODE
+    # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -739,9 +809,10 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     'not really an exe' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'firered-native-prototype.exe')
     foreach ($dd in @((Join-Path $prBaseCi 'data'), $prData)) { '{ "maps": [] }' | Set-Content -Encoding ascii (Join-Path $dd 'world.json') }
     '{ "slowest": [60.0, 90.0], "avg": 8.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'data\stutter-test.json')
+    $prAssets = Join-Path $top 'paired-assets'; New-Item -ItemType Directory -Force $prAssets | Out-Null   # no default assets folder: a made empty one (the stand-in smoke reads none)
     $env:FR3D_PLAYTEST_DIR = Join-Path $top 'paired-playtest'; $env:FR3D_GAME_DATA = $prData
     $shellPr = (Get-Command powershell.exe).Source
-    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt @More 2>&1 | Out-String }
+    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt -Assets $prAssets @More 2>&1 | Out-String }
     $prRow = { (@((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C03' }) }
     $po1 = & $prRun @()
     Check ($po1 -match 'NOT A RESULT, a paired check \(D-824\) needs -BaseCi' -and (& $prRow).state -eq 'not-run') "a paired check without a base is no result and names -BaseCi ($((& $prRow).state))"
@@ -761,11 +832,8 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     Check ($c03b.state -eq 'bug' -and $rec3.signature -eq 'check|C03|slowest crossing' -and $rec3.text -match 'render frames over 200 ms') "a build above the base is a bug record named by the first rule it broke, all of them in its text ($($rec3.signature))"
     # -Prove of that record on a build that breaks another rule: not fixed (the check failed), the record stays open.
     '{ "slowest": [55.0, 90.0], "avg": 9.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
-    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
+    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -Assets $prAssets -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
     Check ($po4 -match 'NOT FIXED, the check failed with another fault' -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$($c03b.bug).json"))) "-Prove of a check record is not fixed when the check fails with another fault ($(($po4 -split "`n" | Where-Object { $_ -match 'PROVE' }) -join ' '))"
-    # A check about an install's own files is no result without -Assets (never the builders' import).
-    $po5 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C04 -Wt $prWt 2>&1 | Out-String
-    Check ($po5 -match 'C04: NOT A RESULT, this check runs only on an install copy: give -Assets') "a needs_assets check without -Assets is no result and says so"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
@@ -836,7 +904,77 @@ $lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
 Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
 
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): every mode that reads an assets folder stops by name, before a game starts,
+# when none is named; the old default (tail-wt's output-smoke) had building boxes with no roof height and the game panicked at models.rs:1968.
+$naShell = (Get-Command powershell.exe).Source
+$naOpen = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open'; New-Item -ItemType Directory -Force $naOpen | Out-Null
+'{"id":"BUG-0na0c010","leg":"C01","kind":"check-failed","signature":"check|C01|a check","count":1,"commit":"","text":"planted"}' | Set-Content -Encoding ascii (Join-Path $naOpen 'BUG-0na0c010.json')
+$naExe = Join-Path $top 'na-game.exe'; Set-Content -Encoding ascii $naExe 'not a game: only its name is read before the stop'
+$naCases = @(
+    @{ name = '-Round'; args = @('-Round', '-Only', 'K01', '-Exe', $naExe) },
+    @{ name = '-Preflight'; args = @('-Preflight', '-Exe', (Join-Path $top 'no-such-game.exe')) },
+    @{ name = '-Check'; args = @('-Check', '-Id', 'C01', '-Exe', $naExe) },
+    @{ name = '-Seeds'; args = @('-Seeds') },
+    @{ name = '-Tour'; args = @('-Tour') },
+    @{ name = '-Census'; args = @('-Census') },
+    @{ name = '-Skip'; args = @('-Skip', '-Id', 'K01') },
+    @{ name = '-Prove'; args = @('-Prove', '-Id', 'BUG-0na0c010') }
+)
+foreach ($c in $naCases) {
+    $naA = $c.args
+    $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
+    $naCode = $LASTEXITCODE
+    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+}
+# A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
+$nxWt = Join-Path $top 'na-wt'
+New-Item -ItemType Directory -Force (Join-Path $nxWt 'rust-prototype') | Out-Null
+'{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $nxWt 'rust-prototype\playtest-route.json')
+& git -C $nxWt init -q
+& git -C $nxWt add rust-prototype/playtest-route.json
+& git -C $nxWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+$nxAssets = Join-Path $top 'na-assets'
+New-Item -ItemType Directory -Force $nxAssets | Out-Null
+$nxOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt 2>&1 | Out-String
+$nxCode = $LASTEXITCODE
+$nxWith = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt -Assets $nxAssets 2>&1 | Out-String
+$nxWithCode = $LASTEXITCODE
+Check ($nxCode -eq 0 -and $nxWithCode -eq 0 -and $nxOut -notmatch 'no assets folder named' -and $nxOut -match 'round: nothing to play' -and $nxWith -match 'round: nothing to play') "no -Assets: -Round -NoLegs plays nothing, is not refused and ends with exit 0 as it does with an assets folder (exit $nxCode and $nxWithCode)"
+# The cargo-test check path reads no assets and is not run here (it takes the real build slot): both of its sites keep the cargo-test-only exception, foot-slide is not in it.
+$ctSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+$ctAst = [System.Management.Automation.Language.Parser]::ParseInput($ctSrc, [ref]$null, [ref]$null)
+function Count-AssetsAsks([string]$fn) {
+    $f = $ctAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $fn }, $true)
+    if (-not $f) { return -1 }
+    @($f.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Get-AssetsDir' }, $true)).Count
+}
+# Each site asks for the folder only where it is needed, counted in the function's own syntax tree: -Prove (Invoke-ProveCheck) asks once, -Check (Invoke-Check) twice
+# (the foot-slide branch of the no-game path, and the game path). An ask added anywhere else in either function changes the count and fails here.
+Check ((Count-AssetsAsks 'Invoke-ProveCheck') -eq 1 -and (Count-AssetsAsks 'Invoke-Check') -eq 2) 'no -Assets: the -Prove and -Check sites ask for the assets folder only where a foot-slide or game run needs it (syntax-tree counts 1 and 2)'
+Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{ Get-AssetsDir \}')).Count -eq 1 -and $ctSrc -match '''foot-slide''\) \{ [$]script:AssetsDir = Get-AssetsDir') 'no -Assets: only a cargo-test check is exempt from the assets folder at both sites (-Prove and -Check); a foot-slide check asks for it'
+# A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
+$fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
+$fsCode = $LASTEXITCODE
+Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'install-copy-0\.19\.4') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
+# A waiting proof saved with an empty assets field (an old file) is not played on a made-up folder: the round that picks it up stops by name (exit 1).
+$waWt = Join-Path $top 'wa-wt'
+New-Item -ItemType Directory -Force (Join-Path $waWt 'rust-prototype') | Out-Null
+'{ "legs": [ { "id": "L01", "title": "a leg", "written": true, "kind": "leg", "end": "E1" } ], "checks": [] }' | Set-Content -Encoding ascii (Join-Path $waWt 'rust-prototype\playtest-route.json')
+& git -C $waWt init -q
+& git -C $waWt add rust-prototype/playtest-route.json
+& git -C $waWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+'{"id":"BUG-0wa0c011","leg":"L01","kind":"stuck","signature":"stuck|L01|E1","count":1,"commit":"","text":"planted"}' | Set-Content -Encoding ascii (Join-Path $naOpen 'BUG-0wa0c011.json')
+$waDir = Join-Path $env:FR3D_PLAYTEST_DIR 'waiting'
+New-Item -ItemType Directory -Force $waDir | Out-Null
+'{"id":"BUG-0wa0c011","exe":"' + ($naExe.Replace([string][char]92, '/')) + '","wt":"' + ($waWt.Replace([string][char]92, '/')) + '","assets":"","pr":"","queued":"2026-12-10T00:00:00Z","resume_state":"","resume_after":"","reached_seen":[]}' | Set-Content -Encoding ascii (Join-Path $waDir 'BUG-0wa0c011.json')
+$waOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $waWt 2>&1 | Out-String
+$waCode = $LASTEXITCODE
+Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'install-copy-0\.19\.4') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
+Remove-Item -LiteralPath (Join-Path $waDir 'BUG-0wa0c011.json') -Force
+$naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'
+
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
-# The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
+# The last child run (the waiting-proof round) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
 exit 0

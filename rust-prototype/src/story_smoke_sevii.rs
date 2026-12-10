@@ -8,9 +8,9 @@
 //! The way is FireRed's (pokefirered data/maps/OneIsland_*, TwoIsland_*, ThreeIsland_*, MtEmber_*, data/scripts/seagallop.inc): the ferry from Vermilion
 //! City to One Island, CELIO and BILL in the Pokemon Center (the METEORITE and the TRI-PASS), the ferry to Two Island and the METEORITE to the
 //! Joyful Game Corner's owner; the ferry to Three Island, the bikers and the Berry Forest's HYPNO, LOSTELLE brought home to Two Island (the MOON
-//! STONE); then Kindle Road to Mt. Ember's MOLTRES, the Ember Spa's HM06, and the ferry back to Vermilion.
+//! STONE); then Kindle Road to Mt. Ember's MOLTRES, the Ember Spa's HM06, and BILL's way back to Cinnabar Island from One Island's Center.
 //!
-//! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (to Vermilion again). Not yet
+//! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (back on Cinnabar Island). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
 use super::story_smoke::{Act, Beat, all_beaten_on, has_item};
@@ -24,6 +24,8 @@ macro_rules! into {
 
 /// FLAG_FOUGHT_MOLTRES (constants/flags.h): MOLTRES's battle leaves no trainer and no line; its own flag is the witness.
 const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
+/// VAR_MAP_SCENE_CINNABAR_ISLAND (vars.h 165): 3 when BILL's scene in One Island's Center sails RED to Cinnabar, 4 once Cinnabar's return scene ran.
+const VAR_MAP_SCENE_CINNABAR_ISLAND: u16 = 0x4071;
 /// VAR_MAP_SCENE_THREE_ISLAND (vars.h 175): ThreeIsland scripts.inc 260 sets it to 4 once the bikers are beaten and gone.
 const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
 /// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 152 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
@@ -71,7 +73,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| has_item(w.session, "ITEM_MOON_STONE"),
         acts: &[Act::Go("two_island_game_corner", None), Act::Talk("two_island_game_corner", "LostellesDaddy")],
     },
-    // ---- S03: Kindle Road and Mt. Ember (MOLTRES), the Ember Spa's HM06, the ferry home.
+    // ---- S03: Kindle Road and Mt. Ember (MOLTRES), the Ember Spa's HM06, BILL's way back to Cinnabar Island.
     Beat {
         name: "The ferry from Two Island to One Island again",
         reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
@@ -89,10 +91,20 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| has_item(w.session, "ITEM_HM06"),
         acts: &[Act::Go("kindle_road_ember_spa", None), Act::Talk("kindle_road_ember_spa", "RockSmashMan")],
     },
+    // BILL's scene in One Island's Center (OneIsland_PokemonCenter_1F/scripts.inc 413-489): with the Center's scene at 2 (set when the
+    // METEORITE is handed over, TwoIsland_JoyfulGameCorner/scripts.inc 152) each trigger at x 12, y 6 to 9 starts it. It sets the Center's
+    // scene to 3 and Cinnabar's to 3 and sails RED with BILL to Cinnabar Island, whose return scene (CinnabarIsland/scripts.inc 65-77) sets
+    // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does.
     Beat {
-        name: "The ferry home to Vermilion City",
-        reached: |w| w.s.game.map == "vermilion",
-        acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
+        name: "BILL's scene in One Island's Center",
+        reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(3),
+        acts: &[Act::Go("one_island_center", Some((12, 8)))],
+    },
+    // The scene sails RED to Cinnabar Island and Cinnabar's return scene runs: a script carries the player, no act is needed (the leg ends there).
+    Beat {
+        name: "Back on Cinnabar Island with BILL",
+        reached: |w| w.s.game.map == "cinnabar_island" && w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(4),
+        acts: &[],
     },
 ];
 
