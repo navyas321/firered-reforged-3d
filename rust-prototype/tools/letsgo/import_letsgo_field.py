@@ -3279,6 +3279,19 @@ NO_LETSGO_ROW = {
 }
 
 
+def field_order(wanted=None):
+    """The maps this importer makes, and the order: the unreleased rows, then the harbours, then the Sevii maps made by rule. `wanted` is
+    FR3D_LETSGO_FIELD_MAPS, for developers trying a change on a few maps (a census of a few maps): it names the maps to make and cuts the Sevii
+    list too. Unset or empty, nothing is cut and the order is the whole run's, which is all Setup ever asks for (Setup sets no such variable)."""
+    only = [m for m, v in MAPS.items() if not v.get('released')]
+    sevii = sevii_made(world())
+    if wanted:
+        names = wanted.split(',')
+        only = [m for m in only if m in names]
+        sevii = [m for m in sevii if m in names]
+    return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
+
+
 def add_roof_heights(out, mid):
     """D-862: the height file of a map the released importer made (tools/letsgo_released, kept byte for byte) has its building boxes as
     (x0, x1, z0, z1) with no roof height. Each box gets its fifth number, the highest point of the building's triangles in the written
