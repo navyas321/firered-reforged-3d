@@ -2643,8 +2643,8 @@ mod tests {
     /// league-rooms-doors: a warp set in a thick wall (a run of at least two wall cells one wide, wall on both sides, the warp at the far end,
     /// wall behind it or the map's edge, floor beyond the near end) has its door in the passage's last cell and its mat on the floor beyond,
     /// and every passage cell is a door cell (no second door on the warp's own cell). The rule names no room; this prints the rooms it fires in (for the PR body) and holds that the
-    /// Elite Four rooms Lorelei, Bruno and Agatha (their way in: two cells at the map's edge) are among them, each with exactly one door
-    /// for that way (none on the warp's own cell).
+    /// Elite Four rooms Lorelei, Bruno and Agatha (their way in: two cells at the map's edge) are the rooms it fires in, exactly (pinned), each with
+    /// one door for that way (none on the warp's own cell).
     #[test]
     fn a_passage_through_a_thick_wall_has_its_door() {
         let w = world();
@@ -2679,9 +2679,9 @@ mod tests {
             }
         }
         eprintln!("rooms: a passage through a thick wall has a door in {} room(s): {fired:?}", fired.len());
-        for room in ["PokemonLeague_LoreleisRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_AgathasRoom"] {
-            assert!(fired.contains_key(room), "{room}: no passage door; fired in {:?}", fired.keys().collect::<Vec<_>>());
-        }
+        // The list the rule fires in, pinned: a room gaining or losing a passage door changes this on purpose, never by accident.
+        let rooms: Vec<&str> = fired.keys().map(|k| k.as_str()).collect();
+        assert_eq!(rooms, ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom"], "the rooms a passage door is made in");
     }
 
     /// 0.17.2 (C5, the owner's find: the Route 2 gate's two mats, one small and under the wall, one big and off its door): in every built
