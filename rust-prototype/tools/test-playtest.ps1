@@ -93,7 +93,7 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     $passed = $false
 } else {
     for ($n = 0; $n -lt $beats.Count; $n++) {
-        $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = 'm1' }
+        $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = $(if ($leg -eq 'K01') { "m$($n + 1)" } else { 'm1' }) }
         Set-Content -Encoding ascii (Join-Path $dir ('story-{0:D2}.png' -f ($n + 1))) 'not really a picture'
         Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":{"map":"m1","position":[1,1]}}'
     }
@@ -194,6 +194,10 @@ try {
     $beatRow = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.beat -eq 'B1' -and $_.path -like '*story-01.png' })
     Check ($stopRow.Count -ge 1 -and $stopRow[0].record -eq $k2.bug -and $stopRow[0].beat -eq 'C1' -and $stopRow[0].map -eq 'm1' -and (Test-Path $stopRow[0].path) -and $stopRow[0].path -like "*$($k2.bug)*") 'the stopped picture is kept in playtest-media with the record id, beat and map, and listed in index.json'
     Check ($beatRow.Count -ge 1 -and (Test-Path $beatRow[0].path)) 'a beat picture is kept and listed with its beat'
+    # Each still carries the map of the moment it was taken (the result lists a map with each beat), not the map the leg ended on: two stills, two maps.
+    $b1Row = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.path -like '*story-01.png' })
+    $b2Row = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.path -like '*story-02.png' })
+    Check ($b1Row.Count -ge 1 -and $b2Row.Count -ge 1 -and $b1Row[0].beat -eq 'B1' -and $b1Row[0].map -eq 'm1' -and $b2Row[0].beat -eq 'B2' -and $b2Row[0].map -eq 'm2') 'a leg''s two beat stills on two maps are listed each with its own map (B1 on m1, B2 on m2)'
     Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*.png').Count -ge 3 -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'runs'))) 'the run folders are still there (the copies are not moves)'
     $looks = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'look' -and $_.signature -eq 'look|K01|sheet-to-read' })
     Check ($looks.Count -eq 1 -and $looks[0].source -eq 'sheet' -and (Test-Path -LiteralPath $looks[0].picture) -and @(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*ways.jpg').Count -ge 1) "a leg's look sheet (ways.jpg) is made, kept in playtest-media and filed as one look record ($($looks.Count))"
@@ -796,6 +800,32 @@ Check ($msg -eq '' -and @(Get-Content -Raw $smIdx | ConvertFrom-Json).Count -eq 
 $ptText = Get-Content -Raw (Join-Path $PSScriptRoot 'playtest.ps1')
 $rsText = Get-Content -Raw (Join-Path $PSScriptRoot 'run-smoke.ps1')
 Check ($ptText -notmatch 'WaitOne\((?!\s*0?\s*\))' -and $rsText -notmatch 'WaitOne\((?!\s*0?\s*\))') 'no mutex is waited for with a time limit'
+# row playtest-gate-held-until-first-life-sign: a round starts its second job only after the first game's first life sign (story-progress.json written
+# after the job began), not after a pause by the clock. The real function is read out of playtest.ps1 and run on made jobs: it returns at the life sign
+# while the job still runs; a file older than the job's start is no sign; a job that ends without a sign leaves the wait with false.
+$lsm = [regex]::Match($smSrc, '(?ms)^function Wait-FirstLifeSign ?[\(\{].*?^\}')
+if (-not $lsm.Success) { throw 'function Wait-FirstLifeSign not found in playtest.ps1' }
+. ([scriptblock]::Create($lsm.Value))
+$lsDir = Join-Path $top 'life-sign'
+New-Item -ItemType Directory -Force $lsDir | Out-Null
+$lsFile = Join-Path $lsDir 'story-progress.json'
+[IO.File]::WriteAllText($lsFile, '{"beat":"old"}', (New-Object Text.UTF8Encoding($false)))
+(Get-Item $lsFile).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+$lsSince = Get-Date
+$lsJob = Start-Job -ScriptBlock { param($f) Start-Sleep -Seconds 2; [IO.File]::WriteAllText($f, '{"beat":"new"}'); Start-Sleep -Seconds 30 } -ArgumentList $lsFile   # fg-wait-ok: a made job, stopped below
+$lsGot = Wait-FirstLifeSign $lsJob $lsDir $lsSince
+Check ($lsGot -eq $true -and $lsJob.State -eq 'Running' -and (Get-Content -Raw $lsFile) -match 'new') 'life sign: the wait returns at the first life sign written after the job began, with the job still running (the old file was no sign)'
+Stop-Job $lsJob; Remove-Job $lsJob -Force
+(Get-Item $lsFile).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+$lsSince2 = Get-Date
+$lsJob2 = Start-Job -ScriptBlock { Start-Sleep -Seconds 1 }   # fg-wait-ok: a made job that ends by itself
+$lsGot2 = Wait-FirstLifeSign $lsJob2 $lsDir $lsSince2
+Check ($lsGot2 -eq $false -and $lsJob2.State -ne 'Running') 'life sign: a job that ends without a life sign leaves the wait with false, an older file is no sign'
+Remove-Job $lsJob2 -Force
+$lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
+Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
+
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
 # The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
