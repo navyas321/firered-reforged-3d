@@ -1040,7 +1040,7 @@ mod tests {
         // same place, two tiles off, is a doorway of its own.
         let mut m = map(&[".....", "XXXXX"], vec![1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[1] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0, to_indoor: None };
         m.warps = vec![warp(0, 1), warp(1, 0), warp(2, 1), warp(4, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(t.len(), 2, "{t:?}");
@@ -1091,7 +1091,7 @@ mod tests {
         let mut m = map(&["....", "...X", "XXXX"], vec![1, 1, 1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[5] = 0x65;
         m.behaviors[6] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 1), warp(2, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
@@ -1246,7 +1246,7 @@ mod tests {
         let mut m = map(&["XXX", "...", "..."], vec![1 << 10, 1 << 10, 1 << 10, 1, 1, 1, 1, 1, 1]);
         m.behaviors = vec![0, MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0];
         // Each to its own arrival tile: three doorways, not one (WR-17 links only warps to the same place).
-        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0 };
+        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 0, "in"), warp(0, 1, "in"), warp(2, 1, "in"), warp(1, 2, "out")];
         let t = kit_doors(&m, &|id| id == "in");
         assert_eq!(t.len(), 3, "only ways into buildings");
