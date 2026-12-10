@@ -754,7 +754,7 @@ struct ToolOutput {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
-        if line.starts_with("== ") || line.starts_with("field: ") || (line.starts_with("pokemon ") && line.contains('/')) {
+        if line.starts_with("== ") || line.starts_with("field: ") || line.starts_with("field memory: ") || (line.starts_with("pokemon ") && line.contains('/')) {
             self.fresh.push(line.clone());
         }
         if line.starts_with("== ") {
