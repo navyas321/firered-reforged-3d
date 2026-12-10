@@ -88,7 +88,7 @@ impl Floor {
             }
             for d in DIRS {
                 let q = p.offset(d);
-                if boulders.contains(&q) || collision(&self.world, &self.id, p, e, d) != Collision::None {
+                if boulders.contains(&q) || collision(&self.world, &self.id, p, crate::step_elevation(&self.world, &self.id, p, e), d) != Collision::None {
                     continue;
                 }
                 let qe = m.elevation(q);
