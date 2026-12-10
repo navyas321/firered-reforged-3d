@@ -1,0 +1,104 @@
+//! The camera line beside each field still (row sky-band-check, receipts 12-06 #15: the Route 3 green line in the sky).
+//!
+//! The moment a field still is released (`flat_check::shoot`, `shoot_then`), the scene camera that draws that frame is written to `<still>.camera.json`
+//! (the still's own name with `.camera.json` for `.png`): its eye, forward, up and right (the camera's GlobalTransform, the one the renderer reads),
+//! its projection (kind, vertical fov and aspect, near and far; an orthographic view says its kind and scale) and the picture's size (the camera's
+//! viewport, the size of the picture it draws). Nothing is recomputed from the still's spec: the pitch of a test still is eased and lifted by the
+//! view (presentation.rs `eased_view`) and is not the camera's tilt.
+//!
+//! Read by `tools/sky_band_pixels.py` (the pixel check of the sky band: the horizon row of each column comes from this line, and only the pixels above
+//! it are judged). A still with no camera line there is "not checked", never passed. Only test runs write it.
+use super::*;
+use std::path::Path;
+
+/// The camera line of one frame: `None` for a projection of a kind the check cannot read a horizon from, said by its kind.
+pub(super) fn line(cam: &Camera, projection: &Projection, at: &GlobalTransform) -> Result<serde_json::Value, String> {
+    let size = cam.physical_viewport_size().ok_or("the camera has no picture size yet")?;
+    let v = |d: Vec3| serde_json::json!([d.x, d.y, d.z]);
+    let mut out = serde_json::json!({
+        "eye": v(at.translation()),
+        "forward": v(*at.forward()),
+        "up": v(*at.up()),
+        "right": v(*at.right()),
+        "size": [size.x, size.y],
+    });
+    let extra = match projection {
+        Projection::Perspective(p) => serde_json::json!({"kind": "perspective", "fov_y": p.fov, "aspect": p.aspect_ratio, "near": p.near, "far": p.far}),
+        Projection::Orthographic(o) => serde_json::json!({"kind": "orthographic", "scale": o.scale, "near": o.near, "far": o.far}),
+        Projection::Custom(_) => serde_json::json!({"kind": "custom"}),
+    };
+    out.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    Ok(out)
+}
+
+/// Writes the camera line beside `file` (queued by `flat_check::shoot` the frame the still is taken). An old line of that name is removed first, so
+/// a still never reads another picture's camera; a still with no active scene camera (a menu) gets none, and is "not checked" for it.
+pub(super) fn write(world: &mut bevy::ecs::world::World, file: &Path) {
+    let to = file.with_extension("camera.json");
+    let _ = std::fs::remove_file(&to);
+    let mut cams = world.query_filtered::<(&Camera, &Projection, &GlobalTransform), With<SceneCamera>>();
+    let Some((cam, projection, at)) = cams.iter(world).find(|(c, _, _)| c.is_active) else { return };
+    let text = match line(cam, projection, at) {
+        Ok(l) => l.to_string(),
+        Err(why) => panic!("still camera: the camera line of {} could not be made: {why}", file.display()),
+    };
+    if let Err(e) = std::fs::write(&to, text) {
+        panic!("still camera: the camera line {} could not be written: {e}", to.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bevy::camera::Viewport;
+
+    fn world_with(projection: Projection, at: Transform) -> bevy::ecs::world::World {
+        let mut w = bevy::ecs::world::World::new();
+        let camera = Camera { viewport: Some(Viewport { physical_size: UVec2::new(1600, 900), ..default() }), ..default() };
+        w.spawn((camera, projection, GlobalTransform::from(at), SceneCamera));
+        w
+    }
+
+    fn read(file: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(file.with_extension("camera.json")).unwrap()).unwrap()
+    }
+
+    fn dir(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("fr3d-still-camera-{name}"));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The line written beside a still holds the values of the camera that draws the frame (the GlobalTransform and Projection the renderer reads), exactly.
+    #[test]
+    fn the_written_line_is_the_frames_own_camera() {
+        let at = Transform::from_xyz(5., 3., 9.).looking_at(Vec3::new(5., 0.4, 2.), Vec3::Y);
+        let projection = Projection::Perspective(PerspectiveProjection { fov: 60_f32.to_radians(), aspect_ratio: 16. / 9., near: 0.05, far: 700., ..default() });
+        let mut w = world_with(projection.clone(), at);
+        let still = dir("perspective").join("tour-route3-n.png");
+        write(&mut w, &still);
+        let got = read(&still);
+        let g = GlobalTransform::from(at);
+        let f = |d: Vec3| serde_json::json!([d.x, d.y, d.z]);
+        assert_eq!(got["kind"], "perspective");
+        assert_eq!(got["eye"], f(g.translation()));
+        assert_eq!(got["forward"], f(*g.forward()));
+        assert_eq!(got["up"], f(*g.up()));
+        assert_eq!(got["right"], f(*g.right()));
+        assert_eq!(got["size"], serde_json::json!([1600, 900]));
+        let Projection::Perspective(p) = projection else { unreachable!() };
+        assert_eq!((got["fov_y"].clone(), got["aspect"].clone(), got["near"].clone(), got["far"].clone()), (serde_json::json!(p.fov), serde_json::json!(p.aspect_ratio), serde_json::json!(p.near), serde_json::json!(p.far)));
+    }
+
+    #[test]
+    fn an_orthographic_view_says_its_kind_and_a_second_still_replaces_the_line() {
+        let still = dir("ortho").join("a.png");
+        let mut w = world_with(Projection::Orthographic(OrthographicProjection::default_3d()), Transform::from_xyz(0., 24., 22.).looking_at(Vec3::ZERO, Vec3::Y));
+        write(&mut w, &still);
+        assert_eq!(read(&still)["kind"], "orthographic");
+        // No active scene camera (a menu): the old line is gone, not left for the next picture of that name.
+        let mut none = bevy::ecs::world::World::new();
+        write(&mut none, &still);
+        assert!(!still.with_extension("camera.json").exists());
+    }
+}
