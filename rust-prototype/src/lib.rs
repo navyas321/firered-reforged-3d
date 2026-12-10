@@ -3034,7 +3034,9 @@ mod tests {
                 ticks += 1;
             }
             assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), ("saffron_center", Cell(7, 7), true, false));
-            assert_eq!(ticks > 60, opens, "the door's opening, his step, its closing and the fade take frames the plain step does not ({ticks})");
+            // The plain step takes its 16 frames. A door's takes the key's frame, then Task_DoorWarp's: frames 0 to 19 the door opens, 20 to 35 he walks,
+            // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames more, 59 in all.
+            assert_eq!(ticks, if opens { 59 } else { 16 }, "the frames from the key to the arrival");
         }
     }
     /// Row door-arrive-sounds-and-hidden-player, walking in: the door's sound plays as it opens (Task_DoorWarp case 0, PlaySE), the step into it
