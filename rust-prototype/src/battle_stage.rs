@@ -2985,23 +2985,18 @@ mod tests {
                 if !layout.pair {
                     assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
                 } else {
-                    // A pair has three rules, in this order of rank: the eye is never nearer than VERSUS_BEHIND_DOUBLE behind RED; the two
-                    // foes take no more than 0.70 of the width (they are drawn whole); the taller stands 0.42 of the height. The eye stands
-                    // where the farthest of the three puts it: at the width limit when that is farther than the height target (then the
-                    // height is under 0.42), at the height target when the pair is narrower than the limit there; where RED's distance
-                    // is the farthest, both are under.
+                    // A pair has three rules, and the eye stands where the farthest of them puts it, so exactly one binds and the other two
+                    // are under their limits: the eye is never nearer than VERSUS_BEHIND_DOUBLE behind RED; the two foes take no more than
+                    // 0.70 of the width (they are drawn whole); the taller stands 0.42 of the height.
                     let ahead = |p: Vec3| (p - shot.eye).dot(forward);
                     let half = (layout.person(1).x - middle.x).abs().max((layout.person(2).x - middle.x).abs()) + PERSON_RADIUS;
                     let (tall, width) = (feet - head, 2. * half / (ahead(middle) * 2. * tan * aspect));
-                    assert!(tall <= 0.42 + 5e-3 && width <= 0.70 + 5e-3, "{heights:?}: the taller is {tall:.3} of the height (at most 0.42), the pair {width:.3} of the width (at most 0.70)");
-                    let nearest = shot.eye.z <= layout.person(0).z + VERSUS_BEHIND_DOUBLE + 1e-3;
-                    if nearest {
-                        // Both are under their limits (asserted above).
-                    } else if width < 0.70 - 5e-3 {
-                        assert!((tall - 0.42).abs() <= 5e-3, "{heights:?}: the pair is {width:.3} of the width, under the limit, so the taller stands 0.42 of the height, not {tall:.3}");
-                    } else {
-                        assert!(tall < 0.42 + 5e-3 && (width - 0.70).abs() <= 5e-3, "{heights:?}: the width limit decides: {width:.3} of the width and {tall:.3} of the height");
-                    }
+                    let behind = shot.eye.z - layout.person(0).z;
+                    let (eps, eps_m) = (5e-3, 1e-3);
+                    assert!(tall <= 0.42 + eps && width <= 0.70 + eps && behind >= VERSUS_BEHIND_DOUBLE - eps_m, "{heights:?}: the taller is {tall:.3} of the height (at most 0.42), the pair {width:.3} of the width (at most 0.70), the eye {behind:.3} m behind RED (at least {VERSUS_BEHIND_DOUBLE})");
+                    let binding = [("height", (tall - 0.42).abs() <= eps), ("width", (width - 0.70).abs() <= eps), ("RED's distance", (behind - VERSUS_BEHIND_DOUBLE).abs() <= eps_m)];
+                    let bound: Vec<&str> = binding.iter().filter(|b| b.1).map(|b| b.0).collect();
+                    assert_eq!(bound.len(), 1, "{heights:?}: exactly one rule binds, and these do: {bound:?} (taller {tall:.3}, width {width:.3}, behind {behind:.3})");
                 }
             }
             let red = layout.person(0);
