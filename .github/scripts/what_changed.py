@@ -64,6 +64,12 @@ PLAY_TEST_FILES = {'rust-prototype/playtest-route.json', 'rust-prototype/playtes
 # (master-trainers.json, data/battle_all*.json, data/trainer_tower*.json) and the importer of battle_all.
 BATTLE = (r'rust-prototype/src/(battle[a-z_]*|engine[a-z_]*|item_use|held_items|trainer_tower|master_trainers|added_(moves|species|items)|field_screen/trainer_census)\.rs$'
           r'|rust-prototype/(master-trainers\.json|data/(battle_all|trainer_tower)[^/]*\.json|tools/import_battle_all\.py)$')
+# gamecode (D-1062): the game's own tests (the library's and the program's, `build.ps1`) run only when a file the game is built from or its tests read changes:
+# rust-prototype/src, app, app-base, tests, shaders, data, fonts, the Cargo files, build.rs, the tables in rust-prototype/ itself (*.json, licences-allowed.txt) and the
+# tools files and recipes the game includes (installer/recipes and tools/join_recipes.py, which build.rs joins into the exe). test() checks every include_str!/include_bytes!
+# path of the game's sources against this list, so a file a source starts to include cannot be left out unseen.
+GAMECODE = (r'rust-prototype/(src|app|app-base|tests|shaders|data|fonts)/|rust-prototype/((app|app-base)/)?Cargo\.(toml|lock)$|rust-prototype/(build\.rs|\.cargo/|[^/]+\.json$|licences-allowed\.txt$)'
+            r'|rust-prototype/tools/(battle-art-files\.txt|import_music\.py|letsgo/letsgo_kinds\.json|reach-allow\.json)$|installer/recipes/|tools/join_recipes\.py$')
 # importers: the step "The importers' own tests, and the checks over the data just made" (D-1059) runs for an importer (rust-prototype/tools/letsgo/**, the
 # tools/*.py importers, generators and their tests, tools/*.json tables), the data-making step (tools/make_data.ps1 and fetch-modern.ps1, fetch-reference.ps1,
 # which it runs, step.py, import_field.py, import_modern.py), the decomp data (rust-prototype/data/**, rust-prototype/*.json: rooms.json and the other
@@ -121,9 +127,10 @@ def decide(names, readme_same, labels=()):
     # D-1060 (4): the library's tests (cargo test --lib) run unless every changed file that is not words is a module only the game's own program declares.
     modules = bin_only_modules()
     libtests = bool(workflow or readme or not code or not all(bin_only(n, modules) for n in code))
+    gamecode = bool(workflow or readme or any(re.match(GAMECODE, n) for n in code))
     importers = bool(workflow or readme or any(re.match(IMPORTERS, n) for n in names))
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders, 'battle': battle, 'importers': importers,
-            'playtest_label': playtest_label, 'tour_label': tour_label, 'libtests': libtests}
+            'playtest_label': playtest_label, 'tour_label': tour_label, 'libtests': libtests, 'gamecode': gamecode}
 
 
 CASES = [
@@ -200,6 +207,30 @@ CASES2 = [
     (['.github/scripts/what_changed.py'], (), (1, 1, 0, 0)),
 ]
 KEYS2 = ('battle', 'importers', 'playtest_label', 'tour_label')
+# D-1062: does a change run the game's tests (`gamecode`)? (README lines the tests read count: see CASES.)
+CASES4 = [
+    (['rust-prototype/src/free.rs'], 1),
+    (['rust-prototype/app/src/main.rs'], 1),
+    (['rust-prototype/app-base/src/lib.rs'], 1),
+    (['rust-prototype/tests/readme_facts.rs'], 1),
+    (['rust-prototype/shaders/a.wgsl'], 1),
+    (['rust-prototype/data/core.json'], 1),
+    (['rust-prototype/Cargo.lock'], 1),
+    (['rust-prototype/build.rs'], 1),
+    (['rust-prototype/rooms.json'], 1),
+    (['installer/recipes/letsgo_rooms/a-row.json'], 1),
+    (['tools/join_recipes.py'], 1),
+    (['.github/workflows/build.yml'], 1),
+    (['rust-prototype/tools/run-smoke.ps1'], 0),                  # tools, Setup's own source, importers' tests: not the game's tests
+    (['rust-prototype/tools/letsgo/rooms.py'], 0),
+    (['rust-prototype/tools/letsgo/letsgo_kinds.json'], 1),        # a file the game includes
+    (['rust-prototype/tools/test_world_objects.py'], 0),
+    (['installer/src/ui.rs'], 0),
+    (['installer/make_payload.py'], 0),
+    (['VERSION'], 0),
+    (['rust-prototype/.gitignore'], 0),
+    (['docs/DEVELOPMENT.md'], 0),
+]
 # D-1060: what makes the Setup file (`package`) and the library's tests (`libtests`): bin-only modules are read from src/main.rs, so the names below are checked
 # against the files themselves when the table runs.
 CASES3 = [
@@ -244,7 +275,7 @@ CASES3 = [
 def test():
     bad = 0
     for names, same, want in CASES:
-        got = tuple(int(v) for k, v in decide(names, same).items() if k not in KEYS2 and k != 'libtests')
+        got = tuple(int(v) for k, v in decide(names, same).items() if k not in KEYS2 and k not in ('libtests', 'gamecode'))
         if got != want:
             bad += 1
             print(f'FAILED {names} (README lines as they were: {same}): {got}, expected {want}')
@@ -259,6 +290,25 @@ def test():
         if got != want:
             bad += 1
             print(f'FAILED {names}: package, libtests {got}, expected {want}')
+    for names, want in CASES4:
+        if int(decide(names, True)['gamecode']) != want:
+            bad += 1
+            print(f'FAILED {names}: gamecode {int(decide(names, True)["gamecode"])}, expected {want}')
+    if int(decide(['README.md'], False)['gamecode']) != 1 or int(decide(['README.md'], True)['gamecode']) != 0:
+        bad += 1
+        print('FAILED gamecode for the README lines the game tests read')
+    # every file the game includes (include_str!, include_bytes!) is one `gamecode` names
+    proto = ROOT / 'rust-prototype'
+    for f in [proto / 'build.rs'] + [q for d in ('src', 'app', 'app-base', 'tests') for q in (proto / d).rglob('*.rs')]:
+        for rel in re.findall(r'include_(?:str|bytes)!\("([^"$]+)"\)', f.read_text(encoding='utf-8')):
+            full = (f.parent / rel).resolve()
+            try:
+                name = full.relative_to(ROOT).as_posix()
+            except ValueError:
+                continue
+            if not re.match(GAMECODE, name) and name != 'README.md':
+                bad += 1
+                print(f'FAILED {f.relative_to(ROOT).as_posix()} includes {name}, which `gamecode` does not name')
     # the files the cases above name are what they are called: bin-only modules read from main.rs, the staged lists read from make_payload.py
     modules = bin_only_modules()
     if not {'field_screen', 'battle_director'} <= modules or 'engine' in modules:
@@ -273,7 +323,7 @@ def test():
         if (checked_lines(a) == checked_lines(edit)) != same:
             bad += 1
             print('FAILED checked_lines')
-    print(f'what_changed: {len(CASES) + len(CASES2) + len(CASES3) + 4} cases, {bad} failed')
+    print(f'what_changed: {len(CASES) + len(CASES2) + len(CASES3) + len(CASES4) + 5} cases, {bad} failed')
     return 1 if bad else 0
 
 

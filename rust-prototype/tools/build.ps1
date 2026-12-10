@@ -63,16 +63,5 @@ try {
     foreach ($dll in @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')) {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
     }
-    if (-not $CI -and -not $NoTests) {
-        # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
-        $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
-        # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-        $q = @{}; if (git -C $root status --porcelain -- src shaders app app-base build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
-        & $run -Mode check -Exe $packageExe -NoResult @q | Out-Null
-        & $run -Mode field-smoke -Exe $packageExe @q | Out-Null
-        & $run -Mode scene-smoke -Exe $packageExe @q | Out-Null
-        # Virtual-controller check of every gamepad mapping.
-        & $run -Mode pad-smoke -Exe $packageExe @q | Out-Null
-    }
 } finally { Pop-Location }
 

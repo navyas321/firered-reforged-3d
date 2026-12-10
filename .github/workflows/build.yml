@@ -77,6 +77,8 @@ jobs:
       tour_label: ${{ steps.decide.outputs.tour_label }}
       libtests: ${{ steps.decide.outputs.libtests }}
       cache_only: ${{ steps.decide.outputs.cache_only }}
+      gamecode: ${{ steps.decide.outputs.gamecode }}
+      busy: ${{ steps.decide.outputs.busy }}
       reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
@@ -97,8 +99,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          # D-1062 (2): another run of this workflow is queued (waiting for a runner): the compile check, which only repeats what "windows" finds, is skipped.
+          others=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=queued&per_page=100" --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length")
+          if [[ "$others" -gt 0 ]]; then echo "busy=true" >> "$GITHUB_OUTPUT"; else echo "busy=false" >> "$GITHUB_OUTPUT"; fi
+          echo "other runs of this workflow queued: $others"
           say() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1: $2"; }
           case "$EVENT" in
             workflow_dispatch) say true 'run by hand'; exit 0 ;;
@@ -141,7 +148,8 @@ jobs:
           if [[ "$EVENT" == pull_request ]]; then labels=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '[.labels[].name] | join(",")'); fi
           what=$(python3 .github/scripts/what_changed.py "$from" "$HEAD" "$labels")
           echo "$what"
-          if [[ "$EVENT" == pull_request ]]; then grep -v '^build=' <<< "$what" >> "$GITHUB_OUTPUT"; fi
+          if [[ "$EVENT" == pull_request ]]; then grep -v '^build=' <<< "$what" >> "$GITHUB_OUTPUT";
+          elif [[ "$EVENT" == push ]]; then grep '^gamecode=' <<< "$what" >> "$GITHUB_OUTPUT"; fi   # D-1062 (7): a push to next/** builds the game exe only when game files changed
           if grep -qx 'build=false' <<< "$what"; then say false 'words and pictures only: no test reads them'; exit 0; fi
           if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
             tree=$(git rev-parse "$HEAD^{tree}")
@@ -185,7 +193,7 @@ jobs:
   compile-check:
     needs: decide
     # The same rule as "windows": whenever "windows" builds; not for the main push that only saves a cache (its tree was checked when it was a pull request).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && needs.decide.outputs.busy != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -419,7 +427,11 @@ jobs:
           if ($lean) { $setup = $false; $package = $false; $tools = $false; $shaders = $false }
           # D-868: a release pull request whose tree a green full run already tested does not run the game's test suite again.
           $reuse = $release -and ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and "$env:GITHUB_HEAD_REF".StartsWith('release/') -and ('${{ needs.decide.outputs.reuse_game_tests }}' -eq 'true')
-          $gameTests = (-not $lean) -and (-not $reuse)
+          # D-1062 (1): an everyday pull request runs the game's tests only when game code changes (what_changed.py `gamecode`); where it still needs the exe
+          # (Setup is packaged) the game is built without its tests. (7): a push to next/** builds the exe only when game files changed.
+          $gameCode = (-not $everyday) -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')
+          $exe = (-not $lean) -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true') -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')   # the cache-only push on main always builds: its cache must hold the build
+          $gameTests = (-not $lean) -and (-not $reuse) -and $gameCode
           $quick = $everyday -and (-not $package)
           # D-1060 (4): an everyday pull request whose changes are all in modules only the game's own program declares does not run the library's tests.
           $libTests = (-not $everyday) -or ('${{ needs.decide.outputs.libtests }}' -ne 'false')
@@ -439,6 +451,8 @@ jobs:
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
           "libtests=$("$libTests".ToLower())" >> $env:GITHUB_OUTPUT
+          "gamecode=$("$gameCode".ToLower())" >> $env:GITHUB_OUTPUT
+          "exe=$("$exe".ToLower())" >> $env:GITHUB_OUTPUT
           "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
           "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
           $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run, no Setup file' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
@@ -773,7 +787,7 @@ jobs:
       # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
       # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
       - name: Build the game (release; its tests are not run in this check)
-        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' }}
+        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' && steps.version.outputs.exe == 'true' }}
         run: ./tools/build.ps1 -Release -CI -NoTests
 
       # A release pull request that reuses a green run's tests (D-868) still runs the shader check: every release build does.
@@ -795,8 +809,8 @@ jobs:
           cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
           if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
-      - name: Test the game (quick profile; an everyday pull request)
-        if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
+      - name: Test the game (quick profile; an everyday pull request; only when game code changes)
+        if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' && steps.version.outputs.gamecode == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
 
       # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
@@ -804,11 +818,11 @@ jobs:
       # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
       # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
-        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.exe == 'true' }}
         run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
 
       - uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' }}
+        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.exe == 'true' }}
         with:
           name: game-exe
           path: ci-exe/
