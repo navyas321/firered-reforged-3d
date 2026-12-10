@@ -19,7 +19,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import terrain, world_fit, area_rules, scenery_kinds  # noqa: E402
+import terrain, world_fit, area_rules, scenery_kinds, game_data  # noqa: E402
 
 STEP = 0.25
 BIG = 0.3
@@ -214,4 +214,4 @@ def main(out, world_path, only=()):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, '..', '..', 'data', 'world.json'), sys.argv[3:]))
+    sys.exit(main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else game_data.data_file('world.json', os.path.join(HERE, '..', '..')), sys.argv[3:]))

@@ -23,8 +23,8 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 }
 
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
-/// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building.
-pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool) -> f32 {
+/// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
+pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
     let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
     let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -38,7 +38,8 @@ pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, buildin
     let between = smoothstep(0.02, 0.1, t) * (1. - smoothstep(0.85, 0.95, t));
     let mut amount = strength * above * near * between * most;
     // Level with or above the camera and close to it (a bush over the lens, the camera in a crown): cleared whole, never a building.
-    if p[1] > eye[1] - 0.5 && !building {
+    // D-862 (#828): leaves are cleared so at any height, a hedge row below the eye included.
+    if (p[1] > eye[1] - 0.5 || leaves) && !building {
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
     }
@@ -63,7 +64,7 @@ mod tests {
     /// piece level with the eye is not cleared whole as a bush is; indoors (strength 0) nothing is taken.
     #[test]
     fn a_building_thins_only_where_it_hides_red_and_never_opens() {
-        let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true);
+        let roof = |t: f32, side: f32| amount(EYE, HEAD, on_line(t, side, 2.6), 1., true, false);
         // In his way: thinned, but see-through, not open.
         let hiding = roof(0.5, 0.);
         assert!(hiding > 0.3 && hiding <= BUILDING_MOST + 1e-4, "{hiding}");
@@ -72,21 +73,33 @@ mod tests {
         assert!(roof(0.5, 0.9) < hiding * 0.4, "the strip's edge thins little: {}", roof(0.5, 0.9));
         // Behind him (past his head) and between the camera and nothing (at the eye): not touched.
         assert_eq!(roof(1.1, 0.), 0., "behind RED");
-        assert_eq!(amount(EYE, HEAD, EYE, 1., true), 0., "at the camera's own place");
+        assert_eq!(amount(EYE, HEAD, EYE, 1., true, false), 0., "at the camera's own place");
         // (a roof piece 0.6 under the eye on the line is 0.06 of the way to him: the ramp is half up there, so it thins, rightly)
         assert!(roof(0.0, 0.) > 0. && roof(0.0, 0.) < BUILDING_MOST, "just under the lens on the line: partly thinned");
         // A wall's foot at the ground (the fade starts 1.2 under his head) is nearly untouched.
-        assert!(amount(EYE, HEAD, on_line(0.5, 0., 0.0), 1., true) < 0.05);
-        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., -0.5), 1., true), 0.);
+        assert!(amount(EYE, HEAD, on_line(0.5, 0., 0.0), 1., true, false) < 0.05);
+        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., -0.5), 1., true, false), 0.);
         // A tree on the same line thins more than a house (the old rule: up to 0.85) and has the wider strip.
-        let tree = amount(EYE, HEAD, on_line(0.5, 0., 2.6), 1., false);
+        let tree = amount(EYE, HEAD, on_line(0.5, 0., 2.6), 1., false, false);
         assert!(tree > hiding && tree <= SCENERY_MOST + 1e-4);
-        assert!(amount(EYE, HEAD, on_line(0.5, 1.2, 2.6), 1., false) > 0.1, "a tree a tile off the line still thins");
+        assert!(amount(EYE, HEAD, on_line(0.5, 1.2, 2.6), 1., false, false) > 0.1, "a tree a tile off the line still thins");
         // A piece level with the camera, close to it: a bush is cleared whole, a house is not.
         let near_eye = [EYE[0] + 1.5, EYE[1], EYE[2]];
-        assert!(amount(EYE, HEAD, near_eye, 1., false) > 0.9);
-        assert_eq!(amount(EYE, HEAD, near_eye, 1., true), 0., "a building is never cleared whole");
+        assert!(amount(EYE, HEAD, near_eye, 1., false, false) > 0.9);
+        assert_eq!(amount(EYE, HEAD, near_eye, 1., true, false), 0., "a building is never cleared whole");
         // Indoors the fade is off.
-        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true), 0.);
+        assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true, false), 0.);
+    }
+
+    /// D-862 (#828): leaves (a hedge row, a plant: the importer's `foliage` mark) in front of the lens are cleared whole at any height, a
+    /// row BELOW the eye included; other scenery below the eye there is only thinned by the line rule; leaves far from the eye are untouched; indoors the fade is off.
+    #[test]
+    fn leaves_are_cleared_at_the_lens_below_the_eye_and_other_scenery_is_not() {
+        let hedge = [EYE[0] + 1.0, EYE[1] - 1.2, EYE[2]];
+        assert!(amount(EYE, HEAD, hedge, 1., false, true) > 0.99, "a hedge row at the lens is cleared whole");
+        assert!(amount(EYE, HEAD, hedge, 1., false, false) < 0.5, "a low thing there only thins by the line rule, never whole");
+        let far = [EYE[0] + 4.0, EYE[1] - 1.2, EYE[2]];
+        assert_eq!(amount(EYE, HEAD, far, 1., false, true), 0., "leaves 4 m from the eye stay");
+        assert_eq!(amount(EYE, HEAD, hedge, 0., false, true), 0., "indoors the fade is off");
     }
 }
