@@ -30,6 +30,10 @@ param(
     # This run's own folder under the build's folder.
     [string]$Name,
     [int]$TimeoutSeconds = 600,
+    # The game's first life sign: the name of a file the game writes in the run's folder while it lives (the play test's story-progress.json). With it,
+    # the clock of -TimeoutSeconds starts when that file has been written by this run (its time is not before the start), not when the process starts: a
+    # game that starts slowly on a loaded PC is not timed for its start. A game that ends before writing it ends the wait as ever.
+    [string]$ClockFromFile = '',
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
@@ -316,6 +320,15 @@ try {
     # an abort Windows never finished). That line, read as the game writes it, ends the wait; the tree is stopped. (A lost graphics device
     # ends a test run by itself, exit code 3: gpu_watch.)
     $noClock = $Mode -eq 'team-smoke' -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
+    # -ClockFromFile: the seconds below are counted from the game's first life sign (a file this run has written), not from its start. A game that
+    # ends first leaves this wait, and the wait for its end below finds it ended.
+    if ($ClockFromFile -and -not $noClock) {
+        $lifeFile = Join-Path $dir $ClockFromFile
+        $since = $startTime.ToUniversalTime()
+        while (!$p.WaitForExit(200)) {
+            if ((Test-Path -LiteralPath $lifeFile) -and (Get-Item -LiteralPath $lifeFile).LastWriteTimeUtc -ge $since) { break }
+        }
+    }
     if ($noClock) {
         while (!$p.WaitForExit(15000)) {
             $dead = if (Test-Path "$Log-errors.log") { Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' | Select-Object -First 1 }

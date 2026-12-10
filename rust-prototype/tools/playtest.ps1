@@ -616,6 +616,9 @@ if ($RunOne) {
     $run = $null
     try {
         $args2 = @{ Mode = $s.mode; Arguments = @($s.arguments); TimeoutSeconds = [int]$s.timeout }
+        # The clock counts from the game's first life sign (it writes story-progress.json while it lives), not from the process start: a game that starts slowly on a loaded PC is not timed for its start.
+        # (A build from before this knob has a runner without it: it keeps its clock from the start.)
+        if ($s.mode -eq 'story-smoke' -and (Get-Command $s.runsmoke).Parameters.ContainsKey('ClockFromFile')) { $args2.ClockFromFile = 'story-progress.json' }
         if ($s.no_result) { $args2.NoResult = $true }
         if ($s.standin) {
             $shell = (Get-Command powershell.exe).Source

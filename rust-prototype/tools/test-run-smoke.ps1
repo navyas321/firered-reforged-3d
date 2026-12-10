@@ -39,6 +39,13 @@ switch ($Do) {
     'alloc' { [Console]::Error.WriteLine('memory allocation of 1048576 bytes failed'); exit -1073740791 }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
+    # A game that starts slowly (a loaded PC): four seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
+    'slow-start' {
+        Start-Sleep -Seconds 4  # fg-wait-ok: the stand-in's own slow start
+        Set-Content -Encoding ascii (Join-Path (Split-Path $Result) 'story-progress.json') '{"beat":"x"}'
+        Start-Sleep -Seconds 1  # fg-wait-ok: the stand-in's own play
+        Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
+    }
 }
 exit 2
 '@ | Set-Content -Encoding ascii $stub
@@ -171,6 +178,24 @@ Remove-Item $mine -Force
         try { & $runner -Mode launcher-smoke -Exe $shell -Arguments ($case.Extra + $would) -Quick -TimeoutSeconds 30 | Out-Null } catch { $refused = $_.Exception.Message -match 'names no test mode|shows the window' }
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
+    }
+    # The clock from the game's first life sign (-ClockFromFile): a game that starts slowly (four seconds before it writes its life sign, one second of
+    # play) passes a three-second clock counted from its first life sign, and is stopped by the same clock counted from its start.
+    foreach ($withSign in $true, $false) {
+        $progress = Join-Path $dir 'story-progress.json'
+        if (Test-Path $progress) { Remove-Item $progress }
+        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+        (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+        $slowArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'slow-start', '-Commit', $commit)
+        $more = @{}
+        if ($withSign) { $more.ClockFromFile = 'story-progress.json' }
+        $slowOk = $true
+        $slowWhy = ''
+        try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments $slowArgs -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 3 @more } catch { $slowOk = $false; $slowWhy = $_.Exception.Message }
+        $name = if ($withSign) { 'slow start, clock from its life sign' } else { 'slow start, clock from its start' }
+        Write-Output ('{0,-40} {1}' -f $name, $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" }))
+        if ($slowOk -ne $withSign) { $wrong += "${name}: the runner $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" })" }
+        if (-not $withSign -and $slowWhy -notmatch 'no end after 3 s') { $wrong += "${name}: the three-second clock from the start should have stopped it ($slowWhy)" }
     }
     # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
     # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
