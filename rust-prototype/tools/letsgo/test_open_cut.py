@@ -259,3 +259,12 @@ def test_another_hole_of_the_ground_near_the_warp_is_not_the_ladders_opening_in_
     moves, none = a.ladder_moves(lads, warps)
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
+
+
+def test_a_moved_shape_with_no_sample_of_the_ground_is_listed_with_its_own_reason_in_a_made_cave():
+    md, lads = _made_cave([(1.0, 1.0)])
+    warps = [((30, 30), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    with pytest.raises(importer.area_rules.LadderOpeningError, match='the moved shape holds no sample of the ground'):
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})

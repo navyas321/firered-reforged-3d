@@ -1852,10 +1852,10 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
                 tiles = sorted({(si // mres_, sj // mres_) for si, sj in other})
                 log(f'{mid}: G4 another hole of the ground round the warp {list(cell)}: {len(other)} sample(s) in tiles x {tiles[0][0]}..{max(t[0] for t in tiles)}, z {min(t[1] for t in tiles)}..{max(t[1] for t in tiles)}')
         why = None
-        if had and now is None:
-            why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'
-        elif had and cell in moved_to and not moved_to[cell]:
+        if had and cell in moved_to and not moved_to[cell]:
             why = 'the moved shape holds no sample of the ground'
+        elif had and now is None:
+            why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'
         elif had and cell in moved_to and not moved_to[cell] <= set(now):
             why = f'{len(moved_to[cell] - set(now))} of {len(moved_to[cell])} samples of the moved shape are not in the opening at the warp cell'
         if why:
