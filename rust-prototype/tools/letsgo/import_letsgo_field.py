@@ -44,7 +44,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
 import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
@@ -1068,6 +1068,15 @@ def reset_map_state():
 
 
 DOOR_OFF = 0.1     # a placed door's middle may stand this far (cells) from its warp cell along the wall
+
+
+def lower_pond_beds(grid, res, beds):
+    """S-17: the ground under each pond's cells goes down to a bed half a unit under its level (the banks are faces)."""
+    for pond in beds:
+        for j in range(len(grid)):
+            for i in range(len(grid[0])):
+                if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
+                    grid[j][i] = min(grid[j][i], round(pond['level'] - 0.5, 3))
 
 
 def door_key(rec, door):
@@ -2195,6 +2204,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     clock.mark('buildings')
+    # C39: the standing pieces are set down on the ground as it is written. On FireRed's ground the ponds' beds (S-17, below) lower it under
+    # the water cells after the scenes are made, so the same beds are lowered here, into the grid the feet are measured on (checked equal below).
+    stand_grid = grid
+    if firered and md_list:
+        stand_grid = [row[:] for row in grid]
+        lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -2287,6 +2302,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             lift = lambda x, z, o=md['offset'] + map_offset: o / s
         else:
             lift = None
+        # C39: on FireRed's ground every tree, hedge and boulder stands on it by its foot (gf2glb.standing_seats): the ground the game draws
+        # there, not the model's ground moved by the change under the piece's middle (a Route 1 tree whose own ground the model's height map
+        # does not hold stood 0.5 to 2.8 tiles over FireRed's; tools/letsgo/float_census.py checks every foot).
+        stand_at = (lambda x, z, tx=tx, tz=tz: terrain.sample(res, stand_grid, x * s + tx, z * s + tz) / s) if firered else None
         # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
         thing_lift = None
         if terrace is not None and bent:
@@ -2330,7 +2349,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
-            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, x, z)):
+            # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
+            # draws it whole, the other none; anything else by the triangle's middle.
+            sx, sz = (c[4][0] * s + tx, c[4][1] * s + tz) if c[4] is not None else (x, z)
+            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, sx, sz)):
                 return True
             kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
@@ -2372,7 +2394,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
-                              thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
+                              thing_lift=thing_lift, stand=stand_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
@@ -2459,11 +2481,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         ponds, beds = harbour_rules.one_water(has_sea, ponds, sea_levels)
     if has_sea and pond_count:
         log(f'{mid}: the area has a water file: {pond_count} pond(s) not written, their cells are a bed under the one sea (R1b)')
-    for pond in beds:
-        for j in range(h * res):
-            for i in range(w * res):
-                if area_rules.cell_of((i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5) in pond['set']:
-                    grid[j][i] = min(grid[j][i], round(pond['level'] - 0.5, 3))
+    lower_pond_beds(grid, res, beds)
+    if firered and md_list:
+        assert grid == stand_grid, f'{mid}: the ground the standing pieces were set down on is not the ground written (C39)'
     # S-16 (c): a walkable run that rises more than a ledge's drop over three cells where FireRed has no ledge: a long ramp
     # the levelling made; listed per map, never hidden by a picture.
     ramps = []
@@ -2652,15 +2672,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
                     froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
                     tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(made_things)))
+                    # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`); the rest keeps its height
+                    # over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE)
+                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0)
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
             x, z = f['cell']
-            placed_at[key].append((float(x), round(terrain.sample(res, grid, x, z), 3), float(z), f.get('scale', 1.0)))
+            k = f.get('scale', 1.0)
+            # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
+            # piece's ground, and a copy of it moves any other piece whose ground differs).
+            path, y = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
+                                             os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+            if path == made_things[key]:
+                placed_at[key].append((float(x), y, float(z), k))
+            else:
+                sources.append((path, [(float(x), y, float(z), k)]))
             f['drawn'] = True
-        return sources
+        return [(p, pts) for p, pts in sources if pts]      # (a thing every placement of which is a moved copy is not written itself)
 
     fills_path = os.path.join(out, '%s_fills.glb' % mid)
     # BL-3283: an entry with no Let's Go building has FireRed's building drawn behind its door by the game (kit pieces): no
