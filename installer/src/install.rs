@@ -1064,7 +1064,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
-            clear_made(&assets.join("letsgo"), made("letsgo_scenery") && field_maps.is_none(), made("letsgo_rooms")).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), field_maps.as_deref()), made("letsgo_rooms")).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         let total = scripts.len();
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
@@ -1112,6 +1112,12 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
     result.map(|()| added)
+}
+
+/// Whether the work copy's whole scenery is emptied before the scripts run: when the scenery is made and no map list says it is made for
+/// some maps only (the field importer clears the files of the maps it makes itself).
+fn clears_whole_scenery(scenery_made: bool, field_maps: Option<&str>) -> bool {
+    scenery_made && field_maps.is_none()
 }
 
 /// Empties, in the work copy of the game's `assets/letsgo`, what the groups about to be made own: the rooms own the
@@ -1483,6 +1489,34 @@ mod tests {
         // No scenery in the plan: no map list, the scripts of the groups made.
         let (scripts, maps) = super::letsgo_plan(&[group("letsgo_rooms", None)]);
         assert_eq!((maps, scripts), (None, vec!["import_letsgo_rooms.py"]));
+    }
+
+    /// SETUP-BY-AREA: the work copy of an update that names maps keeps every other map's files (only the field importer clears the maps it
+    /// makes); a whole scenery empties the folder but not the rooms'. Runs the real `letsgo_plan` and `clear_made` on a folder of files.
+    #[test]
+    fn an_update_by_area_keeps_the_other_maps_files_and_a_whole_scenery_clears_them() {
+        let table = crate::notes::recipes();
+        let group = |name: &str, areas: Option<Vec<&str>>| {
+            let mut r = table.iter().find(|r| r.group == name).unwrap().clone();
+            r.areas = areas.map(|a| a.into_iter().map(String::from).collect());
+            r
+        };
+        let dir = std::env::temp_dir().join(format!("fr3d-clear-by-area-{}", std::process::id()));
+        let letsgo = dir.join("letsgo");
+        let fill = || {
+            std::fs::create_dir_all(letsgo.join("rooms")).unwrap();
+            std::fs::write(letsgo.join("route3_1.glb"), b"route3").unwrap();
+            std::fs::write(letsgo.join("rooms").join("a.json"), b"room").unwrap();
+        };
+        let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
+        fill();
+        let (_, maps) = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, maps.as_deref()), false).unwrap();
+        assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
+        let (_, maps) = super::letsgo_plan(&[group("letsgo_scenery", None)]);
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, maps.as_deref()), false).unwrap();
+        assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The command Setup builds, read back with `get_envs`: a whole import removes the variable from the child whatever the environment
