@@ -3336,7 +3336,7 @@ def hand_over_doors(romfs, work, log=print):
     (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
     process's environment: no part reads a file an earlier run left."""
     table = door_table(Models(romfs, work))
-    path = os.path.join(work, 'door-table.pickle')
+    path = os.path.join(work, 'door-table.bin')
     door_table_file.write(path, table)
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')

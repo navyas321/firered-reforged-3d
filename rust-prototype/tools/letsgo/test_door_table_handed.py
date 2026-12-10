@@ -182,7 +182,7 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
         assert len(launched) == 5, 'five parts started'
         assert len(calls) == 1 and len(made) == 1, 'the door table is made once'
         paths = {e[f.DOOR_TABLE_ENV] for e in launched}
-        assert paths == {os.path.join(work, 'door-table.pickle')}, 'every part is told the one file this run made'
+        assert paths == {os.path.join(work, 'door-table.bin')}, 'every part is told the one file this run made'
         handed = f.door_table_file.read(paths.pop())
         assert handed == real_door_table(MadeModels(work)), 'and it holds the table'
     finally:
