@@ -2189,6 +2189,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 host = next((j for j in meet_jobs if j[1] is own[0] and theirs & set(j[0]['keep'])), None)
                 if host is not None:
                     shared_panel_jobs.append((host[0], own[0], e, own[1]))
+                else:
+                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed but that building has no placement job: no door panel for this entry')
                 report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue
