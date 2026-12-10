@@ -11,7 +11,6 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -34,22 +33,22 @@ mod battle_flow_smoke;
 mod battle_strip;
 mod sound_proof;
 mod battle_screen;
-mod hand_back;
+use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
-mod gpu_watch;
+use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
-mod move_kit;
+use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
-mod trade_cable;
+use fr3d_app_base::trade_cable;
 mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
@@ -66,7 +65,7 @@ mod field_hud;
 mod field_screen;
 mod legend_look;
 mod gamepad;
-mod input_gate;
+use fr3d_app_base::input_gate;
 mod menu_sounds;
 mod music;
 #[cfg(test)]
@@ -86,7 +85,9 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
-mod story_smoke_boulders;
+mod story_buy;
+mod story_heal;
+use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;
@@ -104,7 +105,7 @@ mod story_legs_static;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
-mod prompt_keys;
+use fr3d_app_base::prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
 #[allow(dead_code)]
 mod palette;
@@ -127,7 +128,7 @@ mod setup_marker;
 mod story_bot;
 mod smoke;
 mod smoke_clock;
-mod motion_probe;
+use fr3d_app_base::motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
@@ -153,11 +154,11 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod list_window;
-mod name_entry;
+use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
-mod welcome;
+use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
@@ -186,6 +187,7 @@ mod exhibit_smoke;
 mod smoke_report;
 mod flat_check;
 mod sky_band;
+mod still_camera;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -1020,7 +1022,9 @@ fn main() {
         .insert_resource(report_run)
         .add_systems(PreUpdate, report_smoke::drive.after(gamepad::translate).before(report::controls))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
+        .add_systems(PreUpdate, story_smoke::forget_due_still.before(story_smoke::drive))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, story_smoke::take_still.after(hud))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
         .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
@@ -1500,13 +1504,16 @@ fn main() {
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
+        .add_systems(Update, models::follow_scenery_blocks.after(models::follow_scenery_flag).before(field_screen::update))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
+        // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
+        // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
+        .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
@@ -2687,7 +2694,8 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
+        // The game's sources are in the program (src) and in the base package (app-base/src).
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
@@ -3107,5 +3115,17 @@ mod message_identity_tests {
         assert!(printer.progress().0 >= before, "the same message count goes on");
         printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
         assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
+    }
+}
+
+#[cfg(test)]
+mod scene_order_tests {
+    /// look-viridian-forest-drawn-without-trees: the schedule main() builds asks for a map's scenes after `input` (which runs a LOAD GAME and sets the
+    /// map) and before `rebuild`; the order is read from the source that builds it.
+    #[test]
+    fn keep_scenes_runs_after_input_and_before_rebuild() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
+        assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
     }
 }

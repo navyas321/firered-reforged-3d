@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 // The hidden test switch (a test flag) is named in the shared types' TEST_FLAGS: it is defined there (crate split step 1).
-pub use fr3d_app_base::FORCE;
+pub use crate::FORCE;
 /// A hidden window's losses later than this end as a player's do.
 const EARLY_MS: u128 = 10_000;
 /// The exit code of a game ended by a lost device.
@@ -42,7 +42,7 @@ pub fn mark_start(test: bool) {
     let _ = START.set(Start { at: Instant::now(), test, hidden: started_hidden() });
 }
 
-pub(crate) fn since_start() -> u128 {
+pub fn since_start() -> u128 {
     START.get().map_or(0, |s| s.at.elapsed().as_millis())
 }
 
