@@ -197,6 +197,54 @@ class KindTable(unittest.TestCase):
         rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/ss_anne" for i in r["ids"]}
         self.assertEqual((rows["395"], rows["2ad"], rows["3bf"]), ("floor", "cabin door", "cabin door"))
 
+    def test_the_rooms_pillar_parts_are_recorded_where_the_model_stands_them_and_none_is_made_up(self):
+        """room-wall-corner-posts: a made room 800 x 600 units (8 x 6 cells) with a pillar at its near outer corner, one at an inner corner (where a
+        counter's wall meets the back wall), a part under a pillar (the same pillar), and a plant that is no pillar."""
+        import import_letsgo_rooms as R
+        boxes = {0: ((0, 800), (0, 0), (0, 600)),        # the floor
+                 1: ((0, 40), (0, 300), (0, 40)),          # pillar01 at the outer corner
+                 2: ((300, 340), (0, 300), (200, 240)),    # pillar02 at an inner corner
+                 3: ((5, 35), (0, 300), (5, 35)),          # a part under pillar01
+                 4: ((100, 150), (0, 120), (100, 150)),    # a plant
+                 5: ((0, 30), (0, 200), (0, 30)),          # a part under pillar01 that is no pillar...
+                 6: ((2, 20), (0, 100), (2, 20))}          # ...and a part named pillar under it: still the same pillar
+
+        class Fake:
+            m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar01", "parent": -1}, {"name": "pillar02", "parent": -1},
+                           {"name": "pillar01_cap", "parent": 1}, {"name": "bm_plant01", "parent": -1},
+                           {"name": "bracket", "parent": 1}, {"name": "pillar_inner", "parent": 5}]}
+            key = "t006pc01_00"
+            box = None
+
+            def surface(self, word):
+                return 0 if word == "floor" else None
+
+            def under(self, i):
+                return [i] + ([3] if i == 1 else [])
+
+            def extent(self, bones):
+                bs = [boxes[b] for b in bones]
+                return tuple((min(b[a][0] for b in bs), max(b[a][1] for b in bs)) for a in range(3))
+        got = R.pillar_records(Fake())
+        self.assertEqual(got, [
+            {"part": "pillar01", "at": [0.2, 0.2], "size": [0.4, 3.0, 0.4], "room": [8.0, 6.0]},
+            {"part": "pillar02", "at": [3.2, 2.2], "size": [0.4, 3.0, 0.4], "room": [8.0, 6.0]}])
+        Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "bm_plant01", "parent": -1}]}
+        Fake.box = None
+        self.assertEqual(R.pillar_records(Fake()), [], "a room whose model has no pillar part records none")
+        # a pillar part with no faces stops by name; a model with pillar parts and nothing to count from stops by name
+        Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar09", "parent": -1}]}
+        Fake.box = None
+        Fake.extent = lambda self, bones: ((0, 800), (0, 0), (0, 600)) if bones == [0] else None
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("pillar09", str(stop.exception))
+        Fake.m = {"bones": [{"name": "pillar01", "parent": -1}]}
+        Fake.box = ((-1e9, 1e9), (-1e9, 1e9))
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("t006pc01_00 has pillar parts but no floor, wall or level face", str(stop.exception))
+
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
         share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
@@ -884,10 +932,11 @@ class DrawnFirst(unittest.TestCase):
             self.skipTest(str(e))
         self.assertEqual(len(R.DRAWN_FIRST), 6)
         # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
-        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
-        if os.path.exists(recipes):
+        import scenery_kinds
+        table = scenery_kinds.recipe_table()
+        if table is not None:
             import re
-            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            row = next(r for g in table["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
             self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
         for name in R.DRAWN_FIRST:
             self.assertIn(name, rooms, name)
