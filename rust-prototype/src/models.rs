@@ -2454,13 +2454,6 @@ fn portrait_moment(entry: &serde_json::Value) -> f32 {
     let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
     if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
-/// Whether a battle's person is drawn. RED (side 0) stands in the foreground behind the player's Pokemon for the opening's throw only; once the buttons come up
-/// his back and shoes fill the lower left and show under the move menu (owner photos battle-shoes-in-view), so he is put away for the rest of the battle.
-/// The foe's people stay. A battle not directed (no opening to play) keeps him as it always did.
-fn person_shown(side: usize, directed: bool, in_opening: bool) -> bool {
-    !(side == 0 && directed && !in_opening)
-}
-
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
 }
@@ -2964,7 +2957,8 @@ pub(super) fn update(
                         root.action = Some((LOSE_START, f32::MAX));
                     }
                 }
-                person_shown(side, directed, director.player.in_opening())
+                // Every person of a battle stays in view for all of it, RED too (D-1051, Let's Go): the main view frames him (battle_stage::main_subjects).
+                true
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
@@ -3899,13 +3893,6 @@ mod tests {
             let e = super::water_record(&rec).unwrap_err();
             assert!(e.starts_with("the water record") && e.contains(key), "{what}: {e}");
         }
-    }
-    #[test]
-    fn red_is_put_away_once_the_buttons_are_up_and_the_foes_people_stay() {
-        assert!(super::person_shown(0, true, true), "RED throws in the opening");
-        assert!(!super::person_shown(0, true, false), "his shoes must not show under the move menu");
-        assert!(super::person_shown(0, false, false), "an undirected battle keeps him");
-        assert!(super::person_shown(1, true, false) && super::person_shown(2, true, false), "the foe's people stay");
     }
     use super::bow_clip_frame;
 
