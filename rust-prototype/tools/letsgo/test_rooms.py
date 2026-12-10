@@ -421,6 +421,16 @@ class Rules(unittest.TestCase):
         desk = Fake([("bm_pc01", ((0.0, 50.0), (80.0, 100.0), (0.0, 50.0))), ("desk01", ((0.0, 90.0), (0.0, 80.0), (0.0, 90.0)))])
         self.assertEqual(R.support(desk, 1, desk.parts[0][1]), 2, "a PC on its desk is as before")
 
+    def test_the_offices_real_glass_top_stands_on_its_own_table_base(self):
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "s001r01")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        m = self.R.Model(romfs, "s001r01/s001r0101_00")
+        names = [b["name"] for b in m.m["bones"]]
+        glass = next(i for i, n in enumerate(names) if n.endswith("table01_glass_1"))
+        base = next(i for i, n in enumerate(names) if n.endswith("table01_base_1"))
+        self.assertEqual(self.R.support(m, glass, m.extent([glass])), base, "the Office's own glass top: the table's base, not a plant")
+
     def test_building_of(self):
         b = self.R.building_of
         self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
