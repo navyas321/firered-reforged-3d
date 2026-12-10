@@ -1,0 +1,137 @@
+//! Every shader of the game is compiled the way the game compiles it, with no GPU and no window (row
+//! shaders-compile-in-ci-as-the-game-does; the v0.19.1 and v0.19.2 releases shipped a field shader that did not compile).
+//!
+//! The game's own shader cache (`bevy::shader::ShaderCache`, the one Bevy's `PipelineCache` owns) is filled with the shaders Bevy ships
+//! (read from the dependency crates' own `.wgsl` files, so their imports resolve as they do in the game) and with the game's: Naga-oil's
+//! composer resolves the imports and the defines, and the result is validated by naga with the capabilities of a desktop device. The error
+//! text of a failure is the game's own (`ComposerError::emit_to_string`, as `PipelineCache` prints it).
+//!
+//! A shader is compiled once for each set of defines the game's pipelines give it: the forward pass, with and without the
+//! first set of texture coordinates (a mesh of the world and a mesh with none). A set the game never makes is not asked for: no camera of the game has a prepass and the field material overrides only `fragment_shader` (LgExt), so the shader never runs in one.
+
+use bevy::asset::uuid::Uuid;
+use bevy::asset::AssetId;
+use bevy::render::render_resource::{DownlevelFlags, WgpuFeatures};
+use bevy::shader::{PipelineCacheError, Shader, ShaderCache, ShaderCacheSource, ShaderDefVal, ValidateShader};
+use std::path::{Path, PathBuf};
+
+/// The shader the game's field material runs (`LgExt::fragment_shader`), read as the game reads it.
+const FIELD: &str = include_str!("../shaders/letsgo_field.wgsl");
+
+/// The dependency crates' own `.wgsl` files: (the path it is known by, its source). The `bevy_*` crates of Cargo.lock, found in cargo's
+/// registry (CARGO_HOME, else the user's .cargo): the build has downloaded them, which is why this reads the lock and does not ask
+/// `cargo metadata` (that wants every crate of every platform downloaded).
+fn bevy_shader_files() -> Vec<(String, String)> {
+    let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).expect("Cargo.lock is read");
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".cargo")))
+        .expect("cargo's home is known");
+    let sources: Vec<PathBuf> = std::fs::read_dir(home.join("registry").join("src")).expect("cargo's registry sources are there").flatten().map(|e| e.path()).collect();
+    let mut roots: Vec<PathBuf> = Vec::new();
+    let (mut name, mut version) = (String::new(), String::new());
+    for line in lock.lines() {
+        if let Some(n) = line.strip_prefix("name = \"") {
+            name = n.trim_end_matches('"').to_string();
+        } else if let Some(v) = line.strip_prefix("version = \"") {
+            version = v.trim_end_matches('"').to_string();
+            if name.starts_with("bevy_") {
+                for src in &sources {
+                    let dir = src.join(format!("{name}-{version}")).join("src");
+                    if dir.is_dir() {
+                        roots.push(dir);
+                    }
+                }
+            }
+        }
+    }
+    let mut files = Vec::new();
+    fn walk(dir: &Path, out: &mut Vec<(String, String)>) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.extension().is_some_and(|x| x == "wgsl") {
+                if let Ok(src) = std::fs::read_to_string(&p) {
+                    out.push((p.to_string_lossy().replace('\\', "/"), src));
+                }
+            }
+        }
+    }
+    for r in roots {
+        walk(&r, &mut files);
+    }
+    files
+}
+
+/// What the validator is given in place of the game's device: a desktop one (no optional feature, every downlevel capability).
+fn load_module(_: &(), source: ShaderCacheSource, _: &ValidateShader) -> Result<(), PipelineCacheError> {
+    if let ShaderCacheSource::Naga(module) = source {
+        // wgpu-core's `create_validator` (device/mod.rs): with no optional feature, a device's capabilities are the ones its downlevel flags
+        // give; a desktop device has both (the cube-array textures of the shadow maps are one).
+        let caps = naga::valid::Capabilities::CUBE_ARRAY_TEXTURES | naga::valid::Capabilities::MULTISAMPLED_SHADING;
+        let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps);
+        validator.validate(&module).map(|_| ()).map_err(|e| PipelineCacheError::CreateShaderModule(format!("{:?}", e.into_inner())))?;
+    }
+    Ok(())
+}
+
+fn defs(names: &[&str]) -> Vec<ShaderDefVal> {
+    let mut v: Vec<ShaderDefVal> = names.iter().map(|n| ShaderDefVal::from(*n)).collect();
+    // What every pipeline gets from the device and the view (PipelineCache's global defines, MeshPipeline's view defines).
+    v.push(ShaderDefVal::UInt("AVAILABLE_STORAGE_BUFFER_BINDINGS".into(), 16));
+    v.push(ShaderDefVal::UInt("MAX_DIRECTIONAL_LIGHTS".into(), 10));
+    v.push(ShaderDefVal::UInt("MAX_CASCADES_PER_LIGHT".into(), 4));
+    // A material pipeline sets the group its bindings go in; the check needs only a valid group number.
+    v.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3));
+    v
+}
+
+#[test]
+fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
+    let mut cache: ShaderCache<(), ()> = ShaderCache::new(WgpuFeatures::empty(), DownlevelFlags::all(), load_module);
+    let mut n = 0u128;
+    let mut next_id = || {
+        n += 1;
+        AssetId::<Shader>::Uuid { uuid: Uuid::from_u128(0x5a_0000_0000 + n) }
+    };
+    let library = bevy_shader_files();
+    assert!(library.len() > 40, "the dependency crates' shaders were found: {}", library.len());
+    for (path, src) in &library {
+        let id = next_id();
+        cache.set_shader(id, Shader::from_wgsl(src.clone(), path.clone()));
+    }
+
+    // The game's shaders: (name, source, path, the defines the game's pipelines give it).
+    // The mesh pipeline gives every mesh MESH_PIPELINE and VERTEX_OUTPUT_INSTANCE_INDEX (bevy_pbr mesh.rs specialize):
+    // pbr_fragment.wgsl reads in.instance_index under it.
+    let forward = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
+    let forward_no_uv = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
+    let none: [&str; 0] = [];
+    let mut cases: Vec<(String, &str, String, Vec<ShaderDefVal>)> = Vec::new();
+    for (what, d) in [("forward", &forward[..]), ("forward, no uv", &forward_no_uv[..])] {
+        cases.push((format!("letsgo_field.wgsl ({what})"), FIELD, "shaders/letsgo_field.wgsl".to_string(), defs(d)));
+    }
+    for (what, src, path, d) in [
+        ("battle_start", crate::battle_start::WGSL, "battle_start.wgsl", &none[..]),
+        ("darkness", crate::darkness::WGSL, "darkness.wgsl", &none[..]),
+        ("mosaic", crate::mosaic::WGSL, "mosaic.wgsl", &none[..]),
+        ("weather_screen", crate::weather_screen::WGSL, "weather.wgsl", &none[..]),
+        ("versus_backdrop", crate::versus_backdrop::WGSL, "versus_backdrop.wgsl", &forward[..]),
+    ] {
+        cases.push((format!("{what}.wgsl"), src, path.to_string(), defs(d)));
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    for (name, src, path, d) in cases {
+        let id = next_id();
+        cache.set_shader(id, Shader::from_wgsl(src.to_string(), path));
+        match cache.get(&(), 0, id, &d) {
+            Ok(_) => {}
+            Err(PipelineCacheError::ProcessShaderError(e)) => failures.push(format!("{name}: {}", e.emit_to_string(&cache.composer))),
+            Err(e) => failures.push(format!("{name}: {e}")),
+        }
+    }
+    assert!(failures.is_empty(), "{} shader(s) of the game do not compile:\n{}", failures.len(), failures.join("\n\n"));
+}

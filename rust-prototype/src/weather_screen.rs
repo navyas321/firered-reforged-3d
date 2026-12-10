@@ -40,7 +40,7 @@ const FILE: &str = "battle/weather_fog_horizontal.png";
 /// A cell of the map is 16 pixels on FireRed's screen.
 const CELL_PX: f32 = 16.;
 
-const WGSL: &str = r#"
+pub(crate) const WGSL: &str = r#"
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
 // the fog's eva and evb (sixteenths as fractions)
