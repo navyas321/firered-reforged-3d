@@ -88,13 +88,27 @@ class KindTable(unittest.TestCase):
         """0.20.0 rooms-kanto-rest: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
         corrections row names (the gates' long counters, a metatile the kind table leaves unclear) has that kind, as `kinds_of` reads it."""
         import import_letsgo_rooms as R  # needs the importer's own packages
-        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], tilesets=["a", "b"])
+        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], behaviors=[0, 0, 0, 0x80], tilesets=["a", "b"])
         table = dict(rows=[dict(tileset="a", ids=["000"], kind="floor")])
         fixed = [dict(map="M", at=[1, 0], kind="counter")]
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0)), "floor")
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "M"), "counter")
         self.assertEqual(R.fr_kind_at(fr, table, (0, 0), fixed, "M"), "floor")
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "N"), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 1)), "counter", "MB_COUNTER (0x80) names a counter whatever the table says")
+
+    def test_the_importers_counter_rule_names_the_real_gate_and_tower_counters(self):
+        """MB_COUNTER on the game's real maps (world.json): the importer's `fr_kind_at` names the Route 5 and Route 6 gates' 28 side-counter cells and
+        the Trainer Tower Lobby's eight cells `counter` (the cells the rooms.json hand rows used to name), whatever the kind table calls their metatile."""
+        import import_letsgo_rooms as R  # needs the importer's own packages
+        import game_data
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        table = load("room-kinds.json")
+        gate = [(x, z) for z in range(2, 9) for x in (2, 6)]
+        for name, cells in (("Route5_SouthEntrance", gate), ("Route6_NorthEntrance", gate),
+                            ("TrainerTower_Lobby", [(x, z) for z in range(5, 9) for x in (8, 10)])):
+            for at in cells:
+                self.assertEqual(R.fr_kind_at(world[name], table, at), "counter", (name, at))
 
     def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
         """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
