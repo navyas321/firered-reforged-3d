@@ -8,6 +8,8 @@ pub fn game_data(name: &str) -> std::path::PathBuf {
 }
 /// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
 /// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
+/// A script that starts with no speaker named: its speaker is the person its own commands move or turn (field_screen.rs `person_name`).
+pub const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// The repository's folder, one above the project's (.github/, installer/, captures/): the one place that steps up from PROJECT_ROOT.
 pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
@@ -1750,7 +1752,9 @@ impl Game {
                 // gate before it (the rival battle in Oak's lab) belongs to the story the player
                 // turned off (D-41).
                 let script = if !self.field_scripts && n.graphics == "OBJ_EVENT_GFX_MOM" { format!("{}Heal", n.script) } else { n.script.clone() };
-                self.pending_script = Some((script, n.name.clone()));
+                // A thing (an item ball: FireRed's graphics info says `.inanimate`) is no speaker: its script's own people are.
+                let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
+                self.pending_script = Some((script, speaker));
                 self.script_locked = true;
                 return;
             }

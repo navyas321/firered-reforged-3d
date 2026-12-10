@@ -60,10 +60,10 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
-/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
-/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
-/// carries no tag. Never a label of the game's own.
-const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
+// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
+// carries no tag. Never a label of the game's own.
+use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
     /// A trade's chooser took the boxed Pokemon at (box, place).
@@ -94,7 +94,7 @@ fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<Stri
 
 /// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
 fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
-    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
 #[derive(Resource)]
@@ -8106,6 +8106,56 @@ pub(crate) mod trainer_battle_tests {
         let objects = &ActorData::source().maps["viridian_forest"].objects;
         let seen = objects.iter().find(|o| o.trainer_type != 0).expect("a trainer of Viridian Forest");
         assert!(person_name(map, seen.local_id).is_some_and(|n| !n.is_empty()), "the trainer who sees him is named");
+    }
+    /// look-oak-lab-speaker-tag-item-ball-on-oa: a thing (FireRed's graphics info says `.inanimate`: an item ball, a boulder, a cut tree) is no
+    /// speaker. Talking to one starts its script with the script-follows-speaker marker, not the thing's name; the chip is then the person the
+    /// script's own commands name: Oak, in the lab's starter-ball scripts (he turns to the player), and none for an ordinary item ball.
+    #[test]
+    fn a_thing_is_no_speaker_and_the_person_its_script_names_is() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        // Every thing of every map that has a script, as FireRed's graphics info marks it: the talk starts the script with no speaker's name.
+        let mut things = 0;
+        for m in &world.maps {
+            for n in m.npcs.iter().filter(|n| n.script != "0x0" && ActorData::is_inanimate(&n.graphics)) {
+                let mut game = firered_native_prototype::Game::new(&world, &m.id);
+                game.field_scripts = true;
+                game.interact_at(&world, n.at);
+                assert_eq!(game.pending_script, Some((n.script.clone(), SPEAKER_FROM_SCRIPT.to_owned())), "{}: {} ({})", m.id, n.script, n.graphics);
+                things += 1;
+            }
+        }
+        assert_eq!(things, 389, "the things with a script, over all maps");
+        // The chip: the first person a command names before the first message, as the field's update takes it.
+        let chip = |map: &str, label: &str| {
+            let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            let mut vm = Vm::start(&field, label).unwrap();
+            let mut said = None;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => break,
+                    Step::Host(Host::Message(_)) => break,
+                    Step::Host(host) => {
+                        said = said.or_else(|| host_speaker(world.map(map), &host));
+                    }
+                    _ => {}
+                }
+            }
+            said
+        };
+        // Oak's lab: the starter ball's confirmation turns Oak (local id 4) before he speaks; his name is the chip, never ITEM BALL.
+        let lab = world.map("lab");
+        let oak = lab.npcs.iter().find(|n| n.local_id == 4).expect("Oak");
+        assert!(!oak.name.is_empty() && oak.graphics == "OBJ_EVENT_GFX_PROF_OAK", "{oak:?}");
+        assert_eq!(chip("lab", "PalletTown_ProfessorOaksLab_EventScript_ConfirmStarterChoice"), Some(oak.name.clone()), "the chip is Oak's own name");
+        let ball = lab.npcs.iter().find(|n| n.local_id == 5).expect("the Bulbasaur ball");
+        assert_eq!((ball.script.as_str(), ball.graphics.as_str()), ("PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall", "OBJ_EVENT_GFX_ITEM_BALL"));
+        assert_eq!(person_name(lab, 5), None, "the ball itself is no one to name");
+        // An ordinary item ball on a route: no one speaks, no chip.
+        let (route, found) = world.maps.iter().filter(|m| m.id.starts_with("route")).find_map(|m| m.npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_ITEM_BALL" && n.script != "0x0").map(|n| (m.id.clone(), n.clone()))).expect("an item ball on a route");
+        assert_eq!(chip(&route, &found.script), None, "{route}: picking up an item ball shows no speaker chip");
+        assert_eq!(person_name(world.map(&route), found.local_id), None, "the ball is no one to name");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,

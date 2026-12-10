@@ -87,8 +87,17 @@ for m in world['maps']:
         underfoot=h['underfoot']) for h in m.get('hidden_items',[])]
     maps[m['id']] = dict(number=numbers[m['source']],script=m['source']+'_MapScripts',objects=objects,coords=coords,
         entry_flags=sorted({value(f) for f in flags}),entry_objects=entry_objects,hidden=hidden)
+# The graphics whose info says `.inanimate = TRUE` (item balls, boulders, cut trees, fossils: a thing, not a person; no one speaks as it).
+info = read('src/data/object_events/object_event_graphics_info.h')
+info_inanimate = {}
+for name, body in re.findall(r'gObjectEventGraphicsInfo_(\w+) = \{(.*?)
+\};', info, re.S):
+    found = re.findall(r'\.inanimate = (TRUE|FALSE),', body)
+    if len(found) != 1: raise ValueError('gObjectEventGraphicsInfo_' + name + ' has no single .inanimate')
+    info_inanimate[name] = found[0] == 'TRUE'
+inanimate = sorted(g for g, i in re.findall(r'\[(OBJ_EVENT_GFX_\w+)\]\s*=\s*&gObjectEventGraphicsInfo_(\w+)', read('src/data/object_events/object_event_graphics_info_pointers.h')) if info_inanimate[i])
 for path in ['src/script_movement.c','src/event_object_movement.c','src/script.c','src/scrcmd.c','src/field_control_avatar.c']:
     read(path)
-(ROOT/'data/actors.json').write_text(json.dumps(dict(revision=REV,maps=maps),indent=2)+'\n')
+(ROOT/'data/actors.json').write_text(json.dumps(dict(revision=REV,inanimate=inanimate,maps=maps),indent=2)+'\n')
 (ROOT/'data/actors-provenance.json').write_text(json.dumps(dict(revision=REV,sources=sources,status='Native partial actor/scene port; detailed fidelity unverified.'),indent=2)+'\n')
 print('Imported',sum(len(m['objects']) for m in maps.values()),'objects,',sum(len(m['coords']) for m in maps.values()),'coordinate triggers and',sum(len(m['hidden']) for m in maps.values()),'hidden items')
