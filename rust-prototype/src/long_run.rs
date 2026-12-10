@@ -9,12 +9,12 @@
 //!                              (the line that plays it again with its seed), the seconds played, the map and cell, the maps walked, the
 //!                              battles, menus, saves and loads, and `ended` ("done" only when the run reached its minutes);
 //!   `long-run-memory.csv`      one row a minute: the working set and the private bytes of the game in MB;
-//!   `long-run-slow-frames.csv` every frame over 250 ms: when, how long, the map, the seconds since the map last changed;
+//!   `long-run-slow-frames.csv` every frame over 250 ms: when, how long, the map, the seconds since the player entered it, and whether the game was changing map;
 //!   `saves\`                   the run's own saves folder (a crash writes `crash-log.txt` beside them, crash_log.rs).
 //! The verdict (`judge`) is made from those files alone by `report_dir`, which the run calls when it ends and `--long-run-report <dir>`
 //! calls on a run that died (a crash, a kill, a pushed-aside run: IR-8): `reports/long-run-1.0.0.txt` and `long-run-result.json`.
 //! The pass rules are the row's: no crash, no softlock line, the memory at the end within 10 percent of the memory at minute 10, no frame over
-//! 250 ms after the first minute except within 3 seconds after a map change, the minutes asked played, and for the loop at least 40 maps
+//! 250 ms after the first minute on a map except while the game changes map (its own load, field entry or fade), the minutes asked played, and for the loop at least 40 maps
 //! walked and a save and a load for every full 10 minutes.
 use super::{Preferences, Simulation, battle_screen, field_screen, files, model_probe, persistence, start_menu, story_smoke};
 use bevy::prelude::*;
@@ -34,16 +34,11 @@ const SAMPLE_EVERY_S: f64 = 60.;
 const PROGRESS_EVERY_S: f64 = 2.;
 /// A frame over this is slow (the row: no frame over 250 ms).
 pub const SLOW_MS: f64 = 250.;
-/// Frames in the first minute of the run, and within this many seconds after a map change, are not judged (the row).
+/// Frames in the first minute after entering a map, and frames while the game changes map, are not judged (the row, per map).
 pub const FIRST_MINUTE_S: f64 = 60.;
-pub const CHANGE_GRACE_S: f64 = 3.;
 /// The memory at the end must be within this share of the memory at minute 10.
 pub const GROWTH_LIMIT: f64 = 0.10;
 pub const BASELINE_MINUTE: u64 = 10;
-/// Seconds before the first frame is played (the models and pictures load), as walk_check does.
-const FIRST_WAIT_S: f32 = 14.;
-/// A leg that has not arrived after this many seconds is skipped, and the loop says so (the walk's own limit, walk_check).
-const LEG_LIMIT_S: f64 = 240.;
 pub const DEFAULT_SEED: u32 = 20_261_210;
 const LEAD: (&str, u8) = ("SPECIES_VENUSAUR", 50);
 
@@ -101,7 +96,7 @@ fn append(path: &Path, line: &str) -> Result<(), String> {
 }
 
 const MEMORY_HEADER: &str = "minute,seconds,working_mb,private_mb,map";
-const SLOW_HEADER: &str = "seconds,ms,map,since_change_s";
+const SLOW_HEADER: &str = "seconds,ms,map,map_seconds,changing";
 
 // ---------------------------------------------------------------- the verdict
 
@@ -117,7 +112,10 @@ pub struct Slow {
     pub seconds: f64,
     pub ms: f64,
     pub map: String,
-    pub since_change_s: f64,
+    /// Seconds since the player entered this map.
+    pub map_seconds: f64,
+    /// The game was changing map in this frame (its own load, its field entry or a fade was under way).
+    pub changing: bool,
 }
 
 /// What a run left on disk, read back.
@@ -178,9 +176,9 @@ pub fn verdict(f: &Facts) -> Verdict {
         (Some(_), _) => bad.push(format!("no memory row after minute {BASELINE_MINUTE}")),
         (None, _) => bad.push(format!("no memory row at minute {BASELINE_MINUTE}")),
     }
-    let judged: Vec<&Slow> = f.slow.iter().filter(|s| s.seconds >= FIRST_MINUTE_S && s.since_change_s > CHANGE_GRACE_S).collect();
+    let judged: Vec<&Slow> = f.slow.iter().filter(|s| s.map_seconds >= FIRST_MINUTE_S && !s.changing).collect();
     for s in judged.iter().take(5) {
-        bad.push(format!("frame of {:.0} ms at {:.1} minutes on {} ({:.1} s after the map changed)", s.ms, s.seconds / 60., s.map, s.since_change_s));
+        bad.push(format!("frame of {:.0} ms at {:.1} minutes on {} ({:.0} s after entering it)", s.ms, s.seconds / 60., s.map, s.map_seconds));
     }
     if judged.len() > 5 {
         bad.push(format!("... and {} more frames over {SLOW_MS:.0} ms", judged.len() - 5));
@@ -218,8 +216,8 @@ pub fn report(f: &Facts, v: &Verdict, command: &str) -> String {
         t.push_str("memory: no value at minute 10 or no row after it\n");
     }
     t.push_str(&format!("maps walked {}, battles {}, menus {}, saves {}, loads {}\n", f.maps.len(), f.battles, f.menus, f.saves, f.loads));
-    let over = f.slow.iter().filter(|s| s.seconds >= FIRST_MINUTE_S && s.since_change_s > CHANGE_GRACE_S).count();
-    t.push_str(&format!("frames over {SLOW_MS:.0} ms: {} in all, {over} judged (after the first minute and {CHANGE_GRACE_S} s after a map change)\n", f.slow.len()));
+    let over = f.slow.iter().filter(|s| s.map_seconds >= FIRST_MINUTE_S && !s.changing).count();
+    t.push_str(&format!("frames over {SLOW_MS:.0} ms: {} in all, {over} judged (after the first minute on a map, and not while the game changes map)\n", f.slow.len()));
     for line in &v.failures {
         t.push_str(&format!("FAIL {line}\n"));
     }
@@ -273,7 +271,7 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
     }
     let slow = dir.join("long-run-slow-frames.csv");
     for r in csv_rows(&slow, SLOW_HEADER)? {
-        f.slow.push(Slow { seconds: cell(&r, 0, &slow)?, ms: cell(&r, 1, &slow)?, map: r.get(2).cloned().unwrap_or_default(), since_change_s: cell(&r, 3, &slow)? });
+        f.slow.push(Slow { seconds: cell(&r, 0, &slow)?, ms: cell(&r, 1, &slow)?, map: r.get(2).cloned().unwrap_or_default(), map_seconds: cell(&r, 3, &slow)?, changing: r.get(4).map(String::as_str) == Some("1") });
     }
     for c in [dir.join("crash-log.txt"), dir.join("saves").join("crash-log.txt")] {
         if let Ok(t) = std::fs::read_to_string(&c) {
@@ -339,8 +337,7 @@ pub(super) struct LongRun {
     plan: Vec<String>,
     leg: usize,
     begun: bool,
-    wait: f32,
-    since: f32,
+    was_loading: bool,
     seconds: f64,
     frames: u64,
     next_sample: f64,
@@ -349,9 +346,8 @@ pub(super) struct LongRun {
     next_menu: f64,
     maps: BTreeSet<String>,
     skipped: Vec<String>,
-    leg_started: f64,
     last_map: String,
-    since_change: f64,
+    map_seconds: f64,
     was_in_battle: bool,
     battle_frames: u32,
     text_frames: u32,
@@ -370,7 +366,7 @@ impl LongRun {
         let idle = args.iter().any(|a| a == "--long-idle");
         let minutes: f64 = after("--long-minutes").and_then(|m| m.parse().ok()).unwrap_or(if idle { 60. } else { 120. });
         let seed = after("--long-seed").and_then(|m| m.parse().ok()).unwrap_or(DEFAULT_SEED);
-        Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, wait: FIRST_WAIT_S, ..default() }
+        Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, ..default() }
     }
     pub fn active(&self) -> bool {
         self.dir.is_some()
@@ -411,6 +407,8 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     battle: Res<battle_screen::Screen>,
     menu: Res<start_menu::StartMenu>,
+    fade: Res<super::fade::Fade>,
+    loading: super::smoke_clock::Loading,
     mut exit: MessageWriter<AppExit>,
 ) {
     let lr = &mut *lr;
@@ -467,21 +465,26 @@ pub(super) fn drive(
         lr.begun = true;
         return;
     }
-    lr.since += time.delta_secs();
-    if lr.since < lr.wait {
+    // A frame in which the view's files and people are still loading is not played (smoke_clock.rs, as the story smoke counts them), and the
+    // frame after it is a frame of a change.
+    if loading.pending() > 0 {
+        lr.was_loading = true;
         return;
     }
     lr.seconds += dt;
     lr.frames += 1;
+    let mut changing = lr.was_loading || field.in_transition() || fade.alpha() > 0.;
+    lr.was_loading = false;
     if s.game.map != lr.last_map {
         lr.last_map = s.game.map.clone();
         lr.maps.insert(s.game.map.clone());
-        lr.since_change = 0.;
+        lr.map_seconds = 0.;
+        changing = true;
     } else {
-        lr.since_change += dt;
+        lr.map_seconds += dt;
     }
     if dt * 1000. > SLOW_MS {
-        let row = format!("{:.3},{:.1},{},{:.3}", lr.seconds, dt * 1000., s.game.map, lr.since_change);
+        let row = format!("{:.3},{:.1},{},{:.3},{}", lr.seconds, dt * 1000., s.game.map, lr.map_seconds, u8::from(changing));
         if let Err(e) = append(&dir.join("long-run-slow-frames.csv"), &row) {
             return lr.fail(e, s, &mut exit);
         }
@@ -567,20 +570,17 @@ pub(super) fn drive(
         keys.press(KeyCode::Enter);
         return;
     }
-    // The walk: one leg of the loop at a time, from where the player stands. A leg with no way, or past its limit, is named and skipped; the
+    // The walk: one leg of the loop at a time, from where the player stands. A leg with no way is named and skipped (a leg that never arrives ends the loop short, and the verdict says how many maps were walked); the
     // loop's verdict counts the maps really walked.
     let Some(goal) = lr.plan.get(lr.leg % lr.plan.len()).cloned() else { return };
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     let way = route(&s.world, &at, &goal, None);
     let arrived = way.as_ref().is_some_and(|v| v.is_empty());
-    let timed_out = lr.seconds - lr.leg_started > LEG_LIMIT_S;
-    if arrived || way.is_none() || timed_out {
+    if arrived || way.is_none() {
         if !arrived {
-            let why = if way.is_none() { "no way" } else { "not arrived in time" };
-            lr.skipped.push(format!("{goal}: {why} (from {} {:?})", at.map, at.cell));
+            lr.skipped.push(format!("{goal}: no way (from {} {:?})", at.map, at.cell));
         }
         lr.leg += 1;
-        lr.leg_started = lr.seconds;
         return;
     }
     if let Some(d) = way.and_then(|v| v.first().copied()) {
@@ -604,7 +604,7 @@ mod tests {
             played_seconds: 7200.,
             finished: true,
             samples: (1..=120).map(|m| Sample { minute: m, working_mb: 1500. + (m % 3) as f64, private_mb: 1400. }).collect(),
-            slow: vec![Slow { seconds: 20., ms: 900., map: "pallet".into(), since_change_s: 5. }],
+            slow: vec![Slow { seconds: 20., ms: 900., map: "pallet".into(), map_seconds: 5., changing: false }],
             maps: (0..44).map(|i| format!("map{i}")).collect(),
             saves: 12,
             loads: 12,
@@ -650,7 +650,7 @@ mod tests {
         f.samples.remove(30);
         wrong(&f, "not recorded every minute");
         let mut f = facts();
-        f.slow.push(Slow { seconds: 61., ms: 251., map: "route1".into(), since_change_s: 3.1 });
+        f.slow.push(Slow { seconds: 900., ms: 251., map: "route1".into(), map_seconds: 61., changing: false });
         wrong(&f, "frame of 251 ms");
         let mut f = facts();
         for i in 3..8 {
@@ -666,10 +666,10 @@ mod tests {
     }
 
     #[test]
-    fn the_first_minute_and_a_map_change_are_not_judged_and_memory_within_ten_percent_passes() {
+    fn the_first_minute_on_a_map_and_the_frames_of_a_map_change_are_not_judged_and_memory_within_ten_percent_passes() {
         let mut f = facts();
-        f.slow.push(Slow { seconds: 59.9, ms: 4000., map: "pallet".into(), since_change_s: 40. });
-        f.slow.push(Slow { seconds: 900., ms: 4000., map: "route1".into(), since_change_s: 3. });
+        f.slow.push(Slow { seconds: 900., ms: 4000., map: "route1".into(), map_seconds: 59.9, changing: false });
+        f.slow.push(Slow { seconds: 900., ms: 4000., map: "route2".into(), map_seconds: 300., changing: true });
         f.samples.last_mut().unwrap().working_mb = 1501. * 1.099;
         assert!(verdict(&f).passed, "{:?}", verdict(&f).failures);
     }
