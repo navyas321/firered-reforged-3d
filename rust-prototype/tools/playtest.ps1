@@ -1561,7 +1561,8 @@ function Invoke-Round {
                     # The first game holds its memory only once it lives: this job starts, and its free-memory check runs, after the first game's first
                     # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
                     $prev = $started[$started.Count - 1]
-                    [void](Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since)
+                    $seen = Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since
+                    Say ("round: {0} {1} at {2:HH:mm:ss}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), (Get-Date), $j.run_id)
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
