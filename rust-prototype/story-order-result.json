@@ -121,9 +121,9 @@
   {
     "beat": "A second Pokemon: EEVEE from the roof room",
     "map": "celadon_condo_roof_room",
-    "result": "not checked",
+    "result": "in order",
     "who": "EeveeBall",
-    "why": "a result whose command is not read; a result whose command is not read"
+    "why": "a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "The switch behind the poster",
@@ -303,9 +303,9 @@
   {
     "beat": "LAPRAS from Silph Co.",
     "map": "silph_co_7f",
-    "result": "not checked",
+    "result": "in order",
     "who": "LaprasGuy",
-    "why": "a result whose command is not read; a result whose command is not read"
+    "why": "a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "GIOVANNI on 11F",
