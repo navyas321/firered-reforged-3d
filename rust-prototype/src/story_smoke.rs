@@ -521,6 +521,8 @@ struct Teach {
     note: String,
     /// No TM CASE in the KEY ITEMS pocket was said once.
     no_case: bool,
+    /// No party card marked ABLE was said once.
+    no_able: bool,
 }
 
 impl StorySmoke {
@@ -1743,7 +1745,7 @@ pub(super) fn drive(
                 sm.beat_t = 0;
                 sm.note(format!("training on {map}: the lead is level {lead}"));
             }
-            if lead >= level {
+            if goal_met(lead, level) {
                 sm.grass = None;
                 next(sm);
                 return;
@@ -1902,9 +1904,20 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
     false
 }
 
-/// CUT taught to the lead from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
-/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first), and A goes on
-/// through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT and every menu is shut.
+/// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
+fn goal_met(lead: u8, level: u8) -> bool {
+    lead >= level
+}
+
+/// The first party card the chooser marks ABLE (None when none is).
+fn able_card(verdicts: &[Option<&str>]) -> Option<usize> {
+    verdicts.iter().position(|v| *v == Some("ABLE"))
+}
+
+/// CUT taught from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
+/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first card the chooser marks
+/// ABLE, D-1029), and A goes on through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT
+/// and every menu is shut.
 fn teach(
     sm: &mut StorySmoke,
     session: &persistence::Session,
@@ -1935,8 +1948,25 @@ fn teach(
         return false;
     }
     if team.open {
-        // The chooser and the lines after it: A (the first card is where the cursor starts).
-        keys.press(KeyCode::Space);
+        // The chooser and the lines after it. A card the party screen marks ABLE (D-1029: the lead cannot always learn the move; the chooser's
+        // own word, `pokemon_screen::verdict`): the cursor goes to the first one and A is pressed there. Lines after the pick (no chooser) take A.
+        let rules = session.state.rules();
+        let verdicts: Vec<Option<&'static str>> = session.state.party.iter().map(|p| super::pokemon_screen::verdict(team, &session.data, p, rules)).collect();
+        if verdicts.iter().all(Option::is_none) {
+            keys.press(KeyCode::Space);
+        } else if let Some(able) = able_card(&verdicts) {
+            match team.cursor.cmp(&able) {
+                std::cmp::Ordering::Less => keys.press(KeyCode::ArrowDown),
+                std::cmp::Ordering::Greater => keys.press(KeyCode::ArrowUp),
+                std::cmp::Ordering::Equal => keys.press(KeyCode::Space),
+            }
+        } else {
+            if !sm.teach.no_able {
+                sm.teach.no_able = true;
+                sm.note("teaching CUT: no party card is marked ABLE".to_string());
+            }
+            keys.press(KeyCode::Escape);
+        }
         sm.teach.wait = 14;
     } else if bag.open {
         if shown.shown.pocket == "TM CASE" {
@@ -2222,6 +2252,36 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// D-1029: the training goal is met AT its level and above it (a given MEWTWO at 100 trains no more), not only on equality; below it the smoke trains.
+    #[test]
+    fn the_training_goal_is_met_at_or_above_its_level() {
+        use super::goal_met;
+        assert!(goal_met(21, 21) && goal_met(100, 21) && !goal_met(20, 21));
+    }
+
+    /// D-1029: the move is taught to the first card the party screen marks ABLE, never to the lead because it is first: the verdicts are the real
+    /// `pokemon_screen::verdict` of a TM chooser over a real party on the game's data (a PIKACHU cannot learn CUT, a SQUIRTLE cannot (the game's own table), a BULBASAUR can,
+    /// a BULBASAUR that knows it is LEARNED); no ABLE card is None (the smoke then notes it once and closes the chooser, it does not press A on a card that cannot learn).
+    #[test]
+    fn the_teaching_goes_to_the_first_card_marked_able() {
+        use super::able_card;
+        use firered_native_prototype::core::{self, Pokemon};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str| Pokemon::create(&d, &mut rng, d.ids[name], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let (pikachu, bulbasaur, squirtle) = (mon("SPECIES_PIKACHU"), mon("SPECIES_BULBASAUR"), mon("SPECIES_SQUIRTLE"));
+        let mut knows = bulbasaur.clone();
+        knows.moves = [d.ids["MOVE_CUT"], 0, 0, 0];
+        let mut team = crate::team_screen::Team::default();
+        team.open_for_item(d.ids["ITEM_HM01"]);
+        let rules = core::Rules::firered();
+        let verdicts = |party: &[Pokemon]| -> Vec<Option<&'static str>> { party.iter().map(|p| crate::pokemon_screen::verdict(&team, &d, p, rules)).collect() };
+        let party = [pikachu.clone(), knows.clone(), squirtle.clone(), bulbasaur.clone()];
+        assert_eq!(verdicts(&party), [Some("NOT ABLE"), Some("LEARNED"), Some("NOT ABLE"), Some("ABLE")]);
+        assert_eq!(able_card(&verdicts(&party)), Some(3));
+        assert_eq!(able_card(&verdicts(&[pikachu, knows])), None);
+    }
+
     /// stills7-brock-badge-dark: a beat met while the field fades in from a battle (Brock's BOULDERBADGE, set by the gym's script as the
     /// battle returns) is pictured only once the screen is lit. The battle's own return (Beat::Return) is played: black over the field while
     /// it fades out, the LeaveBattle cue, then the field fading in: the screen is not lit until its black is gone.

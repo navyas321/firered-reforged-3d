@@ -142,7 +142,9 @@ def test_the_named_maps_are_cleared_after_the_released_importer_has_hashed_every
 def test_every_area_a_scenery_row_names_is_a_map_the_importer_makes():
     """Setup passes the areas of the rows it makes as FR3D_LETSGO_FIELD_MAPS; a row naming something else would stop an update."""
     known = set(f.MAPS) | set(f.HARBOURS) | set(f.sevii_made(f.world()))   # a missing data/world.json stops the test by name (FileNotFoundError), never skips it
-    table = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json'), encoding='utf-8'))
+    import scenery_kinds
+    table = scenery_kinds.recipe_table()      # the join of installer/recipes by tools/join_recipes.py, as the build makes it (D-1039: no recipes.json in a commit)
+    assert table is not None, 'installer/recipes and tools/join_recipes.py are not beside the importer tools: the recipe table cannot be made'
     scenery = next(r for r in table['recipes'] if r['group'] == 'letsgo_scenery')
     bad = {r['id']: [a for a in r['areas'] if a not in known] for r in scenery['rows'] if isinstance(r['areas'], list)}
     bad = {k: v for k, v in bad.items() if v}
