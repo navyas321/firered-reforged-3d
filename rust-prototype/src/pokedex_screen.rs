@@ -370,7 +370,7 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
         }
     };
     let picture = match area_pictures() {
-        Ok(pictures) => pa::compose(&pictures, page),
+        Ok(pictures) => pa::compose(pictures, page),
         Err(why) => {
             stopped("The AREA map is not in this install yet: run Setup again to add it.".to_string(), format!("the AREA page has no pictures: {why}"));
             return false;
@@ -424,7 +424,18 @@ fn area_tab(root: &mut ChildSpawnerCommands, kit: &Kit, images: &mut Assets<Imag
 
 /// The pictures of the area map, read from the player's file (Setup's import_battle_art.py pokedex_area_art); the reason when one is not there
 /// or not a picture (the install has not run the recipe row `pokedex-area-page`'s Setup).
-fn area_pictures() -> Result<firered_native_prototype::pokedex_area::Pictures, String> {
+/// Read and decoded once, the first time the page is drawn (the screen redraws on every cursor move); a page whose pictures are not there reads
+/// them again next time, so a Setup run later in the session is seen. The pictures themselves never change.
+fn area_pictures() -> Result<&'static firered_native_prototype::pokedex_area::Pictures, String> {
+    static PICTURES: std::sync::OnceLock<firered_native_prototype::pokedex_area::Pictures> = std::sync::OnceLock::new();
+    if let Some(done) = PICTURES.get() {
+        return Ok(done);
+    }
+    let read = read_area_pictures()?;
+    Ok(PICTURES.get_or_init(|| read))
+}
+
+fn read_area_pictures() -> Result<firered_native_prototype::pokedex_area::Pictures, String> {
     use firered_native_prototype::pokedex_area::{Picture, Pictures};
     let load = |name: &str| -> Result<Picture, String> {
         let path = super::models::asset_root().join("battle").join(name);

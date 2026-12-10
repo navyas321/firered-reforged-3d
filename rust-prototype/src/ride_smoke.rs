@@ -283,6 +283,8 @@ pub(super) struct RideSmoke {
     cam_mark: Option<Vec3>,
     at: usize,
     t: u32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// The game's tick count and place when a walk started.
     ticks_from: u64,
@@ -980,7 +982,7 @@ pub(super) fn drive(
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery, catalog): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>, Res<super::models::Catalog>),
-    (fame, weather, server, mut view): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>, ResMut<super::world_shots::ViewOverride>),
+    (fame, weather, server, mut view, loading): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>, ResMut<super::world_shots::ViewOverride>, super::smoke_clock::Loading),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
 ) {
@@ -991,10 +993,15 @@ pub(super) fn drive(
     }
     // A picture asked for waits for the render side's uploads (flat_check::release_shots), then for its file to be written: the script holds
     // still till it is saved, so it shows the place it was asked for in, and no step after it (nor the run's end) comes before it is on disk.
+    // (The held frames are not counted: the hold comes before the count, as it came before the old counter.)
     if holds(sm, !asked.is_empty()) {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyO, KeyCode::Tab] {
         keys.release(k);

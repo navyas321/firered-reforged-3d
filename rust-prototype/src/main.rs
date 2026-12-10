@@ -52,6 +52,8 @@ mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+#[cfg(all(test, feature = "shader-check"))]
+mod shader_compile;
 mod evolution_screen;
 mod trade_cable;
 mod trade_cable_screen;
@@ -128,6 +130,7 @@ mod slice_start;
 mod setup_marker;
 mod story_bot;
 mod smoke;
+mod smoke_clock;
 mod motion_probe;
 mod grass_smoke;
 mod roaming;
@@ -941,10 +944,16 @@ fn main() {
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }
+    // FireRed's own part of Setup never made (no battle pictures, music or item pictures): the player is told, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::never_made(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
         }
@@ -952,13 +961,13 @@ fn main() {
     // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_scenery(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_items(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     let pos = cell_position(game.position);
@@ -1742,7 +1751,7 @@ fn main() {
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
@@ -1772,7 +1781,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -1786,7 +1795,7 @@ fn main() {
                 field_screen::update,
                 roaming::update,
                 persistence::update,
-                presentation::rebuild,
+                presentation::rebuild.run_if(title_gate::world_may_start),
                 presentation::animate,
                 presentation::effects,
                 (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
@@ -1832,8 +1841,9 @@ fn input(
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
         if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         }
         let world = s.world.clone();
         title_screen.open_on(session.folder(), &world);
@@ -1846,7 +1856,7 @@ fn input(
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
-            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), crate::persistence::NOTE_FRAMES)),
         }
     }
     if let Some(act) = title_screen.pending.take() {
@@ -1965,7 +1975,7 @@ fn input(
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
-            Err(line) => session.notice = Some((line, 4.)),
+            Err(line) => session.notice = Some((line, crate::persistence::NOTE_FRAMES)),
         }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
@@ -1988,8 +1998,9 @@ fn input(
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;
@@ -2346,41 +2357,25 @@ fn input(
     s.game.allow_diagonal = p.third_person && p.diagonal;
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
-fn advance(
-    mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
-    time: Res<Time>,
-    replay: Res<smoke::Replay>,
-    battle: Res<battle_screen::Screen>,
-    scenery: Res<models::Scenery>,
-    up: Res<screens_up::ScreensUp>,
-) {
-    s.ticks = 0;
-    if up.0 || battle.active {
-        return;
-    }
-    let free_mode = p.free_move && p.third_person;
-    if free_mode != s.free_active && !s.game.busy() {
-        s.free = firered_native_prototype::free::Controller::new(&s.game);
-        s.free_active = free_mode;
-        s.free_prev = None;
-    }
-    s.accumulator += if replay.enabled {
-        1. / TICK_HZ
-    } else {
-        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
-    };
+/// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
+/// (FireRed runs the step's events on the tick it ends: field_control_avatar.c 137-142: the coord trigger, the encounter roll, the step
+/// counters, on the cell he stands on). It returns true when it started something that takes the frame (a script, a dialogue, a battle, or
+/// an error): the frame's ticks stop there, and the ticks still due wait for the next frame. A frame that ran on into the tick that begins
+/// the next step (a held key does, on the very next tick) therefore passes no cell without its events, and nothing else stops a frame: the
+/// ticks due in a frame all run, whatever the game's speed.
+fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
         let before = s.game.map.clone();
+        let ended = s.game.step_ended_at;
         let controls = s.controls;
         let vector = s.free_vector;
         let active = s.free_active;
         s.free_prev = Some([s.free.position[0], s.free.position[1], s.free.height]);
         let Simulation {
             game, world, free, ..
-        } = &mut *s;
+        } = &mut **s;
         if active {
             free.tick(game, world, vector, controls.run, controls.interact);
         } else {
@@ -2415,7 +2410,56 @@ fn advance(
                 s.game.map
             );
         }
+        // A step ended on this tick: its events run now, on the cell he stands on, before the next tick. Where they started something, this
+        // frame's ticks stop (the rest wait for the next frame).
+        if s.game.step_ended_at != ended && step_events(s) {
+            break;
+        }
     }
+}
+
+fn advance(
+    mut s: ResMut<Simulation>,
+    p: Res<Preferences>,
+    time: Res<Time>,
+    replay: Res<smoke::Replay>,
+    mut battle: ResMut<battle_screen::Screen>,
+    scenery: Res<models::Scenery>,
+    up: Res<screens_up::ScreensUp>,
+    (mut field, mut session, roamers, mut sound, field_replay): (
+        ResMut<field_screen::Field>,
+        ResMut<persistence::Session>,
+        Res<roaming::Roamers>,
+        ResMut<sound_device::SoundPlayer>,
+        Res<field_screen::Replay>,
+    ),
+) {
+    s.ticks = 0;
+    if up.0 || battle.active {
+        return;
+    }
+    let free_mode = p.free_move && p.third_person;
+    if free_mode != s.free_active && !s.game.busy() {
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.free_active = free_mode;
+        s.free_prev = None;
+    }
+    s.accumulator += if replay.enabled {
+        1. / TICK_HZ
+    } else {
+        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
+    };
+    // The step's events run in the loop, on the tick a step ended: one owner for a step the loop ran. `started` (a script started earlier
+    // in this frame) is the loop's own flag: the stop rule ends the frame's ticks on the call that started something, so it is false here
+    // by construction. What still reaches `field_screen::update`'s own call, which keeps its `last_step_cell` guard (a cell is handled
+    // once, by whichever sees it first): a step the loop did not run (free movement, where the player moves by `free.tick` and no step
+    // ends: the cell changes), a placement (a warp, a door, a load: the cell is new on the frame `update` sees it), and a frame whose
+    // ticks stopped on a started script (its events end with the script).
+    let mut started = false;
+    run_ticks(&mut s, |s| {
+        started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
+        started
+    });
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -2482,6 +2526,29 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::F34 => p.dense_particles,
         _ => false,
     }
+}
+/// The item PC's quantity box says "<question><amount>" (`field_screen` builds the page with `item_pc::amount_text`): the pages with the page `index`
+/// cut to the question, the question and the amount. `amount` None (the quantity is not asked): the page whole and no amount. A page that does not
+/// end with the amount the game says it has is a fault in the game's own page and stops here.
+fn item_pc_keyed(pages: &[String], index: usize, page: &str, amount: Option<&str>) -> (Vec<String>, String, String) {
+    let Some(amount) = amount else { return (pages.to_vec(), page.to_string(), String::new()) };
+    let question = page.strip_suffix(amount).unwrap_or_else(|| panic!("the item PC's quantity page {page:?} does not end with its amount {amount:?}"));
+    let mut keyed = pages.to_vec();
+    keyed[index] = question.to_string();
+    (keyed, question.to_string(), amount.to_string())
+}
+/// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
+/// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
+/// what was already on screen.
+fn with_printed_page(printed: String, body: &str, said: usize, box_of_a_line: bool) -> String {
+    if box_of_a_line {
+        return printed;
+    }
+    let mut shown = printed;
+    if let Some(rest) = body.get(said..).filter(|r| !r.is_empty()) {
+        add_line(&mut shown, rest.trim_start_matches('\n'));
+    }
+    shown
 }
 /// One more line for the text box (no empty first line when the box holds only this one).
 fn add_line(body: &mut String, line: &str) {
@@ -2607,8 +2674,13 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
-            if box_of_a_line { printed } else { body }
+            // The item PC (item_pc.c): the quantity question and the lists' lines (the storages' descriptions, "X is selected.", the WITHDRAW and
+            // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
+            // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
+            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
+            let mut printed = printer.print_message(field.messages, &keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
+            printed.push_str(&amount);
+            with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
             printer.clear();
@@ -3082,4 +3154,218 @@ mod play_tests {
 /// and the extra friendship when it grows fond there).
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
+}
+
+/// A frame that holds two game ticks runs the events of a step on the tick the step ended (`run_ticks`'s hook, before the next tick moves the
+/// player): the field's step events look at the cell he stands on once a frame and only while no step is under way, so a frame that ran on
+/// into the next step's first tick would pass the cell without them. The frame's ticks stop where an event started something.
+#[cfg(test)]
+mod tick_frame_tests {
+    use super::*;
+    use firered_native_prototype::{collision, Collision, Motion, EAST};
+
+    /// Route 1 with the player on the last tick of a step east onto `to` (three open cells in a row), a key held east, and `ticks` ticks of time due.
+    fn route_1_ending_a_step(ticks: f64, left: u8) -> (Simulation, Cell) {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let from = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Cell(x, y)))
+            .find(|c| {
+                let (b, e) = (c.offset(EAST), c.offset(EAST).offset(EAST));
+                [*c, b, e].iter().all(|p| m.walkable(*p) && m.behavior(*p) == m.behavior(*c))
+                    && collision(&world, "route1", *c, 0, EAST) == Collision::None
+                    && collision(&world, "route1", b, 0, EAST) == Collision::None
+            })
+            .expect("three open cells in a row on Route 1");
+        let to = from.offset(EAST);
+        let mut game = Game::new(&world, "route1");
+        game.position = from;
+        game.facing = EAST;
+        game.motion = Some(Motion { from, to, target_map: "route1".into(), ticks: 16 - left, duration: 16, jump: false });
+        let s = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0., 0.],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: false,
+            ticks: 0,
+            accumulator: ticks / TICK_HZ,
+            controls: Input { direction: Some(EAST), run: false, interact: false },
+            moving: false,
+            dirty: false,
+        };
+        (s, to)
+    }
+
+    /// What the step-events hook saw: where he stood and how many ticks the game had run, when it was called.
+    #[derive(Debug, PartialEq)]
+    struct Call {
+        at: Cell,
+        ticks: u64,
+        step_ended_at: u64,
+        moving: bool,
+    }
+
+    /// Runs one frame of `ticks` ticks of time (a half tick over) that ends a step on its first tick, the hook answering `stops` each time.
+    fn frame(ticks: f64, left: u8, stops: bool) -> (Box<Simulation>, Cell, Vec<Call>, u64) {
+        let (s, to) = route_1_ending_a_step(ticks + 0.5, left);
+        let mut s = Box::new(s);
+        let before = s.game.ticks;
+        let mut calls = Vec::new();
+        run_ticks(&mut s, |s| {
+            calls.push(Call { at: s.game.position, ticks: s.game.ticks, step_ended_at: s.game.step_ended_at, moving: s.game.motion.is_some() });
+            stops
+        });
+        let ran = s.game.ticks - before;
+        (s, to, calls, ran)
+    }
+
+    /// The hook (a recorder: the real `step_events` is not run here) is called once, on the tick the step ended, with no step under way, at the
+    /// game's own speed (1 tick a frame: only one tick is due, so this shows the call is made, and once) and at 4x (4 ticks a frame: the frame
+    /// runs on into the next step's ticks, the held key begins it on the very next tick, and every tick due runs). The line stopped the frame
+    /// on the step's end and ran one tick a frame, so only the 4x case separates the two loops.
+    #[test]
+    fn a_steps_events_are_called_once_on_the_tick_it_ended_and_every_tick_due_runs_at_4x() {
+        for speed in [1u64, 4] {
+            let (s, to, calls, ran) = frame(speed as f64, 1, false);
+            assert_eq!(calls.len(), 1, "{speed}x: the step's events run once");
+            let c = &calls[0];
+            assert_eq!((c.at, c.moving), (to, false), "{speed}x: on the cell the step ended on, with no step under way");
+            assert_eq!(c.ticks, c.step_ended_at, "{speed}x: on the tick the step ended, before the next tick");
+            assert_eq!(ran, speed, "{speed}x: every tick due ran");
+            if speed > 1 {
+                assert!(s.game.motion.is_some(), "{speed}x: the held key began the next step after the events");
+            }
+        }
+    }
+
+    /// Where the events started something (a script, a dialogue, a battle) the frame's ticks stop there and the rest wait for the next frame.
+    #[test]
+    fn a_step_that_started_something_stops_the_frames_ticks() {
+        let (s, to, calls, ran) = frame(4., 1, true);
+        assert_eq!(calls.len(), 1);
+        assert_eq!((ran, s.game.position, s.game.motion.is_none()), (1, to, true), "the frame ended on the step's own tick");
+        assert!(s.accumulator >= 1. / TICK_HZ, "the ticks still due are kept for the next frame");
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_a_step_runs_all_its_ticks() {
+        let (s, _, calls, ran) = frame(2., 6, false);
+        assert_eq!((ran, calls.len()), (2, 0), "no step ended: both ticks run in the frame and no step event runs");
+        assert!(s.accumulator < 1. / TICK_HZ);
+    }
+}
+
+#[cfg(test)]
+mod with_printed_page_tests {
+    use super::with_printed_page;
+
+    /// A hint or notice in the box: the page part is what the printer has printed, the hint lines come whole after it.
+    #[test]
+    fn a_hint_comes_whole_after_the_printed_part_of_the_page() {
+        let page = "Hello there!\nHow are you?";
+        let body = format!("{page}\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        let said = page.len();
+        let shown = with_printed_page("Hello th".to_string(), &body, said, false);
+        assert_eq!(shown, "Hello th\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        assert!(!shown.contains("How are you?"), "the rest of the page is not shown before it is printed");
+        // Printed whole: the page, then the lines.
+        assert_eq!(with_printed_page(page.to_string(), &body, said, false), body);
+        // Nothing printed yet: the lines alone.
+        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+    }
+
+    /// A box of one FireRed line and nothing else is the printer's text alone; a box with no page shows its lines as they are.
+    #[test]
+    fn a_box_of_a_line_is_the_printed_text_alone() {
+        assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
+        assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
+}
+
+/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question at once and the amount in a window of its own, and 973 the amount
+/// again at each arrow; the deposit's are item_menu.c 1314 and 1318): the question is shown whole at every amount, the amount apart.
+#[cfg(test)]
+mod item_pc_question_tests {
+    use super::item_pc_keyed;
+    use firered_native_prototype::item_pc::amount_text;
+    use firered_native_prototype::core::{Data, Slot, State, PC_ITEMS_COUNT};
+    use firered_native_prototype::item_pc::{Flow, Out};
+    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING};
+
+    /// The game's own question: the item PC's flow, from the BAG with five POTIONs, deposit (rows 0, 1, 0), as `Flow::out` gives it.
+    fn game_question() -> String {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            flow.answer(row, &data, &mut state);
+        }
+        let Out::Ask { question, .. } = flow.out(&data, &state) else { panic!("the quantity is asked: {:?}", flow.phase) };
+        question
+    }
+    /// The page field_screen.rs makes of it: the question and `amount_text`.
+    fn page(n: u16) -> String {
+        format!("{}{}", game_question(), amount_text(n))
+    }
+
+    #[test]
+    fn the_amount_is_split_off_the_question_only_while_asking() {
+        let p = page(2);
+        let a = amount_text(2);
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
+        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}002".to_string()));
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
+        assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not end with its amount")]
+    fn a_quantity_page_without_its_amount_stops() {
+        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}002"));
+    }
+
+    /// The game prints the question at once (speed 0): every press shows it whole and unchanged, whatever the amount is.
+    #[test]
+    fn the_question_is_shown_whole_at_once_at_every_amount() {
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for n in [1u16, 1, 2, 3, 10] {
+            let (pages, question, amount) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
+            let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
+            assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
+        }
+    }
+}
+
+/// TEXT SPEED: the same pages shown twice in a row are two messages when the field counted two (a repeated message, the same item PC line
+/// twice): the second is printed again from its first letter, not passed on as the first's finished page.
+#[cfg(test)]
+mod message_identity_tests {
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_same_pages_under_a_new_message_count_are_printed_again() {
+        let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        let mut fresh = crate::field_hud::BoxPrinter::default();
+        fresh.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let first_frame = fresh.progress().0;
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for _ in 0..30 {
+            printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        let before = printer.progress().0;
+        assert!(before > first_frame, "the first message has printed on past its first frame: {before} letters");
+        printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 >= before, "the same message count goes on");
+        printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
+    }
 }

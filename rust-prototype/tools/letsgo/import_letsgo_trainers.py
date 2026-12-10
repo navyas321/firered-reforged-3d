@@ -203,7 +203,7 @@ def main(romfs):
         for line in result['lines']:
             print(line, flush=True)
 
-    results = dict(zip((k for k, _ in rows), par.run_ordered(make_person, jobs, par.workers(len(jobs), memory_each=1 << 30), finished=said)))
+    results = dict(zip((k for k, _ in rows), par.run_ordered(make_person, jobs, finished=said, memory=True)))
     for key, row in wanted(table).items():
         if row.get('object'):
             continue  # made after the people by import_letsgo_things.py

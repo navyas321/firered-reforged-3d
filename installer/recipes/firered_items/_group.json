@@ -1,0 +1,9 @@
+{
+  "group": "firered_items",
+  "folder": "assets/items",
+  "from": "FireRed",
+  "stages": [
+    "import_item_icons.py"
+  ],
+  "recipe": 1
+}

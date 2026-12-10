@@ -1,6 +1,27 @@
 {
   "_comment": "Made by rooms.rs plans_json (cargo test writes it with FR3D_WRITE_ROOM_PLANS=1): every listed room's pieces as the game lays them, for the room importer (RC-11n: one orientation rule, read by both).",
   "rooms": {
+    "BirthIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      }
+    ],
     "CeladonCity_Condominiums_1F": [
       {
         "cells": [
@@ -9764,6 +9785,27 @@
         ]
       }
     ],
+    "FiveIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      }
+    ],
     "FiveIsland_House1": [
       {
         "cells": [
@@ -11971,6 +12013,27 @@
         "size": [
           1.9199999570846558,
           0.9200000166893005
+        ]
+      }
+    ],
+    "FourIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -16902,6 +16965,48 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      }
+    ],
+    "NavelRock_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      }
+    ],
+    "OneIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -46881,6 +46986,27 @@
         ]
       }
     ],
+    "SevenIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      }
+    ],
     "SevenIsland_House_Room1": [
       {
         "cells": [
@@ -55061,6 +55187,27 @@
       }
     ],
     "SilphCo_Elevator": [],
+    "SixIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      }
+    ],
     "SixIsland_House": [
       {
         "cells": [
@@ -56207,6 +56354,27 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      }
+    ],
+    "ThreeIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],
@@ -60647,6 +60815,27 @@
         "size": [
           0.9200000166893005,
           0.9200000166893005
+        ]
+      }
+    ],
+    "TwoIsland_Harbor": [
+      {
+        "cells": [
+          [
+            6,
+            1
+          ],
+          [
+            6,
+            2
+          ]
+        ],
+        "group": null,
+        "kind": "monitor",
+        "side": "south",
+        "size": [
+          1.0,
+          0.0
         ]
       }
     ],

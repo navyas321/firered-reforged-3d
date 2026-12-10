@@ -184,7 +184,7 @@ fn census(world: &World) -> (Misses, String) {
     let mut report = format!(
         "{} maps; scenes {kinds:?}; {} sections placed on the Kanto Town Map grid; reference tree {}\nsongs of FireRed's table that no map plays and MAP_SONGS does not list ({}: no map needs them; the battle, fanfare and bike songs have tables of their own, and installer/recipes.json's firered_music recipes name what Setup renders): {}\n",
         world.maps.len(),
-        world.town_map.as_ref().map_or(0, |t| t.grid.iter().flatten().filter(|s| s.as_str() != "MAPSEC_NONE").collect::<BTreeSet<_>>().len()),
+        world.town_map.as_ref().map_or(0, |t| t.grid().iter().flatten().filter(|s| s.as_str() != "MAPSEC_NONE").collect::<BTreeSet<_>>().len()),
         if sections.is_some() { "present: names, songs, positions and scenes were checked against it" } else { "absent: only the world's own data was checked" },
         unrendered.len(),
         unrendered.join(", "),

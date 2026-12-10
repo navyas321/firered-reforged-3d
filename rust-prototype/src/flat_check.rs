@@ -206,14 +206,19 @@ pub struct PendingShot {
     asked_at: Option<u64>,
     /// Frames it has waited (the hang guard fails the run on it).
     waited: u32,
+    /// The order it was asked in: stills are taken in this order, one a frame.
+    seq: u64,
 }
+
+static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A still held this many frames for the render side's uploads is a hang: the run fails and names the still (a hang guard, not a wait: 4 MiB a
 /// frame uploads 8 GB in about 2000, so 20 000 is ten times what the biggest place needs).
 pub const UPLOAD_HANG_GUARD: u32 = 20_000;
 
 fn ask(c: &mut Commands, file: PathBuf, take: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
-    c.spawn(PendingShot { file, take: Some(Box::new(take)), asked_at: None, waited: 0 });
+    let seq = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    c.spawn(PendingShot { file, take: Some(Box::new(take)), asked_at: None, waited: 0, seq });
 }
 
 /// Takes each asked-for picture once the render side has uploaded everything (see `PendingShot`). Runs in `Last`, after the frame's
@@ -226,7 +231,12 @@ pub fn release_shots(
 ) {
     let now = uploads.as_deref().copied().unwrap_or_default();
     let mips = mip.is_some_and(|m| m.0 > 0);
-    for (id, mut p) in &mut pending {
+    // In the order asked, and at most ONE a frame: the engine takes one picture of a window a frame and throws every other asked for in the
+    // same frame away (bevy_render 0.17.3 screenshot.rs 241-247, "Duplicate render target"), so stills that waited together for the render
+    // side and were all let go in one frame left one file of twelve (the timed looks run).
+    let mut order: Vec<_> = pending.iter_mut().collect();
+    order.sort_by_key(|(_, p)| p.seq);
+    for (id, mut p) in order {
         // Asked for in `Update` of this very frame (this system runs in `Last`): the extract count the assets of the frame will be taken at.
         let since = *p.asked_at.get_or_insert(now.extracts);
         let busy = mips || !now.done_since(since);
@@ -243,6 +253,7 @@ pub fn release_shots(
             take(&mut c);
         }
         c.entity(id).despawn();
+        break;
     }
 }
 
@@ -254,6 +265,17 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
         let sky = file.clone();
         c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
         c.spawn(Screenshot::primary_window()).observe(on_captured(file));
+    });
+}
+
+/// `shoot`, and when the still is taken `then` runs too (a sheet's still writes the screen box of its two Pokemon beside it). Through the same queue,
+/// so it too is taken one a frame, in the order asked.
+pub fn shoot_then(c: &mut Commands, file: impl Into<PathBuf>, then: impl FnMut(On<ScreenshotCaptured>) + Send + Sync + 'static) {
+    let file = file.into();
+    ask(c, file.clone(), move |c| {
+        let sky = file.clone();
+        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file)).observe(then);
     });
 }
 
@@ -340,6 +362,26 @@ pub(crate) mod tests {
         app.world_mut().resource_mut::<GpuUploads>().unprepared = 0;
         app.update();
         assert_eq!(asked(&mut app), 0, "taken once the report that saw the assets says they are on the GPU");
+    }
+
+    /// Stills asked for together are taken one a frame, in the order asked: the engine drops all but one picture of a window in a frame.
+    #[test]
+    fn stills_waiting_together_are_taken_one_a_frame() {
+        use super::super::gpu_uploads::GpuUploads;
+        let mut app = App::new();
+        app.insert_resource(GpuUploads { render_side: true, extracts: 5, ..default() }).add_systems(Last, release_shots);
+        for i in 0..3 {
+            shoot(&mut app.world_mut().commands(), format!("together-{i}.png"));
+        }
+        app.world_mut().flush();
+        let left = |app: &mut App| app.world_mut().query::<&PendingShot>().iter(app.world()).count();
+        app.update();
+        assert_eq!(left(&mut app), 3);
+        app.world_mut().resource_mut::<GpuUploads>().extracts = 7;
+        for want in [2, 1, 0] {
+            app.update();
+            assert_eq!(left(&mut app), want, "one still a frame");
+        }
     }
 
     /// A frame of a drawn world, as a RGBA buffer: a sky band over ground with grass, paths and trees (hundreds of colours).

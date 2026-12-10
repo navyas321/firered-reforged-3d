@@ -1127,8 +1127,8 @@ def footprint(t, k):
 
 def ways_in(fm):
     """S-3: the cells a way in leads over, which nothing may be drawn on or over: every cell one walks on within two
-    steps of a warp (a door and the two cells before it), and the open cells of the two rows beside each edge that
-    joins another map (where the player comes in). {(x, z)}."""
+    steps of a warp (a door and the two cells before it), the cell an arrow warp leads into, and the open cells of the two rows beside each
+    edge that joins another map (where the player comes in). {(x, z)}."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     out = set()
     for wp in fm.get('warps', []):
@@ -1137,6 +1137,14 @@ def ways_in(fm):
             for dz in range(-2, 3):
                 if abs(dx) + abs(dz) <= 2 and walkable(fm, x + dx, z + dz):
                     out.add((x + dx, z + dz))
+    # stills10-diglett-entrances-sealed: the cell an arrow warp walks one into (MB_*_ARROW_WARP: a cave's way out FireRed draws open in its wall,
+    # the Diglett's Cave entrances' (4, 7)) is a way in too: no fill stands on it (a rock fill sealed all six of the caves' ways out).
+    behaviors = fm.get('behaviors') or []
+    for wp in fm.get('warps', []):
+        x, z = wp['at']
+        step = world_fit.ARROW_WARP_STEP.get(behaviors[z * w + x]) if behaviors else None
+        if step is not None:
+            out.add((x + step[0], z + step[1]))
     for c in fm['connections']:
         for rows in range(2):
             cells = {'up': [(i, rows) for i in range(w)], 'down': [(i, h - 1 - rows) for i in range(w)],
@@ -1255,6 +1263,11 @@ def _fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0,
             if ch != 'X' or cover[z][x] >= 0.5:
                 continue
             kind = fill_kind(fm, x, z)
+            if (x, z) in ways:
+                # stills10-diglett-entrances-sealed: a blocked cell that is a way in is the cell an arrow warp leads into (FireRed's way out, drawn
+                # open in its wall); no fill stands on it, whatever the models cover (Victory Road's two ways out had a rock on them).
+                out.append(dict(cell=[x, z], kind=kind, source=None, dropped=True))
+                continue
             if kind not in pools:
                 pools[kind] = _pool(kind, things_by_model, rocks_by_model, min_rock)
             near = ranked(pools[kind], x, z)
