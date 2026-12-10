@@ -1566,7 +1566,7 @@ def support(model, bone, e):
     """The part a raised part stands on (a PC on its desk, a TV on its stand): the named part under its middle
     whose top is just below its bottom. A part of the same Let's Go object as the raised part ('table01_base_1' under
     'table01_glass_1') is its support before any other part, whatever its word ('base' is a room surface for other parts but
-    the foot of its own object here); the tallest of the other parts only when the object has none, so a plant standing on
+    the foot of its own object here); the tallest of the other parts only when the object has none, so a plant standing under
     the glass top is not taken for the table's foot."""
     (x0, x1), (y0, y1), (z0, z1) = e
     if y0 < 20:
