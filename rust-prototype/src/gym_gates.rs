@@ -1,6 +1,6 @@
-//! The quiz gates of the Cinnabar Gym (BLAINE's quiz): red and grey striped panels FireRed's map.bin has shut, that each quiz script opens
+//! The quiz gates of the Cinnabar Gym (BLAINE's quiz): panels FireRed's map.bin has shut, that each quiz script opens
 //! with `setmetatile` (CinnabarIsland_Gym_EventScript_OpenDoor1 to 6: a quiz answered right, or its trainer beaten, and the map's OnLoad
-//! for each flag set). What is on show is read from the map's cells now, never from a second copy of the quiz's state: a gate cell (the
+//! for each flag set). The three cells of BLAINE's door frame (row 20) are set by no script and stay shut. What is on show is read from the map's cells now, never from a second copy of the quiz's state: a gate cell (the
 //! room's kind `gate`, named by its shipped metatile) that FireRed blocks now is a shut panel; once the script has set the cell open it is
 //! floor. The room builder lays a gate cell as floor (`rooms::plan`: the kind is no piece and no wall); `presentation.rs` draws the panel.
 use crate::rooms::{cell_kind, CellKind};
@@ -58,5 +58,16 @@ mod tests {
         after.sort_by_key(key);
         expected.retain(|c| *c != Cell(26, 9) && *c != Cell(27, 9));
         assert_eq!(after, expected, "the opened gate's cells are floor and every other gate stays shut");
+        // OpenDoor4 (scripts.inc:686): (11,21) becomes METATILE_CinnabarGym_Wall_RetractedBarrier 0x2D1 and is still impassable (collision 1),
+        // but 0x2D1 is no gate metatile, so no panel is drawn on it; (11,22) is Floor_ShadeFull 0x289 and (11,23) Floor 0x281. The three
+        // cells of BLAINE's door frame in row 20 are set by no script and stay shut for good.
+        map.set_metatile(Cell(11, 21), 0x2D1, true);
+        map.set_metatile(Cell(11, 22), 0x289, false);
+        map.set_metatile(Cell(11, 23), 0x281, false);
+        let mut after4 = shut(&map);
+        after4.sort_by_key(key);
+        expected.retain(|c| c.0 != 11 || c.1 < 21);
+        assert_eq!(after4, expected, "OpenDoor4 takes the way to BLAINE's three cells out; the frame in row 20 stays");
+        assert!(expected.contains(&Cell(10, 20)) && expected.contains(&Cell(11, 20)) && expected.contains(&Cell(12, 20)));
     }
 }

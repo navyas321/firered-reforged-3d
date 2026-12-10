@@ -3985,7 +3985,7 @@ fn spawn_scenery(
     if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
         timed!(sp.scenery, spawn_gym_beams(c, a, &beams));
     }
-    // The Cinnabar Gym's quiz gates, from the map's cells now: a low striped panel on each cell FireRed still blocks, floor once opened.
+    // The Cinnabar Gym's quiz gates, from the map's cells now: a low red panel on each cell FireRed still blocks, floor once opened.
     for cell in firered_native_prototype::gym_gates::shut(map) {
         block(c, a, Vec3::new(cell.0 as f32, 0.3, cell.1 as f32), Vec3::new(0.96, 0.6, 0.96), RED);
     }
