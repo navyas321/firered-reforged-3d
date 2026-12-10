@@ -16,6 +16,8 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 import gen_move_looks as g
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -886,8 +888,8 @@ def load_files(root):
         facts[mid] = dict(facts[like], like=like)
     # O4 (MO-37): the game's own number of every move (what Let's Go's files are numbered by): a FireRed move's place in the table, an added
     # move's national number (tools/make_effects_moves.py has the same rule).
-    modern = json.loads((root / 'data/modern.json').read_text(encoding='utf-8'))
-    ids = list(json.loads((root / 'data/battle_all.json').read_text(encoding='utf-8'))['moves'])
+    modern = json.loads(Path(game_data.data_file('modern.json', root)).read_text(encoding='utf-8'))
+    ids = list(json.loads(Path(game_data.data_file('battle_all.json', root)).read_text(encoding='utf-8'))['moves'])
     for mid in modern['moves']:
         facts[mid] = dict(facts[mid], num=ids.index(mid))
     for mid, row in modern['added_moves'].items():
