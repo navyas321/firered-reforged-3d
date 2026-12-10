@@ -97,6 +97,38 @@ def test_the_maps_that_read_a_named_map_are_made_again_with_it():
         f.fill_sources = real
 
 
+def test_only_the_maps_after_a_named_map_that_read_it_are_added_not_the_ones_before():
+    maps = {m: {'connections': [{'map': n} for n in c]} for m, c in {'a': ['b'], 'b': ['a', 'c'], 'c': ['b']}.items()}
+    real = f.fill_sources
+    f.fill_sources = lambda mid, maps_, order=None: []
+    try:
+        assert f.with_dependents(['b'], ['a', 'b', 'c'], maps) == ['b', 'c'], 'a is before b: made against nothing of b'
+    finally:
+        f.fill_sources = real
+
+
+def test_maps_not_made_whose_files_the_game_lacks_are_made_too():
+    with tempfile.TemporaryDirectory() as d:
+        json.dump({'a': {}, 'b': {}}, open(os.path.join(d, 'scenery.json'), 'w'))
+        open(os.path.join(d, 'a_height.json'), 'w').write('{}')
+        assert f.unmade_without_files(d, ['a', 'b', 'c'], ['c']) == ['b'], 'b has an entry but no height file; a is whole; c is named'
+        assert f.unmade_without_files(d, ['a', 'c'], []) == ['c'], 'c has no entry'
+
+
+def test_scenery_json_is_written_in_a_whole_runs_order():
+    with tempfile.TemporaryDirectory() as d:
+        json.dump({'pallet': 1, 'route2': 1, 'route3': 2, 'route24': 1, 'brand_new': 3}, open(os.path.join(d, 'scenery.json'), 'w'))
+        f.in_whole_order(d, ['brand_new', 'route2', 'route3', 'route24'])
+        assert list(json.load(open(os.path.join(d, 'scenery.json')))) == ['pallet', 'brand_new', 'route2', 'route3', 'route24']
+
+
+def test_the_named_maps_are_cleared_after_the_released_importer_has_hashed_every_file_the_manifest_names():
+    """The released importer's rehash_manifest reads every file scenery.json names: a map cleared before it stops the run (a row naming pallet)."""
+    src = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
+    main = src[src.index('def main(romfs, out, work'):]
+    assert main.index('mips.rehash_manifest(') < main.index('clear_maps(out')
+
+
 def test_every_area_a_scenery_row_names_is_a_map_the_importer_makes():
     """Setup passes the areas of the rows it makes as FR3D_LETSGO_FIELD_MAPS; a row naming something else would stop an update."""
     try:
@@ -122,5 +154,9 @@ if __name__ == '__main__':
     test_a_name_that_is_no_map_of_the_importer_stops_the_run()
     test_a_manifest_after_some_maps_keeps_the_others_entries_in_their_order()
     test_the_maps_that_read_a_named_map_are_made_again_with_it()
+    test_only_the_maps_after_a_named_map_that_read_it_are_added_not_the_ones_before()
+    test_maps_not_made_whose_files_the_game_lacks_are_made_too()
+    test_scenery_json_is_written_in_a_whole_runs_order()
+    test_the_named_maps_are_cleared_after_the_released_importer_has_hashed_every_file_the_manifest_names()
     test_every_area_a_scenery_row_names_is_a_map_the_importer_makes()
     print('ok')

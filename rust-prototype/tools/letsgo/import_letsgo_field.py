@@ -3271,10 +3271,28 @@ def with_dependents(names, order, maps):
     against the files of the maps before it, so one made again changes what the maps after it were made against. Returns the maps in `order`'s
     order, then any name `order` does not hold."""
     chosen = set(names)
+    place = {m: i for i, m in enumerate(order)}
     for mid in order:
-        if mid not in chosen and neighbours_of(mid, maps) & chosen:
+        if mid not in chosen and any(place.get(n, -1) < place[mid] and n in chosen for n in neighbours_of(mid, maps)):
             chosen.add(mid)
     return [m for m in order if m in chosen] + [m for m in names if m not in order]
+
+
+def unmade_without_files(out, order, named):
+    """The maps of `order` this run does not make whose files the maps it makes may read (R1: the height of each, and its scenery.json entry) are not
+    all in `out`: they are made too, as a whole import makes them, not read as missing."""
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+    return [m for m in order if m not in named and (m not in held or not os.path.exists(os.path.join(out, m + '_height.json')))]
+
+
+def in_whole_order(out, order):
+    """scenery.json as a whole import writes it: the maps the released importer made first (as they stand), then the maps of `order` in its order."""
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8'))
+    ordered = {k: v for k, v in held.items() if k not in order}
+    ordered.update({k: held[k] for k in order if k in held})
+    json.dump(ordered, open(path, 'w'), indent=1)
 
 
 def keep_entries(base, made):
@@ -3341,11 +3359,15 @@ def main(romfs, out, work, only=None, log=print):
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
         named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
+        whole = None
         if named:
             # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
             # import makes them against its new files.
             field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
-            wider = with_dependents(named, field_order(None)[1], world())      # the released maps' files are frozen: none is made again for a neighbour
+            whole = field_order(None)[1]
+            # A map this run does not make but whose height file or entry the game lacks is made too (a whole import would have made it).
+            named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]
+            wider = with_dependents(named, whole, world())      # the released maps' files are frozen: none is made again for a neighbour
             if wider != named:
                 print(f'field: also made again, for they read {", ".join(named)}: {", ".join(m for m in wider if m not in named)}', flush=True)
             named = wider
@@ -3354,9 +3376,6 @@ def main(romfs, out, work, only=None, log=print):
         # SETUP-BY-AREA: an update whose rows name some maps makes those maps over what the game has (Setup copies it into `out`); every
         # other map keeps its files. A named map that is released is made by the released importer, which makes every released map.
         released_named = [m for m in named if MAPS.get(m, {}).get('released')]
-        if named:
-            for f in clear_maps(out, named):
-                print(f'field: {f} is made again', flush=True)
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
@@ -3382,6 +3401,10 @@ def main(romfs, out, work, only=None, log=print):
             for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
                 print(f'scenery.json: {p} hashed again', flush=True)
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        if named:
+            # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
+            for f in clear_maps(out, [m for m in named if not MAPS.get(m, {}).get('released')]):
+                print(f'field: {f} is made again', flush=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
@@ -3396,6 +3419,8 @@ def main(romfs, out, work, only=None, log=print):
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
             write_walls(out, log=log)
+            if whole:
+                in_whole_order(out, whole)
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         write_walls(out, log=log)
@@ -3409,6 +3434,8 @@ def main(romfs, out, work, only=None, log=print):
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+        if whole:
+            in_whole_order(out, whole)
         return
     maps = world()
     models = Models(romfs, work)
