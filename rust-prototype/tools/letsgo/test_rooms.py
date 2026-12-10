@@ -97,6 +97,19 @@ class KindTable(unittest.TestCase):
         self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "N"), "floor")
         self.assertEqual(R.fr_kind_at(fr, table, (1, 1)), "counter", "MB_COUNTER (0x80) names a counter whatever the table says")
 
+    def test_the_importers_counter_rule_names_the_real_gate_and_tower_counters(self):
+        """MB_COUNTER on the game's real maps (world.json): the importer's `fr_kind_at` names the Route 5 and Route 6 gates' 28 side-counter cells and
+        the Trainer Tower Lobby's eight cells `counter` (the cells the rooms.json hand rows used to name), whatever the kind table calls their metatile."""
+        import import_letsgo_rooms as R  # needs the importer's own packages
+        import game_data
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        table = load("room-kinds.json")
+        gate = [(x, z) for z in range(2, 9) for x in (2, 6)]
+        for name, cells in (("Route5_SouthEntrance", gate), ("Route6_NorthEntrance", gate),
+                            ("TrainerTower_Lobby", [(x, z) for z in range(5, 9) for x in (8, 10)])):
+            for at in cells:
+                self.assertEqual(R.fr_kind_at(world[name], table, at), "counter", (name, at))
+
     def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
         """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
         glb, its place and turn and holds no pieces; the glb's extent is read from its positions."""
