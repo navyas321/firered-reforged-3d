@@ -1987,10 +1987,6 @@
  "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. Rock Tunnel's two floors (area r010d01, the caves of Route 10) and the Safari Zone's centre (GO Park, a candidate to confirm: see `todo`) are in it too. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
  "todo": [
   {
-   "map": "safari_zone_center",
-   "why": "TODO (the import run confirms it): Let's Go has no Safari Zone, but its GO Park (field/gogo_park/gogo_park_00) stands where the Safari Zone was (the coordinator's call, 0.18.0): it is the candidate row of this map in `pending`. The run's registration says whether it fits: read its score and sharpness (a cave-like or low-sharpness answer means the park is not drawn on this map's blockers) and the importer's door pairing (the Safari Zone has no buildings but its entrance and rest houses). If it does not fit, drop the row and keep the stand-in; either way remove this entry."
-  },
-  {
    "map": "safari_zone_east",
    "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
   },
@@ -2001,6 +1997,14 @@
   {
    "map": "safari_zone_west",
    "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
+  },
+  {
+   "map": "seafoam_islands_b4f",
+   "why": "TODO (a registration run says): no row in `models`, so the importer takes the map up only as the table gets one: register_areas.py has not placed a Let's Go floor for it (its sister floors have rows). Until a row is written the map is drawn with FireRed's own block scenery (the game's fallback for a map with no scenery manifest). Found by shep-5 12-10 from the 12-09 import, where no scenery entry exists for it."
+  },
+  {
+   "map": "cerulean_cave_b1f",
+   "why": "TODO (a registration run says): no row in `models`, so the importer takes the map up only as the table gets one: register_areas.py has not placed a Let's Go floor for it (its sister floors have rows). Until a row is written the map is drawn with FireRed's own block scenery (the game's fallback for a map with no scenery manifest). Found by shep-5 12-10 from the 12-09 import, where no scenery entry exists for it."
   }
  ]
 }
