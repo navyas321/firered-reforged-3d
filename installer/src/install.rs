@@ -1070,16 +1070,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
-        let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
-        cmd.arg(&romfs);
-        if !whole {
-            cmd.arg("--only").arg(scripts.join(","));
-        }
-        // Set for an update's areas and for nothing else: a variable the player's own environment holds must not narrow a whole run.
-        match &field_maps {
-            Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
-            None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
-        };
+        let mut cmd = letsgo_import_cmd(work, &romfs, &scripts, whole, field_maps.as_deref());
         // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen, &scripts) {
@@ -1195,6 +1186,21 @@ const STAGES: [(&str, &str); 9] = [
 ];
 
 /// The scripts alone, in that order (recipes.json names each group's).
+/// The command that runs the importer's scripts over the unpacked game.
+fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, field_maps: Option<&str>) -> std::process::Command {
+    let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
+    cmd.arg(romfs);
+    if !whole {
+        cmd.arg("--only").arg(scripts.join(","));
+    }
+    // Set for an update's areas and for nothing else: a variable the player's own environment holds must not narrow a whole run.
+    match field_maps {
+        Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
+        None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
+    };
+    cmd
+}
+
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
 /// is told to make (`FR3D_LETSGO_FIELD_MAPS`, comma between): then only its field script runs of the scenery's four, and every other
 /// map, the kit, the battle arenas and the spawns stay as the game has them.
@@ -1477,6 +1483,25 @@ mod tests {
         // No scenery in the plan: no map list, the scripts of the groups made.
         let (scripts, maps) = super::letsgo_plan(&[group("letsgo_rooms", None)]);
         assert_eq!((maps, scripts), (None, vec!["import_letsgo_rooms.py"]));
+    }
+
+    /// The command Setup builds, read back with `get_envs`, while the test's own environment holds the variable: a whole import
+    /// removes it from the child, an update of named areas passes exactly those maps.
+    #[test]
+    fn the_importer_command_carries_the_areas_of_an_update_and_removes_a_stray_variable_from_a_whole_import() {
+        // The variable is the player's own environment standing in; no other test of this crate reads it.
+        unsafe { std::env::set_var("FR3D_LETSGO_FIELD_MAPS", "route3") };
+        let env_of = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == "FR3D_LETSGO_FIELD_MAPS").map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        let work = Path::new("work");
+        let romfs = Path::new("romfs");
+        let all = &LETSGO_SCRIPTS[..];
+        let whole = super::letsgo_import_cmd(work, romfs, all, true, None);
+        assert_eq!(env_of(&whole), Some(None), "a whole import removes the variable from the child's environment");
+        let some = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, Some("pewter,route24"));
+        assert_eq!(env_of(&some), Some(Some("pewter,route24".to_string())), "an update of named areas passes exactly those maps");
+        let other = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, None);
+        assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
+        unsafe { std::env::remove_var("FR3D_LETSGO_FIELD_MAPS") };
     }
 
     #[test]
