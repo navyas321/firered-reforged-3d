@@ -54,6 +54,15 @@ def scene_convert(*args, **kwargs):
     return gf2glb.convert(*args, **kwargs)
 
 
+def without_meshes(path, info):
+    """A scene file the drop rule emptied (`info['meshes']` 0) is not a scene: the game never fits a root with no mesh (scenery_fit::fit),
+    so it would wait for it for ever (route18_4.glb, "(not fitted)", scenery_loaded.rs). The file is removed; the caller lists none."""
+    if info['meshes'] != 0:
+        return False
+    os.remove(path)
+    return True
+
+
 SCALE = 0.01
 PAIR_REACH = 8.0  # SF-4b
 
@@ -2403,6 +2412,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                if without_meshes(dst, info):
+                    log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
+                    continue
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
