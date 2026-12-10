@@ -506,7 +506,7 @@ jobs:
       # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
       # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
       - name: Cache compiled Rust builds (a push reads and saves)
-        id: release-cache
+        id: push-cache
         if: ${{ github.event_name == 'push' && steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
         with:
@@ -833,7 +833,7 @@ jobs:
       # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
       # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
       - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs; only when its cache missed)
-        if: ${{ steps.version.outputs.lean == 'true' && steps.release-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.version.outputs.lean == 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           cargo test --release --locked --bin firered-native-prototype --no-run
