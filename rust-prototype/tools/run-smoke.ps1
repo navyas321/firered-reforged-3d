@@ -182,8 +182,8 @@ if ($InPlace) {
     $lock = [System.Threading.Mutex]::new($false, 'Local\fr3d-run-smoke-exe')
     try {
         $owned = $false
-        try { $owned = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
-        if (!$owned) { throw "${Mode}: another run held the exe copy for 2 minutes" }
+        # No time limit: a run holds this only to copy the exe and tidy the build folders, and a run that dies releases it (an abandoned mutex is ours).
+        try { $owned = $lock.WaitOne() } catch [System.Threading.AbandonedMutexException] { $owned = $true }
         if ($Quick) {
             $marker = Join-Path $buildDir 'QUICK-GATE-ONLY.txt'
             if (!(Test-Path $marker)) {

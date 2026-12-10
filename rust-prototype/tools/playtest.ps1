@@ -229,8 +229,8 @@ function Use-Table([scriptblock]$Do) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-table')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-        if (-not $got) { throw 'playtest: the table was held by another process for a minute' }
+        # No time limit: a holder keeps the table for one read-and-save only, and a holder that dies releases it (an abandoned mutex is ours).
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }
         $t = Read-Table
         Repair-Table $t
         Update-Starts $t
@@ -1543,10 +1543,9 @@ function Invoke-Round {
                 # A waiting proof plays its own build (its exe, worktree and assets): that build is checked here, and a miss refuses this job only.
                 $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
                 if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
-                if ($i -gt 0) {
-                    Start-Sleep -Seconds 8
-                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
-                } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
+                # Each job checks free memory, disk and its files itself when it starts (run-smoke.ps1 Assert-PcPreflight) and then waits for its game slot and the start
+                # gate, so no pause and no second check go between two job starts here.
+                if ($i -eq 0 -and $hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
                 }
                 $timeout = if ($j.probe_seconds) { [int]$j.probe_seconds } else { $RunTimeout }
