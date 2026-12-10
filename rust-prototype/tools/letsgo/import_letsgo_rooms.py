@@ -1992,7 +1992,7 @@ def rail_edges(walk, pieces, kind_at, own_rail):
 def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
-    that FireRed draws as sea or as railing (not a piece of the plan's). Returns the manifest keys to add
+    that FireRed draws as sea or as railing (not a piece of the plan's), and where the model's own rail does not already run along the edge (D-699). Returns the manifest keys to add
     (`rail`, `rail_cap`, `rail_edges`), none when the model has no straight run."""
     meshes = handrail_meshes(dst)
     box = room_cover.rail_box(dst, meshes, 1.0 / UNIT) if meshes else None

@@ -140,7 +140,6 @@ def under_clearance(path, walk, turn, slide, floor_y, head, clearance):
     it can be told apart. A part that does is listed; none is left out."""
     j, blob = _glb(path)
     ax, az = slide
-    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
     out = {}
     for (mi, pi), (cells, _, _, _) in ground_parts(path, floor_y + head * UNIT, floor_y + clearance * UNIT, up=False, span=True).items():
         here = sorted(walk & {(x + ax, z + az) for x, z in turned(cells, turn)})
