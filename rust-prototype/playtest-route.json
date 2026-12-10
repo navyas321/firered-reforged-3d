@@ -48,6 +48,7 @@
         "vars": [],
         "items": [
           {"item": "ITEM_TM39", "quantity": 1},
+          {"item": "ITEM_TM_CASE", "quantity": 1},
           {"item": "ITEM_POTION", "quantity": 5}
         ],
         "place": {"map": "pewter_gym"},
@@ -284,9 +285,6 @@
           {"item": "ITEM_SILPH_SCOPE", "quantity": 1},
           {"item": "ITEM_LIFT_KEY", "quantity": 1},
           {"item": "ITEM_NUGGET", "quantity": 1},
-          {"item": "ITEM_MOON_STONE", "quantity": 1},
-          {"item": "ITEM_TEACHY_TV", "quantity": 1},
-          {"item": "ITEM_TM_CASE", "quantity": 1},
           {"item": "ITEM_FAME_CHECKER", "quantity": 1}
         ],
         "place": {"map": "rocket_hideout_b4f"},
@@ -678,7 +676,7 @@
           {"item": "ITEM_TM38", "quantity": 1}
         ],
         "place": {"map": "cinnabar_island"},
-        "team": {"level": 50},
+        "team": {"leader": "TRAINER_LEADER_BLAINE"},
         "healed_at": "cinnabar_center"
       }
     },
@@ -860,7 +858,6 @@
         ],
         "items": [],
         "place": {"map": "indigo_center"},
-        "team": {"level": 50},
         "healed_at": "indigo_center"
       }
     },
@@ -898,7 +895,7 @@
         ],
         "items": [],
         "place": {"map": "pallet"},
-        "team": {"level": 60},
+        "team": {"leader": "TRAINER_CHAMPION_FIRST_CHARMANDER"},
         "healed_at": "home"
       }
     },
