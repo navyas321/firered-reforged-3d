@@ -859,6 +859,7 @@ pub(super) fn drive(
     (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
     loading: super::smoke_clock::Loading,
     stills: Query<(), With<crate::flat_check::PendingShot>>,
+    printer: Res<super::field_hud::BoxPrinter>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -1096,7 +1097,9 @@ pub(super) fn drive(
     // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
-    if holds && sm.still_beat != Some(sm.beat) {
+    // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
+    // while a line prints is pictured when the box has finished it (field_hud::BoxPrinter, the printer talk_stills and the team check read).
+    if holds && sm.still_beat != Some(sm.beat) && the_line_is_whole(s.game.dialogue.is_some(), &printer) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
@@ -1969,6 +1972,11 @@ fn picture_screen(battle: bool, dialogue: bool, menu: bool, bag: bool, team: boo
     }
 }
 
+/// Whether the box shows a whole line: no line is on it, or the printer has printed the page on it (IsTextPrinterActive is false).
+fn the_line_is_whole(dialogue: bool, printer: &super::field_hud::BoxPrinter) -> bool {
+    !dialogue || !printer.printing()
+}
+
 /// The run holds still while a picture it asked for waits to be taken, and then until the render side has handed each picture back and its file
 /// is written (`recorded`): the run is never ended with a picture in flight.
 fn hold_for_stills(pending: bool, shots: &[String], dir: &std::path::Path, recorded: impl Fn(&std::path::Path) -> bool) -> bool {
@@ -2239,6 +2247,24 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// story-stills-taken-mid-print: a beat's picture waits while the box is still printing the line (K02.1 story-01 showed "A"), and is taken
+    /// once the real printer has printed the whole page, or when no line is on the box.
+    #[test]
+    fn a_beats_picture_waits_for_the_box_to_print_its_whole_line() {
+        use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+        let pages = vec!["A line that prints a letter at a time.".to_string()];
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        assert!(super::the_line_is_whole(false, &printer), "no line on the box: nothing to wait for");
+        assert_eq!(printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false), "A");
+        assert!(!super::the_line_is_whole(true, &printer), "the first letter is on the box: the line is not whole");
+        while printer.printing() {
+            assert!(!super::the_line_is_whole(true, &printer));
+            printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        assert_eq!(printer.progress(), (38, 38), "every letter of the page is on the box");
+        assert!(super::the_line_is_whole(true, &printer), "printed: the picture is taken");
     }
 
     /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
