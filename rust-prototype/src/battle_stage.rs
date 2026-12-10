@@ -1449,10 +1449,17 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
     let dist: Vec<f32> = dist_at.iter().take(keep).map(|m| m.1).collect();
     let table = ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist) };
-    // BC-2: while the game waits the eye never moves more than 0.4 m a second. An arc that starts past home (turned for RED) is short, so its
-    // clock is the shortest (`half_secs`) and, far back for a big Pokemon, its eye would move faster: then there is no arc, the eye stands at
-    // the arc's start and the distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
-    if near > 0. && table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
+    // BC-2: while the game waits the eye never moves more than 0.4 m a second, for every arc: one that starts at home as well as one that
+    // starts past it (turned for RED), whose clock is the shortest (`half_secs`). Far back for a big Pokemon (a 4.5 m foe against a 0.25 m
+    // one moved the eye about 0.67 m/s) the eye would move faster: the arc is shortened a step at a time until it holds, and with none that
+    // does there is no arc, the eye stands at the arc's start and the distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
+    let mut table = table;
+    while table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
+        table.far = (table.far - battle_camera::ARC_STEP).max(0.);
+        let keep = (table.far / battle_camera::ARC_STEP).round() as usize + 1;
+        table.dist.truncate(keep);
+    }
+    if table.far < battle_camera::ARC_LEAST {
         let first = table.dist[0];
         return ArcTable { near, far: 0., range, dist: vec![first] };
     }
@@ -2774,7 +2781,7 @@ mod tests {
                 let yaw = (eye.x - aim.x).atan2(eye.z - aim.z).to_degrees();
                 if let Some((e0, y0)) = last {
                     assert!(((yaw - y0).abs() * 60.) <= battle_camera::ARC_MAX_SPEED + 0.05, "{what}: turned {} degrees a second at {t} s", (yaw - y0).abs() * 60.);
-                    assert!((eye - e0).length() * 60. <= 0.7, "{what}: the eye moved {} m a second (design: 0.4 plus the distance following the ground) at {t} s", (eye - e0).length() * 60.);
+                    assert!((eye - e0).length() * 60. <= battle_camera::EYE_SPEED_MAX + 0.001, "{what}: the eye moved {} m a second (BC-2: at most {}) at {t} s", (eye - e0).length() * 60., battle_camera::EYE_SPEED_MAX);
                 }
                 last = Some((eye, yaw));
             }
