@@ -576,7 +576,7 @@ pub(super) fn controls(
                         session.choose_manual(what.save());
                         let saved = session.save_now(&s.game);
                         let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, 4.));
+                        session.notice = Some((line, if saved.is_ok() { super::persistence::SAVE_LINE_FRAMES } else { super::persistence::NOTE_FRAMES }));
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.asking = None;
                         menu.save_ask = None;
@@ -623,7 +623,7 @@ pub(super) fn controls(
                         session.choose_manual(n);
                         let saved = session.save_now(&s.game);
                         let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, 4.));
+                        session.notice = Some((line, if saved.is_ok() { super::persistence::SAVE_LINE_FRAMES } else { super::persistence::NOTE_FRAMES }));
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.picking = None;
                         menu.open = false;
@@ -727,6 +727,12 @@ pub(super) fn place_chip(s: &Simulation) -> String {
     }
 }
 
+/// The picture of party member `m`, on the card of row `i`: by the Pokemon's kind, as the party screen does. After a swap the set still holds its
+/// pictures in the old slot order (`portraits_for_team` draws nothing again for a reorder), so the row's slot says nothing of its picture.
+pub(super) fn card_portrait(portraits: &portraits::Portraits, server: &AssetServer, data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon, i: usize) -> parts::Portrait {
+    portraits.picture_of(server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) })
+}
+
 /// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -738,6 +744,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
+    server: Res<AssetServer>,
 ) {
     let menu = &mut *menu;
     if !menu.open {
@@ -782,7 +789,7 @@ pub(super) fn draw(
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-            portrait: Some(portraits.picture(i)),
+            portrait: Some(card_portrait(&portraits, &server, &session.data, m, i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         }))

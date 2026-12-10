@@ -126,7 +126,7 @@ pub fn facing(world: &World, game: &Game) -> Option<Ask> {
     if m.behavior(ahead) == crate::MB_WATERFALL {
         return Some(if game.surf.is_some() && game.facing == crate::NORTH { Ask::Waterfall } else { Ask::WallOfWater });
     }
-    let on_land = game.surf.is_none() && game.elevation == LAND && collision(world, &game.map, game.position, game.elevation, game.facing) == Collision::Elevation;
+    let on_land = game.surf.is_none() && game.elevation == LAND && collision(world, &game.map, game.position, game.collision_elevation(world), game.facing) == Collision::Elevation;
     (on_land && m.water(ahead) && !m.npcs.iter().any(|n| n.claims(ahead))).then_some(Ask::Surf)
 }
 
@@ -168,7 +168,7 @@ impl Game {
     /// CanStopSurfing and CreateStopSurfingTask: a surfing player who walks at land of height 3 with no object on it jumps onto it and is on
     /// foot. False (nothing changes) when he does not surf, or what is ahead is not that land.
     pub fn stop_surfing(&mut self, world: &World, d: Cell) -> bool {
-        if self.surf.is_none() || self.motion.is_some() || collision(world, &self.map, self.position, self.elevation, d) != Collision::Elevation {
+        if self.surf.is_none() || self.motion.is_some() || collision(world, &self.map, self.position, self.collision_elevation(world), d) != Collision::Elevation {
             return false;
         }
         let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else { return false };

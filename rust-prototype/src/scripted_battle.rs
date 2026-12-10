@@ -124,7 +124,7 @@ pub(super) fn beats(row: &Row, foe: &str) -> Vec<Beat> {
         Beat::View(View::Main),
         Beat::Fx(Fx::WhiteFade),
         Beat::Cry(1, CryMode::Normal),
-        Beat::Message(format!("Wild {} appeared!", foe.to_uppercase()), row.appeared_frames / 60.),
+        Beat::Message(format!("Wild {} appeared!", foe.to_uppercase()), row.appeared_frames),
         Beat::Line(row.question.into()),
         Beat::Choose,
     ]
