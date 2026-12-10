@@ -290,6 +290,8 @@ def put_folder(folder, files):
     the place only when every file is written. A write that fails leaves the old folder as it was; a look an earlier run made and this run drops
     is not there after (the old folder is replaced, not added to)."""
     new, old = folder + '.new', folder + '.old'
+    if not os.path.isdir(folder) and os.path.isdir(old):
+        os.replace(old, folder)      # an earlier run died between its two moves: the old folder is the only copy, put it back first
     for stale in (new, old):
         if os.path.isdir(stale):
             shutil.rmtree(stale)

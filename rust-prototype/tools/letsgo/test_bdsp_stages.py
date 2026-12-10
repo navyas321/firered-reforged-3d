@@ -139,6 +139,16 @@ def test_a_write_that_fails_halfway_leaves_the_old_folder_byte_for_byte(tmp_path
     assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
 
 
+def test_a_run_that_died_between_the_two_moves_leaves_the_old_folder_to_be_put_back(tmp_path):
+    folder = tmp_path / 'models' / 'bd0152'
+    (tmp_path / 'models' / 'bd0152.old').mkdir(parents=True)
+    (tmp_path / 'models' / 'bd0152.old' / 'bd0152.glb').write_bytes(b'only copy')
+    with pytest.raises(TypeError):
+        st.put_folder(str(folder), {'bd0152.glb': 'not bytes'})
+    assert (folder / 'bd0152.glb').read_bytes() == b'only copy', 'the failing kind keeps the old folder'
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
+
+
 def test_a_look_an_earlier_run_made_and_this_run_drops_is_not_there_after_the_run(tmp_path):
     other = tr.tiny_png()[:-12] + b'\x00' * 12
     cat = [info(row(152)), info(row(152, 0, 0, 1))]
