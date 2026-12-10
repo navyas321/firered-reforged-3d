@@ -2639,6 +2639,8 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
+            // item_pc.c prints its 'Withdrew' and 'no more room' lines at speed 0, whatever TEXT SPEED is.
+            let speed = if field.item_pc.as_ref().is_some_and(|f| f.instant()) { firered_native_prototype::talk::INSTANT_SETTING } else { speed };
             let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
