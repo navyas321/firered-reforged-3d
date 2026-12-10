@@ -1038,7 +1038,9 @@ pub fn plan(map: &Map) -> Plan {
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
         // cells of stairs are their landing: floor. An escalator is all the cells of its metatiles: the cell one steps on to be
         // carried (its warp, MB_UP_ESCALATOR 0x6A / MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing.
-        let escalator = n.starts_with("escalator");
+        // (a released room keeps its plan as shipped, RC-24: no rule changes it)
+        let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+        let escalator = n.starts_with("escalator") && !kept;
         let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator).collect();
         if all_feet.is_empty() {
             continue;
@@ -1140,7 +1142,8 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     // The floor is open under a stairwell.
-    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
+    // (an escalator's warp cell is open and one steps on it to be carried: it stays floor, the piece covers it)
+    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.iter().copied().filter(|&c| blocked(c) || !p.kind.starts_with("escalator")).collect::<Vec<Cell>>()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea" | "pier"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
@@ -3475,12 +3478,12 @@ mod tests {
 
     /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
     /// carried (its warp, MB_UP_ESCALATOR 0x6A, a walkable cell) as well as the blocked one beside it, one rule for every Center floor; the warp
-    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up.
+    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up. A released Center (RC-24) keeps its plan as shipped and is left out here.
     #[test]
     fn a_centers_escalator_covers_both_its_cells_the_warp_cell_included() {
         let w = world();
         let mut centers = 0;
-        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F")) {
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && !rooms().rooms.iter().any(|r| r.map == m.source && r.released)) {
             let p = plan(m);
             let Some(q) = p.pieces.iter().find(|q| q.kind == "escalator up") else { continue };
             centers += 1;
