@@ -117,6 +117,7 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
         groups.setdefault(k, []).append(g)
         # The flight's tops are the cells of its own group and the cells FireRed draws in the row above it: the same rule the box builder
         # reads (a cell (x, z - 1) above a group cell (x, z) in `with_tops`, "the tops FireRed draws in the wall row above the group").
+        # (a table with no tops of its own for "stairs" has none to hand on: a flight with no wall row above it)
         with_tops.setdefault(k, set()).update(c for c in with_tops.get("stairs", ()) if c in g or (c[0], c[1] + 1) in g)
     # Each directed kind's size is its plan's: the largest piece the plan lays of that kind (the plan's own size, in its side's frame); tall as the
     # stairs of the table are.

@@ -915,8 +915,9 @@ class StairsKindsFromPlanTest(unittest.TestCase):
         kinds, groups, tops = {"stairs": (9, 9, True)}, {"stairs": list(cells)}, {"stairs": set().union(*cells)}
         R.stairs_kinds_from_plan(kinds, groups, tops, flights)
         self.assertEqual((kinds["stairs up"], kinds["stairs down"]), ((3.0, 4.0, True), (2.0, 4.0, True)))
-        self.assertEqual(sorted(len(g) for g in groups["stairs up"]), [5])
-        self.assertEqual(sorted(len(g) for g in groups["stairs down"]), [4, 4])
+        # The flights' own cells, each the one its stair warp leads onto (FireRed: (12,2) 0x6D onto (11,2); (17,2) and (15,30) 0x6E onto (18,2) and (16,30)).
+        self.assertEqual(sorted(sorted(g) for g in groups["stairs up"]), [[(10, 1), (10, 2), (10, 3), (11, 2), (11, 3)]])
+        self.assertEqual(sorted(sorted(g) for g in groups["stairs down"]), [[(16, 30), (16, 31), (17, 30), (17, 31)], [(18, 2), (18, 3), (19, 2), (19, 3)]])
         self.assertNotIn("stairs", groups)
 
     def test_a_directed_kind_of_the_table_is_left_alone(self):

@@ -1,0 +1,31 @@
+{
+  "id": "hideout-b1f-17-2-stairs-draw-up",
+  "areas": [
+    "pokemon_tower_1f",
+    "pokemon_tower_2f",
+    "pokemon_tower_3f",
+    "pokemon_tower_4f",
+    "pokemon_tower_5f",
+    "pokemon_tower_6f",
+    "pokemon_tower_7f",
+    "rocket_hideout_b1f",
+    "rocket_hideout_b2f",
+    "rocket_hideout_b3f",
+    "rocket_hideout_b4f",
+    "ssanne_1f_corridor",
+    "ssanne_2f_corridor",
+    "ssanne_3f_corridor",
+    "ssanne_b1f_corridor",
+    "ssanne_captains_office",
+    "silph_co_10f",
+    "silph_co_2f",
+    "silph_co_4f",
+    "silph_co_6f",
+    "silph_co_8f",
+    "underground_path_east_west_tunnel",
+    "underground_path_tunnel"
+  ],
+  "changes": "In the rooms with stairs (Rocket Hideout B1F to B4F, the Pokemon Tower, the S.S. Anne's corridors, Silph Co, the Underground Path), each flight is drawn as stairs up or stairs down as FireRed's stair warps onto it say, not in a direction the importer picked",
+  "gains": "stairs drawn the way FireRed's warps lead",
+  "at": "0.20.0"
+}
