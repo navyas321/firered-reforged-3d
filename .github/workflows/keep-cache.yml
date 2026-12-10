@@ -13,9 +13,8 @@ name: Cache Warmer
 
 on:
   workflow_run:
-    # Both names of the build (owner 12-09): the build is renamed "Build" after v0.20.0 (#834), and GitHub reads this list from main's copy
-    # only, so main must already listen for the new name when the line's build takes it. A name with no workflow behind it matches nothing.
-    workflows: ["Tests on every change, releases on a tag", "Build"]
+    # The build is named "Build" (build.yml); GitHub reads this list from main's copy only.
+    workflows: ["Build"]
     types: [completed]
     branches: [main, 'next/**']
   schedule:

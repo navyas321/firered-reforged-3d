@@ -35,6 +35,8 @@ A branch on a runtime value (the move's power, a friendship level, the weather, 
 query's domain (QUERIES); the other values are written as `variants` where their cues differ.
 """
 import argparse, ast, collections, json, os, pathlib, re, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FRAME_RATE = 60
@@ -1056,7 +1058,7 @@ def write(moves, path, source_note):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--decomp', default=str(ROOT / 'reference/pokefirered'))
-    ap.add_argument('--data', default=str(ROOT / 'data'), help='the folder with battle_all.json and modern.json (the data steps)')
+    ap.add_argument('--data', default=game_data.data_dir(ROOT), help='the folder with battle_all.json and modern.json (the data steps: FR3D_GAME_DATA, else data/)')
     ap.add_argument('--showdown', default=str(ROOT / 'reference/pokemon-showdown/data/moves.ts'))
     ap.add_argument('--overrides', default=str(ROOT / 'tools/move_sounds_overrides.json'))
     ap.add_argument('--sound-names', default=str(ROOT / 'src/sound_names.rs'))
