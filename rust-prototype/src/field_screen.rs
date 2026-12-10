@@ -742,9 +742,18 @@ impl Field {
     pub(super) fn item_pc_active(&self) -> bool {
         self.item_pc.is_some()
     }
+    /// What the item storage says is printed at once (`item_pc::Phase::prints_at_once`, with the item_pc.c lines): the quantity question, the "Withdrew X" and "no more room" lines and every list's
+    /// line but the top menu's "What would you like to do?", which is typed at TEXT SPEED.
+    pub(super) fn item_pc_at_once(&self) -> bool {
+        self.item_pc.as_ref().is_some_and(|f| f.phase.prints_at_once())
+    }
     /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
     pub(super) fn item_pc_asking(&self) -> bool {
-        self.item_pc.as_ref().is_some_and(|f| matches!(f.phase, firered_native_prototype::item_pc::Phase::Ask { .. }))
+        self.item_pc.as_ref().is_some_and(|f| f.phase.amount().is_some())
+    }
+    /// The amount of the quantity box as the page ends with it (`item_pc::amount_text`), while the quantity is asked.
+    pub(super) fn item_pc_amount(&self) -> Option<String> {
+        self.item_pc.as_ref().and_then(|f| f.phase.amount()).map(firered_native_prototype::item_pc::amount_text)
     }
     /// I'm stuck (BL-2932): ends a running or waiting script where it is, so a player stuck because a
     /// script waits can act again after the move.

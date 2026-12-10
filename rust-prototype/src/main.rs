@@ -2523,6 +2523,16 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// The item PC's quantity box says "<question><amount>" (`field_screen` builds the page with `item_pc::amount_text`): the pages with the page `index`
+/// cut to the question, the question and the amount. `amount` None (the quantity is not asked): the page whole and no amount. A page that does not
+/// end with the amount the game says it has is a fault in the game's own page and stops here.
+fn item_pc_keyed(pages: &[String], index: usize, page: &str, amount: Option<&str>) -> (Vec<String>, String, String) {
+    let Some(amount) = amount else { return (pages.to_vec(), page.to_string(), String::new()) };
+    let question = page.strip_suffix(amount).unwrap_or_else(|| panic!("the item PC's quantity page {page:?} does not end with its amount {amount:?}"));
+    let mut keyed = pages.to_vec();
+    keyed[index] = question.to_string();
+    (keyed, question.to_string(), amount.to_string())
+}
 /// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
 /// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
 /// what was already on screen.
@@ -2660,9 +2670,12 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            // item_pc.c prints its 'Withdrew' and 'no more room' lines at speed 0, whatever TEXT SPEED is.
-            let speed = if field.item_pc.as_ref().is_some_and(|f| f.instant()) { firered_native_prototype::talk::INSTANT_SETTING } else { speed };
-            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
+            // The item PC (item_pc.c): the quantity question and the lists' lines (the storages' descriptions, "X is selected.", the WITHDRAW and
+            // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
+            // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
+            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
+            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
+            printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
@@ -3268,5 +3281,62 @@ mod with_printed_page_tests {
     fn a_box_of_a_line_is_the_printed_text_alone() {
         assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
         assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
+}
+
+/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question at once and the amount in a window of its own, and 973 the amount
+/// again at each arrow; the deposit's are item_menu.c 1314 and 1318): the question is shown whole at every amount, the amount apart.
+#[cfg(test)]
+mod item_pc_question_tests {
+    use super::item_pc_keyed;
+    use firered_native_prototype::item_pc::amount_text;
+    use firered_native_prototype::core::{Data, Slot, State, PC_ITEMS_COUNT};
+    use firered_native_prototype::item_pc::{Flow, Out};
+    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING};
+
+    /// The game's own question: the item PC's flow, from the BAG with five POTIONs, deposit (rows 0, 1, 0), as `Flow::out` gives it.
+    fn game_question() -> String {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            flow.answer(row, &data, &mut state);
+        }
+        let Out::Ask { question, .. } = flow.out(&data, &state) else { panic!("the quantity is asked: {:?}", flow.phase) };
+        question
+    }
+    /// The page field_screen.rs makes of it: the question and `amount_text`.
+    fn page(n: u16) -> String {
+        format!("{}{}", game_question(), amount_text(n))
+    }
+
+    #[test]
+    fn the_amount_is_split_off_the_question_only_while_asking() {
+        let p = page(2);
+        let a = amount_text(2);
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
+        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}002".to_string()));
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
+        assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not end with its amount")]
+    fn a_quantity_page_without_its_amount_stops() {
+        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}002"));
+    }
+
+    /// The game prints the question at once (speed 0): every press shows it whole and unchanged, whatever the amount is.
+    #[test]
+    fn the_question_is_shown_whole_at_once_at_every_amount() {
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for n in [1u16, 1, 2, 3, 10] {
+            let (pages, question, amount) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
+            let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
+            assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
+        }
     }
 }
