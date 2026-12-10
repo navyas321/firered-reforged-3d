@@ -303,6 +303,32 @@ pub fn thin_walls(map: &Map) -> bool {
     room(map).is_some() && !NOT_BUILDINGS.iter().any(|p| map.source.starts_with(p))
 }
 
+/// The cells of a wall one cell thick that `drawn_walls` draws as ONE partition centred on the cell (a ledge between two open runs of
+/// floor): the rest of such a cell is neither wall nor floor (the plan lays no floor on a wall cell), so the room's background shows
+/// along the partition's foot (the Cinnabar Gym's long ledge, `look-cinnabar-gym-black-gap-under-left-l`). The room lays floor there.
+/// Read from the drawn walls themselves: a whole cell of `plan.walls` whose only drawn wall is a `PARTITION` across it.
+pub fn partition_floor(map: &Map, plan: &Plan) -> Vec<Cell> {
+    let drawn = drawn_walls(map, plan);
+    let mut out = Vec::new();
+    for b in &plan.walls {
+        let [w, d] = b.rect.size();
+        if b.height == LEDGE || (w - 1.).abs() >= 0.01 || (d - 1.).abs() >= 0.01 {
+            continue;
+        }
+        let [x, z] = b.rect.centre();
+        let inside: Vec<&WallBox> = drawn.iter().filter(|p| p.rect.lo[0] >= x - 0.5 - 0.01 && p.rect.hi[0] <= x + 0.5 + 0.01 && p.rect.lo[1] >= z - 0.5 - 0.01 && p.rect.hi[1] <= z + 0.5 + 0.01).collect();
+        if let [only] = inside.as_slice() {
+            let [pw, pd] = only.rect.size();
+            let [px, pz] = only.rect.centre();
+            let across = ((pw - 1.).abs() < 0.01 && (pd - PARTITION).abs() < 0.01) || ((pd - 1.).abs() < 0.01 && (pw - PARTITION).abs() < 0.01);
+            if across && (px - x).abs() < 0.01 && (pz - z).abs() < 0.01 {
+                out.push(Cell(x.round() as i32, z.round() as i32));
+            }
+        }
+    }
+    out
+}
+
 /// The walls as drawn. A building's walls (every room rooms.json builds but the tunnel) are thin partitions (`PARTITION`): on each edge
 /// of a wall cell that faces the room, standing on the plane the whole cell's face stood on (what hangs on a wall stays put); a cell
 /// that is one cell thick with room on both opposite sides is ONE partition centred on it (no slot between two), or stays whole where
@@ -603,6 +629,10 @@ pub struct Plan {
     pub doors: Vec<Door>,
     /// The cells of the wall row the doors above stand in (a way through drawn as a door has no mat of its own on them).
     pub door_cells: Vec<Cell>,
+    /// The doors among `doors` made for a passage through a thick wall (the rule after the 0.17.2 C5 loop in `plan`): their wall-row cells.
+    pub passage_doors: Vec<Cell>,
+    /// The S.S. Anne's dead warps: a warp whose cell is wall with no open cell beside it, so nothing walks through it. It shows no marker (no door, no mat).
+    pub dead_warps: Vec<Cell>,
     /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
     /// picture of the cell until Let's Go has a part for them.
     pub marked: Vec<Cell>,
@@ -1169,13 +1199,48 @@ pub fn plan(map: &Map) -> Plan {
             out.doors.push(Door { row: vec![c], mat: vec![s], toward: Cell(0, 1), framed: true });
         }
     }
+    // league-rooms-doors (stills-11): a warp set in a thick wall: a run of at least two wall cells one cell wide (wall on both sides of each),
+    // the warp at its far end, with floor beyond its near end (the Elite Four rooms' way in: two cells at the map's edge, the player
+    // arrives on the warp's cell and walks the passage into the room). The warp has wall behind it (or lies on the map's edge), so it is
+    // a way into the map, not a corridor open at both ends. Its door stands in the passage's last cell, at the floor, its mat on the
+    // floor beyond; the passage's cells are door cells (the player walks them). By structure, no room is named: the test
+    // `a_passage_through_a_thick_wall_has_its_door` pins the exact rooms it fires in. It runs before the way-out loop below, which
+    // would put the door on the warp's cell, two cells off the floor, behind the wall cell.
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        if !map.in_bounds(c) || out.openings.contains(&c) || out.door_cells.contains(&c) || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c)) {
+            continue;
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let side = Cell(d.1.abs(), d.0.abs());
+            let flanked = |q: Cell| band(q.offset(side)) && band(Cell(q.0 - side.0, q.1 - side.1));
+            let behind = Cell(c.0 - d.0, c.1 - d.1);
+            if map.in_bounds(behind) && !band(behind) {
+                continue;
+            }
+            let mut passage = Vec::new();
+            let mut at = c;
+            while map.in_bounds(at) && band(at) && flanked(at) {
+                passage.push(at);
+                at = at.offset(d);
+            }
+            if passage.len() >= 2 && out.floor.contains(&at) {
+                let mouth = *passage.last().unwrap();
+                out.door_cells.extend(passage.iter().copied());
+                out.door_mats.push(vec![at]);
+                out.doors.push(Door { row: vec![mouth], mat: vec![at], toward: d, framed: true });
+                out.passage_doors.push(mouth);
+                break;
+            }
+        }
+    }
     if map.source == BROKEN_WALL_MAP {
         broken_wall(&mut out);
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
-    if map.source.starts_with("SSAnne_") {
-        ship_doors(map, &mut out);
-    }
+    // (the ship's warps nothing reaches: they get no mat below)
+    let dead_warps = if map.source.starts_with("SSAnne_") { ship_doors(map, &mut out) } else { Vec::new() };
+    out.dead_warps = dead_warps.clone();
     // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
     // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
     // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
@@ -1183,7 +1248,7 @@ pub fn plan(map: &Map) -> Plan {
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
     for c in ways_out(map) {
-        if !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
+        if dead_warps.contains(&c) || !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
             continue;
         }
         let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
@@ -1239,7 +1304,9 @@ fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
 /// How far along a wall (in cells) a way through makes the wall a partition for the portholes beside it (S4).
 const PORTHOLE_REACH: i32 = 3;
 
-fn ship_doors(map: &Map, out: &mut Plan) {
+/// Returns the cells of the warps nothing reaches (a dead warp: its cell is wall and no open cell lies beside it); they get no mat.
+/// A dead warp's passage door and mat (made by `plan`'s thick-wall rule) are taken away here.
+fn ship_doors(map: &Map, out: &mut Plan) -> Vec<Cell> {
     let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
     let reach = reachable_floor(map, out);
     // S7: an open cell nothing reaches (the kitchen's row 13, the 1F corridor's corners) is not room: wall mass, full height, not a pen.
@@ -1281,7 +1348,10 @@ fn ship_doors(map: &Map, out: &mut Plan) {
         }
         let full = out.walls.iter().find(|b| b.rect == Rect::of_cell(wall)).is_some_and(|b| b.height > WALL_LOW + 0.01);
         let door = behavior == 0x69;
-        if door || full {
+        // A way to ANOTHER ROOM (the destination map is indoor in FireRed's data) is a door, never an opening with the daylight of the outdoors
+        // (D-562's exit light is for a way out to the open): the made door stands on the edge, as on a full wall.
+        let to_room = w.to_indoor == Some(true);
+        if door || full || to_room {
             // The wall cell stands full height where the door is (never a ledge), and the hung door that was laid by the wall's own picture goes.
             for b in out.walls.iter_mut().filter(|b| b.rect == Rect::of_cell(wall)) {
                 b.height = WALL_HIGH;
@@ -1316,6 +1386,35 @@ fn ship_doors(map: &Map, out: &mut Plan) {
         out.door_mats.push(vec![room]);
         out.doors.push(Door { row: vec![wall], mat: vec![room], toward: Cell(-toward.0, -toward.1), framed: false });
     }
+    // A dead warp (its cell is wall, no open cell lies beside it) draws nothing: `plan`'s passage rule (a warp set in a thick wall) made its door,
+    // its passage cells and its mat before this ran, so they go, the dead warp's own passage only (FireRed's 1F corridor has a live exterior door
+    // at (19, 1) and a dead twin at (20, 0); the owner saw a mat with no warp).
+    let dead: Vec<Cell> = map
+        .warps
+        .iter()
+        .filter(|w| w.source_index != LANE && !reach.contains(&w.at) && !near.iter().any(|d| reach.contains(&w.at.offset(*d))))
+        .map(|w| w.at)
+        .collect();
+    for &c in &dead {
+        let along = |d: &Door| {
+            let mouth = d.row[0];
+            (mouth.0 - c.0) * d.toward.0 + (mouth.1 - c.1) * d.toward.1
+        };
+        let Some(i) = out.doors.iter().position(|d| {
+            let (dx, dz) = (d.row[0].0 - c.0, d.row[0].1 - c.1);
+            let k = along(d);
+            d.row.len() == 1 && out.passage_doors.contains(&d.row[0]) && k >= 0 && (dx, dz) == (d.toward.0 * k, d.toward.1 * k)
+        }) else {
+            continue;
+        };
+        let d = out.doors.remove(i);
+        let k = along(&d);
+        let passage: Vec<Cell> = (0..=k).map(|j| Cell(c.0 + d.toward.0 * j, c.1 + d.toward.1 * j)).collect();
+        out.door_cells.retain(|x| !passage.contains(x));
+        out.door_mats.retain(|m| *m != d.mat);
+        out.passage_doors.retain(|q| *q != d.row[0]);
+    }
+    dead
 }
 
 /// The cells of the room reached by walking from a live warp over cells the map shipped open (S7): read as shipped like the rest of the plan, so a
@@ -1561,7 +1660,7 @@ pub fn complete_stair_warps(map: &mut Map, arrivals: Option<&HashSet<Cell>>) {
         }
     }
     for (at, to, dest) in add {
-        map.warps.push(Warp { at, map: dest, to, source_index: LANE });
+        map.warps.push(Warp { at, map: dest, to, source_index: LANE, to_indoor: None }); // `World::load` sets it for every warp after
     }
 }
 
@@ -2619,6 +2718,72 @@ mod tests {
         }
     }
 
+    /// league-rooms-doors: a warp set in a thick wall (a run of at least two wall cells one wide, wall on both sides, the warp at the far end,
+    /// wall behind it or the map's edge, floor beyond the near end) has its door in the passage's last cell and its mat on the floor beyond,
+    /// and every passage cell is a door cell (no second door on the warp's own cell). The rule names no room; this prints the rooms it fires in (for the PR body) and holds that the
+    /// Elite Four rooms Lorelei, Bruno and Agatha (their way in: two cells at the map's edge) and the S.S. Anne's 1F corridor (its two ways out, (20,0) and (3,20)) are the rooms it fires in, exactly (pinned), each warp with
+    /// exactly one door in its passage (none on the warp's own cell, none of the ship's cabin doors).
+    #[test]
+    fn a_passage_through_a_thick_wall_has_its_door() {
+        let w = world();
+        let mut fired = std::collections::BTreeMap::new();
+        // every room with a plan, built or not: the rule runs in `plan` whether or not the room is complete
+        for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
+            let p = plan(m);
+            for mouth in &p.passage_doors {
+                let d = p.doors.iter().find(|d| d.row == vec![*mouth]).unwrap_or_else(|| panic!("{}: the passage door {:?} is not among the doors", m.source, mouth));
+                for c in &d.mat {
+                    assert!(p.floor.contains(c), "{}: the mat cell {:?} of the passage door {:?} is not on the floor", m.source, c, d.row);
+                }
+                // every cell of the passage, from the warp to the door, is a door cell
+                let mut matched = 0;
+                for wp in m.warps.iter().filter(|wp| wp.source_index != LANE && (wp.at.0 == mouth.0 || wp.at.1 == mouth.1)) {
+                    let (dx, dy) = ((mouth.0 - wp.at.0).signum(), (mouth.1 - wp.at.1).signum());
+                    if (dx, dy) != (d.toward.0, d.toward.1) || !p.door_cells.contains(&wp.at) {
+                        continue;
+                    }
+                    assert!(!p.doors.iter().any(|o| o.row != d.row && o.row.contains(&wp.at)), "{}: a second door stands on the warp {:?}", m.source, wp.at);
+                    matched += 1;
+                    let mut c = wp.at;
+                    let mut cells = Vec::new();
+                    loop {
+                        assert!(p.door_cells.contains(&c), "{}: the passage cell {:?} is not a door cell", m.source, c);
+                        cells.push(c);
+                        if c == *mouth {
+                            break;
+                        }
+                        c = Cell(c.0 + dx, c.1 + dy);
+                    }
+                    // The warp ends with exactly ONE door: one door of the plan stands in the passage, and the ship's own rule (ship_doors, which
+                    // draws a "cabin door" piece for a warp of behaviour 0x69 or an arrow) places none beside it: it passes over a warp of behaviour 0.
+                    let n = p.doors.iter().filter(|o| o.row.iter().all(|r| cells.contains(r))).count();
+                    assert_eq!(n, 1, "{}: the warp {:?} ends with {n} doors in its passage", m.source, wp.at);
+                    assert!(!p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|qc| cells.contains(qc))), "{}: a cabin door of the ship's rule stands in the passage of the warp {:?}", m.source, wp.at);
+                }
+                assert_eq!(matched, 1, "{}: the passage door {:?} must belong to exactly one warp", m.source, mouth);
+            }
+            if !p.passage_doors.is_empty() {
+                fired.insert(m.source.clone(), p.passage_doors.clone());
+            }
+        }
+        eprintln!("rooms: a passage through a thick wall has a door in {} room(s): {fired:?}", fired.len());
+        // The list the rule fires in, pinned: a room gaining or losing a passage door changes this on purpose, never by accident.
+        let rooms: Vec<&str> = fired.keys().map(|k| k.as_str()).collect();
+        // (The S.S. Anne's 1F corridor is not among them: its warps (20,0) and (3,20) are dead twins of (19,1) and (2,18), nothing walks through
+        // them, so `ship_doors` takes the passage door the rule made for each.)
+        assert_eq!(rooms, ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom"], "the rooms a passage door is made in");
+        // The three Elite Four rooms: FireRed's way in is the warp at (6, 12) (data/maps/PokemonLeague_{Lorelei,Brunos,Agathas}Room/map.json
+        // warp_events[0]), behind a wall of rows 11 and 12 with floor from row 10: the door stands in (6, 11), its mat on (6, 10). The warp at (6, 2)
+        // (warp_events[1]) has one wall cell (row 2) before the floor at row 3, so it is no passage.
+        for room in ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom"] {
+            assert_eq!(fired[room], [Cell(6, 11)], "{room}: the way in's passage door");
+            let m = w.maps.iter().find(|m| m.source == room).unwrap_or_else(|| panic!("{room} is not in the world"));
+            let p = plan(m);
+            let d = p.doors.iter().find(|d| d.row == vec![Cell(6, 11)]).unwrap_or_else(|| panic!("{room}: no door on (6, 11)"));
+            assert_eq!(d.mat, [Cell(6, 10)], "{room}: the way in's mat");
+        }
+    }
+
     /// 0.17.2 (C5, the owner's find: the Route 2 gate's two mats, one small and under the wall, one big and off its door): in every built
     /// room every door's mat lies on the floor inside the walls, is as wide as its door, and the mats of two doors that face each other
     /// are as wide as each other; every other way through (a warp) stands on the floor, never in a wall.
@@ -2794,6 +2959,61 @@ mod tests {
         assert!(bare.is_empty(), "warps of the ship with no door drawn on their face: {bare:#?}");
     }
 
+    /// Doors of the ship (owner 12-10, v0.19.4: every cabin door was a flat slab of the outdoors' light, and the 1F corridor's far end had a mat with no
+    /// warp): (1) a live arrow warp whose destination map is indoor in FireRed's data (`Warp::to_indoor`, set by `World::load`) is a made cabin door on
+    /// the wall edge it is pushed into, never an opening (an opening is drawn with the exit light of the outdoors; a room's own exit opening stays as it was);
+    /// (2) a dead warp (nothing reaches it) has no door, passage cell or mat.
+    #[test]
+    fn a_way_to_another_room_is_a_door_and_a_dead_warp_draws_nothing() {
+        let w = world();
+        let (mut to_room, mut with_door, mut own_exits, mut openings_left, mut dead_seen) = (0, 0, 0, Vec::new(), Vec::new());
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
+            let p = plan(m);
+            let reach = reachable_floor(m, &p);
+            let beside = |c: Cell| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().map(|d| c.offset(*d)).filter(|x| reach.contains(x)).collect::<Vec<Cell>>();
+            for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                if !reach.contains(&wp.at) && beside(wp.at).is_empty() {
+                    dead_seen.push(format!("{} {:?}", m.source, wp.at));
+                    let c = wp.at;
+                    assert!(p.dead_warps.contains(&c), "{}: the dead warp {c:?} is in the plan's dead warps", m.source);
+                    assert!(
+                        !p.door_cells.contains(&c) && !p.door_mats.iter().any(|x| x.contains(&c)) && !p.doors.iter().any(|x| x.row.contains(&c) || x.mat.contains(&c)),
+                        "{}: a dead warp {c:?} has a door or a mat",
+                        m.source
+                    );
+                }
+                let d = match m.behavior(wp.at) {
+                    0x62 => Cell(1, 0),
+                    0x63 => Cell(-1, 0),
+                    0x64 => Cell(0, -1),
+                    0x65 => Cell(0, 1),
+                    _ => continue,
+                };
+                if wp.to_indoor != Some(true) || !reach.contains(&wp.at) {
+                    continue;
+                }
+                to_room += 1;
+                let wall = wp.at.offset(d);
+                // A room's own exit (its data names the cell an exit opening) is drawn as every house exit is: this PR leaves it.
+                if cell_kind(m, wall) == CellKind::Kind("exit opening".into()) {
+                    own_exits += 1;
+                    continue;
+                }
+                if p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells == vec![wall] && reach.contains(&q.cells[0].offset(q.front.step()))) {
+                    with_door += 1;
+                }
+                if p.openings.contains(&wall) {
+                    openings_left.push(format!("{} {:?}", m.source, wp.at));
+                }
+            }
+        }
+        println!("rooms: ship arrows to another room {to_room}, a room's own exit {own_exits}, each other with its made door {with_door}, still an opening {}, dead warps {}: {dead_seen:?}", openings_left.len(), dead_seen.len());
+        assert!(to_room >= 20, "{to_room} arrows to another room");
+        assert_eq!(with_door + own_exits, to_room, "every arrow to another room that is not a room's own exit has its made cabin door");
+        assert!(openings_left.is_empty(), "an arrow to another room is drawn as an opening: {openings_left:?}");
+        assert!(dead_seen.iter().any(|d| d.starts_with("SSAnne_1F_Corridor") && d.ends_with("Cell(20, 0)")), "the corridor's dead twin at (20, 0) is a dead warp: {dead_seen:?}");
+    }
+
     /// S5: a stair's foot is its warp. The Captain's way up from the 2F corridor (30, 2) is entered from the west, the Captain's office's way down
     /// (3, 7) from the east: the warp cell is the cell in front of the entry side, whatever its kind.
     #[test]
@@ -2946,6 +3166,38 @@ mod tests {
         for m in released {
             assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
+    }
+
+    /// `look-cinnabar-gym-black-gap-under-left-l`: a wall one cell thick with floor on both sides is drawn as ONE partition across the middle of its
+    /// cell (the Cinnabar Gym's long ledge, x=21, when the room is built: rooms.json at 07a1444, the tree batch-1's pictures were made on, builds the
+    /// Gym; the repo's own rooms.json keeps its stand-in), so the rest of the cell needs floor. The premise is made here, not read from a room that may
+    /// be a stand-in: a built room's map (so `thin_walls` is on) with a plan of one wall column of whole cells with floor west and east.
+    #[test]
+    fn a_wall_drawn_as_one_partition_has_floor_under_the_rest_of_its_cell() {
+        let w = world();
+        let m = *built_maps(&w).iter().find(|m| m.width() >= 8 && m.height() >= 9).expect("a built room with room for the column");
+        assert!(thin_walls(m), "the premise: the room's walls are drawn as partitions");
+        let wall = |c: Cell| WallBox { rect: Rect::of_cell(c), height: WALL_HIGH };
+        let column: Vec<Cell> = (2..=7).map(|z| Cell(4, z)).collect();
+        let mut p = Plan::default();
+        p.walls = column.iter().copied().map(wall).collect();
+        for z in 2..=7 {
+            p.floor.push(Cell(3, z));
+            p.floor.push(Cell(5, z));
+        }
+        // The column's two ends have room to their north (z=1) or south (z=8): drawn as edge partitions, never as one across the cell.
+        let drawn = drawn_walls(m, &p);
+        let across = |c: Cell| {
+            let inside: Vec<&WallBox> = drawn.iter().filter(|d| d.rect.lo[0] >= c.0 as f32 - 0.51 && d.rect.hi[0] <= c.0 as f32 + 0.51 && d.rect.lo[1] >= c.1 as f32 - 0.51 && d.rect.hi[1] <= c.1 as f32 + 0.51).collect();
+            matches!(inside.as_slice(), [one] if (one.rect.size()[0] - PARTITION).abs() < 0.01 && (one.rect.size()[1] - 1.).abs() < 0.01)
+        };
+        let want: Vec<Cell> = column.iter().copied().filter(|c| across(*c)).collect();
+        assert_eq!(want, (3..=6).map(|z| Cell(4, z)).collect::<Vec<_>>(), "the cells drawn as one partition across the cell: the column but for its two ends");
+        assert_eq!(partition_floor(m, &p), want, "exactly those cells get floor under the rest of the cell");
+        // A cell that is already floor or not a wall is never returned: floor does not double up.
+        p.floor.push(Cell(4, 3));
+        p.walls.retain(|b| b.rect != Rect::of_cell(Cell(4, 3)));
+        assert!(!partition_floor(m, &p).contains(&Cell(4, 3)), "a floor cell is not a wall cell");
     }
 
     /// RC-27: Misty's pool is water, not floor: the water cells of Cerulean's gym (one may surf on them, as FireRed's) are in the
@@ -3728,6 +3980,9 @@ mod tests {
             let to = |c: Cell| m.warps.iter().find(|x| x.at == c && x.source_index != LANE).map_or("the lift's floor".to_string(), |x| x.map.clone());
             lifts += m.dynamic_warps.len();
             for c in ways_out(m) {
+                if p.dead_warps.contains(&c) {
+                    continue;
+                }
                 if complete {
                     warps += 1;
                     if !shown(m, &p, &steps, c) {
@@ -4034,6 +4289,75 @@ pub fn rail_places(edges: &[(i32, i32, u8)], caps: bool) -> Vec<RailPlace> {
         }
     }
     out
+}
+
+/// One piece of the deck cut from the scene's own parts (the importer's `deck_pieces`, tools/letsgo/scene_pieces.py `place`): the cut glb,
+/// the middle of FireRed's cells it stands on (cell units from the map's origin, x and z) and the one scale that fits it into those cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeckPieceEntry {
+    pub kind: String,
+    pub path: String,
+    pub x: f32,
+    pub z: f32,
+    /// The scene's turn to FireRed's cells in degrees (the piece was cut in the scene's own frame and is turned as the scene is).
+    pub turn: f32,
+    pub scale: f32,
+}
+
+/// Reads the manifest's `deck_pieces` list. An entry that lacks a field, or whose scale is not above zero, is an error that names it: a
+/// piece is never drawn from a guess.
+pub fn deck_piece_entries(list: &serde_json::Value) -> Result<Vec<DeckPieceEntry>, String> {
+    let Some(list) = list.as_array() else { return Err("deck_pieces is not a list".to_string()) };
+    list.iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let kind = e["kind"].as_str().ok_or(format!("deck_pieces[{i}] has no kind"))?;
+            let path = e["path"].as_str().ok_or(format!("deck_pieces[{i}] ({kind}) has no path"))?;
+            let at = e["at"].as_array().filter(|a| a.len() == 2).ok_or(format!("deck_pieces[{i}] ({kind}) has no at [x, z]"))?;
+            let (x, z) = (at[0].as_f64(), at[1].as_f64());
+            let (Some(x), Some(z)) = (x, z) else { return Err(format!("deck_pieces[{i}] ({kind}): at is not two numbers")) };
+            let scale = e["scale"].as_f64().filter(|s| *s > 0.).ok_or(format!("deck_pieces[{i}] ({kind}) has no scale above zero"))?;
+            let turn = e["turn"].as_f64().ok_or(format!("deck_pieces[{i}] ({kind}) has no turn"))?;
+            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, turn: turn as f32, scale: scale as f32 })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod deck_piece_tests {
+    use super::*;
+
+    /// The importer's own manifest shape reads to one entry per piece, each with its file, its place and its scale exactly as written.
+    #[test]
+    fn the_importers_deck_pieces_read_back_exactly() {
+        let list = serde_json::json!([
+            {"kind": "table", "cells": [[3, 4], [4, 4]], "part": "t006r0301_00_ship_table_group", "at": [3.5, 4.0], "turn": 90, "scale": 0.8125, "path": "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"},
+            {"kind": "table", "cells": [[9, 2]], "part": "t006r0301_00_ship_table_group", "at": [9.0, 2.0], "turn": 0, "scale": 0.5, "path": "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"}
+        ]);
+        let got = deck_piece_entries(&list).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, turn: 90., scale: 0.8125 },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, turn: 0., scale: 0.5 },
+            ]
+        );
+        assert_eq!(deck_piece_entries(&serde_json::json!([])).unwrap(), Vec::new(), "a room with no piece taken has none");
+    }
+
+    /// A broken entry stops with a message that names the entry and the missing field; nothing is drawn from a default.
+    #[test]
+    fn a_broken_deck_piece_is_named() {
+        let no_path = serde_json::json!([{"kind": "table", "at": [1.0, 2.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&no_path).unwrap_err(), "deck_pieces[0] (table) has no path");
+        let flat = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0, 2.0], "scale": 0.0}]);
+        assert_eq!(deck_piece_entries(&flat).unwrap_err(), "deck_pieces[0] (crate) has no scale above zero");
+        let short = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&short).unwrap_err(), "deck_pieces[0] (crate) has no at [x, z]");
+        let unturned = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0, 2.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&unturned).unwrap_err(), "deck_pieces[0] (crate) has no turn");
+        assert_eq!(deck_piece_entries(&serde_json::json!({})).unwrap_err(), "deck_pieces is not a list");
+    }
 }
 
 #[cfg(test)]
