@@ -1254,20 +1254,21 @@ mod outside_tests {
         let mut d = Director::default();
         d.directing = true;
         d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
-        let (mut over_the_field, mut far_stage) = (0, 0);
-        for _ in 0..4000 {
+        // The opening runs to its own end (the player has turns to choose: `in_opening` false), a button pressed whenever it waits for one.
+        let mut frames: Vec<(bool, Color)> = Vec::new();
+        while d.player.in_opening() {
             d.player.step(1. / 60., d.player.waiting_for_button(), false);
             let up = scene_is_up(true, true, d.directing(), d.player.over_field);
-            let clear = outside_at(black_round(true, up, false), false, crate::FIELD_SKY);
-            if up {
-                far_stage += 1;
-                assert_eq!(clear, crate::FIELD_SKY, "once the far stage is up it has its own sky");
-            } else {
-                over_the_field += 1;
-                assert_eq!(clear, Color::BLACK, "the field is still what shows: the room's black stays");
-            }
+            frames.push((d.player.over_field, outside_at(black_round(true, up, false), false, crate::FIELD_SKY)));
         }
-        assert!(over_the_field > 0 && far_stage > 0, "the opening has frames over the field ({over_the_field}) and frames on the far stage ({far_stage})");
+        // Every frame the rings are still over the field shows the room's black; every frame after shows the far stage's sky, never the other way.
+        let first_clear = frames.iter().position(|(over, _)| !over).expect("the opening's rings clear the field");
+        assert!(first_clear > 0, "the opening has frames over the field");
+        for (i, (_, clear)) in frames.iter().enumerate() {
+            let want = if i < first_clear { Color::BLACK } else { crate::FIELD_SKY };
+            assert_eq!(*clear, want, "frame {i}: the first frame off the field is {first_clear}");
+        }
+        assert!(frames[first_clear..].iter().all(|(over, _)| !over), "the rings do not come back over the field");
     }
 
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
