@@ -74,7 +74,7 @@ def reachable(maps, entries):
     - a ledge cell (MB_JUMP_*) entered in its own direction is jumped on foot whatever the collision and the shut sides said: he lands two cells on;
     - SURF (src/surf.rs): from land at height 3 facing water whose height he cannot walk on (an elevation mismatch), not fast water (MB_FAST_WATER),
       he jumps onto it and is surfing; surfing he moves over water by the same step rules; walking at land of height 3 (collision 0) takes him off.
-    Waterfalls are neither climbed nor descended, and a surfer's ledge is not modelled (simplifications: no foot set today depends on them). A door or stair cell he is put on counts as stood on. Cells that are water are never in the result."""
+    Waterfalls are neither climbed nor descended, and a surfer's ledge is not modelled (simplifications of this walk: not claimed to change any foot set). A door or stair cell he is put on counts as stood on. Cells that are water are never in the result."""
     sides = {mid: (len(m["tiles"][0]), len(m["tiles"])) for mid, m in maps.items()}
     elev = lambda m, i: m["cells"][i] >> 12
     def settle(m, i, e):
@@ -82,7 +82,7 @@ def reachable(maps, entries):
     seen, todo = set(), []
     for mid, x, z in entries:
         i = z * sides[mid][0] + x
-        st = (mid, i, settle(maps[mid], i, LAND), water(maps[mid], i))
+        st = (mid, i, settle(maps[mid], i, LAND), water(maps[mid], i) and settle(maps[mid], i, LAND) != LAND and mid not in FOOT_ON_WATER)
         if st not in seen:
             seen.add(st)
             todo.append(st)

@@ -117,6 +117,13 @@ def test_a_landing_in_the_sea_is_surfing_and_so_is_a_walk_onto_it_but_for_seafoa
     assert walk([c], [("seafoam_islands_b3f", 0, 0)])["seafoam_islands_b3f"] == {0, 1}
 
 
+def test_a_landing_on_seafoam_b3f_water_is_on_foot_and_one_on_other_water_is_surfing():
+    # src/surf.rs keep: on Seafoam B3F/B4F water he comes in on foot, so land of height 3 beside it is a mismatch from height 1; on other water he surfs and steps onto it.
+    assert walk([world(["~L"], elevs={0: 1})], [("a", 0, 0)])["a"] == {1}
+    b3f = world(["~L"], elevs={0: 1}, mid="seafoam_islands_b3f")
+    assert walk([b3f], [("seafoam_islands_b3f", 0, 0)])["seafoam_islands_b3f"] == set()
+
+
 def test_a_map_whose_only_way_in_is_by_water_is_reached_by_surf():
     a = world(["LL~"], connections=[{"direction": "right", "map": "b", "offset": 0}])
     b = world(["~~L"], mid="b")
@@ -127,13 +134,14 @@ def test_the_walk_starts_nowhere_a_nobody_stands_and_nothing_drawn_is_a_named_er
     assert ground_pick.reachable({"a": world(["LL"])}, []) == ({"a": set()}, set())
     try:
         ground_pick.counter([20, 20], [0, 0], {20: False}, {0, 1})
-    except ValueError:
-        pass
+    except ValueError as e:
+        assert "nothing drawn" in str(e) or "anything drawn" in str(e), str(e)
     else:
         raise AssertionError("nothing drawn must stop with a named error")
     try:
         ground_pick.counter([20, 20], [0, 0], {20: True}, set())
-    except ValueError:
+    except ValueError as e:
+        assert "no cell the player can reach on foot" in str(e), str(e)
         return
     raise AssertionError("no cell reached must stop with a named error")
 
@@ -173,7 +181,8 @@ def test_a_view_only_map_takes_its_ground_among_all_its_dry_collision_free_cells
     assert ground_pick.stood_on(m, {1}, True) == {1}
     try:
         ground_pick.stood_on(m, set(), True)  # reached, but only on water: a named error, not a view-only map
-    except ValueError:
+    except ValueError as e:
+        assert "is reached only on water" in str(e), str(e)
         return
     raise AssertionError("a map reached only on water must stop with a named error")
 
