@@ -3691,8 +3691,9 @@ mod tests {
                     }
                     Step::Budget => {}
                     Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
-                    // (a right answer's jingle)
-                    Step::Host(Host::Sound(..) | Host::WaitSound(..)) => {}
+                    // (the script's talk and jingle: the lock, the face, the message and its wait, the sound and its wait; a warp, a choice or a special is not
+                    // one of them and stops the test by name)
+                    Step::Host(Host::Lock(_) | Host::Release(_) | Host::FacePlayer | Host::Message(_) | Host::CloseMessage | Host::WaitMessage | Host::WaitButton | Host::Sound(..) | Host::WaitSound(_)) => {}
                     Step::Host(h) => panic!("{label}: {h:?}"),
                 }
             }
