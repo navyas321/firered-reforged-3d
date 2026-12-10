@@ -1,0 +1,9 @@
+{
+  "id": "field-empty-water-scene-not-listed",
+  "areas": [
+    "route18"
+  ],
+  "changes": "A Let's Go water file that holds no water cell of a map is no longer listed for it, so the game does not wait for a scene it can never place (Route 18's east water file made the map tour wait for ever)",
+  "gains": "Route 18 finishes loading its scenery",
+  "at": "0.20.0"
+}
