@@ -1409,6 +1409,23 @@ def door_recess(parts, src, door):
     return max(0.0, (far - src[0]) * ox)
 
 
+def blocked_missing(cover, blocked, box):
+    """Cells FireRed blocks inside `box` ((x0, z0, x1, z1), both ends included) that `cover` leaves bare."""
+    x0, z0, x1, z1 = box
+    return sum(1 for c in blocked if x0 <= c[0] <= x1 and z0 <= c[1] <= z1 and tuple(c) not in cover)
+
+
+def choose_by_cover(fits, blocked):
+    """Door candidates that fit an entry (no cell one walks on under their walls): the one whose cover leaves the fewest of FireRed's blocked
+    cells bare, within the box round every fitting cover; the order of the candidates is only the last tie-break, so the pick is the same
+    whichever order a run met them in. `fits` is [(order, cover (set of cells), item)]; `blocked` the cells FireRed blocks. Returns the item."""
+    cells = [c for _, cover, _ in fits for c in cover]
+    if not cells:
+        return min(fits, key=lambda f: f[0])[2]
+    box = (min(c[0] for c in cells), min(c[1] for c in cells), max(c[0] for c in cells), max(c[1] for c in cells))
+    return min(fits, key=lambda f: (blocked_missing(f[1], blocked, box), f[0]))[2]
+
+
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
@@ -1430,11 +1447,16 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
         else:
             yield from cands[1:]
     tried, best, pin_best = [], None, None
+    fits = []      # [(order, cover, placement)]: every candidate that fits; the pick is `choose_by_cover`'s, not the first
     alcoves = {}      # R1: FireRed's alcove depth in front of this entry, per way a door faces (the entry's own cells, before any are added below)
     if pinned:
         free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
-    for cand in order():
+    def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
+        parts_f = [p for p in models.aparts(item['rec']) if p['key'] in item['keep']]
+        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
+
+    for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
         keep = building_of(models, rec, d)
         parts = [p for p in models.aparts(rec) if p['key'] in keep]
@@ -1460,7 +1482,11 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             kept = [p for p in parts if p['key'] in keep_k]
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
-                return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+                item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+                if own and cand is cands[0]:
+                    return item
+                fits.append(fitted_by(item, order_i))
+                break
             if own and cand is cands[0] and not pinned:
                 # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
                 # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
@@ -1469,7 +1495,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                 if keep_f != keep_k:
                     cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
                     if not cells_f:
-                        return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)
+                        return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)  # (its own building, first: no choice)
             if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
                 best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
         if pinned:
@@ -1488,7 +1514,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                     break
             if fitted:
                 log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its door face: scale {fitted["scale"]}, width x {fitted["axis"][0]:.2f} depth z {fitted["axis"][1]:.2f} (D-595)')
-                return fitted
+                if own and cand is cands[0]:
+                    return fitted      # (its own building, first: no choice)
+                fits.append(fitted_by(fitted, order_i, fitted['axis']))
+                continue
             log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
                 f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
@@ -1498,6 +1527,14 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
+    if fits:
+        # Every candidate that fits is judged by its cover against the cells FireRed blocks, not met first (D-966 follow-up, row
+        # door-candidates-by-cover-match): the same pick alone or with other maps, whatever the order the candidates came in.
+        blocked = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if not area_rules.walkable(fm, x, z)}
+        chosen = choose_by_cover(fits, blocked)
+        if len(fits) > 1:
+            log(f'entry {entry["at"]} ({entry["kind"]}): {len(fits)} building(s) fit; the cover that leaves the fewest blocked cells bare: {chosen["rec"]["name"]} {chosen["door"]["node"]}')
+        return chosen
     # S-4: never smaller than the smallest scale of a quarter (BUILDING_SCALES). A landmark that fits at none of them keeps its
     # own building at the scale of a quarter or more that leaves the fewest cells one walks on under its walls (the larger on a tie),
     # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
