@@ -114,6 +114,7 @@ impl TownMap {
         if self.sevii.iter().any(|s| s == section) {
             panic!("section {section} is from SEVII_MAPSEC_START on and in no sSeviiMapsecs list (region_map.c 1032-1045 would read past the array)");
         }
+        assert!(self.names.contains_key(section), "{section} is no map section of region_map_sections.json, so the town map has no page to open on");
         0
     }
     /// The pages the player can show. Without FLAG_SYS_SEVII_MAP_123 there is no switch button (InitRegionMapType 1028-1029), so the map shows
@@ -314,17 +315,23 @@ mod tests {
             assert!(p.grid.len() == 15 && p.grid.iter().all(|r| r.len() == 22), "{} is 22 by 15", p.id);
         }
         assert!(t.pages[0].sections.is_empty());
-        // region_map.c 527-590 sSeviiMapsecs: 12, 14 and 27 sections, each list from its first to its last.
-        let ends = |p: usize| (t.pages[p].sections.len(), t.pages[p].sections.first().map(String::as_str), t.pages[p].sections.last().map(String::as_str));
-        assert_eq!(ends(1), (12, Some("MAPSEC_ONE_ISLAND"), Some("MAPSEC_EMBER_SPA")));
-        assert_eq!(ends(2), (14, Some("MAPSEC_FOUR_ISLAND"), Some("MAPSEC_LOST_CAVE")));
-        assert_eq!(ends(3), (27, Some("MAPSEC_SEVEN_ISLAND"), Some("MAPSEC_VIAPOIS_CHAMBER")));
+        // region_map.c 527-590 sSeviiMapsecs: the three lists, every section in order.
+        let list1: Vec<&str> = vec!["MAPSEC_ONE_ISLAND", "MAPSEC_TWO_ISLAND", "MAPSEC_THREE_ISLAND", "MAPSEC_KINDLE_ROAD", "MAPSEC_TREASURE_BEACH", "MAPSEC_CAPE_BRINK", "MAPSEC_BOND_BRIDGE", "MAPSEC_THREE_ISLE_PORT", "MAPSEC_MT_EMBER", "MAPSEC_BERRY_FOREST", "MAPSEC_THREE_ISLE_PATH", "MAPSEC_EMBER_SPA"];
+        assert_eq!(t.pages[1].sections.iter().map(String::as_str).collect::<Vec<_>>(), list1, "page 1");
+        let list2: Vec<&str> = vec!["MAPSEC_FOUR_ISLAND", "MAPSEC_FIVE_ISLAND", "MAPSEC_SEVII_ISLE_6", "MAPSEC_SEVII_ISLE_7", "MAPSEC_SEVII_ISLE_8", "MAPSEC_SEVII_ISLE_9", "MAPSEC_RESORT_GORGEOUS", "MAPSEC_WATER_LABYRINTH", "MAPSEC_FIVE_ISLE_MEADOW", "MAPSEC_MEMORIAL_PILLAR", "MAPSEC_NAVEL_ROCK", "MAPSEC_ICEFALL_CAVE", "MAPSEC_ROCKET_WAREHOUSE", "MAPSEC_LOST_CAVE"];
+        assert_eq!(t.pages[2].sections.iter().map(String::as_str).collect::<Vec<_>>(), list2, "page 2");
+        let list3: Vec<&str> = vec!["MAPSEC_SEVEN_ISLAND", "MAPSEC_SIX_ISLAND", "MAPSEC_OUTCAST_ISLAND", "MAPSEC_GREEN_PATH", "MAPSEC_WATER_PATH", "MAPSEC_RUIN_VALLEY", "MAPSEC_TRAINER_TOWER", "MAPSEC_CANYON_ENTRANCE", "MAPSEC_SEVAULT_CANYON", "MAPSEC_TANOBY_RUINS", "MAPSEC_SEVII_ISLE_22", "MAPSEC_SEVII_ISLE_23", "MAPSEC_SEVII_ISLE_24", "MAPSEC_TRAINER_TOWER_2", "MAPSEC_DOTTED_HOLE", "MAPSEC_PATTERN_BUSH", "MAPSEC_ALTERING_CAVE", "MAPSEC_TANOBY_CHAMBERS", "MAPSEC_TANOBY_KEY", "MAPSEC_BIRTH_ISLAND", "MAPSEC_MONEAN_CHAMBER", "MAPSEC_LIPTOO_CHAMBER", "MAPSEC_WEEPTH_CHAMBER", "MAPSEC_DILFORD_CHAMBER", "MAPSEC_SCUFIB_CHAMBER", "MAPSEC_RIXY_CHAMBER", "MAPSEC_VIAPOIS_CHAMBER"];
+        assert_eq!(t.pages[3].sections.iter().map(String::as_str).collect::<Vec<_>>(), list3, "page 3");
         assert_eq!((t.unlock.sevii_123, t.unlock.sevii_4567), (0x845, 0x846), "FLAG_SYS_SEVII_MAP_123 and _4567");
-        // Every Sevii island has its name, its visited flag and its heal spot: One to Seven Island (the other Sevii sections are places, not FLY spots).
-        for (section, name) in [("MAPSEC_ONE_ISLAND", "ONE ISLAND"), ("MAPSEC_TWO_ISLAND", "TWO ISLAND"), ("MAPSEC_THREE_ISLAND", "THREE ISLAND"), ("MAPSEC_FOUR_ISLAND", "FOUR ISLAND"),
-            ("MAPSEC_FIVE_ISLAND", "FIVE ISLAND"), ("MAPSEC_SIX_ISLAND", "SIX ISLAND"), ("MAPSEC_SEVEN_ISLAND", "SEVEN ISLAND")] {
+        // Every Sevii island has its name, its visited flag (flags.h SYS_FLAGS 0x800 + 0x9B..0xA1, region_map.c 2979-2991) and a heal spot FLY takes it to:
+        // One to Seven Island (the other Sevii sections are places, not FLY spots).
+        for (section, name, flag) in [("MAPSEC_ONE_ISLAND", "ONE ISLAND", 0x89B), ("MAPSEC_TWO_ISLAND", "TWO ISLAND", 0x89C), ("MAPSEC_THREE_ISLAND", "THREE ISLAND", 0x89D),
+            ("MAPSEC_FOUR_ISLAND", "FOUR ISLAND", 0x89E), ("MAPSEC_FIVE_ISLAND", "FIVE ISLAND", 0x89F), ("MAPSEC_SIX_ISLAND", "SIX ISLAND", 0x8A1), ("MAPSEC_SEVEN_ISLAND", "SEVEN ISLAND", 0x8A0)] {
             assert_eq!(t.name(section), name, "{section}");
-            assert!(t.visited_flag.contains_key(section) && t.fly.contains_key(section), "{section} has its flag and its heal spot");
+            assert_eq!(t.visited_flag.get(section), Some(&flag), "{section}'s visited flag");
+            let heal = t.fly.get(section).unwrap_or_else(|| panic!("{section} has no heal spot"));
+            let to = fly_destination(&world, section, section, |f| f == flag).unwrap_or_else(|e| panic!("{section}: {e:?}"));
+            assert_eq!(world.respawns[usize::from(*heal) - 1].fly_map.as_deref(), Some(to.map.as_str()), "{section}'s FLY spot");
         }
     }
 
@@ -409,7 +416,7 @@ mod tests {
         // On One Island (Sevii 1-2-3's page): Two Island once visited, whatever the Sevii flags say; not Kanto's towns, not another Sevii page.
         assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_TWO_ISLAND", with([])), Err(Refusal::NotVisited), "Two Island was not visited");
         let to = fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_TWO_ISLAND", with([two])).unwrap();
-        assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_TWO_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()));
+        assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_TWO_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()), "the landing is the heal spot's map");
         let pallet = flag("MAPSEC_PALLET_TOWN");
         assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_PALLET_TOWN", with([pallet, f123, f4567])), Err(Refusal::NotVisited));
         assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_FOUR_ISLAND", with([four, f123, f4567])), Err(Refusal::NotVisited));

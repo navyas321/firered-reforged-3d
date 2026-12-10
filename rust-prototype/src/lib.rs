@@ -2067,7 +2067,11 @@ mod tests {
         let mut flown: Vec<&String> = fly.keys().collect();
         flown.sort();
         assert_eq!(flown, on_page, "the game's FLY sections are the pages' sections with a heal location");
-        assert_eq!(flown.len(), heals.len(), "every heal location has its own FLY section");
+        let mut flown_heals: Vec<&str> = flown.iter().map(|k| rows[k.as_str()].as_str()).collect();
+        flown_heals.sort();
+        let mut all_heals: Vec<&str> = heals.iter().map(|h| h["id"].as_str().expect("a heal location id")).collect();
+        all_heals.sort();
+        assert_eq!(flown_heals, all_heals, "every heal location has its own FLY section, and no heal location is flown to twice");
         let decomp_id = |map: &str| {
             let source = &w.map(map).source;
             let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
