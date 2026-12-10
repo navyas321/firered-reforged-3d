@@ -883,9 +883,10 @@ pub fn plan(map: &Map) -> Plan {
             // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
             // table calls wall or void is wall mass only where FireRed blocks it; one it calls floor is wall mass where FireRed blocks it.
             || (matches!(name(c), Some("void" | "wall" | "floor")) && blocked(c))
-            // 0.19.0 (the Sevii harbours): a quay's pier is walkable, but FireRed blocks the cells of its rails and posts (One Island's
-            // harbour (6,4)): a pier cell it blocks is the rail's wall mass, as a blocked floor is.
-            || (name(c) == Some("pier") && blocked(c))
+            // 0.20.0 (the Sevii harbours): a quay's pier is walkable, but FireRed blocks the cells of its rails and posts (One Island's
+            // harbour (6,4)): a pier cell it blocks is the rail's wall mass, as a blocked floor is. The water under a pier's end (the pier
+            // kind's 0x2ac..0x2af are MB_OCEAN_WATER) is the sea's, not a rail: water, below.
+            || (name(c) == Some("pier") && blocked(c) && !map.water(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -1138,7 +1139,7 @@ pub fn plan(map: &Map) -> Plan {
     }
     // The floor is open under a stairwell.
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
-    out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
+    out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea" | "pier"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
     // wall, the way through a notch one cell wide) is a door one cell wide, with its mat on the floor row inside it, one cell wide: as wide
@@ -2570,7 +2571,7 @@ mod tests {
                         assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
                     } else {
-                        // A blocked cell of the sea (a harbour's water, FireRed blocks the walk and one surfs it) is water, which has no floor: only
+                        // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
                         // a floor cell it draws open is the fault.
                         let floor_free = p.floor.contains(&c) && on <= 0.5;
                         assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
@@ -2907,6 +2908,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// One Island's harbour (rooms-sevii-harbours-rc): the water under the pier's end, (7..10, 7) (the pier kind's 0x2ac..0x2af, MB_OCEAN_WATER
+    /// in FireRed's data), is the sea's water with no floor; the pier's rail at (6,4) (MB_NORMAL, FireRed blocks it) is wall mass, no floor.
+    #[test]
+    fn one_islands_pier_end_is_water_and_its_rail_is_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
+        let p = plan(m);
+        for x in 7..=10 {
+            let c = Cell(x, 7);
+            assert!(m.water(c) && p.water.contains(&c) && !p.floor.contains(&c), "{c:?}: the water under the pier's end is water, no floor");
+        }
+        let rail = Cell(6, 4);
+        assert!(!m.terrain_walkable(rail) && !p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail is wall mass");
     }
 
     /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of
