@@ -31,6 +31,21 @@ impl Frames {
     }
 }
 
+/// The view's files and people not over yet, as a system parameter: 0 where none of the loading machinery is there (a test's small app).
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct Loading<'w, 's> {
+    server: Option<Res<'w, AssetServer>>,
+    residency: Option<Res<'w, super::models::SceneResidency>>,
+    roots: Query<'w, 's, &'static SceneRoot>,
+    people: Query<'w, 's, &'static super::models::Character>,
+}
+
+impl Loading<'_, '_> {
+    pub fn pending(&self) -> usize {
+        pending(self.server.as_deref(), self.residency.as_deref(), &self.roots, &self.people)
+    }
+}
+
 /// The view's files and people not over yet: 0 where none of the loading machinery is there (a test's small app).
 pub(super) fn pending(
     server: Option<&AssetServer>,
@@ -77,5 +92,21 @@ mod tests {
         assert_eq!(frames.counted, 100);
         frames.counts(0, "x");
         assert_eq!(frames.counted, 101);
+    }
+
+    /// A menu smoke's parameter (`Loading`) in an app that has no loading machinery (a test's small app) reads 0 loading, so every frame counts.
+    #[test]
+    fn the_loading_parameter_reads_nothing_loading_where_the_machinery_is_absent() {
+        #[derive(Resource, Default)]
+        struct Clock(Frames);
+        let mut app = App::new();
+        app.init_resource::<Clock>();
+        app.add_systems(Update, |mut clock: ResMut<Clock>, loading: Loading| {
+            clock.0.counts(loading.pending(), "scene files and people");
+        });
+        for n in 1..=5 {
+            app.update();
+            assert_eq!(app.world().resource::<Clock>().0.counted, n);
+        }
     }
 }
