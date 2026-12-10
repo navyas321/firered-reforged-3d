@@ -78,6 +78,15 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     done, running, pending = set(), {}, list(range(len(parts)))
     lock = threading.Lock()
     begun = [0]
+    # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
+    # ran, and for the whole run how long parts waited, each moment counted once under the one reason no pending part could start: none was ready,
+    # its parts it reads of not done (dependencies); else all workers busy (capacity); else the memory gate said no (memory). Said through `say` as "field timing:" lines; no file depends on any of it.
+    clock = time.monotonic
+    t_begin = clock()
+    began, ran = {}, {}
+    held_for = {'capacity': 0.0, 'memory': 0.0, 'dependencies': 0.0}
+    busy_seconds = [0.0]                # the sum over time of the parts running: its mean is busy_seconds / elapsed
+    stamp = [t_begin, None, 0]          # the last look at the clock, the reason a part was held then (None: none was), the parts running then
 
     def start(j):
         part = parts[j]
@@ -109,6 +118,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         reader = threading.Thread(target=pump, args=(proc,), daemon=True)
         reader.start()
         running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
+        began[j] = clock()
+        say('field timing: part %d (%s) began at %.0f s with %d part(s) already running' % (j, ' '.join(part), began[j] - t_begin, len(running) - 1))
 
     def pump(proc):
         for raw in proc.stdout:
@@ -137,9 +148,30 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 entries[m] = made[m]
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)
+        ran[j] = clock() - began[j]
+        say('field timing: part %d (%s) ran %.0f s' % (j, ' '.join(parts[j]), ran[j]))
+
+    def look():
+        """Adds the time since the last look to the reason a part was held at that look (and to the parts' time running)."""
+        now = clock()
+        gap = now - stamp[0]
+        if stamp[1]:
+            held_for[stamp[1]] += gap
+        busy_seconds[0] += gap * stamp[2]
+        stamp[0] = now
+
+    def why_held():
+        """The one reason pending parts cannot start now, or None when none is pending."""
+        if not pending:
+            return None
+        ready = [j for j in pending if deps[j] <= done]
+        if not ready:
+            return 'dependencies'
+        return 'capacity' if len(running) >= capacity else 'memory'
 
     try:
         while pending or running:
+            look()
             for j in list(pending):
                 if len(running) >= capacity:
                     break
@@ -151,6 +183,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                     break
                 pending.remove(j)
                 start(j)
+            stamp[1], stamp[2] = why_held(), len(running)
             time.sleep(0.2)
             for j in list(running):
                 code = running[j][0].poll()
@@ -171,6 +204,14 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     finally:
         for *_, memory in running.values():
             memory.close()
+    look()
+    elapsed = clock() - t_begin
+    say('field timing: %d part(s) in %.0f s, %.2f parts running on average; a part was held %.0f s for a free worker, %.0f s by the memory gate, '
+        '%.0f s for the parts it reads of (each moment counts once, under the one reason no pending part could start: none was ready = the parts it reads of; '
+    'else a free worker, else the memory gate)'
+        % (len(parts), elapsed, busy_seconds[0] / elapsed, held_for['capacity'], held_for['memory'], held_for['dependencies']))
+    longest = sorted(ran, key=lambda k: -ran[k])[:8]
+    say('field timing: the longest parts: ' + '; '.join('%s %.0f s' % (' '.join(parts[k]), ran[k]) for k in longest))
     manifest = dict(base_entries)
     for part in parts:
         for m in part:

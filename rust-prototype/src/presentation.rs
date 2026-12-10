@@ -1563,10 +1563,16 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); a ledge cell
-            // (FireRed's jump behaviours, tile L) or a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the
-            // picture never flips inside a cell. A file that does not say `walked_ground` keeps the quad's own rise.
-            let face = if g.walked_ground && !walked && m.in_bounds(Cell(mx, mz)) {
+            // A ledge's drop face is FireRed's own: the quads either side of its jump edge (the ledge cell's behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
+            // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope). The quad on the foot side of the edge is in a plain cell and is the face too;
+            // a quad that is neither in a ledge cell nor on its jump edge keeps the line's rule below.
+            let ledge_quad = super::world_fill::ground_quad_ledge_face(m, g.walked_ground, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res());
+            // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); the quads either side of a ledge's jump edge are its
+            // face (`ledge_quad`); a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the picture never flips inside a cell. A file that does not say
+            // `walked_ground` keeps the quad's own rise.
+            let face = if let Some(ledge_face) = ledge_quad {
+                ledge_face
+            } else if g.walked_ground && !walked && m.in_bounds(Cell(mx, mz)) {
                 let res = g.res().round() as i32;
                 *cell_face.entry((mx, mz)).or_insert_with(|| {
                     let rises = (0..res).flat_map(|a| (0..res).map(move |b| (a, b))).map(|(a, b)| {
@@ -3023,6 +3029,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     for cell in &plan.floor {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
+    // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
+    for cell in &firered_native_prototype::rooms::partition_floor(m, plan) {
+        floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
+    }
     floor.spawn(c, meshes, look.floor.0.clone());
     // RC-27: a pool (Misty's gym) is water below the walkways: the water's surface under each of its cells, and the walkways'
     // edges (in the floor's own picture) going down to it.
@@ -3887,6 +3897,10 @@ fn spawn_scenery(
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
+            for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
+                c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
+            }
             // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
             if let Some(rail) = rooms.rails.get(&map.source) {
                 for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {

@@ -29,6 +29,12 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "C02", "title": "a check with no smoke", "written": false, "owed": "a smoke that plays it" }
 ] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
+# The route is a real commit of the test's own tree: the build the runs below carry is that commit, so a reached leg's route at its run's commit is readable (-Init compares
+# its proofs with the route as it is now) and unchanged.
+& git -C $wt init -q
+& git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+& git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the route'
+$routeCommit = (& git -C $wt rev-parse HEAD).Trim()
 $stub = Join-Path $top 'stand-in.ps1'
 @'
 $leg = $env:FR3D_STORY_LEG
@@ -120,7 +126,7 @@ New-Item -ItemType Directory -Force $gameData | Out-Null
 '{ "maps": [ { "id": "alpha_town" }, { "id": "beta_cave" }, { "id": "gamma_road" }, { "id": "test_map" } ] }' | Set-Content -Encoding ascii (Join-Path $gameData 'world.json')
 $env:FR3D_GAME_DATA = $gameData
 # The build is what the exe says: the stand-in carries no stamp, so the test makes a file that does (the stamp is made here, never typed).
-$goodStamp = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
+$goodStamp = $routeCommit
 function New-StampFile([string]$Name, [string]$Stamp) {
     $f = Join-Path $top $Name
     [IO.File]::WriteAllBytes($f, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$Stamp] padding"))
@@ -174,6 +180,38 @@ try {
     Check ($files.Count -eq 1 -and [int]$died2.count -eq 2 -and @($died2.seen).Count -eq 2) "round 2: the same game-died file, count 2, two seen rows (count $($died2.count))"
     $assets2 = Read-Rec 'open' $assets[0].id
     Check ([int]$assets2.count -eq 1) 'a leg that did not run again adds no row to the missing-asset record'
+
+    # A run whose game log holds a shader or asset loading error is not a played leg (Get-ShaderErrors), except for the lines of a file or model the game
+    # could not FIND: those are the missing-asset record's (Get-MissingAssets), one per path. The real functions, taken out of playtest.ps1 by their syntax tree
+    # and run over made logs: a missing .glb is no shader fault and is a missing-asset path; a .glb that is there and fails to load, a missing-file-free
+    # bevy_render error and a .wgsl that does not compile each ARE shader faults; a missing .wgsl is a missing-asset path.
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'playtest.ps1'), [ref]$null, [ref]$null)
+    foreach ($fn in 'Get-Plain', 'Get-Oneline', 'Get-ErrorLogs', 'Test-MissingAssetLine', 'Get-MissingAssets', 'Get-ShaderErrors') {
+        $def = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)
+        if (-not $def) { throw "playtest.ps1 has no function $fn" }
+        . ([scriptblock]::Create($def.Extent.Text))
+    }
+    $pats = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$MissingAssetPatterns' }, $true)
+    . ([scriptblock]::Create($pats.Extent.Text))
+    $esc = [char]27
+    $cases = [ordered]@{
+        'a missing .glb'                 = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\letsgo\rooms\vermilion_table.glb", 0, 'letsgo/rooms/vermilion_table.glb')
+        'a missing .wgsl'                = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\shaders\letsgo_field.wgsl", 0, 'shaders/letsgo_field.wgsl')
+        'a .glb that fails to load'      = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Failed to load asset 'letsgo/rooms/vermilion_table.glb' with asset loader 'GltfLoader': invalid JSON", 1, '')
+        'a render error'                 = @("${esc}[31mERROR${esc}[0m bevy_render::render_resource::pipeline_cache: failed to create render pipeline", 1, '')
+    }
+    foreach ($k in $cases.Keys) {
+        $dirA = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $dirA | Out-Null
+        Set-Content -LiteralPath (Join-Path $dirA 'story-smoke-errors.log') -Value $cases[$k][0] -Encoding ascii
+        $sh = @(Get-ShaderErrors $dirA); $ma = @(Get-MissingAssets $dirA)
+        $want = [int]$cases[$k][1]
+        Check ($sh.Count -eq $want -and ($want -eq 1 -or ($ma.Count -eq 1 -and $ma[0].path -eq $cases[$k][2])) -and ($want -eq 0 -or $ma.Count -eq 0)) "${k}: shader faults $($sh.Count) (want $want), missing-asset paths $(@($ma | ForEach-Object { $_.path }) -join ',')"
+    }
+    $dirB = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $dirB | Out-Null
+    Set-Content -LiteralPath (Join-Path $dirB 'story-smoke-errors.log') -Value @('error: redefinition of srgb_decode', '  --> shaders/letsgo_field.wgsl:201:4') -Encoding ascii
+    Check (@(Get-ShaderErrors $dirB).Count -eq 1) 'a .wgsl that does not compile is a shader fault'
     $spikeRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { (Get-Content -Raw $_.FullName) -match '"signature":\s*"spike\|m1"' })
     Check ($spikeRec.Count -eq 1) 'story-spikes.json is read: one spike record for map m1'
     $t0 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
@@ -428,11 +466,28 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
-    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    # -Seeds never replaces a real start: K05 starts from K03's end (above), so its seed is not made and the row keeps that start.
+    $k5real = "$($k5r.start_state)"
+    $sk5 = Run-Playtest @('-Seeds')
+    $tSk = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5k = @($tSk.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5real -and "$($k5k.start_state)" -eq $k5real -and $k5k.start_made -ne $true -and $sk5 -match ('seed K05: not made, the leg keeps its real start ' + [regex]::Escape($k5real))) "-Seeds leaves a leg's real start alone ($($k5k.start_state), made $($k5k.start_made))"
+    # With no start, -Seeds makes the route's seed over a new game and puts it in the leg's start.
+    # The row's start is derived from the reached K03's end state at every start of the runner (-Init), so for this check K03 is not reached; the table as it
+    # was is put back after it.
+    $tableFile = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tableKept = Get-Content -Raw $tableFile
+    $tNo = $tableKept | ConvertFrom-Json
+    $k3n = @($tNo.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3n.state = 'not-run'; $k3n.end_state = $null; $k3n.end_after = $null; $k3n.end_made = $false
+    $k5n = @($tNo.rows) | Where-Object { $_.id -eq 'K05' }
+    $k5n.start_state = $null; $k5n.start_after = $null; $k5n.start_made = $false
+    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii $tableFile
     $sd = Run-Playtest @('-Seeds')
     $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5d.start_made -eq $true -and "$($k5d.start_state)" -like '*seed-K05.json' -and (Test-Path -LiteralPath "$($k5d.start_state)")) "-Seeds made K05's seed state and set it as the leg's start ($($k5d.start_state))"
+    Set-Content -Encoding ascii $tableFile $tableKept
 
     # -AddRead with no -File files the committed read list (playtest-read-faults.json of the worktree).
     Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') '[ {"kind":"stuck","signature":"stuck|test_map|read-one","leg":"K03","beat":"D1","map":"test_map","text":"Known from reading."} ]'
@@ -607,7 +662,9 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
         [ordered]@{ id = 'K03'; kind = 'leg'; state = 'held'; start_made = $false; end_made = $true; commit = $shaR; at = '2026-12-07T01:00:00Z'; bug = 'BUG-0pub0002'; note = 'held: the same fault outside the game twice' },
         [ordered]@{ id = 'K04'; kind = 'leg'; state = 'partial'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T02:00:00Z'; bug = $null; note = '' },
         [ordered]@{ id = 'C01'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T03:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest of it' },
-        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' }
+        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' },
+        [ordered]@{ id = 'C03'; kind = 'check'; state = 'reached'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T05:00:00Z'; bug = $null; note = '' },
+        [ordered]@{ id = 'C04'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T06:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest' }
     )
     [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
     $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc)"
@@ -621,10 +678,11 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pubRaw = if (Test-Path -LiteralPath $pubFile) { [IO.File]::ReadAllText($pubFile) } else { '' }
     $pub = if ($pubRaw) { $pubRaw | ConvertFrom-Json } else { $null }
     $pr = @{}; if ($pub) { foreach ($x in @($pub.rows)) { $pr["$($x.id)"] = $x } }
-    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
+    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run C03=reached C04=owes') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
     Check ($pr['K01'].commit -eq $shaR -and $pr['K01'].date -eq '2026-12-05' -and $pr['K01'].made_start -eq $false -and $pr['K02'].made_start -eq $true) 'a result row carries the commit of its exe, the day of its run, and whether its leg started from a made state'
     Check ((@($pr['K01'].proofs) -join ',') -eq 'FLAG_ONE' -and (@($pr['K02'].proofs) -join ',') -eq 'FLAG_TWO' -and -not $pr['C01'].PSObject.Properties['proofs']) "a leg with a result carries its proofs as the route at its commit has them; a check has none ($(@($pr['K01'].proofs) -join ','))"
     Check ($null -eq $pr['C02'].commit -and $null -eq $pr['C02'].date -and $null -eq $pr['K03'].commit -and -not $pr['K03'].PSObject.Properties['bug'] -and -not $pr['K03'].PSObject.Properties['made_start'] -and -not $pr['K03'].PSObject.Properties['proofs']) 'a row with no result carries no build, no day, no bug, no made start and no proofs'
+    Check ($null -eq $pr['C03'].commit -and $pr['C03'].date -eq '2026-12-07' -and $null -eq $pr['C04'].commit -and $pr['C04'].date -eq '2026-12-07' -and $pr['C04'].owes -like 'ran what exists*') 'a check that runs no game (no-exe) publishes its result with the day it ran and no commit'
     Check ($pr['K02'].bug -eq 'BUG-0pub0001' -and $pr['K02'].cause -eq 'C09 failed: the result says it did not pass at x.rs:12 and y.png') "a bug carries its record and its cause in one line, its paths cut to the file name and run-smoke's notes on the PC left out ($($pr['K02'].cause))"
     Check ($pr['C01'].owes -eq 'ran what exists; still owes: the rest of it') 'a check that owes says what it owes'
     Check ($pubRaw -and $pubRaw -notmatch '(?i)[a-z]:\\|/c/|someone|Users') 'the published file holds no path of the PC that ran it'
