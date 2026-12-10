@@ -1248,6 +1248,7 @@ mod outside_tests {
     /// field's black round the room stays until the far stage is up, never the sky behind the lab's walls while the rings play.
     #[test]
     fn a_rooms_black_stays_through_the_openings_rings() {
+        use super::*;
         use super::super::battle_director::{start_beats_from, opening_lines, Director};
         use super::super::battle_stage::scene_is_up;
         let mut d = Director::default();
