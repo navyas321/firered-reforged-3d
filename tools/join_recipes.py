@@ -1,15 +1,16 @@
-"""Joins installer/recipes/ into installer/recipes.json (D-937).
+"""Joins installer/recipes/ into Setup's recipe table (D-937, D-1039).
 
 Each row of Setup's recipe table is a file of its own, installer/recipes/<group>/<row id>.json: the row's object as it is read, plus
 "at": the row's place in the list for the rows that existed when the table was split (0, 1, 2, ...), or the version the row is made for
 ("0.20.0") for every row added since. A group's own fields (all but its rows) are installer/recipes/<group>/_group.json; the table's
 comment and the groups' order are installer/recipes/_order.json.
 
-    python tools/join_recipes.py            write installer/recipes.json from the row files
-    python tools/join_recipes.py --check    say whether installer/recipes.json is the join (exit 1 when it is not)
+    python tools/join_recipes.py --out <path>    write the joined table to <path>
 
-A pull request that changes what an import makes adds its row FILE and runs this script; it never edits installer/recipes.json by hand.
-The joined file is plain JSON in the layout the table always had (one row per line), written with LF line ends.
+The joined table is NOT in the repository (D-1039): the build makes it from the row files. The game's and Setup's build.rs each run this
+script into their own output folder and embed that file; the Python tools read it through `join()`. A pull request that changes what an
+import makes adds its row FILE and nothing else. The table is plain JSON in the layout it always had (one row per line), written with LF
+line ends.
 """
 import json
 import os
@@ -17,7 +18,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ROWS = os.path.join(ROOT, 'installer', 'recipes')
-JOINED = os.path.join(ROOT, 'installer', 'recipes.json')
 
 
 def read(path):
@@ -74,17 +74,12 @@ def join(root=ROWS):
 
 
 def main(argv):
+    if len(argv) != 2 or argv[0] != '--out':
+        raise SystemExit('usage: python tools/join_recipes.py --out <path>')
     text = join()
-    if '--check' in argv:
-        have = open(JOINED, encoding='utf-8', newline='').read().replace('\r\n', '\n')
-        if have != text:
-            print("installer/recipes.json is not the join of installer/recipes/. The rule: on a conflict in installer/recipes.json take the line's side, make your row a file, run tools/join_recipes.py")
-            return 1
-        print('installer/recipes.json is the join of installer/recipes/')
-        return 0
-    with open(JOINED, 'w', encoding='utf-8', newline='\n') as f:
+    with open(argv[1], 'w', encoding='utf-8', newline='\n') as f:
         f.write(text)
-    print('wrote installer/recipes.json')
+    print('wrote ' + argv[1])
     return 0
 
 
