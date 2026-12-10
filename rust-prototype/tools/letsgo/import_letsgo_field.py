@@ -1223,8 +1223,11 @@ class Models:
             rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
             self.cache[key] = rec
             # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
+            parts = None     # made once, and only for a door whose name does not already say what it is (wall_kind)
             for d in rec['doors']:
-                d['kind'] = wall_kind(d, self.aparts(rec))
+                if d['kind'] in (None, 'house'):
+                    parts = parts if parts is not None else self.aparts(rec, trees=False)
+                    d['kind'] = wall_kind(d, parts)
         return self.cache[key]
 
     def load(self, rec):
@@ -1259,11 +1262,15 @@ class Models:
     def boxes(self, rec):
         """The key, kind and bbox of each of the model's parts (aparts), in order."""
         if 'boxes' not in rec:
-            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec)]
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec, trees=False)]
         return rec['boxes']
 
-    def aparts(self, rec):
-        """The model's parts with their own triangles (area_rules.model_parts), at its root."""
+    def aparts(self, rec, trees=True):
+        """The model's parts with their own triangles (area_rules.model_parts), at its root. With `trees` False (the readers that want only a part's key, kind,
+        box and triangles: a door's kind, the boxes of a stand-in candidate) the parts are made without the tree each crown hangs from (gf2glb.tree_ids, the cost
+        of every mesh of every model of the table) and are not kept: a model read only for its doors never pays for trees."""
+        if not trees and 'aparts' not in rec:
+            return area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'])
         if 'aparts' not in rec:
             rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'],
                                                    tree_of=lambda m_, mesh, mi, n=rec.get('name', ''): gf2glb.tree_ids(m_, mesh, f'{n} mesh {mi}'))

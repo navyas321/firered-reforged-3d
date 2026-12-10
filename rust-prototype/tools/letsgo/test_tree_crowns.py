@@ -367,3 +367,28 @@ def test_a_convert_with_a_seam_and_a_shift_writes_the_files_owners_and_the_glb_r
         assert all(p['foot'] is not None or p['follows'] is not None for p in pieces)
         drawn += sum(p['follows'] is not None for p in pieces)
     assert drawn > 0
+
+
+def test_a_model_read_only_for_its_doors_never_pays_for_its_trees(monkeypatch):
+    """Models.get makes a door's kind and a candidate's boxes from the parts WITHOUT the tree each crown hangs from (tree_ids is the cost of every mesh of
+    every model of the table, read once per process by candidates); the parts with trees are made, once, when the model is drawn."""
+    import import_letsgo_field as imp
+    import area_rules
+    import world_fit
+    asked = []
+    monkeypatch.setattr(area_rules, 'model_parts', lambda m, root, cave, decode, placed=None, tree_of=None: asked.append(tree_of) or [])
+    monkeypatch.setattr(world_fit, 'doors', lambda wparts: [dict(kind='house', bbox=(0, 1, 0, 1), parts=[])])
+    tmp = tempfile.mkdtemp()
+    models = imp.Models.__new__(imp.Models)
+    models.field, models.work, models.cache = tmp, tmp, {}
+    monkeypatch.setattr(imp.Models, 'texdir', lambda self, area: tmp)
+    monkeypatch.setattr(imp.Models, 'load', lambda self, rec: (rec.update(m={}, placed=None, wparts=[]), b'')[1])
+    rec = models.get('area02', 'road001_00', (0.0, 0.0, 1.0))
+    assert asked == [None], 'the door kind was made from parts with no trees: exactly one call, tree_of None'
+    assert 'aparts' not in rec, "and they are not kept as the model's parts"
+    models.boxes(rec)
+    assert asked == [None, None]
+    models.aparts(rec)
+    assert len(asked) == 3 and asked[2] is not None, 'a drawn model gets its parts with trees, once'
+    models.aparts(rec)
+    assert len(asked) == 3
