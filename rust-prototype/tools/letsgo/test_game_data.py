@@ -14,8 +14,8 @@ TOOLS = os.path.dirname(HERE)
 PROTO = os.path.dirname(TOOLS)
 # make_data.ps1's own steps read and write the data/ of the private copy of the tree they run in (an old FR3D_GAME_DATA in the
 # environment must never reach them), and tools/letsgo_released is the importer exactly as a release shipped it (it is not edited).
-OWN_DATA = {('tools', 'import_world.py'), ('tools', 'import_actors.py'), ('tools', 'import_art.py'), ('tools', 'import_core.py'),
-            ('tools', 'import_field.py'), ('tools', 'import_trainer_tower.py'), ('letsgo_released', 'import_letsgo_field.py')}
+OWN_DATA = {('tools', 'import_world'), ('tools', 'import_actors'), ('tools', 'import_art'), ('tools', 'import_core'),
+            ('tools', 'import_field'), ('tools', 'import_trainer_tower'), ('letsgo_released', 'import_letsgo_field')}
 
 
 def with_setting(value, call):
@@ -51,7 +51,7 @@ def test_no_python_tool_reads_the_trees_made_data_by_hand():
     found = []
     for folder in (TOOLS, HERE, os.path.join(TOOLS, 'letsgo_released'), os.path.join(os.path.dirname(PROTO), 'installer')):
         for name in sorted(os.listdir(folder)):
-            if not name.endswith('.py') or (os.path.basename(folder), name) in OWN_DATA or name == 'test_game_data.py':
+            if not name.endswith('.py') or (os.path.basename(folder), name[:-3]) in OWN_DATA or name == 'test_game_data.py':
                 continue
             for n, line in enumerate(open(os.path.join(folder, name), encoding='utf-8'), 1):
                 if by_hand.search(line) and not line.lstrip().startswith('#'):
