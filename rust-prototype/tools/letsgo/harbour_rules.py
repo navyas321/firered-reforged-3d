@@ -157,6 +157,10 @@ def classes(files, w, h, res):
             short = name.split('|')[0]
             if scenery_kinds.is_water(short):
                 cls = 'water'
+                if uv and name not in rates:
+                    r = _uv_rate(tri, uv)
+                    if r:
+                        rates[name] = (r, path)
             elif scenery_kinds.kind(short) in scenery_kinds.STANDING:
                 cls = 'standing'
             elif scenery_kinds.kind(short) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short):
