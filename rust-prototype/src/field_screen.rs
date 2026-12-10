@@ -8145,8 +8145,11 @@ pub(crate) mod trainer_battle_tests {
         // The chip: the person the last command before the first message names, as the field's update takes it (it sets the name at every
         // command that names a person while the speaker follows the script). A script that reaches neither its end nor a message stops the
         // test by name: nothing is dropped.
-        let chip = |world: &firered_native_prototype::World, map: &str, label: &str| {
+        let chip = |world: &firered_native_prototype::World, map: &str, label: &str, scene: Option<u16>| {
             let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            if let Some(scene) = scene {
+                state.events.var_set(0x4055, scene).unwrap(); // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB
+            }
             let mut vm = Vm::start(&field_data, label).unwrap();
             let mut said = None;
             for _ in 0..64 {
@@ -8166,11 +8169,12 @@ pub(crate) mod trainer_battle_tests {
         field.actors.sync(&mut world, &state);
         let oak = world.map("lab").npcs.iter().find(|n| n.local_id == 4).expect("Oak").clone();
         assert!(!oak.name.is_empty() && oak.graphics == "OBJ_EVENT_GFX_PROF_OAK", "{oak:?}");
-        assert_eq!(chip(&world, "lab", "PalletTown_ProfessorOaksLab_EventScript_ConfirmStarterChoice"), Some(oak.name.clone()), "the chip is Oak's own name");
+        // The ball's own script, as the player reaches it: BulbasaurBall jumps to ConfirmStarterChoice when the lab's scene variable is 2 (scripts.inc:1077).
+        assert_eq!(chip(&world, "lab", "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall", Some(2)), Some(oak.name.clone()), "the chip is Oak's own name");
         // An ordinary item ball on a route: no one speaks, no chip.
         field.actors.load(&field.actor_data, &route, &state, &[]).unwrap();
         field.actors.sync(&mut world, &state);
-        assert_eq!(chip(&world, &route, &found.script), None, "{route}: picking up an item ball shows no speaker chip");
+        assert_eq!(chip(&world, &route, &found.script, None), None, "{route}: picking up an item ball shows no speaker chip");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
