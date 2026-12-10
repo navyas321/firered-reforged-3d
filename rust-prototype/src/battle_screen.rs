@@ -3821,22 +3821,25 @@ mod tests {
     #[test]
     fn every_move_has_the_same_pp_in_the_games_three_tables_under_each_rules_set() {
         let mut s = session(None);
-        let mut differ = Vec::new();
+        let (mut differ, mut compared) = (Vec::new(), 0usize);
         for modern in [false, true] {
             s.data.use_modern_numbers(modern);
             let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().unwrap() } else { firered_native_prototype::battle::Data::source() };
             firered_native_prototype::engine::set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
             for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE") {
-                let Some(core) = s.data.moves.get(id).map(|m| m.pp) else { continue };
+                let core = s.data.moves.get(id).map(|m| m.pp);
                 let screen = screen_data.move_data(name).map(|m| m.pp);
                 let eng = firered_native_prototype::engine::move_of(engine, name).ok().map(|m| m.pp);
-                if screen.is_some_and(|p| p != core) || eng.is_some_and(|p| p != core) {
-                    differ.push(format!("{name} modern {modern}: game {core}, screen {screen:?}, engine {eng:?}"));
+                // Every move is in all three tables with one number: a move missing from one is a difference too.
+                if core.is_none() || core != screen || core != eng {
+                    differ.push(format!("{name} modern {modern}: game {core:?}, screen {screen:?}, engine {eng:?}"));
                 }
+                compared += 1;
             }
         }
         s.data.use_modern_numbers(false);
+        assert!(compared > 0, "no move was compared");
         assert!(differ.is_empty(), "{} moves differ: {differ:#?}", differ.len());
     }
 
