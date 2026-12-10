@@ -342,8 +342,8 @@ def fit(e, quarter, want):
 
 # 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `rooms_built`, kept equal to this list by a test; the tools carry no
 # recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
-# before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
-# rooms-drawn-piece-first-changes-six-shipped-picks).
+# before (pinned or not) keeps its nearest pick as shipped, except the six shipped rooms of DRAWN_FIRST_SHIPPED, whose changes the stills
+# of job k1-r798-rooms2 answered (find rooms-drawn-piece-first-changes-six-shipped-picks).
 # rooms-drawn-piece-first-changes-six-ship: the stills' answer for the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF): seven of the eight pieces it moves are right, a
 # piece drawn at its own size in place of one scaled to nothing (Game Corner's slot machine, Silph Co's 1F fountain and plant, 3F plant, 4F boxes, 8F
 # computer, 2F plant: seven pieces in six rooms: the six rooms are the list below, the 2F stairs are the eighth change); the 2F stairs turning into the flat kaidan_frame1 is not, a frame is no way up. So the rule takes a way up only when it is one
@@ -2566,7 +2566,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
-                            # draws (`draws`: not left out by the fallback below) before one it leaves out. Every other room keeps the plain nearest as shipped.
+                            # draws (`draws`: not left out by the fallback below) before one it leaves out. Every room in neither DRAWN_FIRST nor DRAWN_FIRST_SHIPPED keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
                             if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) else (cost < nearest[0][0]))):
                                 nearest, nearest_drawn = (item, place), drawn
