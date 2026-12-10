@@ -679,7 +679,11 @@ pub(super) fn drive(
                 .iter()
                 .enumerate()
                 .map(|(i, k)| {
-                    let got = match pictures.picture(i) {
+                    // What the main menu's row i SHOWS (the party was swapped on the team screen: the set's slots are still in the old order), held
+                    // against the kind of the member the row names: a model picture must be that kind's own.
+                    let shown_pic = start_menu::card_portrait(&pictures, &server, &session.data, &session.state.party[i], i);
+                    let got = match &shown_pic {
+                        Portrait::Model(h) if pictures.kept_of(k) != Some(Portrait::Model(h.clone())) => "another kind's model",
                         Portrait::Model(_) => "model",
                         Portrait::Battle(_) => "battle picture",
                         Portrait::Letter(_) => "letter",
