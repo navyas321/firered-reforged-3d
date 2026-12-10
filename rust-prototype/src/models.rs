@@ -4330,9 +4330,8 @@ mod tests {
     /// the lower case makes something else than a model key (a script label's spelling).
     #[test]
     fn no_kind_s_name_is_lower_cased_into_a_key_by_hand() {
-        let dir = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;

@@ -4352,7 +4352,7 @@ pub(crate) mod friendship_tests {
     #[test]
     fn no_place_outside_the_core_rule_writes_a_friendship_number() {
         let mut found = Vec::new();
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
@@ -4381,9 +4381,9 @@ pub(crate) mod friendship_tests {
     /// above State). FireRed's name lists (the intro's RED, FIRE ...) are the import's data, not source.
     #[test]
     fn no_shown_line_names_the_player_or_the_rival_by_hand() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // The game's sources are in the library (src) and the base package (app-base/src).
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
@@ -4495,9 +4495,9 @@ mod box_name_tests {
     fn a_box_s_name_is_made_in_one_place() {
         let quote = char::from(34);
         let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // The game's sources are in the library (src) and the base package (app-base/src).
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;

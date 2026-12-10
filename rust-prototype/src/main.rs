@@ -34,7 +34,7 @@ mod battle_flow_smoke;
 mod battle_strip;
 mod sound_proof;
 mod battle_screen;
-mod hand_back;
+use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
@@ -66,7 +66,7 @@ mod field_hud;
 mod field_screen;
 mod legend_look;
 mod gamepad;
-mod input_gate;
+use fr3d_app_base::input_gate;
 mod menu_sounds;
 mod music;
 #[cfg(test)]
@@ -86,7 +86,7 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
-mod story_smoke_boulders;
+use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;
@@ -104,7 +104,7 @@ mod story_legs_static;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
-mod prompt_keys;
+use fr3d_app_base::prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
 #[allow(dead_code)]
 mod palette;
@@ -127,7 +127,7 @@ mod setup_marker;
 mod story_bot;
 mod smoke;
 mod smoke_clock;
-mod motion_probe;
+use fr3d_app_base::motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
@@ -153,11 +153,11 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod list_window;
-mod name_entry;
+use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
-mod welcome;
+use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
@@ -2690,7 +2690,8 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
+        // The game's sources are in the program (src) and in the base package (app-base/src).
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
