@@ -3223,6 +3223,27 @@ NO_LETSGO_ROW = {
 }
 
 
+def add_roof_heights(out, mid):
+    """D-862: the height file of a map the released importer made (tools/letsgo_released, kept byte for byte) has its building boxes as
+    (x0, x1, z0, z1) with no roof height. Each box gets its fifth number, the highest point of the building's triangles in the written
+    models (`world_fit.building_boxes`, the rule of every other map), and the footprint must be the one the released importer wrote: a
+    difference stops with the map and the box. A file whose boxes already have five numbers is left as it is."""
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    path = os.path.join(out, mid + '_height.json')
+    heights = json.load(open(path, encoding='utf-8'))
+    if all(len(b) == 5 for b in heights['buildings']):
+        return
+    mat_tris = [t for e in manifest[mid]['scenes'] for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+    boxes = world_fit.building_boxes(mat_tris)
+    old = [list(b) for b in heights['buildings']]
+    if [list(b[:4]) for b in boxes] != [b[:4] for b in old]:
+        raise ValueError("%s: the released importer's building boxes %s are not the footprints of the written models %s" % (mid, old, [list(b) for b in boxes]))
+    heights['buildings'] = [list(b) for b in boxes]
+    with open(path + '.part', 'w') as f:
+        json.dump(heights, f)
+    os.replace(path + '.part', path)
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -3249,6 +3270,11 @@ def main(romfs, out, work, only=None, log=print):
             for f in sorted(os.listdir(out)):
                 if f.startswith(mid + '_') and f.endswith('.glb'):
                     print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+        # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
+        # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
+        # the released importer wrote.
+        for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+            add_roof_heights(out, mid)
         # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
         # entries kept the released bytes' hashes).
         for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):

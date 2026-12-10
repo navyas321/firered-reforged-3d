@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed, ride_rule, par
+import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data
 
 LAST_DEX = 151
 
@@ -133,7 +133,7 @@ def roam_speed(base_speed):
 
 
 def kinds(root):
-    core = json.load(open(os.path.join(root, 'data', 'core.json'), encoding='utf-8'))
+    core = json.load(open(game_data.data_file('core.json', root), encoding='utf-8'))
     names = {}
     for name, value in core['ids'].items():
         if name.startswith('SPECIES_'):
