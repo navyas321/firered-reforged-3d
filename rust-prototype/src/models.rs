@@ -698,6 +698,9 @@ pub(super) struct Scenery {
     /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
     /// stands its signpost on every other signpost.
     pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// D-1020: the cells a solid Let's Go prop (a fountain) covers that FireRed lets one walk (the import's <map>_blocks.json, a file of its own
+    /// beside <map>_walls.json): the game refuses a step onto them while it draws the scenery (`follow_scenery_blocks`).
+    pub blocks: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -1575,6 +1578,44 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
     out
 }
 
+/// D-1020: the cells of a map's <map>_blocks.json (`{"cells": [[x, z], ...]}`); none when the map has no such file. A file that is there and is
+/// not that (not JSON, no `cells`, a cell that is not two whole numbers) stops the game with its name: the import made it.
+fn blocks_from(path: &std::path::Path) -> Vec<firered_native_prototype::Cell> {
+    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let file: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: not JSON: {e}", path.display()));
+    let cells = file["cells"].as_array().unwrap_or_else(|| panic!("{}: no `cells` list", path.display()));
+    cells.iter().map(|c| match (c[0].as_i64(), c[1].as_i64()) {
+        (Some(x), Some(z)) => firered_native_prototype::Cell(x as i32, z as i32),
+        _ => panic!("{}: a cell that is not [x, z]: {c}", path.display()),
+    }).collect()
+}
+/// The cells (map index, cell, blocked) whose collision differs from what it should be: while the game draws Let's Go's scenery on a map that
+/// has a blocks file every listed cell is blocked; otherwise it is FireRed's own (the import lists only cells FireRed lets one walk, so a cell
+/// put back is walkable). A listed cell outside its map stops with its name.
+pub(super) fn blocks_to_set(world: &firered_native_prototype::World, scenery: &Scenery, scenery_on: bool) -> Vec<(usize, firered_native_prototype::Cell, bool)> {
+    let mut out = Vec::new();
+    for (i, m) in world.maps.iter().enumerate() {
+        for &c in scenery.blocks.get(&m.id).into_iter().flatten() {
+            assert!(m.in_bounds(c), "{}: the blocks file lists ({}, {}), outside the map", m.id, c.0, c.1);
+            let wanted = scenery_on && scenery.scenes.contains_key(&m.id);
+            if m.terrain_walkable(c) == wanted {
+                out.push((i, c, wanted));
+            }
+        }
+    }
+    out
+}
+/// Run every frame before the field, as `follow_scenery_flag` does: writes only on a difference.
+pub(super) fn follow_scenery_blocks(mut s: ResMut<super::Simulation>, scenery: Res<Scenery>, preferences: Res<super::Preferences>) {
+    let wanted = blocks_to_set(&s.world, &scenery, preferences.letsgo_scenery);
+    if wanted.is_empty() {
+        return;
+    }
+    for (i, c, blocked) in wanted {
+        s.world.maps[i].set_prop_block(c, blocked);
+    }
+    s.dirty = true;
+}
 /// 0.17.1: a map FireRed marks indoor that the import drew outdoor scenery on stops being treated as a room (every gate that hides outdoor
 /// scenery on an indoor map reads this one flag): the manifest's own entry decides (`Scenery::draws_outdoors`), never a map's name.
 ///
@@ -1918,6 +1959,10 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
             .collect();
         out.signs.insert(map.clone(), signs);
+        let blocks = entry["heights"].as_str().map(|p| blocks_from(&root.join(p.replace("_height.json", "_blocks.json")))).unwrap_or_default();
+        if !blocks.is_empty() {
+            out.blocks.insert(map.clone(), blocks);
+        }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         if let Some(h) = heights {
@@ -5043,5 +5088,66 @@ mod foe_hiding_tests {
             }
         }
     }
-}
 
+    /// D-1020: the cells a map's <map>_blocks.json lists (Celadon City's three cells under its fountain's basin, which FireRed lets one walk)
+    /// refuse a step, for the player (`collision`) and for people (`meets`), while the game draws the scenery; the cells beside them do not, a map
+    /// with no such file is as before, the Little Girl's walk round the plaza still has its whole ring, and with the scenery off the cells are
+    /// FireRed's own again.
+    #[test]
+    fn the_cells_a_prop_blocks_refuse_a_step_and_the_cells_round_them_do_not() {
+        use super::{blocks_to_set, scenery_from};
+        use firered_native_prototype::{actors::{Data, Meets}, collision, Cell, Collision, World};
+        let dir = std::env::temp_dir().join(format!("fr3d-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = serde_json::json!({"res": 1, "width": 2, "height": 2, "grid": vec![vec![0.0; 2]; 2], "trees": [], "holes": [],
+            "cover": vec![vec![1.0; 2]; 2], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/celadon_height.json"), height.to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/celadon_blocks.json"), r#"{"cells": [[12, 21], [13, 21], [14, 21]]}"#).unwrap();
+        std::fs::write(dir.join("letsgo/pallet_height.json"), height.to_string()).unwrap();
+        let manifest = serde_json::json!({"celadon": {"scenes": [], "heights": "letsgo/celadon_height.json"},
+            "pallet": {"scenes": [], "heights": "letsgo/pallet_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        std::fs::remove_dir_all(&dir).ok();
+        let mut world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let walkable = |w: &World, c: Cell| w.map("celadon").terrain_walkable(c);
+        let (basin, rim, below) = ([Cell(12, 21), Cell(13, 21), Cell(14, 21)], Cell(11, 20), [Cell(12, 22), Cell(13, 22), Cell(14, 22)]);
+        assert!(basin.iter().chain([&rim]).chain(below.iter()).all(|&c| walkable(&world, c)), "FireRed lets these walk");
+        assert!(blocks_to_set(&world, &sc, false).is_empty(), "scenery off: nothing to change");
+        let before = world.maps.iter().map(|m| m.cells.clone()).collect::<Vec<_>>();
+        let set = blocks_to_set(&world, &sc, true);
+        assert_eq!(set.iter().map(|(_, c, b)| (*c, *b)).collect::<Vec<_>>(), basin.iter().map(|&c| (c, true)).collect::<Vec<_>>(), "exactly the listed cells; pallet has no file");
+        for (i, c, blocked) in set {
+            world.maps[i].set_prop_block(c, blocked);
+        }
+        assert!(basin.iter().all(|&c| !walkable(&world, c)));
+        assert!(std::iter::once(&rim).chain(below.iter()).all(|&c| walkable(&world, c)), "the rim's edge and the paving stay walkable");
+        for (i, m) in world.maps.iter().enumerate() {
+            if m.id != "celadon" {
+                assert_eq!(m.cells, before[i], "{}: a map with no blocks file is as before", m.id);
+            }
+        }
+        // The player at (13, 22) stepping north into the basin cell is refused; stepping west along the paving is not.
+        assert_eq!(collision(&world, "celadon", Cell(13, 22), 3, Cell(0, -1)), Collision::Impassable);
+        assert_eq!(collision(&world, "celadon", Cell(13, 22), 3, Cell(-1, 0)), Collision::None);
+        // People: the Little Girl (local id 4, at (11, 18), range 4 by 4) walks the ring x 11..15, y 18..22: every step of it is still free.
+        let data = Data::source();
+        let girl = data.maps["celadon"].objects.iter().find(|o| o.local_id == 4).expect("the Little Girl");
+        assert_eq!((girl.at, girl.range), (Cell(11, 18), [4, 4]));
+        let mut at = girl.at;
+        for d in [Cell(1, 0), Cell(0, 1), Cell(-1, 0), Cell(0, -1)] {
+            for _ in 0..4 {
+                assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, at, d, &|_| false), Meets::Nothing, "{at:?} {d:?}");
+                at = at.offset(d);
+            }
+        }
+        assert_eq!(at, girl.at);
+        assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
+        // With the scenery off again the cells are FireRed's own.
+        for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
+            world.maps[i].set_prop_block(c, blocked);
+        }
+        assert!(basin.iter().all(|&c| walkable(&world, c)));
+        assert!(world.maps.iter().enumerate().all(|(i, m)| m.cells == before[i]));
+    }
+}
