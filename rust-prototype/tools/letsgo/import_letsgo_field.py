@@ -1754,9 +1754,9 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
-def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
-    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a kept fence piece on it, and every lane cell
+    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
     {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
@@ -1765,10 +1765,11 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
     rails = fm['rails']
     lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
     bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
-    no_fence = sorted(set(rails) - set(rail_fenced) - set(let_fence))
+    fenced = set(rail_fenced) | set(filled)
+    no_fence = sorted(set(rails) - fenced - set(let_fence))
     no_ground = sorted(bare - set(let_ground))
-    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & set(rail_fenced)) | (set(let_ground) - bare))
-    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & set(rail_fenced))}, let off by name {len(let_fence)}; "
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare))
+    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & fenced)}, let off by name {len(let_fence)}; "
         f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
     faults = []
     if no_fence:
@@ -2550,8 +2551,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
-        if lane:
-            lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log)
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
@@ -2693,6 +2692,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    if holes is not None and lane:
+        # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
+        lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
+                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')})
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
