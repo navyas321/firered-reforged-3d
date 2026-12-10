@@ -44,6 +44,7 @@ import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
 import scene_ground  # noqa: E402
+import world_fit  # noqa: E402
 import gfpak  # noqa: E402
 import scenery_kinds  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
@@ -1876,6 +1877,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     # beside it; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
     without = 0
     filled = []
+    low = {}
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
         held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground, turn)}
@@ -1887,11 +1889,17 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         if open_sea:
             log(f"rooms: {room['map']}: {len(open_sea)} filled cells have only sea under them (no hull): {open_sea}")
         without = len(walk - held - {c for c, _, _ in filled})
+        # Rule 4: what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell, part by part, with its cells.
+        low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y if floor_y is not None else lo[1], world_fit.HIGH, world_fit.CLEARANCE)
+        for part, (cs, bottom, top) in sorted(low.items()):
+            log(f"rooms: {room['map']}: UNDER CLEARANCE: {part} stands lower than {world_fit.CLEARANCE} cells over {len(cs)} walkable cells {cs[:12]}, "
+                f"from {bottom} to {top} cells over the floor there")
+        log(f"rooms: {room['map']}: census: parts under clearance over walkable cells {len(low)}")
         log(f"rooms: {room['map']}: census: walkable cells without ground {without} of {len(walk)}")
     log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
     entry = {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
-                  "turn": turn, "covers": [covered, total], "without_ground": without,
+                  "turn": turn, "covers": [covered, total], "without_ground": without, "under_clearance": {k: {"cells": [[c[0], c[1]] for c in v[0]], "lowest": v[1], "highest": v[2]} for k, v in sorted(low.items())},
                   "filled": [[c[0], c[1]] for c, _, _ in filled], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
     }
