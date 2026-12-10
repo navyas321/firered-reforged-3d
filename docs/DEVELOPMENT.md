@@ -86,9 +86,13 @@ Setup.exe --unattended --uninstall --dir <folder> [--keep-save] --result <json>
 Setup.exe --uninstall          # opens on the remove page
 ```
 
+### Setup speed
+
+The one timed first install on record is the published v0.19.4 Setup on 12-10 (a first install, from Setup's own log; PC job `20261210-035823-4487-install-copy-0194`, one install running alone). It finished: Setup ran 5558 s, 92.6 minutes. FireRed part 94 s (1.6 minutes); copying the game's program out of the files 84 s; Let's Go unpacking 238 s (4.0 minutes); the Let's Go import until 5501 s, in which the rooms stage took 5084 s (84.7 minutes, `== import_letsgo_rooms.py took 5084 s`; the other stages ran beside it and printed no time); copying the result into the game's folder 57 s. The PC was not idle: Windows' System Restore task ran beside the install from 04:32. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per stage; time a Setup from those lines, not from a stopwatch.
+
 ### When an import changes what it makes: add a row
 
-`installer/recipes.json` lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
+Setup's recipe table lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
 the `rows` its import is made by. Setup writes the ids of those rows into the group's note
 (`import.json` beside the files) and makes a group again for a player when the table has a row the
 note lacks. So when a change to an importer changes what a group's files are, add **one row file**,
@@ -100,11 +104,11 @@ and nothing else:
 {"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs", "at": "0.20.0"}
 ```
 
-then run `python tools/join_recipes.py` and commit the file it writes, `installer/recipes.json`. That is the
-table every reader (Setup, the game, the tools) reads, and it is **never edited by hand**: a test fails when
-it is not the join of the row files (`python tools/join_recipes.py --check` says the same). Two pull requests
-that add rows never conflict in the row files (different names). The rule at a merge: on a conflict in
-`installer/recipes.json` take the line's side, make your row a file, run `tools/join_recipes.py`.
+and that is all. The table every reader (Setup, the game, the tools) reads is made from the row files by the
+build (`tools/join_recipes.py`, run by the game's and Setup's `build.rs` into their own output folder, and by the
+Python tools through `join()`); it is in no commit and nothing joins it by hand, so a pull request that adds a row
+touches only its own file and never conflicts with another. Python must be on the PATH of every build; a build
+without it stops with "recipes: ...", never with an empty or old table.
 
 - `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
   same one and the order they merge in does not matter. Never a number.
