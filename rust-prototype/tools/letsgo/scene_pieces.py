@@ -88,7 +88,9 @@ def take(plan, kinds, boxes, turn=0):
     taken, listed = [], []
     for piece in plan:
         kind = piece["kind"]
-        words = [w.lower() for w in kinds.get(kind, {}).get("letsgo", [])]
+        if kind not in kinds:
+            raise PiecesError(f"the plan's kind {kind!r} is not in room-kinds.json: no piece of it can be made or taken")
+        words = [w.lower() for w in kinds[kind].get("letsgo", [])]
         if not words:
             listed.append({"kind": kind, "cells": piece["cells"], "why": "the kind names no part of Let's Go's (made, or a wall piece)"})
             continue

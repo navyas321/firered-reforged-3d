@@ -57,6 +57,17 @@ class TakePieces(unittest.TestCase):
         self.assertEqual(P.size_cost((0.0, 1.0), (1.0, 1.0)), float("inf"))
 
 
+class KindsMustBeKnown(unittest.TestCase):
+    def test_a_plan_kind_missing_from_the_kinds_table_stops_with_its_name(self):
+        with self.assertRaisesRegex(P.PiecesError, "the plan's kind 'sofa' is not in room-kinds.json"):
+            P.take([{"kind": "sofa", "cells": [[1, 1]], "size": [1.0, 1.0]}], KINDS, {})
+
+    def test_a_plan_with_no_kinds_table_stops_instead_of_listing_every_piece(self):
+        import import_letsgo_rooms as R
+        with self.assertRaisesRegex(P.PiecesError, "room-kinds.json's kinds were not given"):
+            R.deck_pieces("scene.glb", "dest", "SSAnne_Deck", [{"kind": "table", "cells": [[1, 1]], "size": [1.0, 1.0]}], None, print)
+
+
 class CutPieces(unittest.TestCase):
     def test_a_part_is_cut_out_whole_and_centred_on_its_cell(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0)), ("shipchair01", (31, 4), (0.5, 0.5))])

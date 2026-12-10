@@ -1845,6 +1845,8 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
     """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
     (`scene_pieces`) over the scene file `dst` BEFORE its parts are left out (`leave_out_nodes`); `turn` is the scene's turn to FireRed's cells. A piece with no part of its kind in this scene is listed
     in the log, never guessed. Returns the manifest list (`deck_pieces`)."""
+    if plan and kinds is None:
+        raise scene_pieces.PiecesError(f"deck_pieces: {map_name} has a plan but room-kinds.json's kinds were not given")
     boxes = scene_pieces.node_boxes(dst)
     taken, listed = scene_pieces.take(plan or [], kinds, boxes, turn)
     out = []
@@ -1890,7 +1892,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     else:
         t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
     turn = t if turn is None else turn
-    pieces = deck_pieces(whole, dest, room["map"], plan, kinds or {}, log, turn)
+    pieces = deck_pieces(whole, dest, room["map"], plan, kinds, log, turn)
     left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
     log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]

@@ -1349,7 +1349,8 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                         let pieces = list.into_iter().map(|e| { let scene = server.load(GltfAssetLabel::Scene(0).from_asset(e.path.clone())); DeckPiece::from_entry(e, scene) }).collect();
                         out.deck_pieces.insert(map.clone(), pieces);
                     }
-                    Err(why) => warn!("[look] {map}: the deck's pieces are not drawn: {why}"),
+                    // The import cut these parts out of the whole scene: a list that cannot be read would leave the furniture drawn nowhere.
+                    Err(why) => panic!("{map}: the manifest's deck_pieces cannot be read ({why}); run the import again"),
                 }
             }
             continue;
