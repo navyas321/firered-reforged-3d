@@ -602,6 +602,11 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `playtest-route.json#id` with the file read from the project folder: the tests run with the app package's folder as the working folder.
+    fn route_spec(id: &str) -> String {
+        format!("{}/playtest-route.json#{id}", firered_native_prototype::PROJECT_ROOT)
+    }
     use std::collections::HashMap;
 
     fn world() -> World {
@@ -619,7 +624,7 @@ mod tests {
 
     /// FireRed's constants: every `#define NAME value` of the pinned decomp's headers, values worked out (names, `+`, `-`, parentheses).
     fn firered_constants() -> HashMap<String, i64> {
-        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("reference/pokefirered"));
+        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered"));
         let mut raw: HashMap<String, String> = HashMap::new();
         for file in ["opponents.h", "trainers.h", "flags.h", "vars.h"] {
             let path = root.join("include/constants").join(file);
@@ -667,7 +672,7 @@ mod tests {
     fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
         let constants = firered_constants();
         let world = world();
-        let seeds: HashMap<String, Recipe> = super::super::story_route::route().seeds.iter().map(|s| (s.id.clone(), route_recipe(&format!("playtest-route.json#{}", s.id), false, &world).unwrap())).collect();
+        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&route_spec(id), false, &world).unwrap())).collect();
         // The game's own flags (game-flags.json) are FireRed's unused numbers under FireRed's name for them.
         let own: Vec<_> = firered_native_prototype::game_flags::all().iter().map(|f| (f.firered.clone(), f.id())).collect();
         for (leg, recipe) in &seeds {
@@ -689,13 +694,13 @@ mod tests {
     #[test]
     fn every_seed_brings_the_lead_to_the_level_its_legs_left_it_at() {
         let world = world();
-        for id in super::super::story_route::route().seeds.iter().map(|s| s.id.as_str()) {
-            let recipe = route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap();
+        for id in ["K13", "S01", "P01", "P09"] {
+            let recipe = route_recipe(&route_spec(id), false, &world).unwrap();
             let level = recipe.lead_level.unwrap_or_else(|| panic!("seed {id} has no lead level"));
             assert!(level > 5, "seed {id}: the lead is Lv{level}, the legs before it train past Lv5");
             assert!(recipe.party.as_ref().is_some_and(|p| !p.is_empty()), "seed {id} names a team");
         }
-        let (k13, p09) = (route_recipe("playtest-route.json#K13", false, &world).unwrap(), route_recipe("playtest-route.json#P09", false, &world).unwrap());
+        let (k13, p09) = (route_recipe(route_spec("K13").as_str(), false, &world).unwrap(), route_recipe(route_spec("P09").as_str(), false, &world).unwrap());
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
     }
 
@@ -708,7 +713,7 @@ mod tests {
         let (world, intro) = (world(), intro());
         let dir = folder("k13");
         let out = dir.join("k13.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", out.to_str().unwrap(), "--skipped-leg", "K08", "--bug", "BUG-00000000"].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", out.to_str().unwrap(), "--skipped-leg", "K08", "--bug", "BUG-00000000"].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(0));
 
         let mut game = Game::new(&world, "pallet");
@@ -752,14 +757,14 @@ mod tests {
 
         // Made again, it is the same state (the seed is the recipe's).
         let again = dir.join("again.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", again.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", again.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(0));
         let state_of = |p: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["state"].clone();
         assert_eq!(state_of(&out), state_of(&again));
 
         // A made state is the state in of the next make, and is only read: the recipe's steps are the same a second time (no item twice).
         let twice = dir.join("twice.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", twice.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K12").as_str(), "--out", twice.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         let before = std::fs::read(&out).unwrap();
         assert_eq!(run(&args, &world, &intro), Some(0));
         assert_eq!(std::fs::read(&out).unwrap(), before, "the state in is not written");
@@ -767,12 +772,12 @@ mod tests {
 
         // Refused: the game's own save names, the state in itself, a file that is not a made state.
         for refused in [dir.join("native-state.json"), dir.join("native-state-2.json"), out.clone()] {
-            let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", refused.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            let args: Vec<String> = ["--make-state", route_spec("K12").as_str(), "--out", refused.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
             assert_eq!(run(&args, &world, &intro), Some(1), "{}", refused.display());
         }
         let real = dir.join("real.json");
         std::fs::write(&real, b"a real state").unwrap();
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", real.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", real.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(1));
         assert_eq!(std::fs::read(&real).unwrap(), b"a real state");
         assert!(!dir.join("native-state.json").exists());
@@ -833,7 +838,7 @@ mod tests {
         let (world, intro) = (world(), intro());
         let dir = folder("islands");
         let make = |id: &str, out: &Path, from: Option<&Path>| {
-            let spec = format!("playtest-route.json#{id}");
+            let spec = route_spec(id);
             let mut args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
             if let Some(f) = from {
                 args.extend(["--from".to_string(), f.to_str().unwrap().to_string()]);

@@ -834,7 +834,7 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
     /// on a player's first report.
     #[test]
     fn every_field_of_the_address_is_one_of_the_issue_forms() {
-        let form_path = std::path::Path::new("../.github/ISSUE_TEMPLATE/problem.yml");
+        let form_path = &std::path::Path::new(firered_native_prototype::REPO_ROOT).join(".github/ISSUE_TEMPLATE/problem.yml");
         let form = std::fs::read_to_string(form_path).expect("the issue form .github/ISSUE_TEMPLATE/problem.yml");
         let ids: Vec<&str> = form.lines().filter_map(|l| l.trim().strip_prefix("id: ")).collect();
         let a = send_address(Some(0), "1.2.3", "abc", "ROUTE 1");

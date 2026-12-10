@@ -89,7 +89,7 @@ mod tests {
             .into_iter()
             .find(|p| std::process::Command::new(p).arg("--version").output().is_ok_and(|o| o.status.success()))
             .expect("python, which the data steps need as well");
-        let out = std::process::Command::new(python).args(["-I", "tools/make_signs_font.py", "--check"]).output().expect("the script runs");
+        let out = std::process::Command::new(python).args(["-I", "tools/make_signs_font.py", "--check"]).current_dir(firered_native_prototype::PROJECT_ROOT).output().expect("the script runs");
         assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     }
 }

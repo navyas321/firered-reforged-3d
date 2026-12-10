@@ -301,7 +301,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn decomp(file: &str) -> String {
-        std::fs::read_to_string(format!("reference/pokefirered/include/constants/{file}"))
+        std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/include/constants").join(file))
             .unwrap_or_else(|e| panic!("the decomp's {file} ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)"))
     }
 
@@ -517,14 +517,14 @@ mod tests {
         let route = route();
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         // HEAL_LOCATION_X -> its respawn map in this game.
-        let heal: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("reference/pokefirered/src/data/heal_locations.json").expect("the decomp's heal_locations.json")).unwrap();
+        let heal: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/src/data/heal_locations.json")).expect("the decomp's heal_locations.json")).unwrap();
         let heal_ids: Vec<&str> = heal["heal_locations"].as_array().expect("heal_locations").iter().map(|h| h["id"].as_str().unwrap()).collect();
         assert_eq!(heal_ids.len(), world.respawns.len(), "world.json's respawns are heal_locations.json's, in order");
         let respawn_of = |id: &str| -> String { world.respawns[heal_ids.iter().position(|h| *h == id).unwrap_or_else(|| panic!("{id}"))].map.clone().unwrap() };
         // The maps whose on-transition script itself sets the place.
         let mut sets: HashMap<String, String> = HashMap::new();
         for m in &world.maps {
-            let Ok(text) = std::fs::read_to_string(format!("reference/pokefirered/data/maps/{}/scripts.inc", m.source)) else { continue };
+            let Ok(text) = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/data/maps").join(&m.source).join("scripts.inc")) else { continue };
             let label = format!("{}_OnTransition::", m.source);
             let Some(at) = text.find(&label) else { continue };
             for line in text[at + label.len()..].lines().map(str::trim) {
