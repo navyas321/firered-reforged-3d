@@ -423,6 +423,48 @@ mod tests {
         assert_eq!(g.position, start.offset(Cell(0, 2)));
         assert_eq!(c.height, 0.);
     }
+    /// A frame on a Cycling Road slope whose keys are spent on a blocked way (`Game::slope_step` true, no step begun) is a frame like any other: the grid
+    /// counts it in `game.ticks` (`Game::tick`), and free movement left it out until now.
+    #[test]
+    fn a_slope_frame_that_only_spends_the_keys_is_counted_in_free_movement_as_on_the_grid() {
+        use crate::{riding::Mount, Cell, Input, NORTH, EAST, WEST};
+        let w = world();
+        let (id, at, d) = w
+            .maps
+            .iter()
+            .flat_map(|m| {
+                let (width, height) = (m.width() as i32, m.height() as i32);
+                (0..height).flat_map(move |y| (0..width).map(move |x| (m, Cell(x, y))))
+            })
+            .filter(|(m, p)| crate::is_pull_down(m.behavior(*p)))
+            .find_map(|(m, p)| {
+                [NORTH, EAST, WEST]
+                    .into_iter()
+                    .find(|d| collision(&w, &m.id, p, m.elevation(p), *d) != Collision::None)
+                    .map(|d| (m.id.clone(), p, d))
+            })
+            .expect("a Cycling Road slope cell with a blocked side");
+        let ready = || {
+            let mut g = Game::new(&w, &id);
+            g.position = at;
+            g.elevation = w.map(&id).elevation(at);
+            g.mount = Some(Mount::bicycle());
+            g
+        };
+        // The grid: the key held toward the blocked side spends the frame, and the frame is counted.
+        let mut grid = ready();
+        let before = grid.ticks;
+        grid.tick(&w, Input { direction: Some(d), run: false, interact: false });
+        assert!(grid.motion.is_none(), "a blocked slope: no step begins");
+        assert_eq!(grid.ticks, before + 1, "the grid counts the frame");
+        // Free movement: the stick toward the same side.
+        let mut g = ready();
+        let mut c = Controller::new(&g);
+        let before = g.ticks;
+        c.tick(&mut g, &w, [d.0 as f32, d.1 as f32], false, false);
+        assert!(g.motion.is_none(), "a blocked slope: no step begins");
+        assert_eq!(g.ticks, before + 1, "free movement counts the frame as the grid does");
+    }
     /// A ledge jump begun in free movement takes its first frame of movement in the frame it begins (event_object_movement.c
     /// 5649-5653), so it lasts FireRed's 32 frames counting that one, as on the grid; it began a frame late (33) until now.
     #[test]
@@ -568,12 +610,13 @@ impl Controller {
             .collect();
         candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
-        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
+        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
+        let by_people_and_events = candidates.clone();
         let here = cell(self.position);
         for dy in -2..=2 {
             for dx in -2..=2 {
                 let q = Cell(here.0 + dx, here.1 + dy);
-                if m.behavior(q) == crate::MB_PC {
+                if crate::metatile_scripts::script(m.behavior(q), NORTH).is_some() {
                     candidates.push(q);
                 }
             }
@@ -596,6 +639,16 @@ impl Controller {
             if delta[0] * forward[0] + delta[1] * forward[1] < 0.45 {
                 continue;
             }
+            // A cell that only its tile answers is answered by the tile's behaviour and the way he faces it, toward it (a PC always; the others with the
+            // story's scripts on: GetInteractedMetatileScript, metatile_scripts.rs); a tile that does not answer for him is not a target.
+            let toward = facing(delta);
+            let tile = !by_people_and_events.contains(&q);
+            if tile {
+                let b = m.behavior(q);
+                if !(b == crate::MB_PC || (game.field_scripts && crate::metatile_scripts::script(b, toward).is_some())) {
+                    continue;
+                }
+            }
             let mut visible = true;
             let mut across_counter = false;
             for i in 1..=20 {
@@ -616,6 +669,9 @@ impl Controller {
                 }
             }
             if visible && (dist <= 1.3 || across_counter) {
+                if tile {
+                    game.facing = toward;
+                }
                 game.interact_at(world, q);
                 return;
             }
@@ -639,14 +695,15 @@ impl Controller {
     /// A step begun this frame takes its first frame of movement in the same frame (event_object_movement.c 5649-5653: every
     /// MovementAction_*_Step0 inits the step and returns its Step1, which moves the sprite), as `Game::tick` does on the grid: a slope
     /// tile takes `SLOPE_TICKS` frames, a ledge 32, counting the frame the step began on. `counted` is false where this frame has not
-    /// yet been counted in `game.ticks`.
+    /// yet been counted in `game.ticks`. The frame is counted whether or not a step began in it: a slope step that only spent his keys (the
+    /// tile beyond blocks the bike) is a frame of the grid's too (`Game::tick` counts every frame).
     fn first_frame(&mut self, game: &mut Game, world: &World, counted: bool) {
-        if game.motion.is_none() {
-            return;
-        }
         if !counted {
             game.ticks += 1;
             game.sky_tick();
+        }
+        if game.motion.is_none() {
+            return;
         }
         game.advance_motion(world);
         self.follow_motion(game);
