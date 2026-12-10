@@ -8118,7 +8118,13 @@ pub(crate) mod trainer_battle_tests {
         // Every thing FireRed's graphics info marks inanimate that has a script, over all maps (the world holds only the always-there ones; the
         // actors' own data holds every object).
         let things = ActorData::source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
-        assert_eq!(things, 389, "the things with a script, over all maps");
+        // FireRed's own number (its objects in actors.json, read as the file has them, before the game's own scenes' people are merged in) and
+        // the own scenes' built people that are things with a script: the two make the actors' data.
+        let file: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
+        let firered = file["maps"].as_object().expect("maps").values().flat_map(|m| m["objects"].as_array().expect("objects")).filter(|o| o["script"] != "0x0" && ActorData::is_inanimate(o["graphics"].as_str().expect("graphics"))).count();
+        let own = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).count();
+        assert_eq!(firered, 389, "FireRed's things with a script, over all maps");
+        assert_eq!(things, firered + own, "the actors' data: FireRed's things and the own scenes' built ones ({own})");
         let (route, found) = {
             let data = ActorData::source();
             let mut ids: Vec<&String> = data.maps.keys().filter(|k| k.starts_with("route")).collect();
