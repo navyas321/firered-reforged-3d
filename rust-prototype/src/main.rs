@@ -1022,6 +1022,7 @@ fn main() {
         .add_systems(PreUpdate, report_smoke::drive.after(gamepad::translate).before(report::controls))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, story_smoke::take_still.after(hud))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
         .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
