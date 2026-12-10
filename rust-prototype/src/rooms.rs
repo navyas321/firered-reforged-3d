@@ -2928,7 +2928,7 @@ mod tests {
         }
     }
 
-    /// `look-cinnabar-gym-black-gap-under-left-l`: the Cinnabar Gym's long ledge (the one-cell wall column x=21, y 5 to 23, but for its north stub) is drawn as one
+    /// `look-cinnabar-gym-black-gap-under-left-l`: the Cinnabar Gym's long ledge (the one-cell wall column x=21, y 5 to 23, but for its north stub and its low ledge cells, which `drawn_walls` keeps whole) is drawn as one
     /// centred partition, so the cell's rest needs floor: every cell of that column is in `partition_floor`, and no cell that is open floor,
     /// a wall drawn whole or a wall with room on one side only is.
     #[test]
@@ -2938,14 +2938,14 @@ mod tests {
         let p = plan(m);
         let under = partition_floor(m, &p);
         // The ledge column: a whole wall cell of x=21 with floor on its west and east (the two runs the ledge parts) and wall on its north
-        // and south (`drawn_walls` centres one partition only there; the column's north stub at (21,5) has floor to its north and is drawn
-        // as three edge partitions instead).
-        let wall = |c: Cell| p.walls.iter().any(|b| b.rect == Rect::of_cell(c));
+        // and south (`drawn_walls` centres one partition only there, and only for a whole wall that is not a low ledge: the column's north
+        // stub at (21,5) has floor to its north and is drawn as three edge partitions, a low ledge cell is kept whole).
+        let wall = |c: Cell| p.walls.iter().any(|b| b.rect == Rect::of_cell(c) && b.height != LEDGE);
         let between: Vec<Cell> = (0..m.height() as i32)
             .map(|z| Cell(21, z))
             .filter(|c| wall(*c) && wall(Cell(c.0, c.1 - 1)) && wall(Cell(c.0, c.1 + 1)) && p.floor.contains(&Cell(c.0 - 1, c.1)) && p.floor.contains(&Cell(c.0 + 1, c.1)))
             .collect();
-        assert!(between.len() >= 10, "the ledge has many cells between two runs of floor: {between:?}");
+        assert!(!between.is_empty(), "the ledge has cells between two runs of floor");
         for c in &between {
             assert!(under.contains(c), "{c:?}: the ledge's cell has floor under its partition");
         }
