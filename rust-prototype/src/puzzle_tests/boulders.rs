@@ -2,6 +2,9 @@
 //! boulder moves one cell the way he walks when its cell beyond has no collision and no object and is not a cave door; HandleBoulderFallThroughHole,
 //! field_control_avatar.c 1066: a boulder that rests on MB_FALL_WARP is gone; HandleBoulderActivateVictoryRoadSwitch, 1076: one that rests on
 //! MB_STRENGTH_BUTTON presses it). The search is over the boulders' cells and the region the player can reach (a push search, as Sokoban's).
+//! What else stands in the way is the player's to clear when he walks up to it: a rock (ROCK SMASH, EventScript_RockSmash), a tree (CUT,
+//! EventScript_CutTree) and an item ball (picked up, so gone), each from a cell next to it on its own level; the search takes them out of the way as
+//! soon as he can reach one, the move being his as FireRed's scripts let him use it (the badge and a Pokemon that knows it are the story's).
 use super::*;
 use std::collections::{HashSet, VecDeque};
 
@@ -14,12 +17,16 @@ pub struct Floor {
     boulders: Vec<(Cell, u8)>,
     /// Cells no boulder may be pushed onto (to ask for one particular hole).
     forbid: Vec<Cell>,
+    /// The rocks, trees and item balls the player clears by walking up to them (taken out of the world's people like the boulders), with their level.
+    breakable: Vec<(Cell, u8)>,
 }
 
-/// Where the search stands: the boulders still on the floor (sorted) and the lowest cell of the region the player can reach.
+/// Where the search stands: the boulders still on the floor (sorted), the rocks, trees and items cleared so far (sorted) and the lowest cell of the
+/// region the player can reach.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Stand {
     pub boulders: Vec<Cell>,
+    cleared: Vec<Cell>,
     region: (Cell, u8),
 }
 
@@ -39,7 +46,16 @@ impl Floor {
             boulders.push((Cell(at[0].as_i64().unwrap() as i32, at[1].as_i64().unwrap() as i32), o["elevation"].as_u64().unwrap() as u8));
         }
         m.npcs.retain(|n| n.script != "EventScript_StrengthBoulder");
-        Floor { id: id.into(), world: w, boulders, forbid: Vec::new() }
+        // Every rock, tree and item ball of the table, too (the rocks carry a temporary flag and the items a hiding flag, so the world leaves them out like the
+        // objects a story event brings: at the player's arrival they are there).
+        let clearable = |o: &serde_json::Value| matches!(o["script"].as_str(), Some("EventScript_RockSmash" | "EventScript_CutTree")) || o["graphics"] == "OBJ_EVENT_GFX_ITEM_BALL";
+        let mut breakable = Vec::new();
+        for o in mine["npcs"].as_array().unwrap().iter().filter(|o| clearable(o)) {
+            let at = &o["at"];
+            breakable.push((Cell(at[0].as_i64().unwrap() as i32, at[1].as_i64().unwrap() as i32), o["elevation"].as_u64().unwrap() as u8));
+        }
+        m.npcs.retain(|n| !(n.script == "EventScript_RockSmash" || n.script == "EventScript_CutTree" || n.graphics == "OBJ_EVENT_GFX_ITEM_BALL"));
+        Floor { id: id.into(), world: w, boulders, forbid: Vec::new(), breakable }
     }
     pub fn forbidding(mut self, cells: Vec<Cell>) -> Self {
         self.forbid = cells;
@@ -50,6 +66,10 @@ impl Floor {
     }
     pub fn boulder_count(&self) -> usize {
         self.boulders.len()
+    }
+    /// How many rocks, trees and item balls the player clears on this floor.
+    pub fn breakable_count(&self) -> usize {
+        self.breakable.len()
     }
     pub fn start(&self, from: Cell) -> (Vec<Cell>, Cell, u8) {
         let e = self.map().elevation(from);
@@ -80,9 +100,38 @@ impl Floor {
         }
         seen
     }
+    /// Every cell something stands on that the player cannot walk through: the boulders and the rocks, trees and items not cleared yet.
+    fn walls(&self, boulders: &[Cell], cleared: &[Cell]) -> Vec<Cell> {
+        let mut walls = boulders.to_vec();
+        walls.extend(self.breakable.iter().map(|b| b.0).filter(|c| !cleared.contains(c)));
+        walls
+    }
+    /// The cells the player can walk to from `from`, with every rock, tree and item he can reach cleared first (added to `cleared`, kept sorted): one
+    /// he stands next to, on its level (an object and the player's cell on levels 0 or equal are on one level, as the game's collision reads them),
+    /// is gone for good, and a cleared cell may let him reach another, so this goes on until no more can be cleared.
+    fn reach_clearing(&self, boulders: &[Cell], cleared: &mut Vec<Cell>, from: Cell, elevation: u8) -> HashSet<(Cell, u8)> {
+        loop {
+            let reach = self.reach(&self.walls(boulders, cleared), from, elevation);
+            let m = self.map();
+            // He does not stand on a warp he has reached (it takes him away: `reach` does not go on from one), so he clears nothing from it.
+            let stands = |c: &Cell| *c == from || !(m.behavior(*c) == MB_FALL_WARP || m.warps.iter().any(|w| w.at == *c));
+            let more: Vec<Cell> = self
+                .breakable
+                .iter()
+                .filter(|(b, be)| !cleared.contains(b) && reach.iter().any(|(c, ce)| stands(c) && DIRS.iter().any(|d| c.offset(*d) == *b) && (*ce == 0 || *be == 0 || ce == be)))
+                .map(|b| b.0)
+                .collect();
+            if more.is_empty() {
+                return reach;
+            }
+            cleared.extend(more);
+            cleared.sort_by_key(|c| (c.0, c.1));
+        }
+    }
     /// The boulders `d`-pushable from a cell of `reach`: (boulder index, way, the player's cell and elevation as he stands to push).
-    fn pushes(&self, boulders: &[Cell], reach: &HashSet<(Cell, u8)>) -> Vec<(usize, Cell, (Cell, u8))> {
+    fn pushes(&self, boulders: &[Cell], cleared: &[Cell], reach: &HashSet<(Cell, u8)>) -> Vec<(usize, Cell, (Cell, u8))> {
         let m = self.map();
+        let walls = self.walls(boulders, cleared);
         let mut out = Vec::new();
         for (i, &b) in boulders.iter().enumerate() {
             for d in DIRS {
@@ -90,7 +139,7 @@ impl Floor {
                 let to = b.offset(d);
                 // A boulder is on the player's own level (the objects of one floor share their elevation).
                 let Some(&(_, e)) = reach.iter().find(|(c, _)| *c == from) else { continue };
-                if boulders.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || !m.in_bounds(to) {
+                if walls.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || !m.in_bounds(to) {
                     continue;
                 }
                 if collision(&self.world, &self.id, b, e, d) != Collision::None {
@@ -160,6 +209,7 @@ impl Floor {
     /// them depth first (at most 7! orders for seven), taking back a choice after which no later boulder can be pushed to a free switch. Returns, in the
     /// order they are done, (boulder index in the map's object table order, its switch, the pushes it took); None when no order does it.
     pub fn plug_switches_one_at_a_time(&self, from: Cell) -> Option<Vec<(usize, Cell, usize)>> {
+        assert!(self.breakable.is_empty(), "{}: this search does not clear rocks, trees or items", self.id);
         let (boulders, p, e) = self.start(from);
         let mut switches = buttons(self.map());
         switches.sort_by_key(|c| (c.0, c.1));
@@ -195,15 +245,15 @@ impl Floor {
     pub fn solve(&self, from: Cell, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<usize> {
         let (boulders, p, e) = self.start(from);
         let mut seen: HashSet<Stand> = HashSet::new();
-        let mut queue: VecDeque<(Vec<Cell>, Cell, u8, usize)> = VecDeque::new();
-        queue.push_back((boulders, p, e, 0));
+        let mut queue: VecDeque<(Vec<Cell>, Vec<Cell>, Cell, u8, usize)> = VecDeque::new();
+        queue.push_back((boulders, Vec::new(), p, e, 0));
         let mut expanded = 0usize;
-        while let Some((boulders, p, e, n)) = queue.pop_front() {
-            let reach = self.reach(&boulders, p, e);
+        while let Some((boulders, mut cleared, p, e, n)) = queue.pop_front() {
+            let reach = self.reach_clearing(&boulders, &mut cleared, p, e);
             let mut sorted = boulders.clone();
             sorted.sort_by_key(|c| (c.0, c.1));
             let region = *reach.iter().min_by_key(|(c, e)| (c.0, c.1, *e)).unwrap();
-            if !seen.insert(Stand { boulders: sorted, region }) {
+            if !seen.insert(Stand { boulders: sorted, cleared: cleared.clone(), region }) {
                 continue;
             }
             if goal(self, &boulders, &reach) {
@@ -211,7 +261,7 @@ impl Floor {
             }
             expanded += 1;
             assert!(expanded < 400_000, "the search is too large for {}", self.id);
-            for (i, d, (stand, se)) in self.pushes(&boulders, &reach) {
+            for (i, d, (stand, se)) in self.pushes(&boulders, &cleared, &reach) {
                 let to = boulders[i].offset(d);
                 let mut next = boulders.clone();
                 if self.map().behavior(to) == MB_FALL_WARP {
@@ -221,7 +271,7 @@ impl Floor {
                 }
                 // He stands where the boulder was.
                 let _ = stand;
-                queue.push_back((next, boulders[i], e_or(se, self.map().elevation(boulders[i])), n + 1));
+                queue.push_back((next, cleared.clone(), boulders[i], e_or(se, self.map().elevation(boulders[i])), n + 1));
             }
         }
         None

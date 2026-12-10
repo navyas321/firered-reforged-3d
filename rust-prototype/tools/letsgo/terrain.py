@@ -164,6 +164,41 @@ def floor_face_keys(m):
     return out
 
 
+def wall_cells(m, root, cells):
+    """stills10-diglett-entrances-sealed: of `cells` (tile (x, z)), the ones a wall of the model `m` (at `root`) stands over: a rock triangle
+    that is no floor (MC-2: not up-facing) whose top-down shape holds the cell's middle. A cave's way out must be open: such a cell is cut."""
+    tx, tz, s = root
+    want = set(cells)
+    out = set()
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if scenery_kinds.kind(name) != 'rock':
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                tri = [(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]]
+                if tri_normal_y(tri) > scenery_kinds.FLOOR_NORMAL:
+                    continue
+                for c in want - out:
+                    if _holds(tri, c[0], c[1]):
+                        out.add(c)
+    return out
+
+
+def _holds(tri, x, z):
+    """Whether the top-down shape of a triangle ((x, y, z) points) holds the point (x, z)."""
+    (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-12:
+        return False
+    l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    return l1 >= 0 and l2 >= 0 and 1 - l1 - l2 >= 0
+
+
 WATER = ('sea', 'wave', 'water')
 
 def water_mask(models, root, width, height, res=4, keep=None):
