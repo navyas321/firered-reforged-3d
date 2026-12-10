@@ -711,21 +711,26 @@ function Get-SpikeList($Dir, $Progress) {
     }
     return $list
 }
+# The three shapes of a game log line that name a file or model the game could not find. Get-MissingAssets files ONE `missing-asset` record per
+# path from them (a run goes on, as the runner has always done); Get-ShaderErrors leaves exactly these lines to that record and still stops a run
+# on every OTHER shader or asset error (a file that is there but fails to load or parse, a shader that does not compile).
+$MissingAssetPatterns = @('Path not found:\s*(.+?)\s*$', '(?i)(missing model|model not found|failed to load model)[:\s]+(\S+)', '(?i)\bno model for\s+(\S+)')
+function Test-MissingAssetLine([string]$l) { foreach ($p in $MissingAssetPatterns) { if ($l -match $p) { return $true } }; return $false }
 function Get-MissingAssets([string]$Dir) {
     $p = Join-Path $Dir 'story-smoke-errors.log'
     if (-not (Test-Path -LiteralPath $p)) { return @() }
     $paths = @{}
     foreach ($line in [IO.File]::ReadLines($p)) {
         $l = Get-Plain $line
-        if ($l -match 'Path not found:\s*(.+?)\s*$') {
+        if ($l -match $MissingAssetPatterns[0]) {
             $raw = $Matches[1]
             $rel = $raw
             $i = $raw.ToLowerInvariant().LastIndexOf('\assets\')
             if ($i -ge 0) { $rel = $raw.Substring($i + 8) } else { $j = $raw.ToLowerInvariant().LastIndexOf('/assets/'); if ($j -ge 0) { $rel = $raw.Substring($j + 8) } }
             $paths[($rel -replace '\\', '/')] = $l
-        } elseif ($l -match '(?i)(missing model|model not found|failed to load model)[:\s]+(\S+)') {
+        } elseif ($l -match $MissingAssetPatterns[1]) {
             $paths[('model ' + ($Matches[2] -replace '\\', '/'))] = $l
-        } elseif ($l -match '(?i)\bno model for\s+(\S+)') {
+        } elseif ($l -match $MissingAssetPatterns[2]) {
             $paths[('model ' + ($Matches[1] -replace '\\', '/'))] = $l
         }
     }
@@ -749,15 +754,16 @@ function Get-DeviceLost($Dir) {
 }
 # The lines in which the game's shader or asset loading failed, from the run's error logs: Bevy's composer says `error: ...` with the shader file and
 # line under it (v0.19.2: `redefinition of srgb_decode`, shaders/letsgo_field.wgsl:201:4, and no Let's Go model was drawn while the leg "played"), an ERROR
-# line of the render or shader code (a missing asset file is its own record, not a shader fault), a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
+# line of the render, shader or asset code, a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
 function Get-ShaderErrors($Dir) {
     $hits = @()
     foreach ($f in @(Get-ErrorLogs $Dir)) {
         $lines = @([IO.File]::ReadAllLines($f))
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $l = Get-Plain $lines[$i]
+            if (Test-MissingAssetLine $l) { continue }
             $ahead = (@($lines[$i..([Math]::Min($i + 3, $lines.Count - 1))] | ForEach-Object { Get-Plain $_ }) -join ' ')
-            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
+            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
                 $hits += (Get-Oneline $l 200)
             }
         }

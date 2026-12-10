@@ -165,6 +165,38 @@ try {
     Check ($files.Count -eq 1 -and [int]$died2.count -eq 2 -and @($died2.seen).Count -eq 2) "round 2: the same game-died file, count 2, two seen rows (count $($died2.count))"
     $assets2 = Read-Rec 'open' $assets[0].id
     Check ([int]$assets2.count -eq 1) 'a leg that did not run again adds no row to the missing-asset record'
+
+    # A run whose game log holds a shader or asset loading error is not a played leg (Get-ShaderErrors), except for the lines of a file or model the game
+    # could not FIND: those are the missing-asset record's (Get-MissingAssets), one per path. The real functions, taken out of playtest.ps1 by their syntax tree
+    # and run over made logs: a missing .glb is no shader fault and is a missing-asset path; a .glb that is there and fails to load, a missing-file-free
+    # bevy_render error and a .wgsl that does not compile each ARE shader faults; a missing .wgsl is a missing-asset path.
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $here 'playtest.ps1'), [ref]$null, [ref]$null)
+    foreach ($fn in 'Get-Plain', 'Get-Oneline', 'Get-ErrorLogs', 'Test-MissingAssetLine', 'Get-MissingAssets', 'Get-ShaderErrors') {
+        $def = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $fn }, $true)
+        if (-not $def) { throw "playtest.ps1 has no function $fn" }
+        . ([scriptblock]::Create($def.Extent.Text))
+    }
+    $pats = $tree.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$MissingAssetPatterns' }, $true)
+    . ([scriptblock]::Create($pats.Extent.Text))
+    $esc = [char]27
+    $cases = [ordered]@{
+        'a missing .glb'                 = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\letsgo\rooms\vermilion_table.glb", 0, 'letsgo/rooms/vermilion_table.glb')
+        'a missing .wgsl'                = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Path not found: C:\x\assets\shaders\letsgo_field.wgsl", 0, 'shaders/letsgo_field.wgsl')
+        'a .glb that fails to load'      = @("${esc}[31mERROR${esc}[0m bevy_asset::server: Failed to load asset 'letsgo/rooms/vermilion_table.glb' with asset loader 'GltfLoader': invalid JSON", 1, '')
+        'a render error'                 = @("${esc}[31mERROR${esc}[0m bevy_render::render_resource::pipeline_cache: failed to create render pipeline", 1, '')
+    }
+    foreach ($k in $cases.Keys) {
+        $dirA = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $dirA | Out-Null
+        Set-Content -LiteralPath (Join-Path $dirA 'story-smoke-errors.log') -Value $cases[$k][0] -Encoding ascii
+        $sh = @(Get-ShaderErrors $dirA); $ma = @(Get-MissingAssets $dirA)
+        $want = [int]$cases[$k][1]
+        Check ($sh.Count -eq $want -and ($want -eq 1 -or ($ma.Count -eq 1 -and $ma[0].path -eq $cases[$k][2])) -and ($want -eq 0 -or $ma.Count -eq 0)) "${k}: shader faults $($sh.Count) (want $want), missing-asset paths $(@($ma | ForEach-Object { $_.path }) -join ',')"
+    }
+    $dirB = Join-Path $env:TEMP "fr3d-asset-test-$([guid]::NewGuid().ToString('N'))"
+    New-Item -ItemType Directory -Force -Path $dirB | Out-Null
+    Set-Content -LiteralPath (Join-Path $dirB 'story-smoke-errors.log') -Value @('error: redefinition of srgb_decode', '  --> shaders/letsgo_field.wgsl:201:4') -Encoding ascii
+    Check (@(Get-ShaderErrors $dirB).Count -eq 1) 'a .wgsl that does not compile is a shader fault'
     $spikeRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { (Get-Content -Raw $_.FullName) -match '"signature":\s*"spike\|m1"' })
     Check ($spikeRec.Count -eq 1) 'story-spikes.json is read: one spike record for map m1'
     $t0 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
