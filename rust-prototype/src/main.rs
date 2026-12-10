@@ -34,7 +34,7 @@ mod battle_flow_smoke;
 mod battle_strip;
 mod sound_proof;
 mod battle_screen;
-mod hand_back;
+use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
@@ -103,7 +103,7 @@ mod story_route;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
-mod prompt_keys;
+use fr3d_app_base::prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
 #[allow(dead_code)]
 mod palette;
@@ -126,7 +126,7 @@ mod setup_marker;
 mod story_bot;
 mod smoke;
 mod smoke_clock;
-mod motion_probe;
+use fr3d_app_base::motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
