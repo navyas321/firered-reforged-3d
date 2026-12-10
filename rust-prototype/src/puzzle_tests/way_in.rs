@@ -121,7 +121,7 @@ fn the_way_in_to_tanoby_key_is_open_from_the_canyons_entrance() {
 
 /// The rig has an effect on the canyon and changes nothing it does not name: with no move it answers what `collision` does at every cell and way of the three
 /// maps; with the moves it differs only where the cell faced is water (SURF, begun where `surf::facing` says Ask::Surf), holds a tree or a rock (CUT, ROCK SMASH), or a surfer comes ashore; and on the
-/// canyon the moves reach cells the walker cannot (the pond at elevation 1, walled off from the land at 3 by the elevation clash alone).
+/// canyon the moves reach cells the walker cannot.
 #[test]
 fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
     let world = world();
@@ -134,9 +134,11 @@ fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
                 for d in DIRS {
                     for e in [0u8, 3] {
                         for surfing in [false, true] {
-                            let plain = collision(&world, &id, p, e, d);
-                            assert_eq!(collision_with(&world, &id, p, e, e, d, Abilities::default(), surfing), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
-                            let with = collision_with(&world, &id, p, e, e, d, Abilities::ALL, surfing);
+                            let checked = crate::step_elevation(&world, &id, p, e);
+                            let plain = collision(&world, &id, p, checked, d);
+                            assert_eq!(collision_with(&world, &id, p, checked, e, d, Abilities::default(), surfing), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
+                            let checked = crate::step_elevation(&world, &id, p, e);
+                            let with = collision_with(&world, &id, p, checked, e, d, Abilities::ALL, surfing);
                             if with != plain {
                                 let (target, q) = world.destination(&id, p.offset(d)).unwrap();
                                 let tm = world.map(&target);
@@ -163,5 +165,5 @@ fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
     let with_moves = reach(&world, (&entrance, start), Abilities::ALL);
     assert!(on_foot.is_subset(&with_moves), "a player with the moves reaches everything a walker does");
     let count = |set: &HashSet<(String, Cell)>| set.iter().filter(|(id, _)| *id == canyon).count();
-    assert!(count(&with_moves) > count(&on_foot), "SURF opens cells of the canyon the walker cannot reach ({} against {})", count(&with_moves), count(&on_foot));
+    assert!(count(&with_moves) > count(&on_foot), "the moves open cells of the canyon the walker cannot reach ({} against {})", count(&with_moves), count(&on_foot));
 }
