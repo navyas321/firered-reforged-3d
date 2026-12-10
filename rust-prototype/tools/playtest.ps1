@@ -742,7 +742,7 @@ function New-LostFault($Dir, $Lost, [string]$Map, $Cell, [string]$Beat, [string]
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
     $dir = $Job.dir
-    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beats = @(); ending = $null; extras = @(); leg_cut = $false
+    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beat_maps = @{}; beats = @(); ending = $null; extras = @(); leg_cut = $false
                      reached_end = $false; end_state = $null; resume_state = $null; progress = $null; assets = @(); commit = $Job.commit }
     $run = Read-Json (Join-Path $dir 'playtest-run.json')
     if ($null -eq $run) { $o.env_fault = 'the child of this game left no playtest-run.json'; return [pscustomobject]$o }
@@ -758,6 +758,9 @@ function Get-RunOutcome($Job) {
     if ($res) {
         $o.beats = @($res.beats)
         $o.reached = @(@($res.reached) | ForEach-Object { "$($_.beat)" })
+        # The map each beat's picture was taken on: the run's own result lists it with the beat (reached: beat, frame, map). The still of a beat is
+        # listed with that map, not with the map the leg stood on when the round ended.
+        foreach ($rb in @($res.reached)) { if ($rb.beat -and $rb.map) { $o.beat_maps["$($rb.beat)"] = "$($rb.map)" } }
         $o.leg_cut = [bool]$res.leg
         if ($res.commit) { $o.commit = "$($res.commit)" }
     }
@@ -1193,15 +1196,22 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $beats = @($Oc.beats)
     $map = ''
     if ($Oc.ending -and $Oc.ending.map) { $map = "$($Oc.ending.map)" } elseif ($Oc.progress) { $map = "$(Pick $Oc.progress @('map') '')" }
+    $beatMaps = if ($Oc.PSObject.Properties['beat_maps']) { $Oc.beat_maps } else { @{} }
     $rows = @()
     foreach ($f in $files) {
         $beat = ''
-        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') { $ix = [int]$Matches[1] - 1; if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" } }
+        $at = $map   # the map the picture was taken on: the ending's for the stopped picture and the rest; a beat picture's own below
+        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') {
+            $ix = [int]$Matches[1] - 1
+            if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" }
+            # A beat picture is taken when the beat is reached: the map of that moment is the one the result lists for the beat (none listed: none said).
+            $at = if ($beat -and $beatMaps.ContainsKey($beat)) { "$($beatMaps[$beat])" } else { '' }
+        }
         elseif ($Oc.ending) { $beat = "$($Oc.ending.beat)" }
         $name = "$rid`__$($job.run_id)`__$($f.Name)"
         $to = Join-Path $dest $name
         if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to }
-        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $map; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
+        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $at; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
     }
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
