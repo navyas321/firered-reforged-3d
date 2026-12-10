@@ -415,7 +415,17 @@ try {
     $tS = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k3s = @($tS.rows) | Where-Object { $_.id -eq 'K03' }
     Check ($sk -match 'not overwritten' -and $k3s.end_state -eq $before -and $k3s.end_made -ne $true) '-Skip of a leg reached from a real state leaves its end state alone'
-    # -Seeds makes the route's seeds over a new game and puts each in its leg's start.
+    # -Seeds never replaces a real start: K05 starts from K03's end (above), so its seed is not made and the row keeps that start.
+    $k5real = "$($k5r.start_state)"
+    $sk5 = Run-Playtest @('-Seeds')
+    $tSk = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5k = @($tSk.rows) | Where-Object { $_.id -eq 'K05' }
+    Check ($k5real -and "$($k5k.start_state)" -eq $k5real -and $k5k.start_made -ne $true -and $sk5 -match ('seed K05: not made, the leg keeps its real start ' + [regex]::Escape($k5real))) "-Seeds leaves a leg's real start alone ($($k5k.start_state), made $($k5k.start_made))"
+    # With no start, -Seeds makes the route's seed over a new game and puts it in the leg's start.
+    $tNo = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    $k5n = @($tNo.rows) | Where-Object { $_.id -eq 'K05' }
+    $k5n.start_state = $null; $k5n.start_after = $null; $k5n.start_made = $false
+    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json')
     $sd = Run-Playtest @('-Seeds')
     $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
@@ -578,7 +588,9 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
         [ordered]@{ id = 'K03'; kind = 'leg'; state = 'held'; start_made = $false; end_made = $true; commit = $shaR; at = '2026-12-07T01:00:00Z'; bug = 'BUG-0pub0002'; note = 'held: the same fault outside the game twice' },
         [ordered]@{ id = 'K04'; kind = 'leg'; state = 'partial'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T02:00:00Z'; bug = $null; note = '' },
         [ordered]@{ id = 'C01'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = $shaR; at = '2026-12-07T03:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest of it' },
-        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' }
+        [ordered]@{ id = 'C02'; kind = 'check'; state = 'not-run'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T04:00:00Z'; bug = 'BUG-0pub0003'; note = '' },
+        [ordered]@{ id = 'C03'; kind = 'check'; state = 'reached'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T05:00:00Z'; bug = $null; note = '' },
+        [ordered]@{ id = 'C04'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T06:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest' }
     )
     [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
     $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc)"
@@ -592,10 +604,11 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pubRaw = if (Test-Path -LiteralPath $pubFile) { [IO.File]::ReadAllText($pubFile) } else { '' }
     $pub = if ($pubRaw) { $pubRaw | ConvertFrom-Json } else { $null }
     $pr = @{}; if ($pub) { foreach ($x in @($pub.rows)) { $pr["$($x.id)"] = $x } }
-    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
+    Check (((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' ') -eq 'K01=reached K02=bug K03=not-run K04=not-run C01=owes C02=not-run C03=reached C04=owes') "-Publish writes every row in the table's order with its state in four words; held and partial are no result ($((@($pub.rows) | ForEach-Object { "$($_.id)=$($_.state)" }) -join ' '))"
     Check ($pr['K01'].commit -eq $shaR -and $pr['K01'].date -eq '2026-12-05' -and $pr['K01'].made_start -eq $false -and $pr['K02'].made_start -eq $true) 'a result row carries the commit of its exe, the day of its run, and whether its leg started from a made state'
     Check ((@($pr['K01'].proofs) -join ',') -eq 'FLAG_ONE' -and (@($pr['K02'].proofs) -join ',') -eq 'FLAG_TWO' -and -not $pr['C01'].PSObject.Properties['proofs']) "a leg with a result carries its proofs as the route at its commit has them; a check has none ($(@($pr['K01'].proofs) -join ','))"
     Check ($null -eq $pr['C02'].commit -and $null -eq $pr['C02'].date -and $null -eq $pr['K03'].commit -and -not $pr['K03'].PSObject.Properties['bug'] -and -not $pr['K03'].PSObject.Properties['made_start'] -and -not $pr['K03'].PSObject.Properties['proofs']) 'a row with no result carries no build, no day, no bug, no made start and no proofs'
+    Check ($null -eq $pr['C03'].commit -and $pr['C03'].date -eq '2026-12-07' -and $null -eq $pr['C04'].commit -and $pr['C04'].date -eq '2026-12-07' -and $pr['C04'].owes -like 'ran what exists*') 'a check that runs no game (no-exe) publishes its result with the day it ran and no commit'
     Check ($pr['K02'].bug -eq 'BUG-0pub0001' -and $pr['K02'].cause -eq 'C09 failed: the result says it did not pass at x.rs:12 and y.png') "a bug carries its record and its cause in one line, its paths cut to the file name and run-smoke's notes on the PC left out ($($pr['K02'].cause))"
     Check ($pr['C01'].owes -eq 'ran what exists; still owes: the rest of it') 'a check that owes says what it owes'
     Check ($pubRaw -and $pubRaw -notmatch '(?i)[a-z]:\\|/c/|someone|Users') 'the published file holds no path of the PC that ran it'

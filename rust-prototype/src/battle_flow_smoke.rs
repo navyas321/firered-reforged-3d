@@ -115,10 +115,14 @@ enum Case {
     /// 0.18.0 (only by name: `--battle-flow-cases contact`): the foe holds POISON POINT and the lead's TACKLE touches it until the lead is
     /// poisoned: the badge is on the lead's box at the line that says it, not at the turn's end. One picture, with the badge up.
     Contact,
+    /// C07 (only by name: `--battle-flow-cases mega`): the lead is a BEEDRILL holding its BEEDRILLITE, the bag has the KEY STONE and the
+    /// rule is on: the MEGA EVOLUTION button is on offer at the first command (a picture), M lights it, the move is chosen and the scene
+    /// plays: FireRed's "has Mega Evolved into" line (a picture with the new form's box), the foe on 1 HP then falls to the move.
+    Mega,
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
 // Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
-const NAMED_ONLY: [Case; 7] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate];
+const NAMED_ONLY: [Case; 8] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate, Case::Mega];
 
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
@@ -640,6 +644,13 @@ pub(super) fn drive(
     if battle.active && case == Case::Intimidate && director.player.look.as_ref().is_some_and(|l| l.move_id.starts_with("STAT_DOWN") && l.t >= 0.25) {
         shot(&mut c, sm, "intimidate-look".into());
     }
+    // C07: the button on offer at the first command, and the scene's line with the new form.
+    if battle.active && case == Case::Mega && director.choosing() && battle.battle.mega_offer().is_some() && !battle.battle.mega.choice[0] {
+        shot(&mut c, sm, "mega-offer".into());
+    }
+    if battle.active && case == Case::Mega && battle.battle.mons[0].mega.is_some() && director.player.shown.iter().any(|l| l.contains("Mega Evolved into")) {
+        shot(&mut c, sm, "mega-evolved".into());
+    }
     if battle.active && case == Case::Contact && director.player.box_of(0).is_some_and(|b| b.status != 0) && director.player.shown.iter().any(|l| l.contains("POISON POINT")) {
         shot(&mut c, sm, "contact-badge".into());
     }
@@ -761,9 +772,10 @@ pub(super) fn drive(
                 }
                 sm.dstage_warm = 0;
             }
-            // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON); every other case under FireRed's.
+            // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON), and so does C07's Mega case (MEGA EVOLUTION is
+            // on only with MODERN BATTLES' numbers, field_screen::set_mega); every other case under FireRed's.
             {
-                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer) {
+                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega) {
                     firered_native_prototype::core::Rules::modern()
                 } else {
                     firered_native_prototype::core::Rules::firered()
@@ -1086,6 +1098,34 @@ pub(super) fn drive(
                 sm.set(Stage::Fight);
                 return;
             }
+            // C07: the lead is a BEEDRILL holding BEEDRILLITE, with TACKLE, and the bag holds the KEY STONE.
+            if case == Case::Mega {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let stone = data.ids.get("ITEM_BEEDRILLITE").copied();
+                let Some(stone) = stone else {
+                    sm.failures.push(format!("{tag}: no ITEM_BEEDRILLITE in the data"));
+                    sm.case += 1;
+                    return;
+                };
+                let mut beedrill = match firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_BEEDRILL"], 30, 31, Some(0), firered_native_prototype::core::OtId::Player, 1) {
+                    Ok(beedrill) => beedrill,
+                    Err(e) => {
+                        sm.failures.push(format!("{tag}: the BEEDRILL could not be made: {e}"));
+                        sm.case += 1;
+                        return;
+                    }
+                };
+                beedrill.held_item = stone;
+                let tackle = data.ids["MOVE_TACKLE"];
+                beedrill.moves = [tackle, 0, 0, 0];
+                beedrill.pp = [data.max_pp(tackle, beedrill.pp_bonuses, 0), 0, 0, 0];
+                state.party = vec![beedrill];
+                if !state.bag.add(data, &mut state.events, firered_native_prototype::mega::KEY_STONE_ITEM, 1) {
+                    sm.failures.push(format!("{tag}: the KEY STONE did not go into the bag"));
+                    sm.case += 1;
+                    return;
+                }
+            }
             if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 3, slot, &mut field, &mut s, &mut session, &mut battle) {
                 sm.failures.push(format!("{tag}: the battle did not start: {e}"));
                 sm.case += 1;
@@ -1097,6 +1137,8 @@ pub(super) fn drive(
             let b = &mut battle.battle;
             match case {
                 Case::Win | Case::TeamShare | Case::Intimidate => b.mons[1].hp = 1,
+                // C07: the battle as the field made it (MODERN BATTLES, the KEY STONE read from the bag by set_mega); the foe falls to the Mega move.
+                Case::Mega => b.mons[1].hp = 1,
                 // A foe that lasts the touches (until the lead is poisoned) and hardly hurts.
                 Case::Contact => {
                     b.mons[1].ability = 38;
@@ -1697,7 +1739,10 @@ pub(super) fn drive(
             if sm.stage_frames % 10 != 0 {
                 return;
             }
+            // C07: M while the button is on offer and not lit, then the move.
+            let mega_press = case == Case::Mega && battle.battle.mega_offer().is_some() && !battle.battle.mega.choice[0];
             keys.press(match (case, sm.then_run) {
+                (Case::Mega, _) => if mega_press { KeyCode::KeyM } else { KeyCode::Digit1 },
                 (Case::TwoTurns | Case::SendIn, _) => KeyCode::Digit1,
                 (_, true) | (Case::Run | Case::FailRun, _) => KeyCode::Digit5,
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
@@ -1763,6 +1808,8 @@ pub(super) fn drive(
                     Case::Win => has(" fainted!") && has("EXP. Points!"),
                     Case::Intimidate => has("INTIMIDATE cuts") && has(" fainted!"),
                     Case::Contact => has("POISON POINT poisoned") && has(" fainted!"),
+                    // C07: the scene's line, both pictures and the win after it.
+                    Case::Mega => has("BEEDRILL has Mega Evolved into MEGA BEEDRILL!") && ["mega-offer", "mega-evolved"].iter().all(|n| sm.shots.iter().any(|s| s == n)) && has(" fainted!"),
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("data was") && has("was added to your team.") && sm.mark_seen == Some(false) && sm.dex_pages == 1,

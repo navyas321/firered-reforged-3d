@@ -667,7 +667,7 @@ mod tests {
     fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
         let constants = firered_constants();
         let world = world();
-        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap())).collect();
+        let seeds: HashMap<String, Recipe> = super::super::story_route::route().seeds.iter().map(|s| (s.id.clone(), route_recipe(&format!("playtest-route.json#{}", s.id), false, &world).unwrap())).collect();
         // The game's own flags (game-flags.json) are FireRed's unused numbers under FireRed's name for them.
         let own: Vec<_> = firered_native_prototype::game_flags::all().iter().map(|f| (f.firered.clone(), f.id())).collect();
         for (leg, recipe) in &seeds {
@@ -689,7 +689,7 @@ mod tests {
     #[test]
     fn every_seed_brings_the_lead_to_the_level_its_legs_left_it_at() {
         let world = world();
-        for id in ["K13", "S01", "P01", "P09"] {
+        for id in super::super::story_route::route().seeds.iter().map(|s| s.id.as_str()) {
             let recipe = route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap();
             let level = recipe.lead_level.unwrap_or_else(|| panic!("seed {id} has no lead level"));
             assert!(level > 5, "seed {id}: the lead is Lv{level}, the legs before it train past Lv5");
