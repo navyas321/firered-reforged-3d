@@ -1407,7 +1407,7 @@ impl Game {
             }
             return;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
         if self.last_collision == Collision::Elevation && self.skims() {
             let ahead = world.destination(&self.map, self.position.offset(d));
@@ -1489,15 +1489,23 @@ impl Game {
         self.apply_elevation(world);
     }
     /// ObjectEventUpdateElevation (pokefirered src/event_object_movement.c 8400-8412): if the elevation of the current cell or of the previous
-    /// one is 15 nothing changes; otherwise the object's elevation is the current cell's, a 0 included (a 0 cell is "any": the object
-    /// then collides with no elevation, `IsElevationMismatchAt`, 8346-8362).
+    /// one is 15 nothing changes; otherwise `currentElevation` is the current cell's, a 0 included, and `previousElevation` the last that was
+    /// not 0 or 15. `Game::elevation` is FireRed's previousElevation, what PlayerGetElevation returns (coord events, hidden items, the surf
+    /// checks read it); the elevation a step is checked against is currentElevation: `collision_elevation`.
     pub(crate) fn apply_elevation(&mut self, world: &World) {
         let current = world.map(&self.map).elevation(self.position);
         let previous = world.map(&self.previous.0).elevation(self.previous.1);
         if current == 15 || previous == 15 {
             return;
         }
-        self.elevation = current;
+        if current != 0 {
+            self.elevation = current;
+        }
+    }
+    /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
+    /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
+    pub fn collision_elevation(&self, world: &World) -> u8 {
+        if world.map(&self.map).elevation(self.position) == 0 { 0 } else { self.elevation }
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -1592,7 +1600,7 @@ impl Game {
         if self.script_locked || self.dialogue.is_some() {
             return false;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ahead = world.destination(&self.map, self.position.offset(d));
         let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
             self.spin = None;
@@ -1624,7 +1632,7 @@ impl Game {
             _ => return false,
         };
         self.facing = d;
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ledge = downhill && self.last_collision == Collision::Ledge;
         if self.last_collision != Collision::None && !ledge {
             // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
@@ -2428,8 +2436,9 @@ mod tests {
             Collision::None
         );
     }
-    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets the object's elevation to 0 (`currentElevation =
-    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation. Sevault Canyon's Entrance: the way
+    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets `currentElevation` to 0 (`currentElevation =
+    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation; `previousElevation` (what
+    /// PlayerGetElevation returns, `Game::elevation`) is only set from a cell that is not 0 or 15. Sevault Canyon's Entrance: the way
     /// in is the plateau at (21..23, 28..29), elevation 3, entered from the elevation-5 ground below by the 0 cells (21, 30) and (22, 30).
     #[test]
     fn a_zero_cell_sets_the_elevation_to_zero_and_the_step_on_to_the_plateau_is_open() {
@@ -2441,14 +2450,15 @@ mod tests {
         g.elevation = 5;
         g.previous = (id.into(), g.position);
         complete(&mut g, &w, NORTH, false);
-        assert_eq!((g.position, g.elevation), (Cell(22, 30), 0), "on the 0 cell his elevation is 0");
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0), "on the 0 cell the elevation a step is checked against is 0");
+        assert_eq!(g.elevation, 5, "PlayerGetElevation (previousElevation) is still the last that was not 0 or 15");
         complete(&mut g, &w, NORTH, false);
-        assert_eq!((g.position, g.elevation), (Cell(22, 29), 3), "the plateau is open to him and he is at its height");
+        assert_eq!((g.position, g.collision_elevation(&w), g.elevation), (Cell(22, 29), 3, 3), "the plateau is open to him and he is at its height");
         complete(&mut g, &w, SOUTH, false);
-        assert_eq!((g.position, g.elevation), (Cell(22, 30), 0));
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0));
     }
-    /// A cell of elevation 15 (a bridge's far side, "any") changes nothing: neither stepping on to it nor stepping off it (cur or prev = 15:
-    /// `return`, 8405-8406). Three cells of Pallet Town's top row, their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it).
+    /// A step whose current or previous cell is 15 changes neither elevation (8405-8406: `return`). Three cells of Pallet Town's top row,
+    /// their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it): the player's elevation holds, on and off the 15 cell.
     #[test]
     fn an_elevation_15_cell_keeps_the_elevation_over_and_under() {
         for (level, over) in [(4u8, "over"), (3u8, "under")] {
@@ -2465,9 +2475,9 @@ mod tests {
             g.elevation = level;
             g.previous = (id.into(), g.position);
             complete(&mut g, &w, EAST, false);
-            assert_eq!((g.position, g.elevation), (Cell(3, 2), level), "{over}: on the 15 cell");
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(3, 2), level, level), "{over}: on the 15 cell");
             complete(&mut g, &w, EAST, false);
-            assert_eq!((g.position, g.elevation), (Cell(4, 2), level), "{over}: off the 15 cell");
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(4, 2), level, level), "{over}: off the 15 cell");
         }
     }
     /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet

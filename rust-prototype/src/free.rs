@@ -814,7 +814,7 @@ impl Controller {
                 // Ledge jumps stay scripted, but start from an unsnapped approach point.
                 if self.warp_ready
                     && facing(vector) == d
-                    && collision(world, &game.map, game.position, game.elevation, d)
+                    && collision(world, &game.map, game.position, game.collision_elevation(world), d)
                         == Collision::Ledge
                 {
                     let along = if axis == 0 {
@@ -871,12 +871,12 @@ impl Controller {
                 let skim = game.skims()
                     && (world.map(&game.map).water(old_cell) || world.destination(&game.map, next_cell).is_some_and(|(id, c)| world.map(&id).water(c)));
                 if next_cell != old_cell {
-                    let c = collision(world, &game.map, old_cell, game.elevation, d);
+                    let c = collision(world, &game.map, old_cell, game.collision_elevation(world), d);
                     if c != Collision::None && !(skim && c == Collision::Elevation) {
                         continue;
                     }
                 }
-                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.elevation }) {
+                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.collision_elevation(world) }) {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
