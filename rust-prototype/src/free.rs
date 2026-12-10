@@ -610,12 +610,12 @@ impl Controller {
             .collect();
         candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
-        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
+        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
         let here = cell(self.position);
         for dy in -2..=2 {
             for dx in -2..=2 {
                 let q = Cell(here.0 + dx, here.1 + dy);
-                if m.behavior(q) == crate::MB_PC {
+                if crate::metatile_scripts::answers(m.behavior(q)) {
                     candidates.push(q);
                 }
             }
