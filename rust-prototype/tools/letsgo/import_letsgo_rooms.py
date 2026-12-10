@@ -694,7 +694,7 @@ class Model:
         """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
         counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
         'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
-        mirror plane (none on it, none of the tubes BILL's machine joins its twins with), and the two sides hold the same
+        mirror plane, except the tubes BILL's machine joins its twins with (centred on the plane: neither twin's), and the two sides hold the same
         number of triangles over an outline of the same width, height and depth."""
         key = ("twins", bone)
         if key not in self.splits:
@@ -703,9 +703,12 @@ class Model:
             if not [g for g, _, _, _ in pieces if len(g) >= 4]:
                 return []   # no piece twin_cut counts: nothing to cut
             cut = self.twin_cut(bone)
-            if all(hi < cut or lo > cut for _, _, lo, hi in pieces) and all(abs(cx - cut) >= TWIN_JOIN for _, cx, _, _ in pieces):
-                left = sum(len(g) for g, cx, _, _ in pieces if cx < cut)
-                right = sum(len(g) for g, cx, _, _ in pieces if cx > cut)
+            # A piece centred on the plane (within TWIN_JOIN of it) is a tube that joins the twins (BILL's machine): neither twin's, as
+            # `half` leaves it out. Every other piece lies wholly on one side.
+            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if abs(cx - cut) >= TWIN_JOIN]
+            if all(hi < cut or lo > cut for _, _, lo, hi in twin_pieces):
+                left = sum(len(g) for g, cx, _, _ in twin_pieces if cx < cut)
+                right = sum(len(g) for g, cx, _, _ in twin_pieces if cx > cut)
                 if left and left == right:
                     ids = [self.half_object(bone, "left"), self.half_object(bone, "right")]
                     (lx0, lx1), ly, lz = self.extent([ids[0]])

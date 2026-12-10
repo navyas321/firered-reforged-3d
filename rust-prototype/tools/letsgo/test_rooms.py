@@ -691,7 +691,7 @@ class Rules(unittest.TestCase):
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
         # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
-        # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
+        # twins as candidates of their own; a tube centred on the plane (BILL's machine) belongs to neither twin; with a piece off the plane that crosses it, or one side larger, it gives none.
         R = self.R
 
         def tri(x0, x1):
@@ -708,7 +708,11 @@ class Rules(unittest.TestCase):
         twins = mdl.twins(0)
         self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
         self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
-        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400)).twins(0), [], "a tube on the mirror plane")
+        tube = model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400))   # BILL's machine: a tube on the plane joins the pods
+        pods = tube.twins(0)
+        self.assertEqual([tube.name(t) for t in pods], ["counter02#left", "counter02#right"])
+        self.assertEqual([tube.extent([t])[0] for t in pods], [(0, 100), (300, 400)], "each twin without the tube that joins them")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(190, 340) + tri(360, 380) + tri(300, 400)).twins(0), [], "a piece off the plane that crosses it is no tube")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
