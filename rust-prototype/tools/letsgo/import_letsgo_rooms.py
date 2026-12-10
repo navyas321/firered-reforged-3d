@@ -2406,8 +2406,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
-                            if stairs and (e[1][1] <= 5.0) != kind.endswith("down"):
-                                continue  # stairs down sink below the floor, stairs up rise above it
+                            if stairs and (e[1][0] < 0) != kind.endswith("down"):
+                                continue  # stairs down sink below the floor (the lowest point under it), stairs up stand on it (D-956)
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
                             if under is not None and info.get("device"):
                                 mdl.narrow_pairs.add((bone, under))  # RC-13: the support gives way, the device does not
