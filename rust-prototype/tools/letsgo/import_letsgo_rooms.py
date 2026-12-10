@@ -2565,8 +2565,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
-                            # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
-                            # draws (`draws`: not left out by the fallback below) before one it leaves out. Every room in neither DRAWN_FIRST nor DRAWN_FIRST_SHIPPED keeps the plain nearest as shipped.
+                            # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
+                            # the room draws (`draws`: not left out by the fallback below, and a way up where the kind is one) before one it leaves out. Every other room keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
                             if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) else (cost < nearest[0][0]))):
                                 nearest, nearest_drawn = (item, place), drawn
