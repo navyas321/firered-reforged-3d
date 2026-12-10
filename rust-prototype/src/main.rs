@@ -629,7 +629,15 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
-    firered_native_prototype::crash_log::set_dir(&base);
+    // A long run keeps the game's crash log in its own folder, where its verdict reads it (long_run.rs).
+    let long_dir = args.iter().position(|a| a == "--long-run").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    if let Some(d) = &long_dir {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("long-run: {}: {e}", d.display());
+            std::process::exit(2);
+        }
+    }
+    firered_native_prototype::crash_log::set_dir(long_dir.as_deref().unwrap_or(&base));
     // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
     if args.iter().any(|a| a == "--story-smoke") {
         story_watch::arm_panic_hook(&base);

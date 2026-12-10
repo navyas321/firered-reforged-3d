@@ -10,7 +10,7 @@
 //!                              battles, menus, saves and loads, and `ended` ("done" only when the run reached its minutes);
 //!   `long-run-memory.csv`      one row a minute: the working set and the private bytes of the game in MB;
 //!   `long-run-slow-frames.csv` every frame over 250 ms: when, how long, the map, the seconds since the player entered it, and whether the game was changing map;
-//!   `saves\`                   the run's own saves folder (a crash writes `crash-log.txt` beside them, crash_log.rs).
+//!   `saves\`                   the run's own saves folder; `crash-log.txt` (a panic's entry, crash_log.rs, pointed here by main.rs).
 //! The verdict (`judge`) is made from those files alone by `report_dir`, which the run calls when it ends and `--long-run-report <dir>`
 //! calls on a run that died (a crash, a kill, a pushed-aside run: IR-8): `reports/long-run-1.0.0.txt` and `long-run-result.json`.
 //! The pass rules are the row's: no crash, no softlock line, the memory at the end within 10 percent of the memory at minute 10, no frame over
@@ -258,7 +258,7 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
         target_minutes: number(&v, "target_minutes")? as u64,
         played_seconds: number(&v, "seconds")?,
         finished: v["ended"].as_str() == Some("done"),
-        maps: v["maps"].as_array().map(|a| a.iter().filter_map(|m| m.as_str().map(str::to_string)).collect()).unwrap_or_default(),
+        maps: v["maps"].as_array().ok_or("long-run-progress.json has no maps list")?.iter().map(|m| m.as_str().map(str::to_string).ok_or("a map in long-run-progress.json is not text")).collect::<Result<_, _>>()?,
         saves: number(&v, "saves")? as u32,
         loads: number(&v, "loads")? as u32,
         battles: number(&v, "battles")? as u32,
@@ -271,13 +271,20 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
     }
     let slow = dir.join("long-run-slow-frames.csv");
     for r in csv_rows(&slow, SLOW_HEADER)? {
-        f.slow.push(Slow { seconds: cell(&r, 0, &slow)?, ms: cell(&r, 1, &slow)?, map: r.get(2).cloned().unwrap_or_default(), map_seconds: cell(&r, 3, &slow)?, changing: r.get(4).map(String::as_str) == Some("1") });
+        let changing = match r.get(4).map(String::as_str) {
+            Some("1") => true,
+            Some("0") => false,
+            _ => return Err(format!("{}: the changing column of `{}` is not 0 or 1", slow.display(), r.join(","))),
+        };
+        let map = r.get(2).cloned().ok_or(format!("{}: no map in `{}`", slow.display(), r.join(",")))?;
+        f.slow.push(Slow { seconds: cell(&r, 0, &slow)?, ms: cell(&r, 1, &slow)?, map, map_seconds: cell(&r, 3, &slow)?, changing });
     }
-    for c in [dir.join("crash-log.txt"), dir.join("saves").join("crash-log.txt")] {
-        if let Ok(t) = std::fs::read_to_string(&c) {
-            if let Some(first) = t.lines().find(|l| !l.trim().is_empty()) {
-                f.crash = Some(format!("{} ({})", first.trim(), c.display()));
-            }
+    // The run points the game's crash log at this folder (main.rs), so a panic's entry is here.
+    let crash = dir.join("crash-log.txt");
+    if crash.exists() {
+        let t = std::fs::read_to_string(&crash).map_err(|e| format!("{}: {e}", crash.display()))?;
+        if let Some(first) = t.lines().find(|l| !l.trim().is_empty()) {
+            f.crash = Some(format!("{} ({})", first.trim(), crash.display()));
         }
     }
     // The game's own log (the runner keeps its standard error as a `.log` file in the folder): the softlock watch's lines (softlock.rs).
@@ -292,7 +299,7 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
         let t = std::fs::read_to_string(&l).map_err(|e| format!("{}: {e}", l.display()))?;
         f.softlocks.extend(t.lines().filter(|x| x.contains("[softlock]")).map(str::to_string));
     }
-    let command = v["command"].as_str().unwrap_or("(the progress file names no command)").to_string();
+    let command = v["command"].as_str().ok_or("long-run-progress.json has no command")?.to_string();
     Ok((f, command))
 }
 
@@ -349,9 +356,7 @@ pub(super) struct LongRun {
     last_map: String,
     map_seconds: f64,
     was_in_battle: bool,
-    battle_frames: u32,
-    text_frames: u32,
-    menu_frames: u32,
+    menu_was_open: bool,
     battles: u32,
     menus: u32,
     saves: u32,
@@ -372,19 +377,20 @@ impl LongRun {
         self.dir.is_some()
     }
     fn progress(&self, s: &Simulation, ended: Option<&str>) -> String {
-        serde_json::to_string_pretty(&serde_json::json!({
+        format!("{:#}", serde_json::json!({
             "command": self.command, "seed": self.seed, "idle": self.idle, "target_minutes": self.target_s / 60., "seconds": self.seconds, "frame": self.frames,
             "map": s.game.map, "cell": [s.game.position.0, s.game.position.1], "leg": self.leg, "plan": self.plan.len(), "maps": self.maps,
-            "skipped": self.skipped, "battles": self.battles, "menus": self.menus, "saves": self.saves, "loads": self.loads, "ended": ended,
+            "skipped": self.skipped, "battles": self.battles, "menus": self.menus, "saves": self.saves, "loads": self.loads, "ended": ended, "goal": self.plan.get(self.leg % self.plan.len().max(1)),
         }))
-        .unwrap_or_default()
     }
     /// Ends the run at a fault of its own (the files could not be written, the save failed): the reason is on the standard error and in the
     /// progress file's `ended`, and the run's exit code is 1.
     fn fail(&mut self, why: String, s: &Simulation, exit: &mut MessageWriter<AppExit>) {
         eprintln!("long-run: {why}");
         if let Some(dir) = &self.dir {
-            let _ = write_whole(&dir.join("long-run-progress.json"), &self.progress(s, Some(&format!("fault: {why}"))));
+            if let Err(e) = write_whole(&dir.join("long-run-progress.json"), &self.progress(s, Some(&format!("fault: {why}")))) {
+                eprintln!("long-run: {e}");
+            }
         }
         self.done = true;
         exit.write(AppExit::from_code(1));
@@ -404,8 +410,9 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut p: ResMut<Preferences>,
     time: Res<Time<Real>>,
-    field: Res<field_screen::Field>,
-    battle: Res<battle_screen::Screen>,
+    mut field: ResMut<field_screen::Field>,
+    mut battle: ResMut<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     menu: Res<start_menu::StartMenu>,
     fade: Res<super::fade::Fade>,
     loading: super::smoke_clock::Loading,
@@ -516,39 +523,54 @@ pub(super) fn drive(
     if lr.idle {
         return;
     }
-    // A battle: fought as a player fights it, a move or the run, with the text between turns passed.
+    // A battle: fought as a player fights it, a key only when the game waits for one (a command, a line's button, the team chooser, the
+    // move-learning question, the "change POK\u00e9MON?" question), the same states the softlock watch calls waiting for the player.
     if battle.active {
         if !lr.was_in_battle {
             lr.battles += 1;
-            lr.battle_frames = 0;
         }
         lr.was_in_battle = true;
-        lr.battle_frames += 1;
-        match lr.battle_frames % 40 {
-            1 => keys.press(story_smoke::best_move(&battle)),
-            21 => keys.press(KeyCode::Space),
-            _ => {}
+        let key = if !battle.learn.is_empty() {
+            // "Forget which move?": B is "do not learn", then A.
+            Some(if lr.frames % 2 == 0 { KeyCode::Escape } else { KeyCode::Space })
+        } else if battle.use_next.as_ref().is_some_and(|u| u.shift && u.answer.is_none()) {
+            if director.waiting_for_button() {
+                Some(KeyCode::Space)
+            } else if director.choosing() {
+                Some(KeyCode::Digit2)
+            } else {
+                None
+            }
+        } else if battle.team.is_some() {
+            Some([KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(lr.frames % 6) as usize])
+        } else if director.choosing() {
+            Some(story_smoke::best_move(&battle))
+        } else if director.waiting_for_button() || battle.after.is_some() {
+            Some(KeyCode::Space)
+        } else {
+            None
+        };
+        if let Some(k) = key {
+            keys.press(k);
         }
         return;
     }
     lr.was_in_battle = false;
-    // A script's or a sign's text: passed with A.
+    // A script's or a sign's text: passed with A, one press a frame (the game takes a key when it waits for one).
     if field.active() || s.game.dialogue.is_some() {
-        lr.text_frames += 1;
-        if lr.text_frames % 20 == 0 {
-            keys.press(KeyCode::Space);
-        }
+        keys.press(KeyCode::Space);
         return;
     }
-    // The START menu, opened by the loop and closed again.
+    // The START menu, opened by the loop and closed again with the same key.
     if menu.open {
-        lr.menu_frames += 1;
-        if lr.menu_frames % 30 == 0 {
-            keys.press(KeyCode::Enter);
+        if !lr.menu_was_open {
+            lr.menus += 1;
         }
+        lr.menu_was_open = true;
+        keys.press(KeyCode::Enter);
         return;
     }
-    lr.menu_frames = 0;
+    lr.menu_was_open = false;
     if s.game.busy() {
         return;
     }
@@ -559,14 +581,30 @@ pub(super) fn drive(
             return lr.fail(format!("the save at {:.1} minutes failed: {e}", lr.seconds / 60.), s, &mut exit);
         }
         lr.saves += 1;
+        let saved = (s.game.map.clone(), s.game.position);
         let world = s.world.clone();
         *session = persistence::Session::open(path, true, &mut s.game, &world);
+        if !session.error.is_empty() {
+            return lr.fail(format!("the load at {:.1} minutes: {}", lr.seconds / 60., session.error), s, &mut exit);
+        }
+        // The rest of the launcher's Load (main.rs): the game is played as its save says, the field and the battle start over, the player is placed.
+        super::follow_play(&mut p, session.state.play());
+        field.reset_world(s);
+        *field = field_screen::Field::new(session.state.rng.next16());
+        battle.active = false;
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.free_vector = [0., 0.];
+        let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
+        s.place(&map, cell, Some(facing));
+        s.dirty = true;
+        if (map.clone(), cell) != saved {
+            return lr.fail(format!("the load at {:.1} minutes put the player on {map} {cell:?}, the save was made on {} {:?}", lr.seconds / 60., saved.0, saved.1), s, &mut exit);
+        }
         lr.loads += 1;
         return;
     }
     if lr.seconds >= lr.next_menu {
         lr.next_menu += MENU_EVERY_S;
-        lr.menus += 1;
         keys.press(KeyCode::Enter);
         return;
     }
@@ -727,6 +765,8 @@ mod tests {
         let d = folder("pass");
         std::fs::write(d.join("long-run-progress.json"), progress(Some("done"), 7200.)).unwrap();
         std::fs::write(d.join("long-run-memory.csv"), memory_csv(120, 1550.)).unwrap();
+        // One slow frame in the game's own map change: counted, not judged.
+        std::fs::write(d.join("long-run-slow-frames.csv"), format!("{SLOW_HEADER}\n3000.000,900.0,route1,0.5,1\n")).unwrap();
         assert_eq!(report_dir(&d), 0);
         let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
         assert!(text.starts_with("long run loop: PASS\n"), "{text}");
@@ -735,6 +775,8 @@ mod tests {
         assert!(text.contains("to see it again: game.exe --long-run X --long-seed 7"), "{text}");
         let result: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("long-run-result.json")).unwrap()).unwrap();
         assert_eq!(result["passed"], true);
+        assert_eq!(result["slow_frames"], 1);
+        assert!(text.contains("frames over 250 ms: 1 in all, 0 judged"), "{text}");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -744,8 +786,7 @@ mod tests {
         // Killed at 25 minutes: the progress file never said "done".
         std::fs::write(d.join("long-run-progress.json"), progress(None, 1530.)).unwrap();
         std::fs::write(d.join("long-run-memory.csv"), memory_csv(25, 1500.)).unwrap();
-        std::fs::create_dir_all(d.join("saves")).unwrap();
-        std::fs::write(d.join("saves").join("crash-log.txt"), "panic at src/x.rs: boom\nbacktrace\n").unwrap();
+        std::fs::write(d.join("crash-log.txt"), "panic at src/x.rs: boom\nbacktrace\n").unwrap();
         std::fs::write(d.join("game.log"), "start\n[softlock] no progress for 60 game seconds: map route1\n").unwrap();
         assert_eq!(report_dir(&d), 1);
         let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
@@ -762,6 +803,9 @@ mod tests {
         assert_eq!(report_dir(&d), 2);
         std::fs::write(d.join("long-run-progress.json"), progress(Some("done"), 7200.)).unwrap();
         std::fs::write(d.join("long-run-memory.csv"), "minute,mb\n1,2\n").unwrap();
+        assert_eq!(report_dir(&d), 2);
+        std::fs::write(d.join("long-run-memory.csv"), memory_csv(120, 1500.)).unwrap();
+        std::fs::write(d.join("long-run-slow-frames.csv"), format!("{SLOW_HEADER}\n3000.0,900.0,route1,0.5,maybe\n")).unwrap();
         assert_eq!(report_dir(&d), 2);
         let _ = std::fs::remove_dir_all(&d);
     }
