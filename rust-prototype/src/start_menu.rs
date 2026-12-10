@@ -719,11 +719,11 @@ pub(super) fn place(s: &Simulation) -> String {
 }
 
 /// The place chip's text: what FireRed's map name popup prints for the map (its section's name and the floor, map_name.rs), so a basement
-/// reads "ROCKET HIDEOUT B1F" from the map's own floor number. A map the world does not hold keeps its id in capitals.
+/// reads "ROCKET HIDEOUT B1F" from the map's own floor number. A map the world does not hold stops by name.
 pub(super) fn place_chip(s: &Simulation) -> String {
     match s.world.maps.iter().find(|m| m.id == s.game.map) {
         Some(m) => firered_native_prototype::map_name::popup_text(m).unwrap_or_else(|| panic!("map {}: FireRed's section {} has no name to print", m.id, m.region_section)),
-        None => s.game.map.to_uppercase(),
+        None => panic!("the place chip: map {} is not in the world", s.game.map),
     }
 }
 

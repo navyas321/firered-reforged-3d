@@ -21,7 +21,11 @@ def main():
     ref = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, 'reference', 'pokefirered')
     sections = json.load(open(os.path.join(ref, 'src/data/region_map/region_map_sections.json'), encoding='utf-8'))['map_sections']
     names = [(s['id'], s['name']) for s in sections if 'name' in s]
-    dept_name = [s['name'] for s in sections if s.get('name') == 'CELADON DEPT.'][0]
+    # region_map.c GetMapName prints sMapsecName_CELADON_DEPT_; the strings template (region_map_sections.strings.json.txt) names each
+    # string sMapsecName_{{ cleanString(name) }}, cleanString turning every character that is not a letter or a digit into an underscore.
+    dept = [s['name'] for s in sections if 'name' in s and re.sub(r'[^A-Za-z0-9]', '_', s['name']) == 'CELADON_DEPT_']
+    assert len(dept) == 1, dept
+    dept_name = dept[0]
     c = open(os.path.join(ref, 'src/region_map.c'), encoding='utf-8').read()
     body = c[c.index('static bool32 IsCeladonDeptStoreMapsec'):]
     body = body[:body.index('\n}\n')]
