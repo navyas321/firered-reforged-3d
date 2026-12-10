@@ -33,7 +33,7 @@ class TakePieces(unittest.TestCase):
     def test_a_firered_table_cell_takes_the_scenes_table_part_nearest_its_size(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0)), ("table_big", (40, 4), (3.0, 2.0)), ("shipchair01", (31, 4), (0.5, 0.5))])
         boxes = P.node_boxes(path)
-        self.assertEqual(sorted(boxes), ["shipchair01", "table02", "table_big"])
+        self.assertEqual(sorted(n for n in boxes if n != "letsgo_root"), ["shipchair01", "table02", "table_big"])
         self.assertEqual(P.footprint(boxes["table02"]), (1.0, 1.0))
         plan = [{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}, {"kind": "table", "cells": [[12, 7]], "size": [2.8, 2.0]}]
         taken, listed = P.take(plan, KINDS, boxes)
@@ -70,6 +70,28 @@ class CutPieces(unittest.TestCase):
         self.assertEqual(j["nodes"][1]["translation"], [-3000.0, 0.0, -400.0], "the footprint's middle (30, 4) goes to the origin, the lowest point to y = 0")
         self.assertEqual(j["accessors"][j["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]["count"], 4)
         self.assertEqual(len(j["materials"]), 1)
+
+    def test_a_named_group_holding_unnamed_mesh_nodes_is_one_part(self):
+        import gf2glb
+        g = gf2glb.GLB()
+        g.j["materials"].append(dict(name="m"))
+        for i, (cx, w) in enumerate(((10, 1.0), (12, 1.0))):
+            pos = [((cx - w / 2) * 100.0, 0.0, 0.0), ((cx - w / 2) * 100.0, 80.0, 100.0), ((cx + w / 2) * 100.0, 80.0, 100.0), ((cx + w / 2) * 100.0, 0.0, 0.0)]
+            g.j["meshes"].append(dict(name=f"h{i}", primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)),
+                                                                     indices=g.acc([0, 1, 2, 0, 2, 3], "SCALAR", 5125, 34963), material=0)]))
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1]), dict(name="ship_table_group", children=[2, 3]), dict(name="", mesh=0), dict(name="e4", mesh=1)]
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "g.glb")
+        g.save(path)
+        boxes = P.node_boxes(path)
+        self.assertEqual(P.footprint(boxes["ship_table_group"]), (3.0, 1.0), "the group's box holds both unnamed meshes under it")
+        taken, listed = P.take([{"kind": "table", "cells": [[8, 7]], "size": [2.8, 0.92]}], KINDS, boxes)
+        self.assertEqual([t["part"] for t in taken], ["ship_table_group"])
+        cut = P.cut_part(path, "ship_table_group", os.path.join(tempfile.mkdtemp(), "t.glb"))
+        self.assertEqual(cut["footprint"], (3.0, 1.0))
 
     def test_a_part_the_scene_does_not_hold_stops_the_cut(self):
         path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])

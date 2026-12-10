@@ -12,24 +12,36 @@ import scene_fit
 UNIT = 100.0
 
 
+def subtree_meshes(j, i):
+    """The indices of the nodes that draw a mesh at node `i` or under it (the scene's parts hang under named groups: `ship_table_group` holds
+    unnamed children that draw the meshes)."""
+    nd = j["nodes"][i]
+    out = [i] if "mesh" in nd else []
+    for c in nd.get("children", []):
+        out += subtree_meshes(j, c)
+    return out
+
+
 def node_boxes(path):
-    """{node name: (min, max)} of every node of the glb that draws a mesh, the box of its positions in cells (raw units over UNIT), as the node's mesh
-    holds them (no node transform: the importer's scenes carry none below the root)."""
-    j, blob = scene_fit._glb(path)
+    """{node name: (min, max)} of every NAMED node of the glb that has a mesh at or under it, the box of those meshes' positions in cells (raw units
+    over UNIT; the importer's scenes carry no node transform below the root). A name held by two nodes: the box that holds both."""
+    j, _ = scene_fit._glb(path)
     out = {}
-    for nd in j["nodes"]:
-        if "mesh" not in nd:
+    for i, nd in enumerate(j["nodes"]):
+        name = nd.get("name", "")
+        meshes = subtree_meshes(j, i) if name else []
+        if not meshes:
             continue
         lo, hi = [1e18] * 3, [-1e18] * 3
-        for pr in j["meshes"][nd["mesh"]]["primitives"]:
-            for p in scene_fit._accessor(j, blob, pr["attributes"]["POSITION"]):
+        for m in meshes:
+            for pr in j["meshes"][j["nodes"][m]["mesh"]]["primitives"]:
+                acc = j["accessors"][pr["attributes"]["POSITION"]]
                 for k in range(3):
-                    lo[k] = min(lo[k], p[k] / UNIT)
-                    hi[k] = max(hi[k], p[k] / UNIT)
-        name = nd.get("name", "")
-        if name in out:   # a name held by two nodes: the box that holds both
-            a, b = out[name]
-            lo, hi = [min(x, y) for x, y in zip(a, lo)], [max(x, y) for x, y in zip(b, hi)]
+                    lo[k] = min(lo[k], acc["min"][k] / UNIT)
+                    hi[k] = max(hi[k], acc["max"][k] / UNIT)
+        if name in out:
+            a_, b_ = out[name]
+            lo, hi = [min(x, y) for x, y in zip(a_, lo)], [max(x, y) for x, y in zip(b_, hi)]
         out[name] = (lo, hi)
     return out
 
@@ -95,12 +107,12 @@ def _write_glb(path, j, blob):
 
 
 def cut_part(src, part, dst):
-    """Cuts the node named `part` out of the scene glb `src` into its own glb `dst`: only its meshes, accessors, views, materials, textures and pictures
+    """Cuts the node named `part` (and what hangs under it) out of the scene glb `src` into its own glb `dst`: only its meshes, accessors, views, materials, textures and pictures
     (re-numbered, the bytes copied), under one root node scaled 1/UNIT (so the glb is in cells) and moved so the part's footprint is centred on
     the origin and its lowest point on y = 0. Returns {"footprint": (width, depth) in cells, "height": cells}. A part no node of the scene carries
     stops the cut (no guess)."""
     j, blob = _read_glb(src)
-    nodes = [n for n in j["nodes"] if n.get("name") == part and "mesh" in n]
+    nodes = [j["nodes"][m] for i, n in enumerate(j["nodes"]) if n.get("name") == part for m in subtree_meshes(j, i)]
     if not nodes:
         raise SystemExit(f"scene_pieces: the scene holds no part named {part}")
     new = dict(asset=j["asset"], scene=0, scenes=[dict(nodes=[0])], nodes=[], meshes=[], accessors=[], bufferViews=[], materials=[], textures=[],
