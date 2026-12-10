@@ -107,8 +107,12 @@ impl Data {
         })
         .contains(graphics)
     }
+    /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
+    pub fn file_source() -> Self {
+        serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data")
+    }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
+        let mut data = Self::file_source();
         crate::own_scenes::merge_people(&mut data);
         data
     }
