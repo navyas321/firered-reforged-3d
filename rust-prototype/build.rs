@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// The game's own files: a change in any of them since the commit makes the build "-dirty".
-const PATHS: [&str; 5] = ["src", "shaders", "build.rs", "Cargo.toml", "Cargo.lock"];
+const PATHS: [&str; 7] = ["src", "shaders", "app", "app-base", "build.rs", "Cargo.toml", "Cargo.lock"];
 
 fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;

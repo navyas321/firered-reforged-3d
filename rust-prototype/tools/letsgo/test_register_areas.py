@@ -335,6 +335,28 @@ def test_a_ladders_place_is_a_firered_ladder_cell():
         w = len(fm['tiles'][0])
         assert all(fm['behaviors'][c[1] * w + c[0]] == 0x61 for c in places(mid)), mid
 
+def test_a_write_that_fails_midway_leaves_the_table_byte_identical():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "letsgo_roots.json")
+        good = {"models": [{"map": "a", "root": [1, 2]}], "pending": []}
+        register_areas.write_table(good, path)
+        before = open(path, "rb").read()
+        assert json.loads(before) == good
+        # the second write fails after json.dump has begun: a set is not JSON
+        bad = {"models": [{"map": "b"}], "pending": [], "oops": {1, 2}}
+        try:
+            register_areas.write_table(bad, path)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("the write of a value that is not JSON must raise")
+        assert open(path, "rb").read() == before, "the table is as it was"
+        assert os.listdir(d) == ["letsgo_roots.json"], "no half-written file is left beside it"
+        # a good second write replaces the table whole
+        register_areas.write_table({"models": [], "pending": []}, path)
+        assert json.load(open(path, encoding="utf-8")) == {"models": [], "pending": []}
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -352,4 +374,5 @@ if __name__ == '__main__':
     test_a_caves_shadow_table_is_its_floor_and_outdoors_a_trees_shade()
     test_a_ladders_place_is_a_firered_ladder_cell()
     test_the_tool_gives_the_table()
+    test_a_write_that_fails_midway_leaves_the_table_byte_identical()
     print('ok')

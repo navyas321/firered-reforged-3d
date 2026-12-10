@@ -1,0 +1,13 @@
+{
+  "id": "cave-ladder-openings-move-with-the-ladde",
+  "areas": [
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f",
+    "cerulean_cave_2f",
+    "victory_road_3f"
+  ],
+  "changes": "In the caves of Seafoam Islands, Cerulean Cave and Victory Road, the hole in the ground a ladder goes down through moves with the ladder: where the ladder stands on FireRed's ladder cell the ground is open, and the place it left is ground again",
+  "gains": "ladders standing in their holes in Seafoam Islands, Cerulean Cave and Victory Road",
+  "at": "0.20.0"
+}
