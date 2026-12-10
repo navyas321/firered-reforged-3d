@@ -67,7 +67,8 @@ impl Action {
             Action::Follow => "FOLLOW",
             Action::WalkAlone => "WALK ALONE",
             Action::Field(k) => firered_native_prototype::field_move::FIELD_MOVES[k].1,
-            Action::Hm => "HM",
+            // The button of the moves usable outside battle (Dig, a TM move, is one): FIELD. "HM" names the item only (owner 12-10, row party-menu-hm-button-is-field).
+            Action::Hm => "FIELD",
         }
     }
 }
@@ -1662,7 +1663,7 @@ mod tests {
         m.moves = [d.ids["MOVE_TACKLE"], d.ids["MOVE_CUT"], 0, 0];
         let list = card_actions(&d, &m, super::super::ride_field::Entry::None, None);
         assert_eq!(list, vec![Action::Summary, Action::Hm, Action::Item]);
-        assert_eq!(list[1].label(), "HM");
+        assert_eq!(list[1].label(), "FIELD");
         assert_eq!(card_moves(&d, &m), vec![field_move::CUT]);
         m.moves = [d.ids["MOVE_TACKLE"], 0, 0, 0];
         // D-1054: a field move is on a card only when that Pokemon knows it: no FLY on a card that does not know it, once on a card that does.
@@ -1710,7 +1711,7 @@ mod tests {
                     assert!(row.len() <= 4, "{n} moves, {follow:?}: {row:?}");
                     assert!(!row.iter().any(|a| matches!(a, Action::Field(_))), "no field move is a button of the row");
                     let any = !card_moves(&d, &m).is_empty();
-                    assert_eq!(row.contains(&Action::Hm), any, "HM shows only with a usable field move");
+                    assert_eq!(row.contains(&Action::Hm), any, "FIELD shows only with a usable field move");
                 }
             }
         }
