@@ -396,11 +396,14 @@ impl Real {
         let stand = at.offset(Cell(-d.0, -d.1));
         let keys = self.walk(&|g| g.map == self.id && g.position == stand).unwrap_or_else(|| panic!("{}: no way to {stand:?} to push the boulder at {at:?} {d:?}, from {:?}", self.id, self.game.position));
         self.press_keys(&keys);
-        // A key that only turns him toward the boulder (the game's turn on the spot) is one press; the next is the key into it.
-        if self.game.facing != d {
-            press(&mut self.game, &self.world, d);
+        // The key into the boulder begins the push in the tick it is pressed; when the game only turns him on the spot first (`turn_ticks`, he is busy
+        // and no push is begun), the turn is waited out and the key is pressed again.
+        let key = Input { direction: Some(d), run: false, interact: false };
+        self.game.tick(&self.world, key);
+        if self.game.pending_push.is_none() && self.game.busy() {
+            settle(&mut self.game, &self.world);
+            self.game.tick(&self.world, key);
         }
-        self.game.tick(&self.world, Input { direction: Some(d), run: false, interact: false });
         let (cell, way) = self.game.pending_push.take().unwrap_or_else(|| panic!("{}: the key {d:?} at {stand:?} did not begin a push of the boulder at {at:?}", self.id));
         assert_eq!((cell, way), (at, d), "{}: the push begun is not the one planned", self.id);
         assert!(self.actors.push_boulder(cell, way), "{}: the field has no boulder at rest on {cell:?} to push {way:?}", self.id);
