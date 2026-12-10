@@ -55,7 +55,10 @@ def seeds(maps):
     for m in maps.values():
         out += [(w["map"], w["to"][0], w["to"][1]) for w in m["warps"]]
         out += [(m["id"], c[0], c[1]) for c in m["dynamic_warps"]]
-    return [(mid, x, z) for mid, x, z in out if 0 <= x < len(maps[mid]["tiles"][0]) and 0 <= z < len(maps[mid]["tiles"])]
+    for mid, x, z in out:
+        if not (0 <= x < len(maps[mid]["tiles"][0]) and 0 <= z < len(maps[mid]["tiles"])):
+            raise ValueError(f"a warp or dynamic warp lands on {mid} at ({x}, {z}), outside the map")
+    return out
 
 
 FOOT_ON_WATER = ("seafoam_islands_b3f", "seafoam_islands_b4f")
@@ -145,14 +148,21 @@ def reachable(maps, entries):
     return out, {mid for mid, _, _, _ in seen}
 
 
+# The maps no walk reaches at all (no warp into them, no open connection edge, not by sea): he never stands in them, they are only seen. Named, so a
+# second one is a stop with its name, not a quiet choice (FireRed's Saffron connection is the strip between Saffron's gates, seen from them).
+VIEW_ONLY = ("saffron_connection",)
+
+
 def stood_on(m, foot, reached):
     """The cell indexes to take map `m`'s ground from: those he stands on on foot (`foot`, from `reachable`). A map no walk reaches at all (`reached` False:
     no warp into it, no open connection edge, not by sea) is view-only: he never stands in it, so no cell is preferred and the ground is picked among all its dry
-    collision-0 cells."""
+    collision-0 cells; only a map named in `VIEW_ONLY` may be view-only, any other stops with its name."""
     if foot:
         return foot
     if reached:
         raise ValueError(f"{m['id']} is reached only on water: no cell he stands on foot")
+    if m["id"] not in VIEW_ONLY:
+        raise ValueError(f"{m['id']}: no walk reaches it and it is not a named view-only map (ground_pick.VIEW_ONLY)")
     w = len(m["tiles"][0])
     return {i for i in range(len(m["cells"])) if dry(m, i % w, i // w)}
 

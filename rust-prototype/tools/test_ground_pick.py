@@ -53,6 +53,17 @@ def test_seeds_are_the_warp_landings_and_dynamic_warps_not_the_hand_set_spawn():
     assert set(ground_pick.seeds({"a": a, "b": b})) == {("a", 1, 0), ("b", 0, 0), ("b", 1, 0)}
 
 
+def test_a_warp_landing_outside_its_map_stops_with_the_map_and_the_cell():
+    a = world(["FFF"], warps=[{"at": [0, 0], "map": "b", "to": [5, 0]}])
+    b = world(["FFF"], mid="b")
+    try:
+        ground_pick.seeds({"a": a, "b": b})
+    except ValueError as e:
+        assert "b at (5, 0)" in str(e)
+    else:
+        raise AssertionError("a warp landing outside its target map must stop with a named error")
+
+
 def test_a_connection_is_walked_across_into_the_neighbour_at_its_offset():
     a = world(["FFF", "FFF"], connections=[{"direction": "up", "map": "b", "offset": 1}])
     b = world(["FFF", "FFF", "FFF"], mid="b")
@@ -139,18 +150,26 @@ def test_over_the_real_world_the_s_s_anne_corridor_is_its_floor_and_route_21_nor
     maps = {m["id"]: m for m in data["maps"]}
     foot, reached = ground_pick.reachable(maps, ground_pick.seeds(maps))
     c = maps["ssanne_1f_corridor"]
+    # What this proves is the reach (the walk's cells decide the ground, not every cell of the map): every metatile counts as drawn here, as the
+    # decode of what is drawn needs the reference files (import_art.py reads them); the corridor's floor layer being undrawn is the importer's.
     every = {v & 1023: True for v in c["cells"]}
     assert ground_pick.counter(c["cells"], c["behaviors"], every, foot["ssanne_1f_corridor"]).most_common(1)[0][0] == 664
     assert foot["route21_north"]
     # The maps no walk reaches (view-only) are exactly these: a second one is noticed the day it appears.
     assert not any(ground_pick.water(maps[k], i) for k in foot for i in foot[k])
-    assert sorted(set(maps) - reached) == ["saffron_connection"]
+    assert sorted(set(maps) - reached) == sorted(ground_pick.VIEW_ONLY)
     assert all(foot[k] for k in reached)
 
 
 def test_a_view_only_map_takes_its_ground_among_all_its_dry_collision_free_cells():
-    m = world(["FFW", "F~W"])
+    m = world(["FFW", "F~W"], mid=ground_pick.VIEW_ONLY[0])
     assert ground_pick.stood_on(m, set(), False) == {0, 1, 3}
+    try:
+        ground_pick.stood_on(world(["FFW", "F~W"], mid="not_named"), set(), False)  # no walk reaches it and it is not named: a named error
+    except ValueError as e:
+        assert "not_named" in str(e)
+    else:
+        raise AssertionError("an unreached map that is not named view-only must stop with its name")
     assert ground_pick.stood_on(m, {1}, True) == {1}
     try:
         ground_pick.stood_on(m, set(), True)  # reached, but only on water: a named error, not a view-only map
