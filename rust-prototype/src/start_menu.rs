@@ -720,6 +720,12 @@ pub(super) fn place(s: &Simulation) -> String {
 
 /// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
 #[allow(clippy::too_many_arguments)]
+/// The picture of party member `m`, on the card of row `i`: by the Pokemon's kind, as the party screen does. After a swap the set still holds its
+/// pictures in the old slot order (`portraits_for_team` draws nothing again for a reorder), so the row's slot says nothing of its picture.
+pub(super) fn card_portrait(portraits: &portraits::Portraits, server: &AssetServer, data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon, i: usize) -> parts::Portrait {
+    portraits.picture_of(server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) })
+}
+
 pub(super) fn draw(
     mut c: Commands,
     mut menu: ResMut<StartMenu>,
@@ -774,8 +780,7 @@ pub(super) fn draw(
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-            // By the Pokemon's kind, as the party screen does: after a swap the set still holds the slots in the old order (portraits_for_team).
-            portrait: Some(portraits.picture_of(&server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(&session.data, m) })),
+            portrait: Some(card_portrait(&portraits, &server, &session.data, m, i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         }))
