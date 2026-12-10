@@ -600,8 +600,10 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
         }
+        // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
+        let arrivals = w.arrival_cells();
         for m in &mut w.maps {
-            rooms::complete_stair_warps(m);
+            rooms::complete_stair_warps(m, arrivals.get(&m.id));
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
@@ -628,6 +630,18 @@ impl World {
             return Err(format!("Whiteout: heal location {index} wakes the player in map {map}, which is not loaded"));
         }
         Ok((map, Cell(r.x, r.y)))
+    }
+    /// The cells other maps' warps put the player on, by the map they arrive in (`arrival_cell`: where the walk ends, not the warp's own
+    /// cell when the warp moves him off it), read from the maps' own FireRed warp records (a `LANE` warp leads where its neighbour does).
+    /// A warp to a map the world does not have is left out here: `validate` names it.
+    pub fn arrival_cells(&self) -> HashMap<String, HashSet<Cell>> {
+        let mut out: HashMap<String, HashSet<Cell>> = HashMap::new();
+        for w in self.maps.iter().flat_map(|m| m.warps.iter()).filter(|w| w.source_index != LANE) {
+            if self.maps.iter().any(|d| d.id == w.map) {
+                out.entry(w.map.clone()).or_default().insert(arrival_cell(self, &w.map, w.to).0);
+            }
+        }
+        out
     }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
