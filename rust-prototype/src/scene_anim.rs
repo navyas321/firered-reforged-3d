@@ -168,7 +168,7 @@ enum Target {
     NotField,
 }
 
-fn target(has_field_material: bool, loader_done: bool) -> Target {
+fn target(has_field_material: bool, loader_done: bool) -> Target {   // loader_done: marked by the loader, or a mesh the loader never reads (no glTF extras)
     match (has_field_material, loader_done) {
         (true, _) => Target::Play,
         (false, false) => Target::Pending,
@@ -182,15 +182,15 @@ fn target(has_field_material: bool, loader_done: bool) -> Target {
 pub(super) fn play(
     time: Res<Time>,
     roots: Query<&SceneAnimRoot>,
-    meshes: Query<(Option<&MeshMaterial3d<FieldMaterial>>, Has<LgSeen>, Has<LgUnswappable>)>,
+    meshes: Query<(Option<&MeshMaterial3d<FieldMaterial>>, Has<LgSeen>, Has<LgUnswappable>, Has<bevy::gltf::GltfMaterialExtras>)>,
     mut field: ResMut<Assets<FieldMaterial>>,
 ) {
     let now = time.elapsed_secs_f64();
     for r in &roots {
         let Some(b) = &r.bound else { continue };
         for (entity, name) in &b.targets {
-            let (material, seen, unswappable) = meshes.get(*entity).unwrap_or_else(|_| panic!("scene animation: the mesh {entity:?} of material {name} is gone from its scene"));
-            match target(material.is_some(), seen || unswappable) {
+            let (material, seen, unswappable, has_extras) = meshes.get(*entity).unwrap_or_else(|_| panic!("scene animation: the mesh {entity:?} of material {name} is gone from its scene"));
+            match target(material.is_some(), seen || unswappable || !has_extras) {   // `letsgo_material::swap` reads only meshes with extras: one without is never marked
                 Target::Pending => continue,
                 Target::NotField => panic!("scene animation: the mesh {entity:?} of material {name} was finished by the loader without a field material (see its error above)"),
                 Target::Play => {}

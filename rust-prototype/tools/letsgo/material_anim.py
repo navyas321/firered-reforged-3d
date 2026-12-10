@@ -27,12 +27,9 @@ UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
 PLAYED = (UV_TRANSLATE, re.compile(r'^Transparent$'), re.compile(r'^Emissive_Intensity$'))
 
 
-def half_ulp32(x):
-    """Half the spacing of float32 values at x: the most a float32 key can differ from the exact number it stands for (round to nearest).
-    The bound is derived from the format, not chosen."""
-    if x == 0.0:
-        return 2.0 ** -150
-    return 2.0 ** (math.frexp(abs(x))[1] - 25)
+def f32(x):
+    """x as the float32 the game holds (round to nearest)."""
+    return struct.unpack('<f', struct.pack('<f', x))[0]
 
 
 class MaterialAnimError(Exception):
@@ -112,7 +109,7 @@ def failing(decoded):
             a, b = _first_last(d['keys'])
             if all(x == y for x, y in zip(a, b)):   # the keys are float32 values read from the file: the same number is the same value
                 continue
-            if UV_TRANSLATE.match(t) and abs(b[0] - a[0] - round(b[0] - a[0])) <= half_ulp32(a[0]) + half_ulp32(b[0]):   # a whole number of repeats, within what float32 can hold of each key
+            if UV_TRANSLATE.match(t) and f32(b[0] - a[0]) == round(f32(b[0] - a[0])):   # whole repeats: the float32 difference the game computes is a whole number
                 continue
             bad.append((m, t))
     return bad

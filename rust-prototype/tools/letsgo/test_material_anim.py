@@ -126,13 +126,12 @@ def test_seamless_when_last_equals_first_or_a_uv_translate_moves_whole_repeats()
     assert ma.failing(d) == []
 
 
-def test_the_wrap_bound_is_what_float32_can_hold_not_a_chosen_number():
-    # 0.1 and 1.1 are float32 values whose difference is one repeat only up to float32 rounding: seamless. One float32 step more is not.
+def test_the_wrap_is_whole_repeats_in_float32_arithmetic():
+    # 0.1 and 1.1 are float32 values whose float32 difference is exactly 1.0: seamless. One float32 step more is not.
     d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1], [0, 99])], [])]))
     assert ma.failing(d) == []
     d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1000001], [0, 99])], [])]))
     assert ma.failing(d) == [('a', 'Tex01_Translate_U')]
-    assert ma.half_ulp32(0.0) == 2.0 ** -150 and ma.half_ulp32(1.0) == 2.0 ** -24
 
 
 def test_a_clip_that_ends_elsewhere_fails_and_is_named():
@@ -226,3 +225,12 @@ def test_the_three_files_read_in_step_0(name, frames, materials, moving):
     assert len(d['materials']) == materials
     assert sum(len(t) for t in d['materials'].values()) == moving
     assert ma.failing(d) == []
+
+
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+def test_the_deck_clip_moves_exactly_these_tracks():
+    d = ma.decode(open(os.path.join(ROMFS, 'bin', 'field', 'model', 't006r0306/t006r0306_00.gfbanm'), 'rb').read())
+    assert {m: sorted(t) for m, t in d['materials'].items()} == {
+        'wave_com': ['Tex01_Translate_U', 'Tex01_Translate_V', 'Tex02_Translate_U', 'Tex02_Translate_V'],
+        'sea_com': ['tex01_U', 'tex01_V', 'tex02_U', 'tex02_V', 'tex03_U', 'tex03_V'],
+        'cafejuice01_t006r0306_anm': ['Tex01_Translate_V']}
