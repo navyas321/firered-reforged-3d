@@ -7347,8 +7347,9 @@ pub(crate) mod tests {
     }
 
     /// OAK's lines are not the engine's to write in a world battle (FireRed: the first-battle gates are set for trainers 326..328 only, and the world's
-    /// first rival battle gets them from battle_director::oak_first_battle_start): a matchup, the first battle's or a later one's, logs nothing of OAK
-    /// however many turns are played; only the practice rival battle (`Battle::new`, the tests' and tools' pair) carries his one line.
+    /// first rival battle gets its coaching from battle_director::oak_first_battle_start): a matchup logs nothing of its own; played to its end a
+    /// later battle says nothing of OAK, the first battle says FireRed's HP bar lesson (`gText_InflictingDamageIsKey`, engine.rs healthbarupdate)
+    /// once, page by page; only the practice rival battle (`Battle::new`, the tests' and tools' pair) carries his one line of its own.
     #[test]
     fn only_the_practice_rival_battle_has_oak_in_the_engines_log() {
         let data = Data::source();
@@ -7362,16 +7363,22 @@ pub(crate) mod tests {
         let mut later = build(false);
         let mut first = build(true);
         assert!(later.log.is_empty() && first.log.is_empty(), "a matchup says nothing of its own: {:?} {:?}", later.log, first.log);
+        // Played to the end: the first battle's HP bar prompt (engine.rs healthbarupdate: FireRed's gText_InflictingDamageIsKey, written when the
+        // foe's HP bar first moves in a first battle) is the engine's one OAK text; a later battle has none of it.
         for b in [&mut later, &mut first] {
-            for _ in 0..3 {
-                if b.winner.is_none() {
-                    b.play(&data, 0).unwrap();
+            for _ in 0..200 {
+                if b.winner.is_some() {
+                    break;
                 }
+                b.play(&data, 0).unwrap();
             }
+            assert!(b.winner.is_some(), "the battle ended: {:?}", b.log);
         }
-        let oak = |b: &Battle| b.log.iter().filter(|l| l.starts_with("OAK:")).count();
-        assert_eq!(oak(&later), 0, "a later battle: {:?}", later.log);
-        assert_eq!(oak(&first), 0, "the first battle's lines are the director's, not the engine's: {:?}", first.log);
+        let lesson = crate::engine::string_pages("gText_InflictingDamageIsKey", "");
+        assert!(!lesson.is_empty());
+        let said = |b: &Battle| b.log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
+        assert_eq!(said(&later), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", later.log);
+        assert_eq!(said(&first), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", first.log);
         let practice = Battle::new(&data, 5);
         assert_eq!(practice.log.iter().filter(|l| l.starts_with("OAK:")).count(), 1, "the practice rival battle teaches the HP bar once: {:?}", practice.log);
     }
