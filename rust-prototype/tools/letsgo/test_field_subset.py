@@ -111,8 +111,22 @@ def test_maps_not_made_whose_files_the_game_lacks_are_made_too():
     with tempfile.TemporaryDirectory() as d:
         json.dump({'a': {}, 'b': {}}, open(os.path.join(d, 'scenery.json'), 'w'))
         open(os.path.join(d, 'a_height.json'), 'w').write('{}')
+        open(os.path.join(d, 'a_kept.json'), 'w').write('{}')
         assert f.unmade_without_files(d, ['a', 'b', 'c'], ['c']) == ['b'], 'b has an entry but no height file; a is whole; c is named'
         assert f.unmade_without_files(d, ['a', 'c'], []) == ['c'], 'c has no entry'
+        os.remove(os.path.join(d, 'a_kept.json'))
+        assert f.unmade_without_files(d, ['a'], []) == ['a'], 'a has its entry and height but no kept file: the fills of the maps after it would take nothing from it'
+
+
+def test_a_game_without_the_released_maps_entries_is_named_not_made_by_area():
+    released = sorted(m for m, v in f.MAPS.items() if v.get('released'))
+    assert released, 'the table has released maps'
+    with tempfile.TemporaryDirectory() as d:
+        assert f.released_without_entries(d) == released, 'no scenery.json: every released map lacks its entry'
+        json.dump({m: {} for m in released[1:]}, open(os.path.join(d, 'scenery.json'), 'w'))
+        assert f.released_without_entries(d) == released[:1]
+        json.dump({m: {} for m in released}, open(os.path.join(d, 'scenery.json'), 'w'))
+        assert f.released_without_entries(d) == []
 
 
 def test_scenery_json_is_written_in_a_whole_runs_order():

@@ -3278,12 +3278,23 @@ def with_dependents(names, order, maps):
     return [m for m in order if m in chosen] + [m for m in names if m not in order]
 
 
+def held_entries(out):
+    """The entries of the scenery.json in `out`; a manifest that is gone is no entries."""
+    path = os.path.join(out, 'scenery.json')
+    return json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+
+
+def released_without_entries(out):
+    """The released maps the scenery.json in `out` holds no entry for."""
+    held = held_entries(out)
+    return [m for m, v in MAPS.items() if v.get('released') and m not in held]
+
+
 def unmade_without_files(out, order, named):
     """The maps of `order` this run does not make whose files the maps it makes may read (R1: the height of each, and its scenery.json entry) are not
     all in `out`: they are made too, as a whole import makes them, not read as missing."""
-    path = os.path.join(out, 'scenery.json')
-    held = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
-    return [m for m in order if m not in named and (m not in held or not os.path.exists(os.path.join(out, m + '_height.json')))]
+    held = held_entries(out)
+    return [m for m in order if m not in named and (m not in held or not all(os.path.exists(os.path.join(out, m + s)) for s in ('_height.json', '_kept.json')))]
 
 
 def in_whole_order(out, order):
@@ -3364,6 +3375,9 @@ def main(romfs, out, work, only=None, log=print):
             # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
             # import makes them against its new files.
             field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
+            gone = released_without_entries(out)
+            if gone:      # the released maps are made only when a row names one: a game that lacks their entries is made whole, not by area
+                raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS: scenery.json holds no entry for the released maps {gone}; make the whole scenery')
             whole = field_order(None)[1]
             # A map this run does not make but whose height file or entry the game lacks is made too (a whole import would have made it).
             named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]

@@ -533,6 +533,12 @@ fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)]
     if again || !AREA_GROUPS.contains(&r.group.as_str()) || files_missing(dir, r) {
         return None;
     }
+    // The importer makes some maps over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
+    // leaves it nothing to keep, so the whole group is made (the same rule the item pictures' listings follow).
+    let manifest = std::fs::read_to_string(dir.join("assets").join("letsgo/scenery.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if !manifest.is_some_and(|m| m.is_object()) {
+        return None;
+    }
     let note = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given)?;
     if r.lacks_a_row_of(note) {
         return None;
@@ -1046,6 +1052,9 @@ mod tests {
         // A row for the scenery makes the people too (`needs`), as a raised number did.
         let scenery = table_with_a_row("letsgo_scenery", "look-route-24-ledges", "Route 24's ledges");
         assert_eq!(names(to_make_of(scenery.clone(), &dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        let manifest = dir.join("assets/letsgo/scenery.json");
+        std::fs::write(&manifest, b"{}").unwrap();
         // SETUP-BY-AREA: a scenery made only for rows that name their areas is made for those areas alone; the people it pulls in, and a
         // group whose scripts make the whole group (the rooms), are made whole.
         let by_area = |rows: &[(&str, serde_json::Value)]| {
@@ -1057,7 +1066,13 @@ mod tests {
             recipes_of(&v.to_string())
         };
         let areas_of = |table: Vec<Recipe>, group: &str| to_make_of(table, &dir, "Let's Go", &both, false).into_iter().find(|r| r.group == group).map(|r| r.areas);
-        assert_eq!(areas_of(scenery, "letsgo_scenery"), Some(Some(vec!["route24".to_string()])));
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(Some(vec!["route24".to_string()])));
+        // The importer keeps the entries of the maps it does not make: a manifest that is gone or cannot be read leaves it none, so the whole group is made.
+        std::fs::remove_file(&manifest).unwrap();
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(None), "no scenery.json: the whole group");
+        std::fs::write(&manifest, b"[").unwrap();
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(None), "a scenery.json that cannot be read: the whole group");
+        std::fs::write(&manifest, b"{}").unwrap();
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
