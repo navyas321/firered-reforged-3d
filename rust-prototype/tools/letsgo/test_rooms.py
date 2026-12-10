@@ -900,11 +900,12 @@ class RoomWater(unittest.TestCase):
 
     class Stub:
         """A model as the importer reads one: bones, materials (a water one has FieldWaterShader01 and its own maps, as t004gym01_00's water_com)."""
-        def __init__(self, bones, mats, tris):
+        def __init__(self, bones, mats, tris, colors=None):
             water = {"shader": "FieldWaterShader01", "maps": [("WaterNetTex02", 0), ("NormalMap", 1), ("WaterNetTex01", 2)]}
             self.m = {"bones": [{"name": b} for b in bones], "textures": ["sea04_com", "sea01_com_n", "sea02_com"],
-                      "materials": [{"name": n, **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
+                      "materials": [{"name": n, "colors": dict(colors or {}), **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
             self._tris = tris
+            self.key = "t004gym/t004gym01_00"
 
         def surface(self, word):
             return next((i for i, b in enumerate(self.m["bones"]) if word in b["name"]), None)
@@ -924,6 +925,27 @@ class RoomWater(unittest.TestCase):
             self.assertEqual(r.water_texture(dry, tex), (None, None), "a part named water of no water material is no water")
             none = self.Stub(["gym_floor"], ["floor01_01_t004gym"], [(0, 0)])
             self.assertEqual(r.water_texture(none, tex), (None, None))
+
+    def test_the_pool_is_coloured_by_the_materials_own_colours_and_stops_without_them(self):
+        import import_letsgo_rooms as r
+        # t004gym01_00's water_com, as the data reads it
+        have = {"Base_Color1": (0.1536, 0.9909, 0.9715), "Base_Color2": (0.0292, 0.8917, 1.0000240802764893), "WaterNetTex01_Color": (0.9220, 0.9220, 0.9220)}
+        pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors=have)
+        self.assertEqual(r.water_colors(pool), ([0.0292, 0.8917, 1.0], [0.922, 0.922, 0.922]), "the body is Base_Color2, the net its own colour")
+        for gone in ("Base_Color2", "WaterNetTex01_Color"):
+            bare = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors={k: v for k, v in have.items() if k != gone})
+            with self.assertRaises(SystemExit) as stop:
+                r.water_colors(bare)
+            self.assertIn(gone, str(stop.exception), "named")
+            self.assertIn("t004gym/t004gym01_00", str(stop.exception))
+
+    def test_the_rooms_water_record_holds_the_picture_the_cells_both_colours_and_the_source(self):
+        import import_letsgo_rooms as r
+        have = {"Base_Color1": (0.1536, 0.9909, 0.9715), "Base_Color2": (0.0292, 0.8917, 1.0), "WaterNetTex01_Color": (0.9220, 0.9220, 0.9220)}
+        pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors=have)
+        self.assertEqual(r.water_entry(pool, "letsgo/rooms/t004gym01_00_sea02_com.png", 6.0, "t004gym01_00:water_01"),
+                         {"texture": "letsgo/rooms/t004gym01_00_sea02_com.png", "cells": 6.0, "color": [0.0292, 0.8917, 1.0],
+                          "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
 
 
 if __name__ == "__main__":
