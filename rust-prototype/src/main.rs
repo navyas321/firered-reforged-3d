@@ -105,6 +105,7 @@ mod story_smoke_volcano;
 // for the runner and the state-maker come with their own pieces.
 #[allow(dead_code)]
 mod story_route;
+mod story_legs_static;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
