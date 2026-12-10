@@ -596,6 +596,8 @@ pub struct Plan {
     pub doors: Vec<Door>,
     /// The cells of the wall row the doors above stand in (a way through drawn as a door has no mat of its own on them).
     pub door_cells: Vec<Cell>,
+    /// The doors among `doors` made for a passage through a thick wall (the rule after the 0.17.2 C5 loop in `plan`): their wall-row cells.
+    pub passage_doors: Vec<Cell>,
     /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
     /// picture of the cell until Let's Go has a part for them.
     pub marked: Vec<Cell>,
@@ -1157,10 +1159,42 @@ pub fn plan(map: &Map) -> Plan {
             out.doors.push(Door { row: vec![c], mat: vec![s], toward: Cell(0, 1), framed: true });
         }
     }
+    // league-rooms-doors (stills-11): a warp reached from the floor through a run of open cells one cell wide with wall on both sides is a
+    // passage through a thick wall (the Elite Four rooms' way in: two cells long at the map's edge). Its door stands at the passage's floor
+    // end, with its mat on the room's floor beyond; the passage cells are floor and take no wall. By structure, no room is named: the
+    // test `a_passage_through_a_thick_wall_has_its_door` counts the rooms it fires in.
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        if !map.in_bounds(c) || out.openings.contains(&c) || out.door_cells.contains(&c) || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c)) {
+            continue;
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let side = Cell(d.1.abs(), d.0.abs());
+            let flanked = |q: Cell| band(q.offset(side)) && band(Cell(q.0 - side.0, q.1 - side.1));
+            let behind = Cell(c.0 - d.0, c.1 - d.1);
+            if map.in_bounds(behind) && !band(behind) {
+                continue;
+            }
+            let mut run = 0;
+            let mut at = c;
+            while out.floor.contains(&at) && flanked(at) {
+                run += 1;
+                at = at.offset(d);
+            }
+            if run >= 2 && out.floor.contains(&at) {
+                let mouth = Cell(at.0 - d.0, at.1 - d.1);
+                out.door_cells.push(mouth);
+                out.door_mats.push(vec![at]);
+                out.doors.push(Door { row: vec![mouth], mat: vec![at], toward: d, framed: true });
+                out.passage_doors.push(mouth);
+                break;
+            }
+        }
+    }
     if map.source == BROKEN_WALL_MAP {
         broken_wall(&mut out);
     }
-    out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
+    out.marked =cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
     if map.source.starts_with("SSAnne_") {
         ship_doors(map, &mut out);
     }
@@ -2600,6 +2634,34 @@ mod tests {
                     assert!(covered >= 0.5 - 1e-4, "{} {:?} ({:?}) covered {covered}", m.source, c, cell_kind(m, c));
                 }
             }
+        }
+    }
+
+    /// league-rooms-doors: a warp reached from the floor through a run of open cells one wide with wall on both sides (a passage through a
+    /// thick wall) has its door at the passage's floor end and its mat on the floor beyond. The rule names no room; this lists the rooms it
+    /// fires in (printed for the PR body) and holds that the four Elite Four rooms are among them, each with the door at its way in, the mat
+    /// on the floor inside, and no passage cell a wall.
+    #[test]
+    fn a_passage_through_a_thick_wall_has_its_door() {
+        let w = world();
+        let mut fired = std::collections::BTreeMap::new();
+        for m in built_maps(&w) {
+            let p = plan(m);
+            if !p.passage_doors.is_empty() {
+                for d in p.doors.iter().filter(|d| d.row.iter().any(|c| p.passage_doors.contains(c))) {
+                    for c in &d.mat {
+                        assert!(p.floor.contains(c), "{}: the mat cell {:?} of the passage door {:?} is not on the floor", m.source, c, d.row);
+                    }
+                    for c in &d.row {
+                        assert!(!p.walls.iter().any(|b| b.rect.covers(*c) > 0.), "{}: the passage cell {:?} lies under a wall", m.source, c);
+                    }
+                }
+                fired.insert(m.source.clone(), p.passage_doors.clone());
+            }
+        }
+        eprintln!("rooms: a passage through a thick wall has a door in {} room(s): {fired:?}", fired.len());
+        for room in ["PokemonLeague_LoreleisRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_AgathasRoom", "PokemonLeague_LancesRoom"] {
+            assert!(fired.contains_key(room), "{room}: no passage door; fired in {:?}", fired.keys().collect::<Vec<_>>());
         }
     }
 
