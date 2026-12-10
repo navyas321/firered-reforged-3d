@@ -1,8 +1,9 @@
 //! The story smoke's ninth piece (0.18.0 play test, route legs S01 to S03 of design/PLAYTEST-0.18.0.md): the Sevii Islands' first visit, between
 //! BLAINE's VOLCANOBADGE and GIOVANNI. It starts from the state the seventh half leaves (`FR3D_STORY_FROM=<the state>` with
 //! `FR3D_STORY_AFTER=BILL's offer on Cinnabar Island: the ferry is not sailing yet`) and plays as every half does: keys only, each beat known from
-//! what the game shows (the map the player stands on, the BAG, a trainer beaten, a line said), never from a variable and nothing set by hand. The
-//! two witnesses that are a flag, as ARTICUNO's is, are named where they stand: MOLTRES's (a wild battle leaves nothing else to see).
+//! what the game shows (the map the player stands on, the BAG, a trainer beaten) or, where the game shows nothing, a flag or scene variable of the decomp's own script, and nothing set by hand. The
+//! witnesses that are a flag or a scene variable, as ARTICUNO's is, are named where they stand and cite the decomp's script: the METEORITE handed over, the bikers gone,
+//! LOSTELLE rescued, MOLTRES fought (a wild battle leaves nothing else to see); no beat is known from the words of a line, which any other line could repeat.
 //!
 //! The way is FireRed's (pokefirered data/maps/OneIsland_*, TwoIsland_*, ThreeIsland_*, MtEmber_*, data/scripts/seagallop.inc): the ferry from Vermilion
 //! City to One Island, CELIO and BILL in the Pokemon Center (the METEORITE and the TRI-PASS), the ferry to Two Island and the METEORITE to the
@@ -12,7 +13,7 @@
 //! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (to Vermilion again). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
-use super::story_smoke::{Act, Beat, Seen, all_beaten_on, has_item};
+use super::story_smoke::{Act, Beat, all_beaten_on, has_item};
 
 /// A beat that is a way into a map, walked on foot.
 macro_rules! into {
@@ -25,10 +26,10 @@ macro_rules! into {
 const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
 /// VAR_MAP_SCENE_THREE_ISLAND (vars.h 175): ThreeIsland scripts.inc 260 sets it to 4 once the bikers are beaten and gone.
 const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
-/// A line the game (or a battle) said, lower case, a line break a space.
-fn said(w: &Seen, words: &str) -> bool {
-    w.said.iter().any(|l| l.contains(words))
-}
+/// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 152 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
+const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
+/// FLAG_RESCUED_LOSTELLE (flags.h 700): ThreeIsland_BerryForest scripts.inc 35 sets it once LOSTELLE's HYPNO is fought and the berry is given to the player.
+const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3;
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- S01: the ferry from Vermilion City, One Island's Pokemon Center (BILL's METEORITE and CELIO's TRI-PASS), the METEORITE to Two Island.
@@ -59,10 +60,10 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Three Island's bikers fought", // ThreeIsland scripts.inc 260: VAR_MAP_SCENE_THREE_ISLAND (0x407B) is set to 4 once the bikers are beaten and gone.
     reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", None), Act::Spar] },
     into!("Into the Berry Forest", "berry_forest"),
-    Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| said(w, "hypno"), acts: &[Act::Talk("berry_forest", "Lostelle")] },
+    Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| w.session.state.events.flag_get(FLAG_RESCUED_LOSTELLE), acts: &[Act::Talk("berry_forest", "Lostelle")] },
     Beat {
         name: "The METEORITE handed to the Joyful Game Corner's owner",
-        reached: |w| !has_item(w.session, "ITEM_METEORITE") && said(w, "from bill"),
+        reached: |w| !has_item(w.session, "ITEM_METEORITE") && matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F), Ok(v) if v >= 2),
         acts: &[Act::Go("two_island_game_corner", None), Act::Talk("two_island_game_corner", "LostellesDaddy")],
     },
     Beat {

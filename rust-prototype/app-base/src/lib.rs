@@ -1,6 +1,18 @@
 //! The types of the game's program that every module of it shares, below all of them: the simulation the field and the battle both read
 //! and write, the markers the drawing finds its parts by, and the few plain helpers they use (crate split step 1, design/BUILD-crate-split.md).
 //! Moved out of main.rs as they were; only their visibility changed, so a module outside this crate reads and builds them.
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs). The one
+/// macro of the game: the program (`#[macro_use] extern crate fr3d_app_base`) and this package both use it, so it stands in for std's everywhere.
+#[macro_export]
+macro_rules! eprintln {
+    () => { ::std::eprintln!() };
+    ($($t:tt)*) => {{
+        let line = format!($($t)*);
+        ::std::eprintln!("{line}");
+        $crate::log_line(&line);
+    }};
+}
+
 use bevy::prelude::*;
 use firered_native_prototype::{Cell, Game, Input, World};
 
@@ -146,4 +158,275 @@ pub fn font_safe(text: &str) -> String {
         }
     }
     out
+}
+
+/// The game's last lines (RP-4), kept in memory as they are written: everything the game prints to its
+/// error stream goes through [`eprintln!`] (below), which writes the line to stderr and into this store; the report of a problem carries it.
+#[derive(Resource, Clone, Default)]
+pub struct GameLog(pub std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<String>>>);
+
+/// Lines kept (RP-4).
+pub const LINES: usize = 300;
+
+/// The one store of the game's last lines, filled from the first line on (before the app exists).
+static LOG: std::sync::OnceLock<GameLog> = std::sync::OnceLock::new();
+pub fn game_log() -> &'static GameLog {
+    LOG.get_or_init(GameLog::default)
+}
+/// One line the game printed (the crate's `eprintln!` comes through here).
+pub fn log_line(line: &str) {
+    for l in line.lines() {
+        game_log().push(l);
+    }
+}
+
+impl GameLog {
+    pub fn lines(&self) -> Vec<String> {
+        self.0.lock().map(|l| l.iter().cloned().collect()).unwrap_or_default()
+    }
+    /// Adds one line, dropping the oldest past `LINES`.
+    pub fn push(&self, line: &str) {
+        if let Ok(mut l) = self.0.lock() {
+            l.push_back(line.trim_end().to_string());
+            while l.len() > LINES {
+                l.pop_front();
+            }
+        }
+    }
+}
+
+use std::path::PathBuf;
+
+#[derive(Resource)]
+pub struct Preferences {
+    /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
+    /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
+    pub own: Own,
+    pub field_scripts: bool,
+    /// Wild Pokémon appear in tall grass: always on in a player's game; the test runs switch it off (no OPTION row).
+    pub wild_encounters: bool,
+    /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
+    pub game_speed: u8,
+    /// The one-time "how to change it back" line after the first speed change (D-24).
+    pub speed_hint: SpeedHint,
+    /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
+    pub roaming: bool,
+    /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
+    /// (false, FireRed's default) does.
+    pub battle_set: bool,
+    /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
+    pub import_line: String,
+    /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
+    pub autosave: bool,
+    pub actor_scenes: bool,
+    pub red_model: bool,
+    pub character_animation: bool,
+    pub trainer_models: bool,
+    pub pokemon_models: bool,
+    pub letsgo_scenery: bool,
+    pub effects: bool,
+    pub quick_start: bool,
+    pub battle_3d: bool,
+    pub letsgo_shading: bool,
+    pub native_state: bool,
+    pub battle_slice: bool,
+    pub source_art: bool,
+    pub music: bool,
+    /// The two volume rows of OPTION SOUND, 0 to 10 (W-3, Z-6).
+    pub music_volume: u8,
+    pub sound_volume: u8,
+    pub free_move: bool,
+    pub diagonal: bool,
+    pub third_person: bool,
+    pub captured: bool,
+    pub pitch: f32,
+    pub orbit: bool,
+    pub smooth: bool,
+    pub angle: f32,
+    pub menu: bool,
+    pub reset_pending: bool,
+    /// The launcher is open or closed this frame (BL-3014): the start menu and the Team screen stay shut.
+    pub title: bool,
+    /// Borderless fullscreen (display.rs).
+    pub fullscreen: bool,
+    /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
+    pub hud_hidden: bool,
+    /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
+    /// `fullscreen` for that run, so saving another setting does not store the override.
+    pub saved_fullscreen: bool,
+    /// GPU PREPROCESSING (BL-3098, D-255): Bevy's GPU mesh preprocessing, `gpu_preprocessing=` in config.ini, on
+    /// when the line is missing. Read once, before the window is made; a change takes effect at the next start.
+    pub gpu_preprocessing: bool,
+    /// The value config.ini held when the game started: OPTION says the change waits for the next start.
+    pub gpu_preprocessing_at_start: bool,
+    /// DENSE PARTICLES (0.11.0 L7, ML-9): fire, smoke, spray and sparks as GPU particles (dense.rs), `dense_particles=` in
+    /// config.ini; a missing line is dense::DENSE_DEFAULT (decided by the frame-time counts, dense_smoke.rs).
+    pub dense_particles: bool,
+    pub path: PathBuf,
+}
+/// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
+fn volume_line(ini: &str, key: &str) -> u8 {
+    ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
+}
+impl Preferences {
+    pub fn load(path: PathBuf) -> Self {
+        let ini = std::fs::read_to_string(&path).unwrap_or_default();
+        let own = Own { scenes: ini.contains("actor_scenes=1"), scripts: ini.contains("field_scripts=1"), quick_start: !ini.contains("quick_start=0") };
+        Self {
+            own,
+            field_scripts: own.scripts,
+            // Wild Pokémon are part of the game: no row switches them off, and a stored wild_encounters=0 is read as on (0.10.1).
+            wild_encounters: true,
+            // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
+            // (D-24). An old game_speed= line is ignored, and dropped on the next save.
+            game_speed: 1,
+            speed_hint: SpeedHint::default(),
+            roaming: !ini.contains("roaming=0"),
+            battle_set: ini.contains("battle_style=set"),
+            autosave: ini.contains("autosave=1"),
+            import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
+            actor_scenes: own.scenes,
+            red_model: !ini.contains("red_model=0"),
+            character_animation: !ini.contains("character_animation=0"),
+            trainer_models: !ini.contains("trainer_models=0"),
+            pokemon_models: !ini.contains("pokemon_models=0"),
+            letsgo_scenery: !ini.contains("letsgo_scenery=0"),
+            effects: !ini.contains("effects=0"),
+            quick_start: own.quick_start,
+            battle_3d: !ini.contains("battle_3d=0"),
+            letsgo_shading: !ini.contains("letsgo_shading=0"),
+            native_state: ini.contains("native_state=1"),
+            // The practice battle against the rival is for hidden runs and tests, which set this themselves: no key, button or
+            // row starts it in a player's game, and a stored battle_slice= is not read (0.10.1, BL-3198).
+            battle_slice: false,
+            source_art: !ini.contains("source_textures=0"),
+            music: ini.contains("music=1"),
+            music_volume: volume_line(&ini, "music_volume="),
+            sound_volume: volume_line(&ini, "sound_volume="),
+            free_move: !ini.contains("free_movement=0"),
+            diagonal: !ini.contains("diagonal_movement=0"),
+            third_person: !ini.contains("third_person=0"),
+            captured: true,
+            pitch: 0.42,
+            orbit: !ini.contains("camera_rotation=0"),
+            smooth: !ini.contains("smooth_movement=0"),
+            angle: 0.,
+            menu: false,
+            reset_pending: false,
+            title: false,
+            fullscreen: ini.contains("fullscreen=1"),
+            hud_hidden: false,
+            saved_fullscreen: ini.contains("fullscreen=1"),
+            gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
+            gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
+            dense_particles: dense_setting::from_ini(&ini),
+            path,
+        }
+    }
+    /// Switch between windowed and borderless fullscreen, and remember it.
+    pub fn toggle_fullscreen(&mut self) {
+        self.fullscreen = !self.fullscreen;
+        self.saved_fullscreen = self.fullscreen;
+        self.save();
+    }
+    pub fn save(&self) {
+        let text = format!(
+            "[Prototype]\nfield_scripts={}\nnative_state={}\nbattle_slice={}\nsource_textures={}\nmusic={}\nfree_movement={}\ndiagonal_movement={}\nthird_person={}\ncamera_rotation={}\nsmooth_movement={}\n",
+            u8::from(self.own.scripts),
+            u8::from(self.native_state),
+            u8::from(self.battle_slice),
+            u8::from(self.source_art),
+            u8::from(self.music),
+            u8::from(self.free_move),
+            u8::from(self.diagonal),
+            u8::from(self.third_person),
+            u8::from(self.orbit),
+            u8::from(self.smooth)
+        );
+        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.own.scenes), u8::from(self.red_model));
+        let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
+        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.own.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
+        let text = format!(
+            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
+            u8::from(self.saved_fullscreen),
+            u8::from(self.wild_encounters),
+            u8::from(self.roaming),
+            if self.battle_set { "set" } else { "shift" },
+            u8::from(self.autosave)
+        );
+        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\ndense_particles={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume, u8::from(self.dense_particles));
+        let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
+", self.import_line) };
+        if let Err(e) = std::fs::write(&self.path, text) {
+            eprintln!("Cannot save prototype settings: {e}");
+        }
+    }
+}
+
+/// The DENSE PARTICLES row's saved value (moved out of dense.rs as it was; dense.rs says `pub use` of both).
+pub mod dense_setting {
+    /// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
+    /// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC (see dense_smoke.rs for the
+    /// numbers and what still stalls).
+    pub const DENSE_DEFAULT: bool = false;
+
+    /// The row's value from config.ini: the saved line, else [`DENSE_DEFAULT`].
+    pub fn from_ini(ini: &str) -> bool {
+        if ini.contains("dense_particles=1") {
+            true
+        } else if ini.contains("dense_particles=0") {
+            false
+        } else {
+            DENSE_DEFAULT
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_log_keeps_its_last_lines() {
+        let log = GameLog::default();
+        for i in 0..LINES + 5 {
+            log.push(&format!("line {i}\n"));
+        }
+        let l = log.lines();
+        assert_eq!(l.len(), LINES);
+        assert_eq!(l[0], "line 5");
+        assert_eq!(l.last().unwrap(), &format!("line {}", LINES + 4));
+    }
+
+    /// A settings file that cannot be written says so in the game's log (the line the report of a problem carries): the write goes to a folder.
+    #[test]
+    fn a_failed_save_of_the_settings_writes_its_line_to_the_log() {
+        let wanted = "Cannot save prototype settings: ";
+        let count = || game_log().lines().iter().filter(|l| l.starts_with(wanted)).count();
+        let before = count();
+        let dir = std::env::temp_dir().join(format!("fr3d-app-base-save-fails-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Preferences::load(dir).save();
+        assert!(count() > before, "the failed save wrote no line to the log");
+    }
+    /// The DENSE PARTICLES row: the saved line decides, else the default.
+    #[test]
+    fn the_dense_particles_row_reads_its_saved_line() {
+        assert!(dense_setting::from_ini("dense_particles=1
+"));
+        assert!(!dense_setting::from_ini("dense_particles=0
+"));
+        assert_eq!(dense_setting::from_ini("music_volume=3
+"), dense_setting::DENSE_DEFAULT);
+    }
+    /// A line written with the game's `eprintln!` is in the store the report reads, one entry a line, in order.
+    #[test]
+    fn the_games_eprintln_tees_into_the_log() {
+        eprintln!("app-base tee test: first {}", 1);
+        eprintln!("app-base tee test: second
+and a third");
+        let lines = game_log().lines();
+        let at = lines.iter().position(|l| l == "app-base tee test: first 1").expect("the first line is in the log");
+        assert_eq!(&lines[at + 1..at + 3], ["app-base tee test: second", "and a third"]);
+    }
 }
