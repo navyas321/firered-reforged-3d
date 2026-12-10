@@ -1,7 +1,7 @@
-"""Setup's recipe table is one file per row (installer/recipes/), joined into installer/recipes.json by tools/join_recipes.py (D-937).
+"""Setup's recipe table is one file per row (installer/recipes/), joined by tools/join_recipes.py (D-937) when the game and Setup are built (D-1039).
 
 usage: python -I tools/letsgo/test_join_recipes.py        (or pytest)
-- the joined file is current: installer/recipes.json is exactly the join of the row files (else: run tools/join_recipes.py);
+- the script writes the join to the path it is given (the way build.rs runs it) and stops by name without one;
 - the table as it was at the split (tests/fixtures/recipes-at-split.json: today's file minus its one blank line) is kept: its text is the
   join of the rows that carry a place number, and every one of its rows, every group's own fields and the comment are in the table
   unchanged, in the same order, with only rows added after them (a row is never edited, renumbered or removed);
@@ -11,6 +11,7 @@ usage: python -I tools/letsgo/test_join_recipes.py        (or pytest)
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 
@@ -19,7 +20,6 @@ PROTO = os.path.dirname(os.path.dirname(HERE))
 REPO = os.path.dirname(PROTO)
 SCRIPT = os.path.join(REPO, 'tools', 'join_recipes.py')
 ROWS = os.path.join(REPO, 'installer', 'recipes')
-JOINED = os.path.join(REPO, 'installer', 'recipes.json')
 AT_SPLIT = os.path.join(PROTO, 'tests', 'fixtures', 'recipes-at-split.json')
 
 
@@ -40,16 +40,28 @@ def text(path):
     return open(path, encoding='utf-8', newline='').read().replace('\r\n', '\n')
 
 
-def test_the_joined_file_is_the_join_of_the_row_files():
+def test_the_script_writes_the_join_where_it_is_told():
+    """D-1039: the joined table is in no commit; build.rs of the game and of Setup run `join_recipes.py --out <path>` and embed what it writes."""
     skip_if_staged()
-    assert text(JOINED) == script().join(ROWS), "installer/recipes.json is not the join of installer/recipes/. The rule: on a conflict in installer/recipes.json take the line's side, make your row a file, run tools/join_recipes.py (a row is a file in installer/recipes/<group>/; the joined file is never edited by hand)."
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, 'recipes.json')
+        run = subprocess.run([sys.executable, '-I', SCRIPT, '--out', out], capture_output=True, text=True)
+        assert run.returncode == 0, run.stderr
+        assert open(out, encoding='utf-8', newline='').read() == script().join(ROWS)
+        assert b'\r' not in open(out, 'rb').read(), 'LF line ends'
+
+
+def test_the_script_without_out_stops_by_name():
+    skip_if_staged()
+    run = subprocess.run([sys.executable, '-I', SCRIPT], capture_output=True, text=True)
+    assert run.returncode != 0 and '--out' in run.stderr
 
 
 def test_the_table_at_the_split_is_kept():
     skip_if_staged()
     j = script()
     before = json.loads(text(AT_SPLIT))
-    now = json.loads(text(JOINED))
+    now = json.loads(j.join(ROWS))
     assert now['_comment'] == before['_comment']
     assert [g['group'] for g in now['recipes']] == [g['group'] for g in before['recipes']]
     for b, n in zip(before['recipes'], now['recipes']):
