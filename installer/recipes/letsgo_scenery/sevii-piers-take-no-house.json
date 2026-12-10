@@ -1,0 +1,17 @@
+{
+  "id": "sevii-piers-take-no-house",
+  "areas": [
+    "birth_island_exterior",
+    "five_island",
+    "four_island",
+    "navel_rock_exterior",
+    "one_island",
+    "seven_island",
+    "six_island",
+    "three_isle_port",
+    "two_island"
+  ],
+  "changes": "The south arrow warp at the end of an island's pier (the way into the ferry harbour) is no longer taken for a door of a building, so no house stands on the pier and the island's rock keeps the cells under it (Birth Island's pier had a Route 25 house over it)",
+  "gains": "the Sevii islands' piers, and Birth Island's most of all, without a house or a roof floating on them",
+  "at": "0.20.1"
+}
