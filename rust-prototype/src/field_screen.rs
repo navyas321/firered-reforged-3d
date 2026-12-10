@@ -2157,6 +2157,8 @@ fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut 
     field.league_light = None;
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
+    field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
     {
         let Field {
