@@ -1312,6 +1312,18 @@
       "made": true
     }
   ],
+  "fast": {
+    "lead": "SPECIES_MEWTWO",
+    "level": 100,
+    "carriers": [
+      {"species": "SPECIES_VENUSAUR", "level": 50, "move": "MOVE_CUT", "flag": "FLAG_GOT_HM01"},
+      {"species": "SPECIES_BLASTOISE", "level": 50, "move": "MOVE_SURF", "flag": "FLAG_GOT_HM03"},
+      {"species": "SPECIES_MACHAMP", "level": 50, "move": "MOVE_STRENGTH", "flag": "FLAG_GOT_HM04"}
+    ],
+    "bag": [["ITEM_MAX_REPEL", 99]],
+    "text_speed": "FAST",
+    "battle_scenes": "OFF"
+  },
   "checks": [
     {
       "id": "C01",

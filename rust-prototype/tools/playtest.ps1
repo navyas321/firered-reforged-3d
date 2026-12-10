@@ -88,7 +88,9 @@ param(
     [string[]]$Only, [switch]$NoLegs, [switch]$WithLegs, [switch]$Queue, [switch]$Probe, [int]$ProbeSeconds = 45,
     [string]$Line = '', [string]$Class = 'code', [string]$By = '', [string]$Reason = '', [string]$Pr = '',
     [string]$State = '', [string]$After = '', [switch]$Made, [string]$File = '', [string]$Out = '',
-    [string]$BaseCi = '', [string]$BaseWt = ''
+    [string]$BaseCi = '', [string]$BaseWt = '',
+    # D-1029: `fast` makes every made start with the route's fast team (the state maker's --team fast); a run with it is marked team: fast in the table.
+    [string]$Team = ''
 )
 $ErrorActionPreference = 'Stop'
 $Tools = $PSScriptRoot
@@ -1117,6 +1119,7 @@ function Invoke-StateMaker([string]$FromState, [string]$Leg, [string]$OutState, 
     if ($FromState) { $a += @('--from', $FromState) }
     if ($SkippedLeg) { $a += @('--skipped-leg', $SkippedLeg) }
     if ($BugId) { $a += @('--bug', $BugId) }
+    if ($Team) { $a += @('--team', $Team) }
     New-Item -ItemType Directory -Force -Path (Split-Path $OutState -Parent) | Out-Null
     try {
         if ($env:FR3D_PLAYTEST_STANDIN) {
@@ -1424,6 +1427,7 @@ function Get-StartPosition([string]$Path) {
 function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
     Set-Prop $Row 'owner_pid' 0
     Set-Prop $Row 'runs' ([int]$Row.runs + 1)
+    Set-Prop $Row 'team' "$Team"
     Set-Prop $Row 'at' (Get-NowIso)
     Set-Prop $Row 'commit' $Oc.commit
     Set-Prop $Row 'run_dir' $Job.dir

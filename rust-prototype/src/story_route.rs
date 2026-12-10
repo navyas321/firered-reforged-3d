@@ -19,6 +19,37 @@ pub(super) struct Route {
     /// The targeted checks C01 to C14 (piece 9 adds their rows).
     #[serde(default)]
     pub checks: Vec<serde_json::Value>,
+    /// D-1029: the given team of the fast story run (`--team fast`): no training, every made start holds it.
+    #[serde(default)]
+    pub fast: Option<Fast>,
+}
+
+/// The fast team (D-1029): the lead, the carriers of the field moves, the bag's extras and the save's two options, all by FireRed's own names.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Fast {
+    /// The lead's species and level (above every trainer of the story).
+    pub lead: String,
+    pub level: u8,
+    pub carriers: Vec<Carrier>,
+    /// Items the made bag holds at least this many of (MAX REPEL).
+    pub bag: Vec<(String, u16)>,
+    /// The options menu's own words: TEXT SPEED SLOW, MID, FAST, INSTANT; BATTLE SCENES FULL, PLAIN, OFF.
+    pub text_speed: String,
+    pub battle_scenes: String,
+}
+
+/// A party member that carries one field move. It is in the made team only when the story has given the HM by then (`flag` set) and the game's own
+/// TM/HM compatibility table lets its species learn the move; a species the table refuses stops the state maker by name.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Carrier {
+    pub species: String,
+    pub level: u8,
+    /// The move (MOVE_CUT) and the flag the HM's giver sets (FLAG_GOT_HM01: its number is read from the route's own `makes` rows).
+    #[serde(rename = "move")]
+    pub taught: String,
+    pub flag: String,
 }
 
 /// One leg. `start` is the leg its start state is the end of ("NEW GAME" for the first), `after` the beat that state was left after (the start
