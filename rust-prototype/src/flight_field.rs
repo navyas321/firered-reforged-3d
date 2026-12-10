@@ -31,7 +31,7 @@ pub(super) fn drive(mut s: ResMut<Simulation>, mut session: ResMut<persistence::
     let flyer = s.game.mount.is_some_and(|m| flight::is_flyer(m.species));
     if s.game.sky.is_some() && !(flyer && s.game.sky_pass.fly && s.game.sky_pass.modern) {
         if let Some((map, cell)) = s.game.sky_fallen() {
-            s.place(&map, cell, None);
+            s.land(&map, cell);
         }
     }
     // FL-9: the line a closed sky turned him round with, said once the screen is free for it.

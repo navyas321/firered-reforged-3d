@@ -7,7 +7,7 @@ New-Item -ItemType Directory -Force $captures | Out-Null
 # this build wrote a passing result there; the checked results are copied here under their usual names.
 $run=Join-Path $PSScriptRoot 'run-smoke.ps1'
 # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-$q = @{}; if (git -C $root status --porcelain -- src shaders build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
+$q = @{}; if (git -C $root status --porcelain -- src shaders app app-base build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
 Push-Location (Join-Path $root 'output')
 try {
     $report=& $run -Mode smoke -Exe $exe -Log (Join-Path $captures 'smoke') @q

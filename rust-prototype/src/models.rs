@@ -1681,6 +1681,11 @@ impl SceneResidency {
             }
         }
     }
+    /// Whether `map` has scene files (`paths`) that `keep` has not asked for yet: a rebuild of the map now would draw it without them, so it waits
+    /// (it stays dirty) and builds on the frame they are asked for. A map with no scene files never waits.
+    pub fn awaits_pieces(&self, map: &str, paths: &HashMap<String, Vec<String>>) -> bool {
+        paths.get(map).is_some_and(|files| self.handles.get(map).map_or(0, Vec::len) < files.len())
+    }
     /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
     pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
         let mut out: Vec<String> = self
@@ -3917,6 +3922,25 @@ mod tests {
         assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
     }
 
+    /// look-viridian-forest-drawn-without-trees: a map whose scene files have not been asked for is awaited (the rebuild stays dirty); once `keep`
+    /// asks for them it is not; a map with no scene files is never awaited.
+    #[test]
+    fn a_map_with_pieces_not_yet_asked_for_is_awaited() {
+        use super::SceneResidency;
+        use bevy::prelude::Handle;
+        let paths: std::collections::HashMap<String, Vec<String>> =
+            [("viridian_forest", 3), ("pallet_town", 0)].into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let load = |_: &str| Handle::default();
+        let mut held = SceneResidency::default();
+        assert!(held.awaits_pieces("viridian_forest", &paths), "pieces on disk, none asked for: waits");
+        assert!(!held.awaits_pieces("pallet_town", &paths), "a key with no files never waits");
+        assert!(!held.awaits_pieces("route_without_scenery", &paths), "a map the manifest does not list never waits");
+        held.keep(&["viridian_forest".to_string()], &[], &paths, &load);
+        assert!(!held.awaits_pieces("viridian_forest", &paths), "all three asked for: builds");
+        held.handles.get_mut("viridian_forest").unwrap().pop();
+        assert!(held.awaits_pieces("viridian_forest", &paths), "two of three: still waits");
+    }
+
     /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
     /// is not loaded again, a map without scenery is never asked for, and the fade waits for a drawn map still loading.
     #[test]
@@ -4306,9 +4330,8 @@ mod tests {
     /// the lower case makes something else than a model key (a script label's spelling).
     #[test]
     fn no_kind_s_name_is_lower_cased_into_a_key_by_hand() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
