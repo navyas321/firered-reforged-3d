@@ -698,6 +698,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
                 None => drop(child.kill()),
             }
             let _ = child.wait();
+            log_progress(cx, &out);
             return Err(CANCELLED.into());
         }
         log_progress(cx, &out);
@@ -725,8 +726,8 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
 }
 
 /// The helper's own progress lines (a stage starting and ending, each scenery area as it begins and as it is made, each Pokemon kind) go into the setup log as they come, with the seconds
-/// since setup began, so a slow import and a stuck one look different in it: a long step shows its lines moving, a stuck one shows none. The rest
-/// of its output is logged when it ends (the last 400 lines).
+/// since setup began, so a slow import and a stuck one look different in it: a long step shows its lines moving, a stuck one shows none. All of its
+/// output (the last 400 lines, progress lines included) is still logged when it ends, as before.
 fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
     let fresh = std::mem::take(&mut out.lock().unwrap().fresh);
     for line in fresh {
