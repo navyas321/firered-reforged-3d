@@ -229,8 +229,8 @@ function Use-Table([scriptblock]$Do) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-table')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-        if (-not $got) { throw 'playtest: the table was held by another process for a minute' }
+        # No time limit: a holder keeps the table for one read-and-save only, and a holder that dies releases it (an abandoned mutex is ours).
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }
         $t = Read-Table
         Repair-Table $t
         Update-Starts $t
