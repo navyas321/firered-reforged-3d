@@ -34,7 +34,8 @@ pub fn collision_with(world: &World, id: &str, p: Cell, elevation: u8, d: Cell, 
     if can.surf && m.water(q) && here.is_empty() && matches!(base, Collision::Impassable | Collision::Elevation) {
         return Collision::None;
     }
-    if surfing && !m.water(q) && here.is_empty() && base == Collision::Elevation {
+    // Game::stop_surfing (surf.rs, CanStopSurfing): only land of height 3 with no object of height 0 or 3 on it.
+    if can.surf && surfing && base == Collision::Elevation && m.elevation(q) == 3 && !m.water(q) && !m.npcs.iter().any(|n| n.claims(q) && (n.elevation == 0 || n.elevation == 3)) {
         return Collision::None;
     }
     if base == Collision::Npc
@@ -137,7 +138,7 @@ fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
                                 let (target, q) = world.destination(&id, p.offset(d)).unwrap();
                                 let tm = world.map(&target);
                                 let tree_or_rock = tm.npcs.iter().any(|n| n.claims(q) && (n.script == "EventScript_CutTree" || n.script == "EventScript_RockSmash"));
-                                let ashore = surfing && plain == Collision::Elevation && !tm.water(q);
+                                let ashore = surfing && plain == Collision::Elevation && !tm.water(q) && tm.elevation(q) == 3;
                                 assert!(with == Collision::None && (tm.water(q) || tree_or_rock || ashore), "{source} {p:?} {d:?}: {plain:?} became {with:?} at {q:?}");
                             }
                         }
