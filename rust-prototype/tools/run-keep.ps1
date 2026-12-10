@@ -5,20 +5,24 @@
 # test-run-smoke.ps1. ASCII only.
 
 # Removes every folder of $Runs except the one of the build being run. A link inside one is removed as a link (rmdir does not go into the
-# folder it points to); a folder still in use stays for the next run. It never fails a run.
+# folder it points to). A folder rmdir could not remove (still in use) stays for the next run and is named in a warning with rmdir's own
+# words; it never fails a run. A missing $Runs has nothing to remove.
 function Remove-EarlierBuilds([string]$Runs, [string]$Keep) {
-    foreach ($old in @(Get-ChildItem $Runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $Keep })) {
-        try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
+    if (-not (Test-Path -LiteralPath $Runs)) { return }
+    foreach ($old in @(Get-ChildItem -LiteralPath $Runs -Directory | Where-Object { $_.Name -ne $Keep })) {
+        $said = @(cmd /c "rmdir /s /q `"$($old.FullName)`" 2>&1")
+        if ($LASTEXITCODE -ne 0) { Write-Warning "the run folder of an earlier build stays ($($old.FullName)): $($said -join ' ')" }
     }
-    $global:LASTEXITCODE = 0
+    $global:LASTEXITCODE = 0   # the script's own exit code is not rmdir's: a folder that stayed is the warning above, not a failed run
 }
 
-# Copies the files of a failed run (those that exist) into <KeepRoot>\<Build>-<Stamp>[-<Name>] and returns that folder.
+# Copies the files of a failed run into <KeepRoot>\<Build>-<Stamp>[-<Name>] and returns that folder; a file that does not exist is named in a warning.
 function Save-FailedRun([string[]]$Files, [string]$KeepRoot, [string]$Build, [string]$Stamp, [string]$Name) {
     $dest = Join-Path $KeepRoot ($Build + '-' + $Stamp + $(if ($Name) { '-' + ($Name -replace '[^\w-]+', '_') } else { '' }))
     New-Item -ItemType Directory $dest | Out-Null   # no -Force: a folder of the same name (two runs of one build in one second) is an error, named by PowerShell, and nothing is overwritten
-    foreach ($f in @($Files | Where-Object { $_ -and (Test-Path -LiteralPath $_) })) {
-        Copy-Item -Force -LiteralPath $f -Destination (Join-Path $dest (Split-Path $f -Leaf))
+    foreach ($f in @($Files | Where-Object { $_ })) {
+        if (Test-Path -LiteralPath $f) { Copy-Item -Force -LiteralPath $f -Destination (Join-Path $dest (Split-Path $f -Leaf)) }
+        else { Write-Warning "failed run: $f does not exist, so it is not kept in $dest" }
     }
     return $dest
 }
