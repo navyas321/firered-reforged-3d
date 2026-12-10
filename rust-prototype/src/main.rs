@@ -2420,6 +2420,10 @@ fn advance(
         time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
     };
     run_ticks(&mut s);
+    // A frame that stopped at a step's end leaves its remaining ticks for the next one. Never more than one lagging frame could have added
+    // (the `min(0.25)` above, at the game's speed): where the ticks due in a frame outnumber a step's own (a 4-tick slope step at 4x speed on
+    // a slow screen), the game then runs slower than asked, and a backlog does not run in one frame when he stops.
+    s.accumulator = s.accumulator.min(0.25 * f64::from(p.game_speed));
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
