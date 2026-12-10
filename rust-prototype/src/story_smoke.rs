@@ -865,8 +865,6 @@ pub(super) fn drive(
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
-    // A still is due only for the frame whose beat check said so: a frame `drive` leaves early (loading, the naming screen) asks for none.
-    sm.still_due = None;
     // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
     if !sm.clock.counts(loading.pending(), "scene files and people") {
         return;
@@ -1980,6 +1978,12 @@ fn space_press_due(frame: u32, talking: bool, town_map_allows: bool, still_now: 
     frame % 14 == 0 && talking && town_map_allows && !still_now
 }
 
+/// A still is due only for the frame whose beat check said so: this runs before `drive` every frame, so a frame `drive` leaves early (files
+/// loading, the naming screen, the lab picture) asks for no picture, and `take_still` finds nothing due on it.
+pub(super) fn forget_due_still(mut sm: ResMut<StorySmoke>) {
+    sm.still_due = None;
+}
+
 /// The still of the beat `drive` said is due, on the frame the box shows a whole line (this runs after the box's update, so the printer is the
 /// one the picture shows). A line or page still printing waits for a later frame; a page printed and waiting for its key is whole.
 pub(super) fn take_still(
@@ -2336,6 +2340,21 @@ mod tests {
         assert_eq!(pending.iter(app.world()).count(), 1, "one picture is queued");
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A frame the walker leaves early (`drive` returns before it asks) asks for no picture: the due still of the frame before is forgotten
+    /// by `forget_due_still`, which main.rs runs before `drive`, so `take_still` has nothing due on it.
+    #[test]
+    fn a_frame_drive_leaves_early_has_no_due_still() {
+        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
+        sm.still_due = Some(3);
+        let mut app = App::new();
+        app.insert_resource(sm).add_systems(Update, forget_due_still);
+        app.update();
+        assert_eq!(app.world().resource::<StorySmoke>().still_due, None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
