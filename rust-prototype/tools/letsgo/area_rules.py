@@ -186,7 +186,7 @@ class LadderOpeningError(Exception):
 def check_left_openings(floor, lefts, listed):
     """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
     (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
-    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the run that makes it prints each as G4 LEFT ITS OPENING)."""
+    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the list is then still being made: the import's log line 'G4 n of m ladder(s) set in an opening before; k without one after' says how many left)."""
     if not listed.get('checked'):
         return
     want = sorted((tuple(r['warp']), r['way'], r['moved']) for r in listed['left'] if r['floor'] == floor)
