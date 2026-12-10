@@ -455,7 +455,6 @@ class Model:
         self.lump_cache = {}   # read-only once made: lumps(), lump_tops() and the centres are shared, never changed
         self.near_cache = {}
         self.cand_cache = {}
-        self.flights = set()   # D-1023: the flights (stairsup_N, stairsdown_N) under a kaidan_set, offered as candidates of a room's own stairs
         self.narrow_pairs = set()
         self.narrow_cache = {}
         self.box = None
@@ -1021,15 +1020,15 @@ class Model:
         out.sort()
         return [j for _, j in out], [d for d, _ in out]
 
-    def candidates(self, words, stairs, names=(), device=False, scene=False, flights=False):
+    def candidates(self, words, stairs, names=(), device=False, scene=False):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
         this kind of room, with their extents. Worked out once for a set of words; each caller gets its own list."""
-        key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene), bool(flights))
+        key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene))
         if key not in self.cand_cache:
-            self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene, flights)
+            self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene)
         return list(self.cand_cache[key])
 
-    def find_candidates(self, words, stairs, names=(), device=False, scene=False, flights=False):
+    def find_candidates(self, words, stairs, names=(), device=False, scene=False):
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
@@ -1052,14 +1051,6 @@ class Model:
             if inside and not name.startswith("bm_"):
                 continue
             tk = tokens(name)
-            # D-1023: a stair set (kaidan_set_N, Silph Co.'s 6 x 3.8 x 7 cells) holds single flights (stairsup_N, stairsdown_N); the `dup` rule
-            # below skips them under the set, so only the whole set was a candidate. In a room's own model (flights=True) each flight is one too.
-            if flights and tk & {"stairsup", "stairsdown"} and b["parent"] >= 0 and "kaidan" in tokens(bones[b["parent"]]["name"]):
-                e = self.extent([i])
-                if e:
-                    out.append((0, i, e))
-                    self.flights.add(i)
-                continue
             hit = [w for w in words if w in tk]
             if not hit:
                 continue
@@ -1236,20 +1227,12 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
-def flight_up(mdl, bone):
-    """D-1023: True for a stairsup flight under a room's own stair set (mdl.flights holds stairsup and stairsdown flights): only a flight
-    going up rises 1.8 cells to its landing and skips the height ask; a flight going down keeps it."""
-    return bone in mdl.flights and "stairsup" in tokens(mdl.name(bone))
-
-
-def way_up_whole(mdl, bone, kind, sq, side, group, reach=True):
+def way_up_whole(mdl, bone, kind, sq, side, group):
     """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
     its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
-    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)
-    D-1023: `reach=False` is for a single flight of the room's own stair set, which rises 1.8 cells to its landing by Let's Go's own
-    design, not the 2.52 of STAIRS_REACH: it is still asked to stand over half of its cells."""
+    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)"""
     tris, e, q, _ = made(mdl, [bone], True)
-    if e is None or (reach and e[1][1] - e[1][0] < STAIRS_REACH) or not group:
+    if e is None or e[1][1] - e[1][0] < STAIRS_REACH or not group:
         return False
     centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
     tris = turned(tris, q, centre)
@@ -2527,7 +2510,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, names, info.get("device", False), flights=place == "own room" and kind == "stairs")
+                        cands = mdl.candidates(words, stairs, names, info.get("device", False))
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
@@ -2576,8 +2559,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
-                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):   # a flight of the room's own stair set rises 1.8 cells to its landing by Let's Go's own design, not the 2.52 of STAIRS_REACH: it skips the height ask only (reach=False), never the half-cover ask
-                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len), reach=not flight_up(mdl, bone))
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
+                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
@@ -2596,8 +2579,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
                                 sq = squeeze(ext_m, q, cells)
-                            if bone in mdl.flights and not sq[2]:
-                                continue  # D-1023: a flight is taken only where it fits the stairs cells within the importer's own bound (`squeeze`: each side at least a half; 0.59 and 0.71 on Silph's 2 x 4 cells); the cells none fits stay as they were
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)

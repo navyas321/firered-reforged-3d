@@ -1323,7 +1323,8 @@ impl RoomArt {
         if !map.indoor || rooms::room(map).is_none() {
             return None;
         }
-        let plan = rooms::plan(map);
+        let mut plan = rooms::plan(map);
+        plan.close_undrawn_stairwells(|kind| look.pieces.contains_key(kind));
         // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
         plan.complete().then_some((look, plan))
     }
@@ -3980,6 +3981,39 @@ mod tests {
         let missing = art.missing(map);
         assert!(!missing.is_empty(), "the kinds left out are named");
         assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
+    }
+
+    /// Silph Co. 2F/4F black hole: a way-down stairs piece the room does not draw (left out by RC-19) leaves no hole: its stairwell cells
+    /// get the room's floor. With the piece drawn, the well stays open. Every built room, through the real plan and `look`.
+    #[test]
+    fn a_stairwell_whose_stairs_piece_is_left_out_keeps_the_rooms_floor() {
+        use super::{RoomArt, RoomLook};
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let mut wells = 0;
+        for map in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(map);
+            let down: Vec<&rooms::Piece> = plan.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).collect();
+            if down.is_empty() {
+                continue;
+            }
+            let mut art = RoomArt::default();
+            art.rooms.insert(
+                map.source.clone(),
+                RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
+            );
+            let (_, left_out) = art.look(map).expect("a look");
+            for p in &down {
+                for c in &p.cells {
+                    assert!(left_out.floor.contains(c), "{} {c:?}: a way-down stairs piece left out leaves the room's floor, not a hole", map.source);
+                    assert!(!plan.floor.contains(c), "{} {c:?}: the plan itself keeps the well open for a drawn piece", map.source);
+                    wells += 1;
+                }
+            }
+        }
+        assert!(wells > 0, "a built room has a stairwell");
     }
 
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
