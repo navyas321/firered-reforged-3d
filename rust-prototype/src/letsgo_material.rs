@@ -1786,7 +1786,9 @@ mod chain_tests {
     /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
     /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
     fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
-        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}", std::process::id(), how.trim_start_matches('-')));
+        // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
+        let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
+        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", std::process::id(), how.trim_start_matches('-'), who));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
         let made = std::process::Command::new("python")
