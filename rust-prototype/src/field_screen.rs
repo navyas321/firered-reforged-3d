@@ -3385,7 +3385,7 @@ pub(super) fn sweet_tint_plain(
 /// The resources come as `&mut ResMut` so that only a real write marks one changed, as in the block before it moved.
 /// Returns whether it started something that ends the frame: a script, a dialogue, a battle, or an error (the block's early returns).
 #[allow(clippy::too_many_arguments)]
-fn step_events(
+pub(super) fn step_events(
     mut field: &mut ResMut<Field>,
     mut simulation: &mut ResMut<Simulation>,
     mut session: &mut ResMut<Session>,
