@@ -79,10 +79,11 @@ def whole_model(d, texdir, out, keep_origin=False):
             for t in range(0, len(f) - 2, 3):
                 tris.append((poly['material'], (f[t], f[t + 1], f[t + 2]), cols, nr))
         xs += [p[0] for p in cols[0]]; ys += [p[1] for p in cols[0]]; zs += [p[2] for p in cols[0]]
-    # keep_origin: the model's own origin stays the piece's (a door model is set by its origin: door_panels); `centre_x`: where its middle stands from it (model units)
+    # keep_origin: the model's own origin stays the piece's (a door model is set by its origin: door_panels); `centre_x`: where its middle stands from it (model units); `bounds`: its box from the origin (model units, [low, high] of x, y, z), `unit`: the file's size of a model unit
     piece_from_tris(m, texdir, tris, out, (0, 0, 0) if keep_origin else ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
     if keep_origin:
-        return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)], centre_x=(min(xs) + max(xs)) / 2)
+        return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)], centre_x=(min(xs) + max(xs)) / 2,
+                    bounds=[[min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]], unit=S)
     return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)])
 
 def cut_material(mdl, texdir, out, material, first_along_x=None):

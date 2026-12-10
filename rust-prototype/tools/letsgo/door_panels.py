@@ -91,6 +91,26 @@ def instances_of(b, names):
     return out
 
 
+# The step out of a doorway (cells: x east, z south) for each side the doorway opens to (world_fit.door: 'down' = +z, south).
+OUT_STEP = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}
+
+
+def door_sound(fm, cell):
+    """How the door at `cell` of the map `fm` is animated by FireRed's door table (the world data's `door_metatiles`, read from field_door.c
+    sDoorGraphics by tools/import_world.py): 'sliding' (DOOR_SOUND_SLIDING) or 'normal' (DOOR_SOUND_NORMAL), by the metatile at the cell
+    (GetDoorGraphics keys the table by the cell's metatile number alone), or None where the table names the metatile in neither (no
+    animation). A map whose data has no table stops the import, naming it."""
+    table = fm.get('door_metatiles')
+    if table is None:
+        raise DoorPanelError('the world data of %s has no door table (door_metatiles): make the game data again (tools/import_world.py)' % fm.get('id'))
+    w = len(fm['tiles'][0])
+    metatile = fm['cells'][cell[1] * w + cell[0]] & 0x3ff
+    kinds = [k for k in ('sliding', 'normal') if metatile in table[k]]
+    if len(kinds) > 1:
+        raise DoorPanelError('metatile %d is in both door lists of the world data' % metatile)
+    return kinds[0] if kinds else None
+
+
 def zone_of(model_name):
     """The placement zone of an area model: town001_00 is zone town001, road002_1_00 zone road002_1."""
     return re.sub(r'_\d\d$', '', model_name)
@@ -153,7 +173,7 @@ def export_textures(romfs, texdir):
 
 def export_models(romfs, texdir, out, names, prefix=''):
     """Each door model in `names` as <out>/<prefix>door_<name>.glb (its own origin kept, 0.01 scale: import_letsgo_kit.whole_model).
-    {name: dict(file, centre_x (model units), size)}."""
+    {name: dict(file, centre_x (model units), size, bounds (the box from the origin, [low, high] of x, y, z in model units), unit (the file's size of a model unit))}."""
     import import_letsgo_kit as kit
     if romfs not in _FILES:
         _FILES[romfs] = gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak'))
@@ -164,5 +184,5 @@ def export_models(romfs, texdir, out, names, prefix=''):
     for name in sorted(names):
         dst = os.path.join(out, '%sdoor_%s.glb' % (prefix, name))
         info = kit.whole_model(model_file(files, name), texdir, dst, keep_origin=True)
-        made[name] = dict(file=dst, centre_x=info['centre_x'], size=info['size'])
+        made[name] = dict(file=dst, centre_x=info['centre_x'], size=info['size'], bounds=info['bounds'], unit=info['unit'])
     return made

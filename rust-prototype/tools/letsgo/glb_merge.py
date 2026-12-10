@@ -198,8 +198,12 @@ def _add(out, j, b):
 
 
 def merge(sources, path):
+    """Writes the merged file and returns, for each source in the order given, the glTF node number of the node each of its points stands in
+    (the `fill` node that holds the point's copy of the source's nodes), so a caller can name one placed copy in the scene."""
     out = Out()
+    nodes_of = []
     for src, points in sources:
+        nodes_of.append([])
         j, b = read(src)
         nodes, keep, mesh_map, roots = _add(out, j, b)
 
@@ -221,4 +225,6 @@ def merge(sources, path):
                 node['scale'] = [k, k, k]
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
+            nodes_of[-1].append(len(out.j['nodes']) - 1)
     out.save(path)
+    return nodes_of

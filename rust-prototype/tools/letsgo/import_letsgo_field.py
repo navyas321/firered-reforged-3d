@@ -1810,25 +1810,30 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     return report
 
 
-def door_panel_entry(mid, jobs, models, out, log):
+def door_panel_entry(mid, jobs, models, out, log, fm):
     """find-building-doors-black-holes: the door panels of a map's drawn buildings, as ONE scene of the map (a closed door, laid still on its
     doorway: the kit's own doors are still too). Let's Go sets each door from its placement file (door_panels): a door belongs to the doorway
     frame of the building's model whose box holds it, one to one, and stands at its own point in the model's units. THE ONE rule for every
     map: the maps made here and the released ones (`add_door_panels`) both come through this function.
-    `jobs`: (rec, door, groot, dy, why): the building's model, its drawn door, the transform the building's vertices got on the map (`groot`
-    = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy) or why it is not drawn (`why`).
+    `jobs`: (rec, door, groot, dy, why, cell): the building's model, its drawn door, the transform the building's vertices got on the map (`groot`
+    = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy) or why it is not drawn (`why`), and the
+    entry's tile the door opens (its cell). `fm` is the map's world data.
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
-    the buildings left without a panel)."""
+    the buildings left without a panel, and `doors`: one record per panel drawn at a door FireRed animates (door_panels.door_sound: the metatile
+    at its cell is in the door table of field_door.c): its `cell`, the `facing` step out of it, its `box` (`lo`, `hi`: the panel's box on the
+    map, x, height, z in cells), `sliding` (DOOR_SOUND_SLIDING) or hinged, and its `node` (the glTF node number in the scene's file that
+    holds the panel: glb_merge.merge). A door whose metatile the table does not name is listed in `not_animated`: FireRed shows it no animation.)"""
     by_rec = {}
     drawn_at = set()
     for job in jobs:
-        key = (id(job[0]), job[1]['node'], tuple(job[2]))
+        key = (door_key(job[0], job[1]), tuple(job[2]))
         if key in drawn_at:      # one panel per drawn door: a door given twice at one place would stand doubled
             raise door_panels.DoorPanelError(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
         drawn_at.add(key)
         by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
     sources = {}
-    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[])
+    records = {}      # the door record of each point of `sources`, in the same order
+    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[])
     for rec, items in by_rec.values():
         insts = models.door_instances(door_panels.zone_of(rec['name']))
         centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
@@ -1837,7 +1842,7 @@ def door_panel_entry(mid, jobs, models, out, log):
         rep['frames_without'] += [[rec['name'], [round(c, 2) for c in rec['doors'][i]['centre']]] for i in without_instance]
         rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame]
         by_frame = dict(pairs)
-        for _, d, groot, dy, why in items:
+        for _, d, groot, dy, why, cell in items:
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
             fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
             if fi is None:
@@ -1850,9 +1855,18 @@ def door_panel_entry(mid, jobs, models, out, log):
             inst = insts[by_frame[fi]]
             door_panels.check_rotation(inst)
             sk = groot[2]
-            sources.setdefault(models.door_model(mid, inst['model'])['file'], []).append(
-                (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], sk / SCALE))
+            dm = models.door_model(mid, inst['model'])
+            point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], sk / SCALE)
+            sources.setdefault(dm['file'], []).append(point)
             rep['paired'] += 1
+            sound = door_panels.door_sound(fm, cell)
+            if sound is None:
+                rep['not_animated'].append(list(cell))
+                records.setdefault(dm['file'], []).append(None)
+                continue
+            lo, hi = [[round(p + point[3] * dm['unit'] * b, 3) for p, b in zip(point[:3], bound)] for bound in dm['bounds']]
+            records.setdefault(dm['file'], []).append(dict(cell=list(cell), facing=list(door_panels.OUT_STEP[d['opening']]), sliding=sound == 'sliding',
+                                                           box=dict(lo=lo, hi=hi)))
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
         f"{len(rep['instances_without'])} door instance(s) with no frame, {len(rep['not_drawn'])} not drawn")
@@ -1860,7 +1874,12 @@ def door_panel_entry(mid, jobs, models, out, log):
         if os.path.exists(path):
             os.remove(path)
         return None, rep
-    glb_merge.merge(sorted(sources.items()), path)
+    nodes_of = glb_merge.merge(sorted(sources.items()), path)
+    for (file, _), nodes in zip(sorted(sources.items()), nodes_of):
+        for record, node in zip(records[file], nodes):
+            if record is not None:
+                rep['doors'].append(dict(record, node=node))
+    rep['doors'].sort(key=lambda r: r['cell'])
     return dict(path='letsgo/%s' % os.path.basename(path), source="placement.gfpak door instances on the buildings' doorways (find-building-doors-black-holes)",
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
 
@@ -1884,7 +1903,7 @@ def panel_jobs(placed):
         sk = SCALE * k
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
         why = 'its building is scaled along one axis' if (pl.get('axis') or (1.0, 1.0)) != (1.0, 1.0) else None
-        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why))
+        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why, tuple(e['at'])))
     return jobs
 
 
@@ -1893,7 +1912,7 @@ RELEASED_ROOT = (-8.86, 0.09, 0.01)
 RELEASED_MODEL = {'pallet': 'town001_00', 'route1': 'road001_00'}
 
 
-def add_door_panels(out, mid, models, root, area, name, log=print):
+def add_door_panels(out, mid, models, root, area, name, fm, log=print):
     """The doors of a map the released importer made (tools/letsgo_released: Pallet Town and Route 1, kept byte for byte): its buildings were
     moved by the fit (scenery.json fit.doors: the entry tile, the side it opens to and the move in cells of the building whose door
     opens there) and are not lifted (no FireRed ground): a door's frame is the model's own whose face, moved, lies on the entry's face, and its
@@ -1912,10 +1931,10 @@ def add_door_panels(out, mid, models, root, area, name, log=print):
                  and [round(w - a, 3) for a, w in zip(world_fit.door_face(d), want)] == fd['move']]
         if len(match) != 1:
             raise door_panels.DoorPanelError('%s: the door at %s opening %s is on %d doorway frame(s) of %s' % (mid, fd['tile'], fd['opening'], len(match), name))
-        jobs.append((rec, match[0], (rec['root'][0] + fd['move'][0], rec['root'][1] + fd['move'][1], SCALE), 0.0, None))
+        jobs.append((rec, match[0], (rec['root'][0] + fd['move'][0], rec['root'][1] + fd['move'][1], SCALE), 0.0, None, tuple(fd['tile'])))
     if entry.get('ground') and models.door_instances(door_panels.zone_of(name)):
         raise door_panels.DoorPanelError('%s: its ground is lifted and its zone holds doors: their height is not the model\'s' % mid)
-    scene, rep = door_panel_entry(mid, jobs, models, out, log)
+    scene, rep = door_panel_entry(mid, jobs, models, out, log, fm)
     if scene:
         entry['scenes'].append(scene)
     entry['fit']['door_panels'] = rep
@@ -2886,7 +2905,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         os.remove(fills_path)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
-    panel_scene, report['door_panels'] = door_panel_entry(mid, panel_jobs(meet_jobs + shared_panel_jobs), models, out, log)
+    panel_scene, report['door_panels'] = door_panel_entry(mid, panel_jobs(meet_jobs + shared_panel_jobs), models, out, log, fm)
     if panel_scene:
         entries_out.append(panel_scene)
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
@@ -3506,7 +3525,7 @@ def main(romfs, out, work, only=None, log=print):
         # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
         released_models = Models(romfs, work)
         for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-            add_door_panels(out, mid, released_models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], log=lambda *a: print(*a, flush=True))
+            add_door_panels(out, mid, released_models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], world()[mid], log=lambda *a: print(*a, flush=True))
         # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
         # entries kept the released bytes' hashes).
         for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
