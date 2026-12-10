@@ -603,6 +603,8 @@ pub struct Plan {
     pub doors: Vec<Door>,
     /// The cells of the wall row the doors above stand in (a way through drawn as a door has no mat of its own on them).
     pub door_cells: Vec<Cell>,
+    /// The doors among `doors` made for a passage through a thick wall (the rule after the 0.17.2 C5 loop in `plan`): their wall-row cells.
+    pub passage_doors: Vec<Cell>,
     /// Floor cells whose behaviour the player must see (spin arrows, stop pads, warp pads): drawn with FireRed's own
     /// picture of the cell until Let's Go has a part for them.
     pub marked: Vec<Cell>,
@@ -1167,6 +1169,41 @@ pub fn plan(map: &Map) -> Plan {
             out.door_cells.push(c);
             out.door_mats.push(vec![s]);
             out.doors.push(Door { row: vec![c], mat: vec![s], toward: Cell(0, 1), framed: true });
+        }
+    }
+    // league-rooms-doors (stills-11): a warp set in a thick wall: a run of at least two wall cells one cell wide (wall on both sides of each),
+    // the warp at its far end, with floor beyond its near end (the Elite Four rooms' way in: two cells at the map's edge, the player
+    // arrives on the warp's cell and walks the passage into the room). The warp has wall behind it (or lies on the map's edge), so it is
+    // a way into the map, not a corridor open at both ends. Its door stands in the passage's last cell, at the floor, its mat on the
+    // floor beyond; the passage's cells are door cells (the player walks them). By structure, no room is named: the test
+    // `a_passage_through_a_thick_wall_has_its_door` pins the exact rooms it fires in. It runs before the way-out loop below, which
+    // would put the door on the warp's cell, two cells off the floor, behind the wall cell.
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let c = w.at;
+        if !map.in_bounds(c) || out.openings.contains(&c) || out.door_cells.contains(&c) || out.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c)) {
+            continue;
+        }
+        for d in [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)] {
+            let side = Cell(d.1.abs(), d.0.abs());
+            let flanked = |q: Cell| band(q.offset(side)) && band(Cell(q.0 - side.0, q.1 - side.1));
+            let behind = Cell(c.0 - d.0, c.1 - d.1);
+            if map.in_bounds(behind) && !band(behind) {
+                continue;
+            }
+            let mut passage = Vec::new();
+            let mut at = c;
+            while map.in_bounds(at) && band(at) && flanked(at) {
+                passage.push(at);
+                at = at.offset(d);
+            }
+            if passage.len() >= 2 && out.floor.contains(&at) {
+                let mouth = *passage.last().unwrap();
+                out.door_cells.extend(passage.iter().copied());
+                out.door_mats.push(vec![at]);
+                out.doors.push(Door { row: vec![mouth], mat: vec![at], toward: d, framed: true });
+                out.passage_doors.push(mouth);
+                break;
+            }
         }
     }
     if map.source == BROKEN_WALL_MAP {
@@ -2614,6 +2651,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// league-rooms-doors: a warp set in a thick wall (a run of at least two wall cells one wide, wall on both sides, the warp at the far end,
+    /// wall behind it or the map's edge, floor beyond the near end) has its door in the passage's last cell and its mat on the floor beyond,
+    /// and every passage cell is a door cell (no second door on the warp's own cell). The rule names no room; this prints the rooms it fires in (for the PR body) and holds that the
+    /// Elite Four rooms Lorelei, Bruno and Agatha (their way in: two cells at the map's edge) and the S.S. Anne's 1F corridor (its two ways out, (20,0) and (3,20)) are the rooms it fires in, exactly (pinned), each warp with
+    /// exactly one door in its passage (none on the warp's own cell, none of the ship's cabin doors).
+    #[test]
+    fn a_passage_through_a_thick_wall_has_its_door() {
+        let w = world();
+        let mut fired = std::collections::BTreeMap::new();
+        // every room with a plan, built or not: the rule runs in `plan` whether or not the room is complete
+        for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
+            let p = plan(m);
+            for mouth in &p.passage_doors {
+                let d = p.doors.iter().find(|d| d.row == vec![*mouth]).unwrap_or_else(|| panic!("{}: the passage door {:?} is not among the doors", m.source, mouth));
+                for c in &d.mat {
+                    assert!(p.floor.contains(c), "{}: the mat cell {:?} of the passage door {:?} is not on the floor", m.source, c, d.row);
+                }
+                // every cell of the passage, from the warp to the door, is a door cell
+                let mut matched = 0;
+                for wp in m.warps.iter().filter(|wp| wp.source_index != LANE && (wp.at.0 == mouth.0 || wp.at.1 == mouth.1)) {
+                    let (dx, dy) = ((mouth.0 - wp.at.0).signum(), (mouth.1 - wp.at.1).signum());
+                    if (dx, dy) != (d.toward.0, d.toward.1) || !p.door_cells.contains(&wp.at) {
+                        continue;
+                    }
+                    assert!(!p.doors.iter().any(|o| o.row != d.row && o.row.contains(&wp.at)), "{}: a second door stands on the warp {:?}", m.source, wp.at);
+                    matched += 1;
+                    let mut c = wp.at;
+                    let mut cells = Vec::new();
+                    loop {
+                        assert!(p.door_cells.contains(&c), "{}: the passage cell {:?} is not a door cell", m.source, c);
+                        cells.push(c);
+                        if c == *mouth {
+                            break;
+                        }
+                        c = Cell(c.0 + dx, c.1 + dy);
+                    }
+                    // The warp ends with exactly ONE door: one door of the plan stands in the passage, and the ship's own rule (ship_doors, which
+                    // draws a "cabin door" piece for a warp of behaviour 0x69 or an arrow) places none beside it: it passes over a warp of behaviour 0.
+                    let n = p.doors.iter().filter(|o| o.row.iter().all(|r| cells.contains(r))).count();
+                    assert_eq!(n, 1, "{}: the warp {:?} ends with {n} doors in its passage", m.source, wp.at);
+                    assert!(!p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|qc| cells.contains(qc))), "{}: a cabin door of the ship's rule stands in the passage of the warp {:?}", m.source, wp.at);
+                }
+                assert!(matched >= 1, "{}: no warp was matched to the passage door {:?}", m.source, mouth);
+            }
+            if !p.passage_doors.is_empty() {
+                fired.insert(m.source.clone(), p.passage_doors.clone());
+            }
+        }
+        eprintln!("rooms: a passage through a thick wall has a door in {} room(s): {fired:?}", fired.len());
+        // The list the rule fires in, pinned: a room gaining or losing a passage door changes this on purpose, never by accident.
+        let rooms: Vec<&str> = fired.keys().map(|k| k.as_str()).collect();
+        assert_eq!(rooms, ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom", "SSAnne_1F_Corridor"], "the rooms a passage door is made in");
+        // The S.S. Anne corridor's two: the warp (20,0) to the ship's deck (ssanne_exterior) and the warp (3,20) to the kitchen (ssanne_kitchen).
+        assert_eq!(fired["SSAnne_1F_Corridor"], [Cell(20, 1), Cell(3, 19)], "the corridor's two passage doors");
     }
 
     /// 0.17.2 (C5, the owner's find: the Route 2 gate's two mats, one small and under the wall, one big and off its door): in every built
