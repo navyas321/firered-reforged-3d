@@ -6,8 +6,8 @@
 //!   (FL-10); anything else the button asks while he is up is "Come down first."
 //! - A flyer gone from under him (fainted, released, deposited) or a sky that no longer exists puts him on the ground where he rose (FL-13).
 //! - The line a closed sky turned him round with (FL-9) is said.
-//! - The cloud (FL-9): over every connected map whose sky is closed to him, a bank of white stands from the ground up past the flyer's
-//!   height, visible from far off, while he is in the sky.
+//! - The cloud (FL-9): over every connected map whose sky is closed to him, a bank of rounded puffs stands from the ground up past the
+//!   flyer's height, visible from far off, while he is in the sky: white at the bottom, the hour's sky at the top, none of it straight.
 use super::ride_field::Ask;
 use super::*;
 use bevy::light::NotShadowCaster;
@@ -158,18 +158,134 @@ pub(super) fn frame_log(s: Res<Simulation>, time: Res<Time<Real>>, mut tally: Lo
 #[derive(Component)]
 pub(super) struct Cloud;
 
+/// The band the bank fills, in cells up from the ground: the height of the plain box this bank replaces.
+const BAND: f32 = 22.;
+/// The grid the bank is laid on: one puff in every `SPACING` cells each way, in each of three layers.
+const SPACING: f32 = 8.;
+/// What the puffs are made of: the horizontal radius in cells (the ellipsoid is `FLAT` as high as it is wide), from the middle of the
+/// footprint outwards: large, medium, small.
+const SIZES: [f32; 3] = [6., 4., 2.5];
+const FLAT: f32 = 0.6;
+/// How far from the middle of the footprint (0 in the middle, 1 at the nearest edge) each size ends.
+const RINGS: [f32; 2] = [0.4, 0.75];
+/// The puff's opacity (the plain box it replaces had the same).
+const OPACITY: f32 = 0.93;
+
+/// One puff of a bank: an ellipsoid, in the footprint's own frame (x and z in cells from its corner, y up from the ground).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Puff {
+    pub centre: Vec3,
+    pub radii: Vec3,
+}
+
+/// The size of a puff laid `edge` of the way out from the middle of the footprint to its nearest edge: smaller towards the edge, so
+/// the bank has no straight side.
+pub(super) fn size_at(edge: f32) -> f32 {
+    if edge < RINGS[0] {
+        SIZES[0]
+    } else if edge < RINGS[1] {
+        SIZES[1]
+    } else {
+        SIZES[2]
+    }
+}
+
+/// FNV-1a over the map's id: the one number the bank of a map is laid from, the same on every run and every machine.
+fn id_seed(id: &str) -> u64 {
+    id.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+/// SplitMix64's step: the `k`th number of the sequence that starts at `seed`, as a fraction in [0, 1).
+fn unit(seed: u64, k: u64) -> f32 {
+    let mut z = seed.wrapping_add(k.wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    (z >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The bank over a map of `w` by `h` cells (FL-9), laid by a fixed rule from the map's id: a grid of `SPACING` cells, in three layers
+/// (on the ground, in the middle of the band, at its top), one puff to a place, moved within its place by numbers drawn from the id.
+/// A puff is large in the middle of the footprint and small at its edge, and lies wholly inside the footprint and the band.
+pub(super) fn bank(id: &str, w: f32, h: f32) -> Vec<Puff> {
+    let seed = id_seed(id);
+    let (nx, nz) = ((w / SPACING).ceil() as u32, (h / SPACING).ceil() as u32);
+    let mut out = Vec::new();
+    let mut k = 0u64;
+    for layer in 0..3u32 {
+        for i in 0..nx {
+            for j in 0..nz {
+                let (ux, uz, uy) = (unit(seed, k), unit(seed, k + 1), unit(seed, k + 2));
+                k += 3;
+                let (x, z) = ((i as f32 + ux) * SPACING, (j as f32 + uz) * SPACING);
+                let (x, z) = (x.min(w), z.min(h));
+                let edge = ((x - w / 2.).abs() / (w / 2.)).max((z - h / 2.).abs() / (h / 2.));
+                let r = size_at(edge).min(w / 2.).min(h / 2.);
+                let ry = r * FLAT;
+                let rise = ((layer as f32 / 2.) + (uy - 0.5) * 0.3).clamp(0., 1.);
+                out.push(Puff {
+                    centre: Vec3::new(x.clamp(r, w - r), ry + rise * (BAND - 2. * ry), z.clamp(r, h - r)),
+                    radii: Vec3::new(r, ry, r),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The maps, with where each lies from `here`, that the cloud stands over: the connected maps within two of `here` whose sky is
+/// closed to him (FL-9). `here` has none: he is over it.
+pub(super) fn closed_over(world: &firered_native_prototype::World, here: &str, pass: &Pass) -> Vec<(String, Vec3)> {
+    super::presentation::neighbourhood(world, here, 2)
+        .into_iter()
+        .filter(|(id, _)| id != here && flight::open(world.map(id), pass).is_err())
+        .collect()
+}
+
+/// The colour of a puff's vertex at `y` (-1 at the bottom of the puff, 1 at its top), in linear colour: white at the bottom, the sky's
+/// own colour at the top, so no top edge shows against the sky.
+fn shade(sky: [f32; 3], y: f32) -> [f32; 4] {
+    let t = ((y + 1.) / 2.).clamp(0., 1.);
+    let c = Color::srgb(1. + (sky[0] - 1.) * t, 1. + (sky[1] - 1.) * t, 1. + (sky[2] - 1.) * t).to_linear();
+    [c.red, c.green, c.blue, OPACITY]
+}
+
+/// Paints the puff mesh (a unit sphere) from white at its bottom to `sky` at its top.
+fn paint(mesh: &mut Mesh, sky: [f32; 3]) {
+    let colours: Vec<[f32; 4]> = mesh
+        .attribute(Mesh::ATTRIBUTE_POSITION)
+        .and_then(|a| a.as_float3())
+        .map(|p| p.iter().map(|v| shade(sky, v[1])).collect())
+        .expect("the puff sphere has positions");
+    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colours);
+}
+
 /// While he is in the sky, a cloud over every connected map the sky of which is closed to him, rebuilt when the map he is over, the
-/// sky or what he holds changes.
+/// sky or what he holds changes; its top takes the colour of the hour's sky as the hour moves on.
 pub(super) fn clouds(
     mut c: Commands,
     s: Res<Simulation>,
+    look: Res<super::daynight_scene::DayLook>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     existing: Query<Entity, With<Cloud>>,
     mut shown: Local<Option<(String, bool, Pass)>>,
+    mut puff: Local<Option<(Handle<Mesh>, [f32; 3])>>,
 ) {
+    let sky = {
+        let c = look.sky().to_srgba();
+        [c.red, c.green, c.blue]
+    };
     let key = (s.game.map.clone(), s.game.sky.is_some(), s.game.sky_pass.clone());
     if shown.as_ref() == Some(&key) {
+        if let Some((handle, painted)) = puff.as_mut() {
+            if *painted != sky {
+                if let Some(mut m) = meshes.get_mut(&*handle) {
+                    paint(&mut m, sky);
+                }
+                *painted = sky;
+            }
+        }
         return;
     }
     *shown = Some(key);
@@ -179,20 +295,91 @@ pub(super) fn clouds(
     if s.game.sky.is_none() {
         return;
     }
-    let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.93), alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
-    let mesh = meshes.add(Cuboid::new(1., 1., 1.));
-    for (id, offset) in super::presentation::neighbourhood(&s.world, &s.game.map, 2) {
+    let material = materials.add(StandardMaterial { base_color: Color::WHITE, alpha_mode: AlphaMode::Blend, unlit: true, ..default() });
+    let mut sphere = Sphere::new(1.).mesh().uv(16, 10);
+    paint(&mut sphere, sky);
+    let mesh = meshes.add(sphere);
+    *puff = Some((mesh.clone(), sky));
+    for (id, offset) in closed_over(&s.world, &s.game.map, &s.game.sky_pass) {
         let m = s.world.map(&id);
-        if id == s.game.map || flight::open(m, &s.game.sky_pass).is_ok() {
-            continue;
+        // The footprint's corner is half a cell out from the first cell's middle.
+        let corner = offset + Vec3::new(-0.5, 0., -0.5);
+        for p in bank(&id, m.width() as f32, m.height() as f32) {
+            c.spawn((
+                Cloud,
+                NotShadowCaster,
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material.clone()),
+                Transform::from_translation(corner + p.centre).with_scale(p.radii),
+            ));
         }
-        let (w, h) = (m.width() as f32, m.height() as f32);
-        c.spawn((
-            Cloud,
-            NotShadowCaster,
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            Transform::from_translation(offset + Vec3::new(w / 2. - 0.5, 11., h / 2. - 0.5)).with_scale(Vec3::new(w, 22., h)),
-        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world() -> firered_native_prototype::World {
+        firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// FL-9: the same map is the same bank every time; two maps are not the same bank.
+    #[test]
+    fn a_map_gets_the_same_puffs_every_time() {
+        let a = bank("route1", 20., 30.);
+        assert_eq!(a, bank("route1", 20., 30.));
+        assert_ne!(a, bank("route2", 20., 30.));
+        assert!(!a.is_empty());
+    }
+
+    /// No puff reaches past the footprint or the band, on every map of the game (the world's real sizes).
+    #[test]
+    fn no_puff_lies_outside_the_footprint_or_above_the_band() {
+        let w = world();
+        for m in &w.maps {
+            let (mw, mh) = (m.width() as f32, m.height() as f32);
+            let puffs = bank(&m.id, mw, mh);
+            assert!(!puffs.is_empty(), "{} has a bank", m.id);
+            for p in &puffs {
+                let (c, r) = (p.centre, p.radii);
+                assert!(c.x - r.x >= 0. && c.x + r.x <= mw, "{}: {p:?} past the width {mw}", m.id);
+                assert!(c.z - r.z >= 0. && c.z + r.z <= mh, "{}: {p:?} past the depth {mh}", m.id);
+                assert!(c.y - r.y >= 0. && c.y + r.y <= BAND, "{}: {p:?} outside the band", m.id);
+            }
+        }
+    }
+
+    /// Three sizes, large in the middle and small at the edge; a big footprint shows all three.
+    #[test]
+    fn the_puffs_are_large_in_the_middle_and_small_at_the_edge() {
+        assert_eq!((size_at(0.), size_at(0.5), size_at(0.9)), (6., 4., 2.5));
+        let puffs = bank("route1", 40., 40.);
+        for size in SIZES {
+            assert!(puffs.iter().any(|p| p.radii.x == size), "a puff of radius {size}");
+        }
+    }
+
+    /// A map whose sky is open to him gets no cloud; one whose sky is closed does.
+    #[test]
+    fn a_map_whose_sky_is_open_gets_none() {
+        let w = world();
+        let mut pass = Pass { modern: true, fly: true, badges: 1 << 2, ..Default::default() };
+        let shut = closed_over(&w, "route1", &pass);
+        assert!(shut.iter().any(|(id, _)| id == "pallet"), "pallet is closed: he has not stood there");
+        pass.stood = vec!["pallet".to_string()];
+        let after = closed_over(&w, "route1", &pass);
+        assert!(!after.iter().any(|(id, _)| id == "pallet"), "pallet is open: its bank is gone");
+        assert!(after.iter().all(|(id, _)| flight::open(w.map(id), &pass).is_err() && id != "route1"));
+    }
+
+    /// The puff is white at its bottom and the sky's own colour at its top.
+    #[test]
+    fn a_puff_is_white_below_and_the_sky_above() {
+        let sky = [0.25, 0.5, 0.75];
+        let (bottom, top) = (shade(sky, -1.), shade(sky, 1.));
+        let (white, blue) = (Color::srgb(1., 1., 1.).to_linear(), Color::srgb(0.25, 0.5, 0.75).to_linear());
+        assert_eq!(&bottom[..3], &[white.red, white.green, white.blue]);
+        assert_eq!(&top[..3], &[blue.red, blue.green, blue.blue]);
     }
 }
