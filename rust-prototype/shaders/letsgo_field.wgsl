@@ -125,6 +125,7 @@ struct FadeData {
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
     shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
+    f: vec4<f32>, // x how far a solid thing on the line may be thinned: 0.85 under an open sky, 1 in a map with no sky (letsgo_material::fade_most)
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -462,7 +463,7 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // past 60 percent, so it is see-through, not opened: the inside of a house is never shown through a hole.
         let building = (lg.flags & F_BUILDING) != 0u;
         let radius = select(fade_data.b.w, fade_data.b.w * 0.45, building);
-        let most = select(0.85, 0.6, building);
+        let most = select(fade_data.f.x, 0.6, building);
         let near = 1.0 - smoothstep(0.6 * radius, radius, off);
         let between = smoothstep(0.02, 0.1, t) * (1.0 - smoothstep(0.85, 0.95, t));
         var amount = fade_data.a.w * above * near * between * most;

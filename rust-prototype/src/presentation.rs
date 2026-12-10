@@ -5354,6 +5354,58 @@ mod tests {
         assert_eq!(fit_scale(0.5, 1., 1., 1.), 0.75, "scaled down by a quarter at most; the rest is listed");
     }
 
+    /// D-1017 census (run by a PC job, `--ignored --nocapture`): for every walkable cell of every map with no sky and not a room
+    /// (a cave), the game's own camera (`eased_view`, `eye_of`, on foot, the default pitch, the camera south of the player) is
+    /// placed and the line from the eye to the head is walked in tenths of a metre; the cell counts if a point of it is inside rock:
+    /// a tall blocking tile that is not terrain-walkable (the boom's own `solid`, below 3.6 high) or a cell the Let's Go models cover
+    /// by half or more (the boom's own `faded` test). It prints the counts and each map's first cells; it asserts only that it
+    /// looked at caves and that the import has their scenery.
+    #[test]
+    #[ignore = "census: needs the Let's Go import (FR3D_ASSETS = its assets folder); run by a PC job with --nocapture"]
+    fn census_of_cave_cells_whose_eye_to_head_line_passes_through_rock() {
+        use firered_native_prototype::riding::{CAMERA_BOOM, CAMERA_PITCH, CAMERA_TARGET};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let assets = std::env::var_os("FR3D_ASSETS").expect("FR3D_ASSETS names the import's assets folder");
+        let scenery = models::scenery_from(&std::path::Path::new(&assets).join("letsgo/scenery.json"));
+        assert!(!scenery.scenes.is_empty(), "the import has no Let's Go scenery");
+        let (mut maps, mut cells, mut through) = (0, 0, 0);
+        for m in world.maps.iter().filter(|m| m.closed_over() && !m.indoor) {
+            let id = m.id.as_str();
+            let drawn = scenery.scenes.contains_key(id);
+            let (mut walkable, mut hit) = (0, Vec::new());
+            for z in 0..m.tiles.len() as i32 {
+                for x in 0..m.tiles[z as usize].len() as i32 {
+                    if !m.terrain_walkable(Cell(x, z)) {
+                        continue;
+                    }
+                    walkable += 1;
+                    let head = head_of(&scenery, drawn, id, [x as f32, z as f32]);
+                    let (lifted, boom) = eased_view(&world, id, &scenery, drawn, head, 0., CAMERA_PITCH, CAMERA_BOOM);
+                    let direction = boom_direction(0., lifted);
+                    let eye = eye_of(head, direction, boom, |ex, ez| scenery.ground(drawn, id, ex, ez));
+                    let length = eye.distance(head);
+                    let rock = (1..=(length * 10.) as i32).any(|k| {
+                        let p = head + (eye - head).normalize_or_zero() * (k as f32 * 0.1);
+                        let cell = Cell(p.x.round() as i32, p.z.round() as i32);
+                        let up = p.y - scenery.ground(drawn, id, p.x, p.z);
+                        let tall = m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X' && !m.terrain_walkable(cell);
+                        let covered = scenery.heights.get(id).is_some_and(|g| drawn && g.covered(cell.0, cell.1) >= 0.5);
+                        up < 3.6 && (tall || covered)
+                    });
+                    if rock {
+                        hit.push((x, z));
+                    }
+                }
+            }
+            println!("CENSUS {id}: walkable {walkable}, eye-to-head line through rock {}, scenery {drawn}; first cells {:?}", hit.len(), &hit[..hit.len().min(6)]);
+            maps += 1;
+            cells += walkable;
+            through += hit.len();
+        }
+        println!("CENSUS TOTAL: {maps} cave maps, {cells} walkable cells, {through} with the line through rock (CAMERA_TARGET {CAMERA_TARGET})");
+        assert!(maps > 0, "no cave map was looked at");
+    }
+
     /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
     #[test]
     fn a_piece_keeps_its_height_and_each_floor_axis_is_squeezed_alone() {

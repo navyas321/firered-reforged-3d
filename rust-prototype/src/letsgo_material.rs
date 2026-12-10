@@ -182,9 +182,21 @@ pub(super) struct FadeParams {
     /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
     /// zeroed buffer is no shade.
     pub(super) shade: Vec4,
+    /// x how far the fade may thin a solid thing on the line (`fade_most`): the shader's cap, 0.85 under an open sky, 1 in a map with no sky.
+    f: Vec4,
 }
 
-/// The buffer's bytes (a fixed 96: six vectors), the same layout the shader reads.
+/// How far S-12 may thin a solid thing on the eye-to-head line: 85 percent under an open sky (a dither that leaves 15), COMPLETELY in a map
+/// with no sky (`Map::closed_over`: a cave, or a closed tileset), where the rock between the camera and RED is a cutaway as Let's Go's own
+/// cave models are (D-1017, row look-mt-moon-1f-grey-haze-player-faint): the last 15 percent of the rock that fills the lens at a cave's
+/// arrival cell lay over the whole picture as a grey screen-door veil. The dithered edge between 0.6 and 1 of the radius stays (the shader's
+/// `near`); only the cap inside it changes. A building keeps its own 0.6. (The fade acts only where the map is not `indoor`, so rooms are
+/// unchanged.)
+pub(super) fn fade_most(closed_over: bool) -> f32 {
+    if closed_over { 1. } else { 0.85 }
+}
+
+/// The buffer's bytes (a fixed 112: seven vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -880,8 +892,9 @@ pub(super) fn fade(
         (Vec4::ZERO, Vec4::ZERO)
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
+    let most = fade_most(s.world.map(&s.game.map).closed_over());
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, 0., 0., 0.) };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
         return;
     }
     *last = Some(want);
@@ -1475,6 +1488,53 @@ mod tests {
         assert!(!uses_ramp(Some("picture")));
     }
 
+    /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
+    /// from the bytes `upload_fade` writes, through the real `fade` system on the real maps: Viridian Forest (a route under the sky) and
+    /// Mt. Moon 1F (MAP_TYPE_UNDERGROUND on the cave tileset, not `indoor`, so the fade acts there).
+    #[test]
+    fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
+        use super::*;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (map, closed, cap) in [("viridian_forest", false, 0.85f32), ("mt_moon_1f", true, 1.0f32)] {
+            assert_eq!(world.map(map).closed_over(), closed, "{map}");
+            assert!(!world.map(map).indoor, "{map}: the fade acts on it");
+            let game = firered_native_prototype::Game::new(&world, map);
+            let mut prefs = crate::Preferences::load(Default::default());
+            prefs.letsgo_scenery = true;
+            prefs.third_person = true;
+            let mut app = App::new();
+            app.insert_resource(crate::Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::new(10., 0., 10.),
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            })
+            .insert_resource(prefs)
+            .insert_resource(crate::battle_screen::Screen::new(false))
+            .init_resource::<Time<Real>>()
+            .init_resource::<super::FadeLine>()
+            .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+            .init_resource::<super::FadeBuffer>()
+            .add_systems(Update, super::fade);
+            app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.))));
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
+            app.update();
+            let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
+            let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 112), "{map}: the fade is on and its cap is {cap}");
+        }
+    }
+
     /// 0.17.0 camera-foliage fade, through the real path: RED walks behind a scenery piece (the camera, RED and the piece in the
     /// world's own systems, no window), `fade` runs, and the piece's place is on the line the shader reads. The line reaches the
     /// GPU buffer in place: the buffer's own asset is never written (that would make a new GPU buffer the materials' bind groups
@@ -1544,7 +1604,8 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 96), "the shade the weather wrote stays, in the sixth vector of 96 bytes");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 112), "the shade the weather wrote stays, in the sixth vector of 112 bytes");
+        assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
             let line = head - eye;
