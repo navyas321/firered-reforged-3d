@@ -3200,11 +3200,12 @@ mod tick_frame_tests {
         (s, to, calls, ran)
     }
 
-    /// The step's events run once, on the tick the step ended, before the next tick moves him, at the game's own speed (1 tick a frame) and at
-    /// 4x (4 ticks a frame): the frame runs on into the next step's ticks (the held key begins it on the very next tick), and every tick due
-    /// runs. At 4x the line stopped the frame on the step's end and ran one tick a frame.
+    /// The hook (a recorder: the real `step_events` is not run here) is called once, on the tick the step ended, with no step under way, at the
+    /// game's own speed (1 tick a frame: only one tick is due, so this shows the call is made, and once) and at 4x (4 ticks a frame: the frame
+    /// runs on into the next step's ticks, the held key begins it on the very next tick, and every tick due runs). The line stopped the frame
+    /// on the step's end and ran one tick a frame, so only the 4x case separates the two loops.
     #[test]
-    fn a_step_ends_on_a_trigger_cell_its_events_run_once_before_the_next_tick_at_1x_and_at_4x() {
+    fn a_steps_events_are_called_once_on_the_tick_it_ended_and_every_tick_due_runs_at_4x() {
         for speed in [1u64, 4] {
             let (s, to, calls, ran) = frame(speed as f64, 1, false);
             assert_eq!(calls.len(), 1, "{speed}x: the step's events run once");
