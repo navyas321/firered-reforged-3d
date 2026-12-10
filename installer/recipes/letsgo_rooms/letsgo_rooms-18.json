@@ -1,0 +1,8 @@
+{
+  "id": "letsgo_rooms-18",
+  "was": 18,
+  "areas": "all",
+  "changes": "no invisible walls in rooms: a cell that blocks you is never open floor (the Pewter Museum's reception counter and every counter, desk or computer a room draws shorter than FireRed's), the Pewter Museum's stairs are real, lit stairs from the floor up, and every door's mat is as wide as its door and lies on the floor; the rooms you already have keep their look elsewhere",
+  "gains": "rooms with no invisible walls and the Pewter Museum's real stairs",
+  "at": 17
+}

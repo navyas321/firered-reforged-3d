@@ -289,13 +289,22 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     if let Some(line) = settle_starter(data, &actor_data, &mut saved.state) {
         eprintln!("{line}");
     }
-    for (map_id, templates) in &saved.actors {
+    for (map_id, templates) in &mut saved.actors {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
         let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
+        // A person a later version moved to another map or took out (the two Alolan traders left the Cerulean Center for the badge house
+        // in 0.17.5) is a saved template for an object the map no longer has: `Actors::load` gives a template to the object it names and
+        // to no other, so it holds nothing the game can use. It is left out; every template that remains is still checked.
+        templates.retain(|t| {
+            let known = definitions.objects.iter().any(|o| o.local_id == t.local_id);
+            if !known {
+                eprintln!("[saves] the saved person {} of {map_id} is not in that map any more (a later version moved or removed it): left out", t.local_id);
+            }
+            known
+        });
         let mut ids = std::collections::HashSet::new();
-        for t in templates {
+        for t in templates.iter() {
             if !ids.insert(t.local_id)
-                || !definitions.objects.iter().any(|o| o.local_id == t.local_id)
                 || t.at.0 < 0
                 || t.at.1 < 0
                 || t.at.0 >= map.width() as i32
@@ -1146,6 +1155,104 @@ pub(crate) mod tests {
             assert!(session.error.is_empty(), "{name}: {}", session.error);
             assert!(!session.state.party.is_empty(), "{name}: the team");
             assert!(world.maps.iter().any(|m| m.id == game.map), "{name}: the position");
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    /// The saves on the owner's PC written before 0.17.5 (D-922, D-923): then the two Alolan traders stood in the Cerulean Center, so the
+    /// saves hold a template for each (ids 210 and 211 in `cerulean_center`), and from 0.17.5 they stand in the badge house
+    /// (`cerulean_house1`, 469a72a97). A saved person the map no longer has is left out at load; v0.19.2 refused the whole save for it
+    /// ("Invalid saved actor template"): SAVE 2, SAVE 3 and the AUTOSAVE showed CAN'T BE READ. Each: its card (place, badges, time).
+    const OWNER_SAVES: [(&str, &str, usize, u64); 4] = [
+        ("pre-0.18.0-owner-save-1-format-2.json", "Pallet Town", 0, 0),
+        ("pre-0.18.0-owner-save-2.json", "Vermilion City", 3, 40671),
+        ("pre-0.18.0-owner-save-3.json", "S.S. Anne 1F Corridor", 2, 35063),
+        ("pre-0.18.0-owner-autosave.json", "Vermilion City", 3, 41011),
+    ];
+
+    #[test]
+    fn the_owners_saves_from_before_0_18_0_load_and_give_their_cards() {
+        let (world, data) = (world(), Data::source());
+        for (name, place, badges, seconds) in OWNER_SAVES {
+            let file = Path::new("tests/fixtures").join(name);
+            let card = read_summary(&file, &data, &world).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((card.place.as_str(), card.badges, card.play_seconds), (place, badges, seconds), "{name}: its card");
+            let copy = std::env::temp_dir().join(format!("fr3d-owner-{}-{name}", std::process::id()));
+            std::fs::copy(&file, &copy).unwrap();
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    /// Only the two traders' templates are left out of save 3 (and only because their objects are not in the Cerulean Center); every
+    /// other saved person stays, with the cell and movement it was saved with.
+    #[test]
+    fn a_saved_person_the_map_no_longer_has_is_left_out_and_nothing_else_is() {
+        let (world, data) = (world(), Data::source());
+        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let loaded = read_save(file, &data, &world).unwrap();
+        for (map, templates) in raw["actors"].as_object().unwrap() {
+            let kept: Vec<u64> = loaded.actors[map].iter().map(|t| u64::from(t.local_id)).collect();
+            let was: Vec<u64> = templates.as_array().unwrap().iter().map(|t| t["local_id"].as_u64().unwrap()).collect();
+            let gone: Vec<u64> = was.iter().copied().filter(|id| !kept.contains(id)).collect();
+            if map == "cerulean_center" {
+                assert_eq!(gone, [210, 211], "the two Alolan traders, now in the badge house");
+            } else {
+                assert!(gone.is_empty(), "{map}: nothing else is left out, not {gone:?}");
+            }
+            for t in &loaded.actors[map] {
+                let saved = templates.as_array().unwrap().iter().find(|s| s["local_id"] == t.local_id).unwrap();
+                assert_eq!((saved["at"][0].as_i64().unwrap(), saved["at"][1].as_i64().unwrap(), saved["movement"].as_u64().unwrap()), (i64::from(t.at.0), i64::from(t.at.1), u64::from(t.movement)), "{map} {}", t.local_id);
+            }
+        }
+    }
+
+    /// The check stays for a saved person whose object the map has: a wrong cell, a wrong movement, or the same person twice refuses the save.
+    #[test]
+    fn a_wrong_template_for_an_object_the_map_has_still_refuses_the_save() {
+        let (world, data) = (world(), Data::source());
+        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let cases: [(&str, fn(&mut Vec<serde_json::Value>)); 4] = [
+            ("a cell beyond the map", |t| t[0]["at"] = serde_json::json!([-1, 0])),
+            ("a movement no one has", |t| t[0]["movement"] = serde_json::json!(0x51)),
+            ("the same person twice", |t| t.push(t[0].clone())),
+            ("a cell past the map's far edge", |t| t[0]["at"] = serde_json::json!([9999, 9999])),
+        ];
+        for (what, change) in cases {
+            let mut json = raw.clone();
+            change(json["actors"]["cerulean_center"].as_array_mut().unwrap());
+            let copy = std::env::temp_dir().join(format!("fr3d-wrong-{}-{}.json", std::process::id(), what.len()));
+            std::fs::write(&copy, serde_json::to_vec(&json).unwrap()).unwrap();
+            let refused = read_summary(&copy, &data, &world);
+            let _ = std::fs::remove_file(&copy);
+            assert_eq!(refused.err().as_deref(), Some("Invalid saved actor template"), "{what}");
+        }
+    }
+
+    /// The standing rule (D-923): every saved game kept in tests/fixtures (one per released minor version, and the owner's own) loads at
+    /// the tip, whichever version wrote it. A release adds the save its own build writes (tests/fixtures/v<version>-save-*.json).
+    #[test]
+    fn every_saved_game_kept_in_the_fixtures_loads() {
+        let world = world();
+        let mut names: Vec<String> = std::fs::read_dir("tests/fixtures")
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.contains("save") && n.ends_with(".json"))
+            .collect();
+        names.sort();
+        assert!(names.len() >= 11, "the kept saves: {names:?}");
+        for name in names {
+            let copy = std::env::temp_dir().join(format!("fr3d-kept-{}-{name}", std::process::id()));
+            std::fs::copy(Path::new("tests/fixtures").join(&name), &copy).unwrap();
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
             let _ = std::fs::remove_file(copy);
         }
     }

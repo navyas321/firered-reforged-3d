@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import area_rules, terrain, import_letsgo_field as imp, world_fit  # noqa: E402
+import area_rules, game_data, terrain, import_letsgo_field as imp, world_fit  # noqa: E402
 
 
 def rows_map(mid, rows, **kw):
@@ -168,7 +168,7 @@ def test_755_no_town_s_imported_ledge_has_a_trench():
         import pytest
         pytest.skip('FIRERED_LETSGO_ASSETS is not set')
     import json
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data', 'world.json')
+    world = game_data.data_file('world.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
     maps = {m['id']: m for m in json.load(open(world, encoding='utf-8'))['maps']}
     found = {}
     for t in ('viridian', 'pewter', 'cerulean', 'celadon', 'fuchsia', 'saffron'):

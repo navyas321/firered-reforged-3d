@@ -1,0 +1,12 @@
+{
+  "group": "letsgo_people",
+  "folder": "assets/models",
+  "from": "Let's Go",
+  "stages": [
+    "import_letsgo_trainers.py"
+  ],
+  "needs": [
+    "letsgo_scenery"
+  ],
+  "recipe": 9
+}
