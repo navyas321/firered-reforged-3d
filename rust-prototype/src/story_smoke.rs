@@ -2340,7 +2340,7 @@ mod tests {
         assert_eq!(pending.iter(app.world()).count(), 1, "one picture is queued");
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A frame the walker leaves early (`drive` returns before it asks) asks for no picture: the due still of the frame before is forgotten
@@ -2355,7 +2355,7 @@ mod tests {
         app.insert_resource(sm).add_systems(Update, forget_due_still);
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().still_due, None);
-        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// story-stills-taken-mid-print: a beat's picture waits while the box is still printing the line (K02.1 story-01 showed "A"), and is taken
