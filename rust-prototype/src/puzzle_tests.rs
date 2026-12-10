@@ -261,7 +261,7 @@ mod boulder_tests {
 
     /// Seafoam Islands through the real path (#674 only proves a plan exists): for each hole of each floor the solver's pushes are made by the player,
     /// each as the keys the game reads (`Game::tick`, STRENGTH on, the walk to the cell behind the boulder and the key into it: `Game::push_boulder`),
-    /// and at the end the boulder is gone down that hole and the others are where they were.
+    /// and at the end the boulder that the last push put on that hole is gone (every boulder was there before that push).
     #[test]
     fn every_seafoam_hole_is_plugged_by_walking_and_pushing_through_the_game() {
         let world = world();
@@ -273,9 +273,14 @@ mod boulder_tests {
                 let (from, plan) = f.plan_from_any_way_in(&world, &|_, boulders, _| boulders.len() < n).unwrap_or_else(|| panic!("{floor}: no plan for the hole at {h:?}"));
                 let mut real = Real::new(&f, &world, from);
                 assert_eq!(real.boulders(), n, "{floor}: the boulders of the floor");
-                for (at, d) in &plan {
+                // Only the hole at `h` is open: the last push is the one that puts a boulder on it, and until then every boulder is there.
+                let (last, before) = plan.split_last().unwrap_or_else(|| panic!("{floor}: the plan for the hole at {h:?} has no push"));
+                for (at, d) in before {
                     real.push(*at, *d);
+                    assert_eq!(real.boulders(), n, "{floor}: a boulder fell before the last push (the hole at {h:?}), at the push {at:?} {d:?}");
                 }
+                assert_eq!(last.0.offset(last.1), *h, "{floor}: the last push puts the boulder on the hole at {h:?}");
+                real.push(last.0, last.1);
                 assert_eq!(real.boulders(), n - 1, "{floor}: the boulder went down the hole at {h:?} after {} pushes", plan.len());
             }
         }
@@ -291,14 +296,14 @@ mod boulder_tests {
             let first = entrance(&world, floor, f.map().warps[0].at);
             for w in f.map().warps.iter().skip(1) {
                 let (target, to) = (w.at, entrance(&world, floor, w.at));
-                let plan = f.plan(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == target || *c == to)).unwrap_or_else(|| panic!("{floor}: no plan to {target:?}"));
+                let plan = f.plan(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == to)).unwrap_or_else(|| panic!("{floor}: no plan to {target:?}"));
                 let mut real = Real::new(&f, &world, first);
                 for (at, d) in &plan {
                     real.push(*at, *d);
                 }
-                let keys = real.walk(&|g| g.map != floor || g.position == to).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way to the exit at {target:?}", plan.len()));
+                let keys = real.walk(&|g| g.map == floor && g.position == to).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way to the exit at {target:?}", plan.len()));
                 real.press_keys(&keys);
-                assert!(real.game.map != floor || real.game.position == to, "{floor}: he walked to {to:?}");
+                assert_eq!((real.game.map.as_str(), real.game.position), (floor, to), "{floor}: he walked to the exit at {target:?} (the cell {to:?})");
             }
         }
     }
