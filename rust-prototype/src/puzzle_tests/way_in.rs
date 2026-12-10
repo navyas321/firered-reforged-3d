@@ -21,17 +21,18 @@ impl Abilities {
     pub const ALL: Abilities = Abilities { surf: true, cut: true, rock_smash: true };
 }
 
-/// `collision` with the player's field moves on, as FireRed's rules read them: SURF takes the water he faces (surfable water that is not the waterfall,
-/// `Map::water`) as no collision, whether it is walled by its own bits or stands at another elevation (the pond at elevation 1 under land at 3), and a surfer
-/// swims on from one water cell to the next; a surfer facing land of another elevation steps onto it (CanStopSurfing, field_player_avatar.c: the clash that
-/// stops a walker does not stop a surfer coming ashore, `Game::stop_surfing`); CUT or ROCK SMASH make the tree or the rock on the cell he faces none. Any other
-/// object, wall, ledge or edge stays what `collision` says.
-pub fn collision_with(world: &World, id: &str, p: Cell, elevation: u8, d: Cell, can: Abilities, surfing: bool) -> Collision {
+/// `collision` with the player's field moves on, as the game reads them. SURF is begun from land of height 3 (`kept`, `Game::elevation`) at the water he faces
+/// when that is what `surf::facing` answers `Ask::Surf` for: the cell is water to surf on (`Map::water`, not fast water, not the waterfall, nobody on it) and
+/// only the elevation stops a walker there (`Collision::Elevation`); water walled by its own bits is never surfable. A surfer then moves by plain `collision`
+/// (the water cell to the next, and ashore as `Game::stop_surfing` lets him: CanStopSurfing, land of height 3 with no object of height 0 or 3). CUT or ROCK SMASH
+/// make the tree or the rock on the cell he faces none. Any other object, wall, ledge or edge stays what `collision` says.
+#[allow(clippy::too_many_arguments)]
+pub fn collision_with(world: &World, id: &str, p: Cell, elevation: u8, kept: u8, d: Cell, can: Abilities, surfing: bool) -> Collision {
     let base = collision(world, id, p, elevation, d);
     let Some((target, q)) = world.destination(id, p.offset(d)) else { return base };
     let m = world.map(&target);
     let here: Vec<_> = m.npcs.iter().filter(|n| n.claims(q)).collect();
-    if can.surf && m.water(q) && here.is_empty() && matches!(base, Collision::Impassable | Collision::Elevation) {
+    if can.surf && !surfing && kept == crate::surf::LAND && base == Collision::Elevation && m.water(q) && m.behavior(q) != crate::surf::MB_FAST_WATER && here.is_empty() {
         return Collision::None;
     }
     // Game::stop_surfing (surf.rs, CanStopSurfing): only land of height 3 with no object of height 0 or 3 on it.
@@ -54,7 +55,7 @@ fn e_or(current: u8, cell: u8) -> u8 {
 /// Where the player stands: the map, his cell, his elevation, and whether he surfs.
 type Stand = (String, Cell, u8, bool);
 
-/// Where one press of `d` leaves the player (None when it does not move him). A ledge is jumped: he lands two cells on when that cell has no collision.
+/// Where one press of `d` leaves the player (None when it does not move him). A ledge is jumped: he lands two cells on when that cell is walkable.
 fn press(world: &World, (id, at, elevation, surfing): &Stand, d: Cell, can: Abilities) -> Option<Stand> {
     let arrive = |target: String, q: Cell| -> Stand {
         let m = world.map(&target);
@@ -64,17 +65,17 @@ fn press(world: &World, (id, at, elevation, surfing): &Stand, d: Cell, can: Abil
     };
     // The elevation a step is checked against is FireRed's currentElevation, from the game's own rule (step_elevation, also Game::collision_elevation).
     let checked = |map: &str, cell: Cell| crate::step_elevation(world, map, cell, *elevation);
-    match collision_with(world, id, *at, checked(id, *at), d, can, *surfing) {
+    match collision_with(world, id, *at, checked(id, *at), *elevation, d, can, *surfing) {
         Collision::None => {
             let (target, q) = world.destination(id, at.offset(d))?;
             Some(arrive(target, q))
         }
+        // The jump (Game::advance): two cells on, and the landing must be walkable; nothing else about it is looked at.
         Collision::Ledge => {
-            let (over, ledge) = world.destination(id, at.offset(d))?;
-            if collision_with(world, &over, ledge, checked(&over, ledge), d, can, false) != Collision::None {
+            let (target, q) = world.destination(id, at.offset(Cell(d.0 * 2, d.1 * 2)))?;
+            if !world.map(&target).walkable(q) {
                 return None;
             }
-            let (target, q) = world.destination(&over, ledge.offset(d))?;
             Some(arrive(target, q))
         }
         _ => None,
@@ -119,7 +120,7 @@ fn the_way_in_to_tanoby_key_is_open_from_the_canyons_entrance() {
 }
 
 /// The rig has an effect on the canyon and changes nothing it does not name: with no move it answers what `collision` does at every cell and way of the three
-/// maps; with the moves it differs only where the cell faced is water (SURF), holds a tree or a rock (CUT, ROCK SMASH), or a surfer comes ashore; and on the
+/// maps; with the moves it differs only where the cell faced is water (SURF, begun where `surf::facing` says Ask::Surf), holds a tree or a rock (CUT, ROCK SMASH), or a surfer comes ashore; and on the
 /// canyon the moves reach cells the walker cannot (the pond at elevation 1, walled off from the land at 3 by the elevation clash alone).
 #[test]
 fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
@@ -134,14 +135,20 @@ fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
                     for e in [0u8, 3] {
                         for surfing in [false, true] {
                             let plain = collision(&world, &id, p, e, d);
-                            assert_eq!(collision_with(&world, &id, p, e, d, Abilities::default(), surfing), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
-                            let with = collision_with(&world, &id, p, e, d, Abilities::ALL, surfing);
+                            assert_eq!(collision_with(&world, &id, p, e, e, d, Abilities::default(), surfing), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
+                            let with = collision_with(&world, &id, p, e, e, d, Abilities::ALL, surfing);
                             if with != plain {
                                 let (target, q) = world.destination(&id, p.offset(d)).unwrap();
                                 let tm = world.map(&target);
                                 let tree_or_rock = tm.npcs.iter().any(|n| n.claims(q) && (n.script == "EventScript_CutTree" || n.script == "EventScript_RockSmash"));
                                 let ashore = surfing && plain == Collision::Elevation && !tm.water(q) && tm.elevation(q) == 3;
                                 assert!(with == Collision::None && (tm.water(q) || tree_or_rock || ashore), "{source} {p:?} {d:?}: {plain:?} became {with:?} at {q:?}");
+                                // The surf start is the game's own answer: `surf::facing` says Ask::Surf exactly where the rig lets him step on to the water.
+                                if !surfing && e == 3 && tm.water(q) {
+                                    let mut game = Game::new(&world, &id);
+                                    (game.position, game.facing, game.elevation) = (p, d, e);
+                                    assert!(crate::surf::facing(&world, &game) == Some(crate::surf::Ask::Surf), "{source} {p:?} {d:?}: the rig opens the water at {q:?} and the game does not ask SURF");
+                                }
                             }
                         }
                     }
