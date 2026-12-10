@@ -432,6 +432,53 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
         self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))
 
+    def test_a_raised_part_stands_on_the_base_of_its_own_object_not_on_a_plant_by_height(self):
+        """The Safari Zone Office's glass table: Let's Go names a table's parts '<object><NN>_<part>_<N>', so 'table01_base_1' is the foot of
+        'table01_glass_1' ('base' is a room surface word for other parts) and the plant16 standing in the same cells is not its support, though it
+        is taller. An object with no such part still gets the tallest of the others (a PC on its desk)."""
+        R = self.R
+        self.assertEqual(R.object_of("table01_glass_1"), "table01")
+        self.assertEqual(R.object_of("table01_base_1"), "table01")
+        self.assertEqual(R.object_of("t002pc01_table01_glass_1"), "table01", "the names the Office really has carry the pack word first")
+        self.assertEqual(R.object_of("t002pc01_table01_base_1"), "table01")
+        self.assertIsNone(R.object_of("plant16"), "a name without an object word of its own")
+        self.assertIsNone(R.object_of("bm_tv011"))
+
+        class Fake:
+            def __init__(self, parts):
+                self.parts = parts  # (name, extent)
+                self.m = {"bones": [{"name": "root", "parent": -1}] + [{"name": n, "parent": 0} for n, _ in parts]}
+
+            def name(self, i):
+                return self.m["bones"][i]["name"]
+
+            def under(self, i):
+                return [i]
+
+            def extent(self, bones):
+                return self.parts[bones[0] - 1][1]
+        glass = ((0.0, 200.0), (70.0, 74.0), (0.0, 120.0))
+        base = ((10.0, 190.0), (0.0, 70.0), (10.0, 110.0))
+        plant = ((80.0, 120.0), (0.0, 75.0), (40.0, 80.0))
+        both = Fake([("table01_glass_1", glass), ("table01_base_1", base), ("plant16", plant)])
+        real = Fake([("t002pc01_table01_glass_1", glass), ("t002pc01_table01_base_1", base), ("plant16", plant)])
+        self.assertEqual(R.support(real, 1, glass), 2, "the Office's real names: the table's base, not the taller plant")
+        self.assertEqual(R.support(both, 1, glass), 2, "the table's base, not the taller plant")
+        no_base = Fake([("table01_glass_1", glass), ("plant16", plant)])
+        self.assertEqual(R.support(no_base, 1, glass), 2, "no part of its own object: the tallest of the others")
+        desk = Fake([("bm_pc01", ((0.0, 50.0), (80.0, 100.0), (0.0, 50.0))), ("desk01", ((0.0, 90.0), (0.0, 80.0), (0.0, 90.0)))])
+        self.assertEqual(R.support(desk, 1, desk.parts[0][1]), 2, "a PC on its desk is as before")
+
+    def test_the_offices_real_glass_top_stands_on_its_own_table_base(self):
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "s001r01")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        m = self.R.Model(romfs, "s001r01/s001r0101_00")
+        names = [b["name"] for b in m.m["bones"]]
+        glass = next(i for i, n in enumerate(names) if n.endswith("table01_glass_1"))
+        base = next(i for i, n in enumerate(names) if n.endswith("table01_base_1"))
+        self.assertEqual(self.R.support(m, glass, m.extent([glass])), base, "the Office's own glass top: the table's base, not a plant")
+
     def test_building_of(self):
         b = self.R.building_of
         self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
