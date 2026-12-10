@@ -487,7 +487,7 @@ DepartmentStore | 363 | bin | 0.17.3 rooms-near: named bin (was unclear: grey bo
 GameCorner | 2df | poster | 0.17.3 rooms-near: named poster (was unclear: beige square with dots: a poster or a vent)
 GameCorner | 2fc | lamp | 0.17.3 rooms-near: named lamp (was unclear: white bowl on a stand: a sink or a lamp)
 SafariZoneBuilding | 29e 29f 2a3 2a6 2a7 2af 2ba 2bb | cupboard | 0.17.3 rooms-near: named cupboard (was unclear: white boxes in grey frames: cabinets, lockers or seats)
-FuchsiaGym | 282 28a | wall | pink tiled walls
+FuchsiaGym | 282 28a | invisible wall | Koga's invisible maze: drawn as the floor's pink tiles and blocked (FireRed's collision only); the room draws the floor and nothing on it (rooms-fuchsia-gym-invisible-walls; was named wall: pink tiled walls)
 Condominiums | 351 | planter | 0.17.3 rooms-near: the roof's lawn round the pool is blocked in FireRed (a flower bed edge), named planter
 Condominiums | 323 | planter | 0.17.3 rooms-near: the roof's green tiles, blocked in FireRed on the roof's beds
 PokemonMansion | 30c | wall | 0.17.3 rooms-near: used once (B1F 25,6), blocked there: drawn as wall
