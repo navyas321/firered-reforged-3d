@@ -1222,7 +1222,7 @@ pub(super) fn drive(
                 } else {
                     return;
                 }
-            } else if let Some(open) = &battle.bag {
+            } else if let (Some(open), None) = (&battle.bag, &battle.team) {
                 // D-1014: the BAG is up for a healing item, as a player uses it: to the ITEMS pocket, the dearest potion's row of the page,
                 // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];

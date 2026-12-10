@@ -131,7 +131,7 @@ mod tests {
                 let session = app.world().resource::<super::super::persistence::Session>();
                 let lead = &screen.battle.mons[0];
                 let rows = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-                let key = if let Some(open) = &screen.bag {
+                let key = if let (Some(open), None) = (&screen.bag, &screen.team) {
                     let list = super::super::battle_screen::battle_items(session, 0);
                     match best_heal(&super::super::story_smoke::bag_heals(session, &list)) {
                         None => KeyCode::Escape,
