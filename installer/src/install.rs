@@ -70,6 +70,9 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
+    /// `--no-shortcuts` (the automatic update): Setup does not touch the shortcuts at all, neither adding nor removing; the ones
+    /// there stay as they are. An unticked box in the window is not this: `start_menu`/`desktop` false removes Setup's own shortcut.
+    pub leave_shortcuts: bool,
     /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
     /// touches the player's own entry.
     pub register: bool,
@@ -1242,8 +1245,29 @@ fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)>
     STAGES.iter().find(|(script, _)| script == &running[i]).map(|(_, name)| (i + 1, *name))
 }
 
+/// What Setup does with one of its shortcut places: make it (the player wants it), remove Setup's own (the player unticked the box),
+/// or leave it as it is (`--no-shortcuts`: the flag says do not touch shortcuts).
+#[derive(Debug, PartialEq)]
+enum ShortcutAction {
+    Make,
+    RemoveOurs,
+    Leave,
+}
+
+fn shortcut_action(leave_shortcuts: bool, wanted: bool) -> ShortcutAction {
+    if leave_shortcuts {
+        ShortcutAction::Leave
+    } else if wanted {
+        ShortcutAction::Make
+    } else {
+        ShortcutAction::RemoveOurs
+    }
+}
+
 fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
-    cx.activity("Adding shortcuts", None);
+    if !plan.leave_shortcuts {
+        cx.activity("Adding shortcuts", None);
+    }
     let dir = &plan.dir;
     let game = dir.join(GAME_EXE);
     let icon = dir.join(ICON_FILE);
@@ -1255,12 +1279,16 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
         let in_start = start.as_ref().is_some_and(|s| lnk.starts_with(s));
         let in_desk = desk.as_ref().is_some_and(|d| lnk.starts_with(d));
         let wanted = (in_start && plan.start_menu) || (in_desk && plan.desktop);
-        if !wanted {
-            // Only remove our own shortcut (unticked box); one for another copy stays.
-            if system::shortcut_points_into(&lnk, dir) {
-                let _ = std::fs::remove_file(&lnk);
+        match shortcut_action(plan.leave_shortcuts, wanted) {
+            ShortcutAction::Leave => continue,
+            ShortcutAction::RemoveOurs => {
+                // Only remove our own shortcut (unticked box); one for another copy stays.
+                if system::shortcut_points_into(&lnk, dir) {
+                    let _ = std::fs::remove_file(&lnk);
+                }
+                continue;
             }
-            continue;
+            ShortcutAction::Make => {}
         }
         let is_setup = lnk.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("Setup"));
         let (target, desc) = if is_setup {
@@ -1278,9 +1306,9 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     let made = payload::made(&mut archive);
     if plan.register {
         plan.registry.register(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
-        cx.log("shortcuts and uninstall entry added");
+        cx.log(if plan.leave_shortcuts { "uninstall entry added; shortcuts left as they are (--no-shortcuts)" } else { "shortcuts and uninstall entry added" });
     } else {
-        cx.log("shortcuts added; no uninstall entry (--no-register)");
+        cx.log(if plan.leave_shortcuts { "shortcuts left as they are (--no-shortcuts); no uninstall entry (--no-register)" } else { "shortcuts added; no uninstall entry (--no-register)" });
     }
     Ok(())
 }
@@ -1619,12 +1647,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `--no-shortcuts` leaves every shortcut as it is (the automatic update deleted the player's Start menu and Desktop shortcuts on
+    /// 12-10); an unticked box in the window removes Setup's own; a ticked box makes it.
+    #[test]
+    fn no_shortcuts_flag_leaves_them_alone_and_an_unticked_box_removes_ours() {
+        // the flag: wanted or not, nothing is made and nothing is removed
+        assert_eq!(shortcut_action(true, false), ShortcutAction::Leave);
+        assert_eq!(shortcut_action(true, true), ShortcutAction::Leave);
+        // no flag: an unticked box removes Setup's own, a ticked one makes it
+        assert_eq!(shortcut_action(false, false), ShortcutAction::RemoveOurs);
+        assert_eq!(shortcut_action(false, true), ShortcutAction::Make);
+    }
+
     #[test]
     fn a_panic_in_the_work_finishes_the_job_with_a_message() {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -1666,7 +1706,7 @@ mod tests {
         let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
         assert!(!key.0.exists(), "the throwaway key starts absent");
         let source = Source::locate(Some(zip_path)).unwrap();
-        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
