@@ -102,6 +102,10 @@ pub(super) struct Art {
     kit_signpost: Option<Handle<Scene>>,
     /// Pallet Town's white fence, one section along x, and its length in tiles (BL-3047, LS-5).
     kit_fence: Option<(Handle<Scene>, f32)>,
+    /// stills11-caves-no-exits: Let's Go's cave ladder and its cave mouth (with its size in tiles: width, height, depth), when the player's
+    /// import has them: the ways of a map the kit alone draws (world_fill::kit_cave_ways).
+    kit_ladder: Option<Handle<Scene>>,
+    kit_cave_mouth: Option<(Handle<Scene>, Vec3)>,
     kit_grass_piece: Handle<Scene>,
     /// Undergrowth for a blocked cell nothing else shows and FireRed's round bush (world_fill, WR-3, D-716): Let's Go's small tree,
     /// which Setup's kit import always writes (import_letsgo_kit.py `tree3`), loaded like every other kit piece.
@@ -521,6 +525,20 @@ pub(super) fn setup(
                 .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
                 .and_then(|v| v["fence"]["size"][0].as_f64())
                 .map(|len| (scene("letsgo/kit/fence.glb"), len as f32))
+        },
+        kit_ladder: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let file = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/ladder.glb");
+            file.exists().then(|| scene("letsgo/kit/ladder.glb"))
+        },
+        kit_cave_mouth: {
+            let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
+            let manifest = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/kit/kit.json");
+            std::fs::read_to_string(manifest)
+                .ok()
+                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+                .and_then(|v| Some(Vec3::new(v["cave_mouth"]["size"][0].as_f64()? as f32, v["cave_mouth"]["size"][1].as_f64()? as f32, v["cave_mouth"]["size"][2].as_f64()? as f32)))
+                .map(|size| (scene("letsgo/kit/cave_mouth.glb"), size))
         },
         kit_grass_piece: scene("letsgo/kit/grass.glb"),
         kit_bush: scene("letsgo/kit/tree3.glb"),
@@ -2011,6 +2029,33 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
         }
     }
 }
+/// stills11-caves-no-exits: on a map the kit alone draws, Let's Go's cave ladder on each of FireRed's ladder cells, and Let's Go's cave mouth
+/// set in the rock cell of each cave door and arrow-warp way out (world_fill::kit_cave_ways), its opening on the face one crosses walking in,
+/// facing the cell one comes from, at Let's Go's own size. An import from before the kit had them draws neither.
+fn spawn_kit_cave_ways(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, ground: Option<&models::Heights>) {
+    use super::world_fill::CaveWayKind;
+    for w in super::world_fill::kit_cave_ways(m) {
+        match w.kind {
+            CaveWayKind::Ladder => {
+                if let Some(ladder) = &a.kit_ladder {
+                    let (x, z) = (w.cell.0 as f32, w.cell.1 as f32);
+                    let y = ground.map_or(0., |g| g.at(x, z));
+                    spawn_scene(c, ladder, (geo(), Transform::from_translation(Vec3::new(x, y, z) + origin())));
+                }
+            }
+            CaveWayKind::Mouth(into) => {
+                if let Some((mouth, size)) = &a.kit_cave_mouth {
+                    // The face crossed walking in, and the piece behind it: Let's Go's mouth opens towards +z (its door opens 'down').
+                    let (fx, fz) = (w.cell.0 as f32 - into.0 as f32 / 2., w.cell.1 as f32 - into.1 as f32 / 2.);
+                    let y = ground.map_or(0., |g| g.at(w.warp.0 as f32, w.warp.1 as f32));
+                    let back = Vec3::new(into.0 as f32, 0., into.1 as f32) * (size.z / 2.);
+                    let turn = Quat::from_rotation_y((-(into.0 as f32)).atan2(-(into.1 as f32)));
+                    spawn_scene(c, mouth, (geo(), Transform::from_translation(Vec3::new(fx, y, fz) + back + origin()).with_rotation(turn)));
+                }
+            }
+        }
+    }
+}
 /// BL-3283: the cells of the buildings behind the doors the kit draws on this map (world_fill::building_body).
 fn door_bodies(m: &firered_native_prototype::Map, world: &firered_native_prototype::World, drawn: &[Cell]) -> Vec<Cell> {
     let mut out: Vec<Cell> = Vec::new();
@@ -2919,7 +2964,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut edges = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, 1.);
+            surface.floor(r, -DEPTH, look.water.as_ref().map_or(1., |w| w.1));
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -2932,7 +2977,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
             }
         }
-        surface.spawn(c, meshes, a.colors[WATER].clone());
+        // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
+        // has no `water` in its rooms.json and keeps the field's water colour.
+        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.0.clone()));
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -2988,7 +3035,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
     if let Some(trim) = &look.trim {
         let mut frame = Quads::default();
-        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
+        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
             frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
         }
         frame.spawn(c, meshes, trim.material.clone());
@@ -3789,6 +3836,10 @@ fn spawn_scenery(
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
         timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, scenery_doors));
+    }
+    // stills11-caves-no-exits: the ways of a map the kit alone draws (a cave with no Let's Go model): a ladder, a cave mouth.
+    if kit_on && !lg {
+        timed!(sp.scenery, spawn_kit_cave_ways(c, a, map, ground));
     }
     // A map drawn from a Let's Go area (its own model, or kit pieces on its ground): the ground its model
     // lacks, what blocked cells nothing shows, and the ledges' lips (BL-3101 to BL-3103).

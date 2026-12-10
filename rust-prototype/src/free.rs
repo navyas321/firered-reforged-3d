@@ -423,6 +423,36 @@ mod tests {
         assert_eq!(g.position, start.offset(Cell(0, 2)));
         assert_eq!(c.height, 0.);
     }
+    /// A ledge jump begun in free movement takes its first frame of movement in the frame it begins (event_object_movement.c
+    /// 5649-5653), so it lasts FireRed's 32 frames counting that one, as on the grid; it began a frame late (33) until now.
+    #[test]
+    fn a_ledge_jump_in_free_movement_takes_thirty_two_frames_counting_the_one_it_began_on() {
+        let w = world();
+        let m = w.map("route1");
+        let start = (0..m.height() as i32 - 2)
+            .flat_map(|y| (0..m.width() as i32).map(move |x| Cell(x, y)))
+            .find(|p| m.walkable(*p) && collision(&w, "route1", *p, 3, SOUTH) == Collision::Ledge && m.walkable(p.offset(Cell(0, 2))))
+            .unwrap();
+        let mut g = Game::new(&w, "route1");
+        g.position = start;
+        g.elevation = m.elevation(start);
+        let mut c = Controller::new(&g);
+        c.warp_ready = true;
+        // The body walks up to the ledge's edge first; the jump's frames are counted from the frame it began on.
+        let mut frames = 0;
+        for _ in 0..120 {
+            c.tick(&mut g, &w, [0., 1.], false, false);
+            let under_way = g.motion.is_some();
+            if frames > 0 || under_way {
+                frames += 1;
+            }
+            if frames > 0 && !under_way {
+                break;
+            }
+        }
+        assert_eq!(g.position, start.offset(Cell(0, 2)));
+        assert_eq!(frames, 32);
+    }
 }
 pub fn cell(p: [f32; 2]) -> Cell {
     Cell((p[0] + 0.5).floor() as i32, (p[1] + 0.5).floor() as i32)
@@ -606,6 +636,41 @@ impl Controller {
         self.yaw = (game.facing.0 as f32).atan2(game.facing.1 as f32);
         true
     }
+    /// A step begun this frame takes its first frame of movement in the same frame (event_object_movement.c 5649-5653: every
+    /// MovementAction_*_Step0 inits the step and returns its Step1, which moves the sprite), as `Game::tick` does on the grid: a slope
+    /// tile takes `SLOPE_TICKS` frames, a ledge 32, counting the frame the step began on. `counted` is false where this frame has not
+    /// yet been counted in `game.ticks`.
+    fn first_frame(&mut self, game: &mut Game, world: &World, counted: bool) {
+        if game.motion.is_none() {
+            return;
+        }
+        if !counted {
+            game.ticks += 1;
+            game.sky_tick();
+        }
+        game.advance_motion(world);
+        self.follow_motion(game);
+        self.moving = true;
+    }
+    /// The body goes where the step under way has taken him (or stands on the cell it ended on).
+    fn follow_motion(&mut self, game: &Game) {
+        if let Some(m) = &game.motion {
+            let t = m.progress();
+            self.position = [
+                self.jump_from[0] + (m.to.0 as f32 - self.jump_from[0]) * t,
+                self.jump_from[1] + (m.to.1 as f32 - self.jump_from[1]) * t,
+            ];
+            self.height = crate::jump_rise(m.jump, t);
+            // The spin turns him through its four poses on the way (game.spin_facing).
+            if let Some(pose) = game.spin_facing() {
+                self.yaw = (pose.0 as f32).atan2(pose.1 as f32);
+            }
+        } else {
+            self.position = [game.position.0 as f32, game.position.1 as f32];
+            self.height = 0.;
+            self.warp_ready = false;
+        }
+    }
     /// One fixed simulation tick. Sweep short substeps and slide along blocked axes.
     pub fn tick(
         &mut self,
@@ -632,30 +697,17 @@ impl Controller {
         if game.motion.is_none() && !interact && game.spin_step(world) {
             self.jump_from = self.position;
             self.moving = true;
+            self.first_frame(game, world, false);
             return;
         }
         // The Cycling Road's slope carries him down it (Game::slope_step) from the cell his body is in, as the spinner floor does.
         if game.motion.is_none() && !interact && self.slope(game, world, vector, run) {
+            self.first_frame(game, world, false);
             return;
         }
         if game.motion.is_some() {
             game.tick(world, Input::default());
-            if let Some(m) = &game.motion {
-                let t = m.progress();
-                self.position = [
-                    self.jump_from[0] + (m.to.0 as f32 - self.jump_from[0]) * t,
-                    self.jump_from[1] + (m.to.1 as f32 - self.jump_from[1]) * t,
-                ];
-                self.height = crate::jump_rise(m.jump, t);
-                // The spin turns him through its four poses on the way (game.spin_facing).
-                if let Some(pose) = game.spin_facing() {
-                    self.yaw = (pose.0 as f32).atan2(pose.1 as f32);
-                }
-            } else {
-                self.position = [game.position.0 as f32, game.position.1 as f32];
-                self.height = 0.;
-                self.warp_ready = false;
-            }
+            self.follow_motion(game);
             self.moving = true;
             return;
         }
@@ -791,6 +843,7 @@ impl Controller {
                                     duration: 32,
                                     jump: true,
                                 });
+                                self.first_frame(game, world, true);
                                 return;
                             }
                         }
@@ -801,6 +854,7 @@ impl Controller {
                 if facing(vector) == d && self.at_edge(game, axis, d) {
                     if game.surf.is_some() && game.stop_surfing(world, d) {
                         self.jump_from = self.position;
+                        self.first_frame(game, world, true);
                         return;
                     }
                     if game.strength && game.push_boulder(world, d) {
