@@ -266,6 +266,14 @@ def squeeze_pairs(e, quarter, groups, kind, joins_kind):
     return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
 
 
+def pin_worst(e, quarter, wants, groups, kind, joins_kind):
+    """D-505, RC-19: the worst squeeze of a PINNED piece, on the cells it is laid on: every size the plan lays the kind on, and for a piece the
+    release drew as one with another kind (RC-13, the pin's `joins`) the cells of every touching pair, as the pick and `counted` count it."""
+    if joins_kind:
+        return min(squeeze_pairs(e, quarter, groups, kind, joins_kind)[:2])
+    return min(min(squeeze(e, quarter, w)[:2]) for w in wants)
+
+
 def repeat_squeeze(e, quarter, want):
     """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
     side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
@@ -2299,7 +2307,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if pin and info["class"] == "piece" and not stairs and "whole" not in pin:
                     _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                     if e_pin is not None:
-                        worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
+                        worst_pin = pin_worst(e_pin, q_pin, wants_of.get(kind) or [want], room_kinds.groups, kind, pin.get("joins"))
                         if worst_pin < 0.5:
                             log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is squeezed to {worst_pin:.2f}, under the bound (D-505): chosen again by today's rules")
                             found = None
