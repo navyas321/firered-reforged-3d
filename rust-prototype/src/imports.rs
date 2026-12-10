@@ -45,10 +45,12 @@ pub(super) fn stale_items(assets: &Path) -> Option<String> {
     })
 }
 
-/// The line when FireRed's own part of Setup was never made: a group whose `from` is FireRed (the battle pictures, the music, the item pictures)
-/// that has no note in its folder (no import.json, or none for the group). Without them the game starts with no battle sprites, music or item
-/// pictures, so the player is told, naming what each such group gives (the gains of its rows, as `still_missing` names a missing row's).
-/// Shown at every start while it is true. A Let's Go or other group that was never made is not named: those files are the player's to add.
+/// The line when FireRed's own part of Setup was never made: every group of installer/recipes.json whose `from` is FireRed (the battle pictures,
+/// the music, the item pictures) has no note and an empty or absent folder (Setup's own test for a group with no note, notes.rs `inferred`: an
+/// install whose folder holds files has that group). Without them the game starts with no battle sprites, music or item pictures, so the player is
+/// told, naming what the groups give (the gains of their rows, joined as `still_missing` joins a missing row's). Shown at every start while it is
+/// true. A part made in pieces (one FireRed group there, another not) is the update's business (`still_missing`, `stale_items`), and a Let's Go or
+/// other group never made is not named: those files are the player's to add.
 pub(super) fn never_made(assets: &Path) -> Option<String> {
     never_made_of(RECIPES, assets)
 }
@@ -57,24 +59,23 @@ pub(super) fn never_made(assets: &Path) -> Option<String> {
 fn never_made_of(recipes: &str, assets: &Path) -> Option<String> {
     let table: serde_json::Value = serde_json::from_str(recipes).ok()?;
     let mut gains: Vec<String> = Vec::new();
-    for r in table["recipes"].as_array()? {
-        let (Some(group), Some(folder), Some(rows)) = (r["group"].as_str(), r["folder"].as_str(), r["rows"].as_array()) else { continue };
-        if r["from"] != "FireRed" {
-            continue;
+    let mut groups = 0;
+    for r in table["recipes"].as_array()?.iter().filter(|r| r["from"] == "FireRed") {
+        let (Some(folder), Some(rows)) = (r["folder"].as_str(), r["rows"].as_array()) else { continue };
+        let folder = assets.join(folder.strip_prefix("assets/").unwrap_or(folder));
+        // Anything in the folder (a note, a file) means the group was made: whatever is wrong with it is not "never made".
+        if std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some()) {
+            return None;
         }
-        let folder = folder.strip_prefix("assets/").unwrap_or(folder);
-        let made = std::fs::read_to_string(assets.join(folder).join("import.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-            .is_some_and(|notes| notes.as_array().into_iter().flatten().any(|n| n["group"] == group));
-        if made {
-            continue;
-        }
+        groups += 1;
         for g in rows.iter().filter_map(|row| row["gains"].as_str()) {
             if !gains.iter().any(|x| x == g) {
                 gains.push(g.to_string());
             }
         }
+    }
+    if groups == 0 {
+        return None;
     }
     let joined = match gains.as_slice() {
         [] => return None,
@@ -168,54 +169,61 @@ mod tests {
         Some(format!("This version can add {joined} from your own game files: open FireRed Reforged 3D Setup from the Start menu."))
     }
 
-    /// A FireRed group Setup never made (no note in its folder) is named, as a missing row is; a Let's Go group never made is not.
+    /// The line a table's FireRed groups give when none was made: their rows' gains in the table's order, once each, the last after "and".
+    fn never_made_expected(table: &serde_json::Value) -> String {
+        let mut gains: Vec<String> = Vec::new();
+        for r in table["recipes"].as_array().unwrap().iter().filter(|r| r["from"] == "FireRed") {
+            for g in r["rows"].as_array().unwrap().iter().filter_map(|row| row["gains"].as_str()) {
+                if !gains.iter().any(|x| x == g) {
+                    gains.push(g.to_string());
+                }
+            }
+        }
+        let (last, rest) = gains.split_last().unwrap();
+        format!("This install never made {} and {last} from your own FireRed files, so the game has none of them: open FireRed Reforged 3D Setup from the Start menu.", rest.join(", "))
+    }
+
+    /// FireRed's part of Setup never made (every FireRed group without a note and without files) is named, whole; any file or note in a FireRed
+    /// group's folder, or the Let's Go groups' absence, is not that.
     #[test]
-    fn a_firered_group_never_made_is_named() {
+    fn a_firered_part_never_made_is_named() {
         let table: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
+        let folder_of = |group: &str| table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap()["folder"].as_str().unwrap().strip_prefix("assets/").unwrap().to_string();
         let dir = std::env::temp_dir().join(format!("fr3d-never-made-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        // The table's FireRed groups are the three the row names, and Let's Go's are not among them.
         let firered: Vec<&str> = table["recipes"].as_array().unwrap().iter().filter(|r| r["from"] == "FireRed").map(|r| r["group"].as_str().unwrap()).collect();
-        assert_eq!(firered, ["firered_battle", "firered_music", "firered_items"], "the table's FireRed groups");
-        let gains_of = |group: &str| -> Vec<String> {
-            let r = table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap();
-            r["rows"].as_array().unwrap().iter().filter_map(|row| row["gains"].as_str().map(String::from)).collect()
-        };
-        // Nothing made at all: every FireRed group is named, by the gains of every one of its rows; no Let's Go gain is.
-        let line = never_made(&dir).expect("no FireRed group was ever made");
+        assert_eq!(firered, ["firered_battle", "firered_music", "firered_items"]);
+        // Nothing made at all: the whole line, built from the table.
+        assert_eq!(never_made(&dir), Some(never_made_expected(&table)));
+        // The folders exist but are empty: the same.
         for g in &firered {
-            for gain in gains_of(g) {
-                assert!(line.contains(&gain), "{g}: {gain} is named in {line}");
-            }
+            std::fs::create_dir_all(dir.join(folder_of(g))).unwrap();
         }
-        for gain in gains_of("letsgo_scenery") {
-            assert!(!line.contains(&gain) || firered.iter().any(|g| gains_of(g).contains(&gain)), "a Let's Go gain is not named: {gain}");
+        assert_eq!(never_made(&dir), Some(never_made_expected(&table)));
+        // Only Let's Go's groups made (their notes and files): FireRed's part is still never made, and the line says nothing of Let's Go.
+        write_notes(&dir, &table, &|g, _| whole(&table, g));
+        for g in &firered {
+            let _ = std::fs::remove_dir_all(dir.join(folder_of(g)));
         }
+        assert_eq!(never_made(&dir), Some(never_made_expected(&table)));
         // Every group made (the notes as Setup writes them): no line.
         write_notes(&dir, &table, &|g, _| whole(&table, g));
         assert_eq!(never_made(&dir), None);
-        // One FireRed group's folder holds a note for another group only (its own is missing): that group is named, the others are not.
-        let music = table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == "firered_music").unwrap()["folder"].as_str().unwrap().strip_prefix("assets/").unwrap().to_string();
-        std::fs::write(dir.join(&music).join("import.json"), r#"[{"group":"somebody_else","recipe":1}]"#).unwrap();
-        let line = never_made(&dir).expect("the music group has no note");
-        for gain in gains_of("firered_music") {
-            assert!(line.contains(&gain), "{gain} in {line}");
-        }
-        for gain in gains_of("firered_battle") {
-            assert!(!line.contains(&gain) || gains_of("firered_music").contains(&gain), "battle's {gain} is not named: made");
-        }
-        // The folder has no import.json at all: named too.
-        std::fs::remove_file(dir.join(&music).join("import.json")).unwrap();
-        assert!(never_made(&dir).is_some());
-        // The Let's Go groups never made, the FireRed ones made: no line.
+        // One FireRed group's folder holds a file and no note (an install from before the notes: Setup counts it made), or a note that cannot be
+        // read: not "never made", the other groups' absence does not make the line.
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(folder_of("firered_music"))).unwrap();
+        std::fs::write(dir.join(folder_of("firered_music")).join("field.ogg"), b"x").unwrap();
+        assert_eq!(never_made(&dir), None, "a folder with a file");
+        std::fs::remove_file(dir.join(folder_of("firered_music")).join("field.ogg")).unwrap();
+        std::fs::write(dir.join(folder_of("firered_music")).join("import.json"), "not json").unwrap();
+        assert_eq!(never_made(&dir), None, "a note that cannot be read");
+        // A table with no FireRed group: no line.
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        write_notes(&dir, &table, &|g, _| whole(&table, g));
-        for r in table["recipes"].as_array().unwrap().iter().filter(|r| r["from"] != "FireRed") {
-            let folder = r["folder"].as_str().unwrap().strip_prefix("assets/").unwrap();
-            let _ = std::fs::remove_file(dir.join(folder).join("import.json"));
-        }
-        assert_eq!(never_made(&dir), None);
+        assert_eq!(never_made_of(r#"{"recipes":[]}"#, &dir), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
