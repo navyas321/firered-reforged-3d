@@ -751,6 +751,9 @@ pub(super) struct Heights {
     pub neighbour: std::collections::HashSet<(i32, i32)>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
+    /// D-862 (#828): the roof of each building above (same order): the highest point of its triangles, in the height grid's frame (add the
+    /// scene's level, `Scenery::building_top`). The camera's boom takes the building as solid up to it.
+    pub tops: Vec<f32>,
     /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
     /// things (drawn in the map's last scene, `<map>_fills.glb`). None for an older import (the kit fills them).
     pub fills: Option<Vec<(i32, i32)>>,
@@ -774,7 +777,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1115,6 +1118,12 @@ impl Scenery {
     /// The level the map's Let's Go scenes and the import's own heights (a pond's water) stand at: the fitted level, held in the grid or not.
     pub fn scene_level(&self, map: &str) -> f32 {
         self.bases.get(map).copied().unwrap_or(0.)
+    }
+    /// D-862 (#828): the roof of building `i` of `map` (its number in `Heights::buildings`) as the game draws it over the map-local point
+    /// (x, z): the import's roof height, in the model's frame, on the level its scene stands at and moved as the scene is (C32).
+    pub fn building_top(&self, map: &str, i: usize, x: f32, z: f32) -> f32 {
+        let h = &self.heights[map];
+        self.scene_level(map) + h.tops[i] + h.moved_at(x, z)
     }
     /// Where a Let's Go scene of `map` stands, given where the map's origin is: lifted by its level and turned by its ramp (about the map's
     /// centre) so the model's ground is the height grid's ground.
@@ -1672,6 +1681,17 @@ impl SceneResidency {
             }
         }
     }
+    /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
+    pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .now
+            .iter()
+            .filter_map(|id| self.handles.get(id).map(|hs| (id, hs)))
+            .flat_map(|(id, hs)| hs.iter().filter(|h| failed(h)).map(move |h| format!("{id}: {}", h.path().map_or_else(|| format!("{:?}", h.id()), |p| p.to_string()))))
+            .collect();
+        out.sort();
+        out
+    }
     /// How many of the drawn maps still have a scene loading (the fade waits for them after a way through): all of
     /// them when the held scenes are not yet chosen for `map`.
     pub fn pending(&self, map: &str, loaded: &dyn Fn(&Handle<Scene>) -> bool) -> usize {
@@ -1938,9 +1958,19 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
                     .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
                 .collect();
-            let buildings = h["buildings"].as_array().into_iter().flatten()
-                .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
+            let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
+                .map(|b| {
+                    let v = |i: usize| b[i].as_f64().map(|v| v as f32);
+                    match (v(0), v(1), v(2), v(3), v(4)) {
+                        (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
+                        // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
+                        // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
+                        _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
+                    }
+                })
                 .collect();
+            let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
+            let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
             if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
                 let n = grid.len();
                 let cells = num("width") * num("height");
@@ -1954,6 +1984,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                     water,
                     neighbour,
                     buildings,
+                    tops,
                     fills,
                     grass_missing,
                     ponds,
@@ -3941,7 +3972,7 @@ mod tests {
     fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
         use super::MeshHandover;
-        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back };
+        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, held_back, ..Default::default() };
         assert!(!MeshHandover::default().on_the_way(&at(5, false, 0)), "nothing handed over: nothing to wait for");
         assert!(MeshHandover::default().on_the_way(&at(5, false, 2)), "a drawn map's mesh still held back");
         let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };

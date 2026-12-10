@@ -12,6 +12,8 @@
       for the reader, with the map's warp gaps from tour-result.json and any map with a missing picture.
 """
 import argparse, json, os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data  # noqa: E402
 from collections import deque
 
 CAVE_WORDS = ('cave', 'tunnel', 'mt_', 'mount', 'ruin', 'dungeon', 'path', 'cavern', 'basement', 'power_plant', 'seafoam',
@@ -146,7 +148,7 @@ def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest='cmd', required=True)
     l = sp.add_parser('list')
-    l.add_argument('--world', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data', 'world.json'))
+    l.add_argument('--world', default=game_data.data_file('world.json', os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')))
     l.add_argument('--out', default='tour-read-list.json')
     l.add_argument('--batch', type=int, default=12)
     s = sp.add_parser('sheets')

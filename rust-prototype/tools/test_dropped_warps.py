@@ -5,11 +5,15 @@ those 38 on purpose, by name, and lists them as `deleted_link_warps`. A new door
 is not needed and put its target on the importer's LINK_ROOM_TARGETS list.
 Run from rust-prototype after the importers: python -I tools/test_dropped_warps.py"""
 import json
+import os
 import pathlib
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-world = json.loads((ROOT / 'data/world.json').read_text(encoding='utf-8'))
-report = json.loads((ROOT / 'data/world-report.json').read_text(encoding='utf-8'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data  # noqa: E402
+world = json.loads(pathlib.Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))
+report = json.loads(pathlib.Path(game_data.data_file('world-report.json', ROOT)).read_text(encoding='utf-8'))
 CENTER_2F = ['viridian', 'pewter', 'route4', 'indigo', 'cerulean', 'vermilion', 'route10', 'lavender', 'celadon', 'fuchsia', 'saffron', 'cinnabar',
              'one_island', 'two_island', 'three_island', 'four_island', 'five_island', 'six_island', 'seven_island']
 KNOWN = sorted((f'{c}_center_2f', at, 'MAP_UNION_ROOM' if at == [5, 1] else 'MAP_TRADE_CENTER') for c in CENTER_2F for at in ([5, 1], [9, 1]))

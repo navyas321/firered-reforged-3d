@@ -271,7 +271,7 @@ while (!$slot) {
 }
 $slotWaited = [int]((Get-Date) - $waitFrom).TotalSeconds
 
-# The graphics device is sometimes lost in a game's first seconds when the card is busy (BL-3081). A test run then
+# The graphics device is sometimes lost when the card is busy (BL-3081; the errors log says when). A test run then
 # ends at once with exit code 3 and the line "BL-3081: device lost at N ms; ended (test run)". That run FAILS like any
 # other and is never started again here (lead, 12-08, gpu-device-lost-under-load: a loss is a fault with its evidence,
 # and nothing retries past it): its logs, with the game's memory lines, are the run's own, where the play test reads them.
@@ -309,7 +309,24 @@ try {
         if ($gateOwned) { $gate.ReleaseMutex() }
         $gate.Dispose()
     }
-    if (!$p.WaitForExit($TimeoutSeconds * 1000)) {
+    # A team-smoke is frame-locked (a fixed 1/60 s clock per frame): the game's own frame guard names a stuck step, so wall time never
+    # decides it. Another mode, or a team-smoke asked for a limit, keeps its seconds.
+    # The game's guard only ends a game that still runs. A game that has written Rust's allocation-failure line is in its abort: it is over
+    # even while Windows still holds the process (12-08: two team-smokes sat 'not responding' for two hours after the PC ran out of memory,
+    # an abort Windows never finished). That line, read as the game writes it, ends the wait; the tree is stopped. (A lost graphics device
+    # ends a test run by itself, exit code 3: gpu_watch.)
+    $noClock = $Mode -eq 'team-smoke' -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
+    if ($noClock) {
+        while (!$p.WaitForExit(15000)) {
+            $dead = if (Test-Path "$Log-errors.log") { Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' | Select-Object -First 1 }
+            if ($dead) {
+                & taskkill.exe /T /F /PID $p.Id | Out-Null
+                $p.WaitForExit()
+                break
+            }
+        }
+    }
+    elseif (!$p.WaitForExit($TimeoutSeconds * 1000)) {
         $p.Kill()
         throw "${Mode}: no end after $TimeoutSeconds s (stopped)"
     }
@@ -321,7 +338,7 @@ try {
 $commitAtEnd = Get-PcFreeCommitGB
 $fail = @()
 if ($p.ExitCode) { $fail += "exit code $($p.ExitCode)" }
-if ($p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)) { $fail += 'the graphics device was lost at start (BL-3081): a fault, not started again' }
+if ($p.ExitCode -eq 3 -and (Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -SimpleMatch 'BL-3081: device lost at' -Quiet)) { $fail += 'the graphics device was lost (BL-3081; when, is in the errors log): a fault, not started again' }
 $r = $null
 if (!$NoResult) {
     if (!(Test-Path $Result)) {

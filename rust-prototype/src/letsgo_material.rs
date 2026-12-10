@@ -49,6 +49,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 /// A person's or Pokemon's piece worn in a plain material while SWEET SCENT is on: the shader reddens it with the object palettes' value
 /// (`FadeParams::e.y`), as it does every KIND_CHAR material.
 const F_SCENT_OBJECT: u32 = 4194304;
+/// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
+const F_LEAVES: u32 = 8388608;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -285,6 +287,11 @@ impl MaterialExtension for LgExt {
 #[derive(Component)]
 pub(super) struct LgSeen;
 
+/// A Let's Go mesh with no scene file above it: its pictures have nowhere to be read from, so `swap` can never take it (logged once as an
+/// error; a smoke run names it and stops, gpu_uploads::loading).
+#[derive(Component)]
+pub(super) struct LgUnswappable;
+
 /// Images that must clamp (light ramps / toon tables) and the ones already given mips.
 #[derive(Resource, Default)]
 pub(super) struct LgImages {
@@ -314,6 +321,7 @@ impl Timed {
 impl Drop for Timed {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        super::title_gate::system_time(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
@@ -606,7 +614,7 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
 
 pub(super) fn swap(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<LgSeen>>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     standard: Res<Assets<StandardMaterial>>,
@@ -660,7 +668,12 @@ pub(super) fn swap(
                 Err(_) => break,
             }
         }
-        let (Some(path), Some(base)) = (path, standard.get(&material.0)) else { continue };
+        let Some(path) = path else {
+            error!("Let's Go mesh {entity}: no scene file above it, so its material can never be swapped");
+            c.entity(entity).insert(LgUnswappable);
+            continue;
+        };
+        let Some(base) = standard.get(&material.0) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
         // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it.
@@ -702,6 +715,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
+        if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -1741,6 +1755,9 @@ mod chain_tests {
     /// Every picture event the app sent, as the render world's extraction reads them.
     #[derive(Resource, Default)]
     struct Sent(Vec<AssetEvent<Image>>);
+    /// Whether `images` runs (a test that must see a picture as its file wrote it, before any chain is built, starts it itself).
+    #[derive(Resource)]
+    struct ImagesOn(bool);
     fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
         sent.0.extend(events.read().cloned());
     }
@@ -1785,7 +1802,7 @@ mod chain_tests {
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
     /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
     /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
-    fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
+    fn tree_app(how: &str, images_on: bool) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
         let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
         let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", std::process::id(), how.trim_start_matches('-'), who));
@@ -1823,7 +1840,8 @@ mod chain_tests {
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
-            .add_systems(Update, images)
+            .insert_resource(ImagesOn(images_on))
+            .add_systems(Update, images.run_if(|on: Res<ImagesOn>| on.0))
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
             .add_systems(Last, record);
         let server = app.world().resource::<AssetServer>().clone();
@@ -1852,7 +1870,7 @@ mod chain_tests {
     /// clamped, by the end of the frame it arrives.
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
-        let (mut app, dir, file, leaf, ramp) = tree_app("--write");
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write", true);
         {
             let images = app.world().resource::<Assets<Image>>();
             let picture = images.get(&leaf).expect("the leaf is in the main world until the render world takes it");
@@ -1951,7 +1969,7 @@ mod chain_tests {
     /// registered) and made GPU-only again, not left in the main world at full size because `done` still held the id.
     #[test]
     fn an_old_picture_read_again_after_its_extraction_is_mipped_and_made_gpu_only_again() {
-        let (mut app, dir, file, leaf, ramp) = tree_app("--write-old");
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write-old", true);
         {
             // The ramp is held by a material (seen) and clamps, as `register` says for a field material's texture.
             let mut lg = app.world_mut().resource_mut::<LgImages>();
@@ -2012,8 +2030,18 @@ mod chain_tests {
     /// only then made GPU-only.
     #[test]
     fn a_picture_written_before_its_chain_is_mipped_by_images_and_clamped_when_registered_late() {
-        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old");
+        // `images` does not run while the file loads: it builds chains on the task pool, and a fast pool would give one back before the
+        // assertion below (CI run 48430726079: six levels). The test starts it after the assertion, handing it the events of the file's
+        // two pictures the app already sent (a system that starts late would have lost them), so the order is the test's own.
+        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old", false);
         assert_eq!(app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf arrived").texture_descriptor.mip_level_count, 1);
+        let arrived: Vec<AssetEvent<Image>> = app.world().resource::<Sent>().0.iter()
+            .filter(|e| matches!(e, AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } if *id == leaf.id() || *id == ramp.id())).cloned().collect();
+        assert!(!arrived.is_empty(), "the file's pictures were announced");
+        for e in arrived {
+            app.world_mut().write_message(e);
+        }
+        app.world_mut().resource_mut::<ImagesOn>().0 = true;
         // The chains are built on the task pool and given back by `images`: this ends once both are given back, or stops by name the
         // first frame `images` holds no work while one is not back.
         let back = |app: &App| {

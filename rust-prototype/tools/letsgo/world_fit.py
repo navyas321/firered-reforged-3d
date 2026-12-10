@@ -826,18 +826,20 @@ BUILDING_MIN_AREA = 1.0  # tiles: a smaller cluster of building parts (a mailbox
 
 
 def building_boxes(mat_tris):
-    """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes: triangles of building
-    materials (kind building in letsgo_kinds.json) clustered by touching boxes. `mat_tris`: [(node path, material,
-    triangle)]."""
+    """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes, each with `top`, the highest point
+    of its triangles (the roof's ridge, in the frame of the height grid: the triangles are those of the written models, as
+    the game draws them): triangles of building materials (kind building in letsgo_kinds.json) clustered by touching boxes.
+    D-862: the game's camera boom takes a building as solid up to its top and lifts the eye over the roof.
+    `mat_tris`: [(node path, material, triangle)]. Returns [(x0, x1, z0, z1, top)]."""
     boxes = []
     for _, mat, tri in mat_tris:
         if not mat or scenery_kinds.kind(mat) != 'building':
             continue
-        b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)]
+        b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri), max(v[1] for v in tri)]
         hit = [o for o in boxes if b[0] <= o[1] + 0.05 and b[1] >= o[0] - 0.05 and b[2] <= o[3] + 0.05 and b[3] >= o[2] - 0.05]
         for o in hit:
             boxes.remove(o)
-            b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
+            b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3]), max(b[4], o[4])]
         boxes.append(b)
     return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
 
@@ -851,12 +853,12 @@ def body_boxes(mats_by_scene):
 
 def building_cells(fm, boxes):
     """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
-    a box reaches into (the building stands on its own cells, WR-3)."""
+    a box reaches into (the building stands on its own cells, WR-3). `boxes`: building_boxes' (x0, x1, z0, z1, top)."""
     out = set()
     props = [p for p in fm.get('props', []) if p.get('kind') in ('house', 'lab')]
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
-            for x0, x1, z0, z1 in boxes:
+            for x0, x1, z0, z1, _top in boxes:
                 if x0 <= x <= x1 and z0 <= z <= z1:
                     out.add((x, z))
                 elif (x0 < x + 0.5 and x1 > x - 0.5 and z0 < z + 0.5 and z1 > z - 0.5) and any(

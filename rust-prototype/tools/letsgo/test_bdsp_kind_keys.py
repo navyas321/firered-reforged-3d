@@ -10,8 +10,9 @@ import pytest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import bdsp_stages as st  # noqa: E402
+import game_data  # noqa: E402
 
-CORE = os.path.join(HERE, '..', '..', 'data', 'core.json')
+CORE = game_data.data_file('core.json', os.path.join(HERE, '..', '..'))
 
 
 def kind_key_of(species):
