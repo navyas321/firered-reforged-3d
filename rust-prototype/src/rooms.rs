@@ -1648,7 +1648,7 @@ pub fn complete_stair_warps(map: &mut Map) {
         }
     }
     for (at, to, dest) in add {
-        map.warps.push(Warp { at, map: dest, to, source_index: LANE });
+        map.warps.push(Warp { at, map: dest, to, source_index: LANE, to_indoor: None }); // `World::load` sets it for every warp after
     }
 }
 
