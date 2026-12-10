@@ -55,9 +55,9 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 
 | Area | State | Story | Let's Go scenery | Rooms built | Wild battles |
 |---|---|---|---|---|---|
-| Pallet Town | Partly done | Not played through yet | Yes | All 4 | No wild Pokémon |
-| Route 1 | Partly done | Not played through yet | Yes | No buildings | Yes |
-| Viridian City | Partly done | Not played through yet | Yes | All 6 | No wild Pokémon |
+| Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
+| Route 1 | Done | Yes | Yes | No buildings | Yes |
+| Viridian City | Done | OAK's PARCEL | Yes | All 6 | No wild Pokémon |
 | Route 22 | Partly done | Not played through yet | Yes | All 1 | Yes |
 | Route 2 | Partly done | Not played through yet | Yes | All 4 | Yes |
 | Viridian Forest | Partly done | Not played through yet | Yes | No buildings | Yes |
