@@ -1458,10 +1458,13 @@ def size_cost(e, quarter, want):
 
 
 def object_of(name):
-    """The object a part belongs to, from Let's Go's own naming: its parts are '<object><NN>_<part>_<N>' ('table01_glass_1' and
-    'table01_base_1' are the glass top and the base of table01). A name without that first word ('plant16', 'bm_tv011') has none."""
-    first = name.lower().split("_")[0]
-    return first if "_" in name and re.match(r"^[a-z]+[0-9]+$", first) else None
+    """The object a part belongs to, from Let's Go's own naming: its parts end '<object><NN>_<part>_<N>', after the pack's own word when the
+    model has one ('t002pc01_table01_glass_1' and 't002pc01_table01_base_1', as the Safari Zone Office's rooms.log names them, are the glass top
+    and the base of table01; so are 'table01_glass_1' and 'table01_base_1'). A name that does not end so ('plant16', 'bm_tv011') has none."""
+    words = name.lower().split("_")
+    if len(words) >= 3 and words[-1].isdigit() and words[-2].isalpha() and re.match(r"^[a-z]+[0-9]+$", words[-3]):
+        return words[-3]
+    return None
 
 
 def support(model, bone, e):

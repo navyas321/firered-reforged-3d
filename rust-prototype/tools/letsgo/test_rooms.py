@@ -363,6 +363,8 @@ class Rules(unittest.TestCase):
         R = self.R
         self.assertEqual(R.object_of("table01_glass_1"), "table01")
         self.assertEqual(R.object_of("table01_base_1"), "table01")
+        self.assertEqual(R.object_of("t002pc01_table01_glass_1"), "table01", "the names the Office really has carry the pack word first")
+        self.assertEqual(R.object_of("t002pc01_table01_base_1"), "table01")
         self.assertIsNone(R.object_of("plant16"), "a name without an object word of its own")
         self.assertIsNone(R.object_of("bm_tv011"))
 
@@ -383,6 +385,8 @@ class Rules(unittest.TestCase):
         base = ((10.0, 190.0), (0.0, 70.0), (10.0, 110.0))
         plant = ((80.0, 120.0), (0.0, 75.0), (40.0, 80.0))
         both = Fake([("table01_glass_1", glass), ("table01_base_1", base), ("plant16", plant)])
+        real = Fake([("t002pc01_table01_glass_1", glass), ("t002pc01_table01_base_1", base), ("plant16", plant)])
+        self.assertEqual(R.support(real, 1, glass), 2, "the Office's real names: the table's base, not the taller plant")
         self.assertEqual(R.support(both, 1, glass), 2, "the table's base, not the taller plant")
         no_base = Fake([("table01_glass_1", glass), ("plant16", plant)])
         self.assertEqual(R.support(no_base, 1, glass), 2, "no part of its own object: the tallest of the others")
