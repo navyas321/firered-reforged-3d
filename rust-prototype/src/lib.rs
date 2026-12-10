@@ -3068,7 +3068,7 @@ mod tests {
     /// Row door-arrive-sounds-and-hidden-player, walking out: arriving on a door that has a record keeps him, hidden, on the door's cell; the
     /// frames of Task_ExitDoor (door_anim::Exiting) then run one by one: hidden at the first (case 5), the door's sound and the door opening
     /// at the 25th count (case 6), shown and walking one step south when it has opened (frame 45), on the cell south of the door when the
-    /// step ends (16 frames), the door shut and the field his again at frame 79 (case 9). No frame counts while the screen is dark.
+    /// step ends (16 frames), the door shut at frame 79 (case 9) and the field his again at frame 80 (case 4). No frame counts while the screen is dark.
     #[test]
     fn arriving_through_a_door_hides_him_until_the_door_has_opened_and_walks_him_out() {
         let w = world();
@@ -3092,7 +3092,7 @@ mod tests {
             }
             assert_eq!((g.position, g.door_hidden, g.door_sounds.len(), g.motion.is_none()), (door, true, 0, true), "frames wait for the light");
             g.screen_held = false;
-            for f in 0..=79u32 {
+            for f in 0..=80u32 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
                 let amount = g.door_exit.as_ref().map(|x| x.exiting.door.open_amount());
                 match f {
@@ -3101,7 +3101,7 @@ mod tests {
                     26..=44 => assert_eq!((g.door_hidden, g.position), (true, door), "frame {f}: the door is opening, he is not shown"),
                     45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "frame {f}: open, he is shown and walks"),
                     46..=59 => assert!(g.motion.is_some() || g.position == south, "frame {f}"),
-                    60..=78 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some()), (south, true, true), "frame {f}: out, the door closing"),
+                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some()), (south, true, true), "frame {f}: out, the door closing, then shut"),
                     _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "frame {f}: the field is his"),
                 }
                 if f != 25 {

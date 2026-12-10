@@ -59,7 +59,10 @@ pub(super) fn animate(
                 bevy::log::error_once!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cell);
                 continue;
             };
-            let Ok((mut t, base)) = nodes.get_mut(node) else { continue };
+            let Ok((mut t, base)) = nodes.get_mut(node) else {
+                bevy::log::error_once!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cell);
+                continue;
+            };
             let base = match base {
                 Some(b) => b.0,
                 None => {

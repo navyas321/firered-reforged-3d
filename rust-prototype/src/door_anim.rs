@@ -30,7 +30,7 @@ pub fn animates(behavior: u16) -> bool {
     behavior == MB_WARP_DOOR
 }
 
-/// GetDoorSoundEffect (field_door.c 495-502): SE_DOOR for DOOR_SOUND_NORMAL, SE_SLIDING_DOOR for DOOR_SOUND_SLIDING (the sliding doors of
+/// GetDoorSoundEffect (field_door.c 510-516): SE_DOOR for DOOR_SOUND_NORMAL, SE_SLIDING_DOOR for DOOR_SOUND_SLIDING (the sliding doors of
 /// sDoorGraphics, 250-290: the shops' and Silph Co.'s glass doors, the Safari Zone's, the elevators', the cable club's, the teleporter's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DoorSound {
@@ -294,6 +294,11 @@ impl Exiting {
                 }
             }
             9 if fade_done && still && !self.door.running() => {
+                // The case only hands on (field_fadetransition.c 369-374): the field is his in the next frame's case 4.
+                self.case = 4;
+            }
+            4 => {
+                // UnfreezeObjectEvents, UnlockPlayerFieldControls, DestroyTask (field_fadetransition.c 397-400).
                 out.push(Event::Release);
                 self.done = true;
                 self.case = 10;
@@ -433,7 +438,7 @@ mod tests {
                 (25, Event::Sound(DoorSound::Normal)),  // case 6: the 25th count opens the door (frames 25 to 44)
                 (45, Event::Show),                      // case 7: the door task is over: he is shown and walks one step south
                 (45, Event::Walk(Way::South)),
-                (79, Event::Release),                   // case 8 counts from frame 46: the 14th count (frame 59) closes the door (59 to 78); case 9 sees it shut at 79
+                (80, Event::Release),                   // case 8 counts from frame 46: the 14th count (frame 59) closes the door (59 to 78); case 9 sees it shut at 79 and case 4 frees him at 80
             ]
         );
     }
