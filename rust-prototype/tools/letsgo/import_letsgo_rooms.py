@@ -1457,16 +1457,30 @@ def size_cost(e, quarter, want):
     return miss + abs(math.log(max(w, 0.05) / max(want[0], 0.05))) + abs(math.log(max(d, 0.05) / max(want[1], 0.05)))
 
 
+def object_of(name):
+    """The object a part belongs to, from Let's Go's own naming: its parts are '<object><NN>_<part>_<N>' ('table01_glass_1' and
+    'table01_base_1' are the glass top and the base of table01). A name without that first word ('plant16', 'bm_tv011') has none."""
+    first = name.lower().split("_")[0]
+    return first if "_" in name and re.match(r"^[a-z]+[0-9]+$", first) else None
+
+
 def support(model, bone, e):
     """The part a raised part stands on (a PC on its desk, a TV on its stand): the named part under its middle
-    whose top is just below its bottom."""
+    whose top is just below its bottom. A part of the same Let's Go object as the raised part ('table01_base_1' under
+    'table01_glass_1') is its support before any other part, whatever its word ('base' is a room surface for other parts but
+    the foot of its own object here); the tallest of the other parts only when the object has none, so a plant standing on
+    the glass top is not taken for the table's foot."""
     (x0, x1), (y0, y1), (z0, z1) = e
     if y0 < 20:
         return None
     mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
-    best = None
+    mine = object_of(model.name(bone))
+    best, own = None, None
     for i, b in enumerate(model.m["bones"]):
-        if i == bone or HASH.match(b["name"]) or b["parent"] < 0 or tokens(b["name"]) & SURFACE:
+        if i == bone or HASH.match(b["name"]) or b["parent"] < 0:
+            continue
+        kin = mine is not None and object_of(b["name"]) == mine
+        if not kin and tokens(b["name"]) & SURFACE:
             continue
         if bone in model.under(i) or i in model.under(bone):
             continue
@@ -1475,8 +1489,13 @@ def support(model, bone, e):
             continue
         if f[0][0] <= mx <= f[0][1] and f[2][0] <= mz <= f[2][1] and abs(f[1][1] - y0) < 15 and f[1][0] < 5:
             tall = f[1][1] - f[1][0]
-            if best is None or tall > best[1]:
+            if kin:
+                if own is None or tall > own[1]:
+                    own = (i, tall)
+            elif best is None or tall > best[1]:
                 best = (i, tall)
+    if own:
+        return own[0]
     return best[0] if best else None
 
 
