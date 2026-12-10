@@ -710,6 +710,17 @@ function Get-MissingAssets([string]$Dir) {
     }
     return @($paths.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ path = $_; line = $paths[$_] } })
 }
+# The lead's levels a run's walker reported in its Train act: story_smoke.rs notes "training on <map>: the lead is level N" in the run's error stream
+# (story-smoke-errors.log) once when the act's first step runs (the level the round began with) and again each time the level rises. In order.
+function Get-TrainLevels([string]$Dir) {
+    $p = Join-Path $Dir 'story-smoke-errors.log'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    $lv = @()
+    foreach ($line in [IO.File]::ReadLines($p)) {
+        if ((Get-Plain $line) -match 'training on \S+: the lead is level (\d+)\s*$') { $lv += [int]$Matches[1] }
+    }
+    return $lv
+}
 function Get-LogTail($Dir, $Result) {
     if ($Result -and $Result.PSObject.Properties['log'] -and @($Result.log).Count) { return @(@($Result.log) | Select-Object -Last 40) }
     $p = Join-Path $Dir 'story-smoke-errors.log'
@@ -1444,9 +1455,15 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
         Set-Prop $Row 'resume_progress' $endProg
         $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        # A round inside the walker's Train act (its act text is Train(...)) moves by level: the lead's level at the round's end above the one it began
+        # with is progress (the walker trains in grass and adds no beat); a Train round that gained none is the bug, and its record says so.
+        $inTrain = ("$(Get-ActWord $Oc.progress)" -match '^Train\(')
+        $trainLevels = @(Get-TrainLevels $Job.dir)
+        if ($inTrain -and $trainLevels.Count -and $trainLevels[-1] -gt $trainLevels[0]) { $moved = $true }
         if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
-            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
+            $timeoutText = if ($inTrain) { "a Train round of $LegSeconds s from ""$($Job.after)"" gained no level (the lead stayed at level $(if ($trainLevels.Count) { $trainLevels[-1] } else { 'unknown: the walker reported none' }))" } else { "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg" }
+            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = $timeoutText; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
                 path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @(Get-LogTail $Job.dir $Oc.result) }
             $r = Add-Fault $f @{ leg = $Job.leg; commit = $Oc.commit; run_dir = $Job.dir; state_before = $Job.start_state; after = $Job.after; start_made = $Job.start_made; next_beat = '' }
