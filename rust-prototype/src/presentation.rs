@@ -5360,7 +5360,7 @@ mod tests {
     /// (`hole_fill` of `Heights::holes`, `spawn_hole_ground`). For Cell(11, 19) and its eight neighbours, at 4 x 4 = 16 samples a cell, it
     /// prints per sample the piece that is the top surface (its name and height), how many pieces cover the sample, whether the
     /// height-file ground is drawn there, and the height grid's own height; then each pair of neighbouring samples whose top pieces are two
-    /// different pieces (the step between them), and the samples no piece covers where no height-file ground is drawn either (the hole).
+    /// different pieces (the step between them), and the samples no piece covers where no height-file ground is drawn either (the hole). The test fails, naming those samples, if there is one: it passes only when Route 4 around Cell(11, 19) has no hole.
     #[test]
     #[ignore = "census: needs the Let's Go import (FR3D_ASSETS = its assets folder); run by a PC job with --nocapture"]
     fn census_of_route4_ground_around_cell_11_19() {
@@ -5435,7 +5435,7 @@ mod tests {
                 }
                 let Some(mi) = node["mesh"].as_u64() else { continue };
                 let mesh = &json["meshes"][mi as usize];
-                let name = node["name"].as_str().or(mesh["name"].as_str()).unwrap_or("unnamed").to_string();
+                let name = node["name"].as_str().or(mesh["name"].as_str()).unwrap_or_else(|| panic!("{file}: node {n} and its mesh have no name")).to_string();
                 for (pi, prim) in mesh["primitives"].as_array().unwrap().iter().enumerate() {
                     assert!(prim["mode"].as_u64().is_none_or(|m| m == 4), "{file}: {name}: not a triangle list");
                     let mut positions = read_f32x3(prim["attributes"]["POSITION"].as_u64().unwrap() as usize);
@@ -5452,7 +5452,7 @@ mod tests {
                 }
             }
         }
-        let fill = crate::world_fill::hole_fill(&g.holes, g.columns(), g.holes.len() / g.columns().max(1));
+        let fill = crate::world_fill::hole_fill(&g.holes, g.columns(), g.holes.len() / g.columns());
         let cover = |x: f32, z: f32| -> (Option<(usize, f32)>, usize) {
             let (mut top, mut n) = (None::<(usize, f32)>, 0);
             for (i, (_, t)) in triangles.iter().enumerate() {
@@ -5484,7 +5484,7 @@ mod tests {
                 let z = 18. - 0.5 + (sz as f32 + 0.5) / 4.;
                 let (top, n) = cover(x, z);
                 let (gi, gj) = (((x + 0.5) * res) as usize, ((z + 0.5) * res) as usize);
-                let drawn = fill.get(gj * cols + gi).copied().unwrap_or(false);
+                let drawn = *fill.get(gj * cols + gi).unwrap_or_else(|| panic!("sample ({x}, {z}) is outside the height file's hole grid"));
                 println!("CENSUS S ({x:.3}, {z:.3}) top {} y {} pieces {n} height-file ground drawn {drawn} grid y {:.3}", top.map_or("NONE".to_string(), |(i, _)| triangles[i].0.clone()), top.map_or("-".to_string(), |(_, y)| format!("{y:.3}")), g.at(x, z));
                 if top.is_none() && !drawn {
                     holes.push((x, z));
@@ -5509,6 +5509,7 @@ mod tests {
         }
         println!("CENSUS TOTAL: {} triangles of {} scene files; {} of 144 samples are covered by no piece and have no height-file ground: {:?}", triangles.len(), files.len(), holes.len(), holes);
         assert!(!triangles.is_empty(), "no triangle was read");
+        assert!(holes.is_empty(), "route4 around Cell(11, 19): {} of 144 samples are covered by no scene piece and have no height-file ground (x, z in cells): {holes:?}", holes.len());
     }
 
     /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
