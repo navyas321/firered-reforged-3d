@@ -308,8 +308,8 @@ class KindTable(unittest.TestCase):
         try:
             t, cells, _ = R.wall_texture(Fake(), tex)
             self.assertEqual(t, "paint")
-            self.assertAlmostEqual(cells, 6.0, places=2)
-            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5, places=2)
+            self.assertEqual(cells, 6.0)
+            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5)
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 
@@ -334,7 +334,7 @@ class KindTable(unittest.TestCase):
         R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
         R.gf2glb.tex_name = lambda m, mat, shader: shader
         try:
-            self.assertAlmostEqual(R.wall_rows_of("Made_Room", Fake([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]), tex, "paint"), 2.5, places=2)
+            self.assertAlmostEqual(R.wall_rows_of("Made_Room", Fake([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]), tex, "paint"), 2.5)
             with self.assertRaisesRegex(ValueError, "Made_Room: the wall picture paint has no face that measures its rows"):
                 R.wall_rows_of("Made_Room", Fake(None), tex, "paint")
             # a picture mapped to one point (every rate 0) is a measured zero: no repeat to count, named, not a stand-in of one cell

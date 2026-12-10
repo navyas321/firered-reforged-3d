@@ -1406,9 +1406,12 @@ def wall_measure(model, texdir):
                 d = math.dist(cols[0][a][:3], cols[0][b][:3])
                 du = math.dist(uv[a][:2], uv[b][:2])
                 if d > 1 and du > 1e-4:
-                    if abs(cols[0][a][1] - cols[0][b][1]) / d <= 0.2:
+                    # Let's Go maps a wall picture on its own span along the wall and its own up it, so the rate is read on the
+                    # edges that run along (level) and on the edges that run up (plumb) apart; a slanting edge is neither.
+                    lean = abs(cols[0][a][1] - cols[0][b][1]) / d
+                    if lean <= 0.2:
                         span.setdefault(t, []).append(du / d)
-                    elif abs(cols[0][a][1] - cols[0][b][1]) / d >= 0.8:
+                    elif lean >= 0.8:
                         plumb.setdefault(t, []).append(du / d)
     for t in plumb:
         span.setdefault(t, list(plumb[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
