@@ -1208,6 +1208,13 @@ pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
 /// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
 pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
+/// Daisy's gift as FireRed's own script gives it (PalletTown_RivalsHouse_EventScript_GiveTownMap: the item, "received the TOWN MAP from DAISY", the
+/// scene variable at 2), run when the player leaves Route 1 without the map (`State::daisy_gift_due`).
+pub const DAISY_GIFT_SCRIPT: &str = "PalletTown_RivalsHouse_EventScript_GiveTownMap";
+/// The map id of Route 1.
+pub const ROUTE_1: &str = "route1";
+/// FLAG_SYS_POKEDEX_GET (flags.h): set by OAK's scene after the PARCEL is delivered.
+pub const FLAG_SYS_POKEDEX_GET: u16 = 0x829;
 /// FLAG_SYS_B_DASH (flags.h 1381: SYS_FLAGS + 0x2F): the RUNNING SHOES are the player's; PewterCity_EventScript_AideGiveRunningShoes sets it
 /// (PewterCity/scripts.inc 722) and field_player_avatar.c 516 lets the B button run only while it is set.
 pub const FLAG_SYS_B_DASH: u16 = 0x82F;
@@ -2075,6 +2082,13 @@ impl Rules {
     pub fn modern_extras(self) -> bool {
         self.preset() != Preset::FireRed
     }
+    /// THE TOWN MAP FROM THE MAIN MENU (owner D-1056): under Modern (and Custom, as NO HMs) TOWN MAP is an entry of the main menu once the Town
+    /// Map is held, FLY is chosen on it (never on a card that does not know it), and the map is given on leaving Route 1 after OAK's PARCEL is
+    /// delivered if it was not asked for at Daisy's. Under FireRed original the Town Map is the bag's item and Daisy's gift only. It has no row
+    /// of its own: it follows the preset.
+    pub fn town_map_menu(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
     /// BRAILLE READING (row braille-signs): under Modern (and Custom, as NO HMs) a braille sign shows, under its dots, the words it was written
     /// with, in small letters; under FireRed original only the dots, as FireRed. It has no row of its own: it follows the preset.
     pub fn braille_reading(self) -> bool {
@@ -2395,6 +2409,19 @@ impl State {
         }
         self.settle_aide_scene();
         false
+    }
+    /// The Town Map (the key item) is the player's: FireRed's one mark of Daisy's gift, however it came (PalletTown_RivalsHouse_EventScript_GiveTownMap).
+    pub fn has_town_map(&self, data: &Data) -> bool {
+        data.ids.get("ITEM_TOWN_MAP").is_some_and(|id| self.bag.has(data, *id, 1))
+    }
+    /// Owner D-1056 (Modern): the player delivered OAK's PARCEL (FLAG_SYS_POKEDEX_GET: OAK's scene gives the POKeDEX with it, as FireRed's
+    /// script order has it) and has no Town Map: Daisy's gift is owed on leaving Route 1.
+    pub fn daisy_gift_due(&self, data: &Data) -> bool {
+        self.rules().town_map_menu() && self.events.flag_get(FLAG_SYS_POKEDEX_GET) && !self.has_town_map(data)
+    }
+    /// Whether going from map `from` to map `to` is leaving Route 1 with Daisy's gift owed (the step that runs `DAISY_GIFT_SCRIPT`).
+    pub fn daisy_gift_on_leaving(&self, data: &Data, from: &str, to: &str) -> bool {
+        from == ROUTE_1 && to != ROUTE_1 && self.daisy_gift_due(data)
     }
     /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
     /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
