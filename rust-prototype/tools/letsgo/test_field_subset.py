@@ -67,12 +67,6 @@ def test_a_name_that_is_no_map_of_the_importer_stops_the_run():
         f.field_order('route24,not_a_map')
     except SystemExit as e:
         assert 'not_a_map' in str(e)
-    except (FileNotFoundError, OSError, KeyError):
-        try:
-            import pytest
-            pytest.skip('no data/world.json: field_order reads the world')
-        except ImportError:
-            print('skipped: no data/world.json')
     else:
         raise AssertionError('a name no map answers to must stop the run')
 
@@ -147,15 +141,7 @@ def test_the_named_maps_are_cleared_after_the_released_importer_has_hashed_every
 
 def test_every_area_a_scenery_row_names_is_a_map_the_importer_makes():
     """Setup passes the areas of the rows it makes as FR3D_LETSGO_FIELD_MAPS; a row naming something else would stop an update."""
-    try:
-        known = set(f.MAPS) | set(f.HARBOURS) | set(f.sevii_made(f.world()))
-    except (FileNotFoundError, OSError, KeyError):
-        try:
-            import pytest
-            pytest.skip('no data/world.json: the Sevii maps are read from the world')
-        except ImportError:
-            print('skipped: no data/world.json')
-        return
+    known = set(f.MAPS) | set(f.HARBOURS) | set(f.sevii_made(f.world()))   # a missing data/world.json stops the test by name (FileNotFoundError), never skips it
     table = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json'), encoding='utf-8'))
     scenery = next(r for r in table['recipes'] if r['group'] == 'letsgo_scenery')
     bad = {r['id']: [a for a in r['areas'] if a not in known] for r in scenery['rows'] if isinstance(r['areas'], list)}
