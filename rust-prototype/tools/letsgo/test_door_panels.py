@@ -286,6 +286,16 @@ def test_an_entry_on_a_building_placed_for_another_gets_its_own_panel_and_every_
     assert sum(len(pts) for _, pts in seen['sources']) == 2, 'two panels in all, none doubled'
 
 
+def test_a_door_given_two_panels_at_one_place_stops_the_import_by_name():
+    import pytest
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    job = (rec, rec['doors'][0], (11.0, 22.0, 1.0), 0.0, None)
+    with tempfile.TemporaryDirectory() as out:
+        with pytest.raises(field.door_panels.DoorPanelError, match=r'town: the door door0 of town001_00 is given two panels'):
+            field.door_panel_entry('town', [job, job], FakeModels(PALLET_DOORS), out, [].append)
+
+
 def test_an_entry_on_a_shared_building_with_no_placement_stops_the_import_by_name():
     import pytest
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])

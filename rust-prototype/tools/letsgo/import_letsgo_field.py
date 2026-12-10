@@ -1819,7 +1819,12 @@ def door_panel_entry(mid, jobs, models, out, log):
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
     the buildings left without a panel)."""
     by_rec = {}
+    drawn_at = set()
     for job in jobs:
+        key = (id(job[0]), job[1]['node'], tuple(job[2]))
+        if key in drawn_at:      # one panel per drawn door: a door given twice at one place would stand doubled
+            raise door_panels.DoorPanelError(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
+        drawn_at.add(key)
         by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
     sources = {}
     rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[])
