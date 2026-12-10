@@ -162,5 +162,39 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         self.assertEqual([n["name"] for n in j["nodes"] if "mesh" in n], [])
 
 
+    def test_scene_room_cuts_after_the_turn_is_known_and_leaves_every_taken_part_out_of_the_whole_scene(self):
+        """The order of scene_room (the scene as converted is kept, the loose furniture left out, the fit gives the turn, the pieces are cut from the kept
+        scene with that turn, the parts they were cut from are left out too, the scene's hash is of the final file), with the Let's Go conversion replaced
+        by a made scene of the same shape."""
+        import hashlib
+        import json
+        import struct
+        from unittest import mock
+        import import_letsgo_rooms as R
+        made = scene_with_parts([("table_tall", (30, 4), (1.0, 2.0)), ("box_a", (40, 4), (1.0, 1.0)), ("shipchair01", (50, 4), (0.5, 0.5))])
+        import shutil
+
+        def convert(mdl, texdir, dst, root=None, **kw):
+            shutil.copyfile(made, dst)
+        dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
+        plan = [{"kind": "table", "cells": [[12, 7], [13, 7]], "size": [2.0, 1.0]}, {"kind": "crates", "cells": [[14, 5]], "size": [1.0, 1.0]}]
+        room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 90, "scene_at": [0, 0, 0]}
+        fr = {"tiles": ["...."], "cells": [0, 0, 0, 0]}
+        lines = []
+        with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
+            entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
+        self.assertEqual([(e["part"], e["turn"]) for e in entry["deck_pieces"]], [("table_tall", 90), ("box_a", 90)],
+                         "the pieces are cut with the room's own turn and the 1 x 2 part stands 2 x 1 in FireRed's frame")
+        self.assertEqual(entry["deck_pieces"][0]["scale"], 1.0)
+        scene = os.path.join(dest, "SSAnne_Deck_scene.glb")
+        data = open(scene, "rb").read()
+        j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+        self.assertEqual([n["name"] for n in j["nodes"] if "mesh" in n], [], "the table by the regex, the chair by the regex, the box because a piece was cut from it")
+        self.assertEqual(entry["scene"]["sha256"], hashlib.sha256(data).hexdigest(), "the hash is of the file left out")
+        whole = os.path.join(work, "SSAnne_Deck_whole.glb")
+        self.assertEqual([n for n in P.node_boxes(whole) if n != "letsgo_root"], ["table_tall", "box_a", "shipchair01"], "the whole scene as converted is kept for the cut")
+        self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in entry["deck_pieces"]))
+
+
 if __name__ == "__main__":
     unittest.main()
