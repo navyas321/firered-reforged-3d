@@ -470,7 +470,7 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
-    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
+    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds and the box shows the whole line.
     still_beat: Option<usize>,
     /// The beat whose condition holds on a lit screen and whose still is not taken yet: `drive` (PreUpdate) says it, `take_still` (after the
     /// box's own update) takes it once the box shows the whole line, so the check reads the state the picture is of.
@@ -865,6 +865,8 @@ pub(super) fn drive(
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
+    // A still is due only for the frame whose beat check said so: a frame `drive` leaves early (loading, the naming screen) asks for none.
+    sm.still_due = None;
     // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
     if !sm.clock.counts(loading.pending(), "scene files and people") {
         return;
@@ -1096,7 +1098,7 @@ pub(super) fn drive(
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through), and after a battle's return has lifted its black (stills7-brock-badge-dark:
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
-    // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
+    // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
@@ -2334,6 +2336,7 @@ mod tests {
         assert_eq!(pending.iter(app.world()).count(), 1, "one picture is queued");
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// story-stills-taken-mid-print: a beat's picture waits while the box is still printing the line (K02.1 story-01 showed "A"), and is taken
