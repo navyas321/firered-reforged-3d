@@ -5011,7 +5011,7 @@ RATTATA") } else { name.to_string() };
     #[test]
     fn a_waitmessage_counts_game_frames_not_the_beat_clock_a_hold_stills() {
         let frame = firered_native_prototype::talk::FRAME_SECS;
-        let mut counts = Vec::new();
+        let mut counts: Vec<u32> = Vec::new();
         for hold in [0u32, 300] {
             let mut p = Player::default();
             p.begin(vec![Beat::Choose]);
