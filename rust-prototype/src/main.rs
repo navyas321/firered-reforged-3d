@@ -2346,34 +2346,14 @@ fn input(
     s.game.allow_diagonal = p.third_person && p.diagonal;
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
-fn advance(
-    mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
-    time: Res<Time>,
-    replay: Res<smoke::Replay>,
-    battle: Res<battle_screen::Screen>,
-    scenery: Res<models::Scenery>,
-    up: Res<screens_up::ScreensUp>,
-) {
-    s.ticks = 0;
-    if up.0 || battle.active {
-        return;
-    }
-    let free_mode = p.free_move && p.third_person;
-    if free_mode != s.free_active && !s.game.busy() {
-        s.free = firered_native_prototype::free::Controller::new(&s.game);
-        s.free_active = free_mode;
-        s.free_prev = None;
-    }
-    s.accumulator += if replay.enabled {
-        1. / TICK_HZ
-    } else {
-        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
-    };
+/// Runs the game ticks the clock holds (`advance`). It stops after a tick on which a step ended, whatever time is left: the step's events
+/// belong to the frame that sees him on the cell, and the ticks still due are run by the next frame.
+fn run_ticks(s: &mut Simulation) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
         let before = s.game.map.clone();
+        let ended = s.game.step_ended_at;
         let controls = s.controls;
         let vector = s.free_vector;
         let active = s.free_active;
@@ -2415,7 +2395,45 @@ fn advance(
                 s.game.map
             );
         }
+        // A step ended on this tick: this frame ends here and the next tick waits for the next frame. The field's step events (the coord
+        // trigger, the encounter roll, the step counters; field_screen::update) look at the cell he stands on once a frame, and run only while
+        // no step is under way: a frame that went on into the tick that begins the next step (a held key does, on the very next tick) passed
+        // the cell without them. FireRed runs them on the tick a step ends (field_control_avatar.c 137-142).
+        if s.game.step_ended_at != ended {
+            break;
+        }
     }
+}
+
+fn advance(
+    mut s: ResMut<Simulation>,
+    p: Res<Preferences>,
+    time: Res<Time>,
+    replay: Res<smoke::Replay>,
+    battle: Res<battle_screen::Screen>,
+    scenery: Res<models::Scenery>,
+    up: Res<screens_up::ScreensUp>,
+) {
+    s.ticks = 0;
+    if up.0 || battle.active {
+        return;
+    }
+    let free_mode = p.free_move && p.third_person;
+    if free_mode != s.free_active && !s.game.busy() {
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.free_active = free_mode;
+        s.free_prev = None;
+    }
+    s.accumulator += if replay.enabled {
+        1. / TICK_HZ
+    } else {
+        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
+    };
+    run_ticks(&mut s);
+    // A frame that stopped at a step's end leaves its remaining ticks for the next one. Never more than one lagging frame could have added
+    // (the `min(0.25)` above, at the game's speed): where the ticks due in a frame outnumber a step's own (a 4-tick slope step at 4x speed on
+    // a slow screen), the game then runs slower than asked, and a backlog does not run in one frame when he stops.
+    s.accumulator = s.accumulator.min(0.25 * f64::from(p.game_speed));
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -3095,6 +3113,76 @@ mod play_tests {
 /// and the extra friendship when it grows fond there).
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
+}
+
+/// A frame that holds two game ticks must still end on the tick a step ended (`run_ticks`): the field's step events look at the cell he stands on
+/// once a frame and only while no step is under way, so a frame that ran on into the next step's first tick passed the cell without them.
+#[cfg(test)]
+mod tick_frame_tests {
+    use super::*;
+    use firered_native_prototype::{collision, Collision, Motion, EAST};
+
+    /// Route 1 with the player on the last tick of a step east onto `to` (three open cells in a row), a key held east, and `ticks` ticks of time due.
+    fn route_1_ending_a_step(ticks: f64, left: u8) -> (Simulation, Cell) {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let from = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Cell(x, y)))
+            .find(|c| {
+                let (b, e) = (c.offset(EAST), c.offset(EAST).offset(EAST));
+                [*c, b, e].iter().all(|p| m.walkable(*p) && m.behavior(*p) == m.behavior(*c))
+                    && collision(&world, "route1", *c, 0, EAST) == Collision::None
+                    && collision(&world, "route1", b, 0, EAST) == Collision::None
+            })
+            .expect("three open cells in a row on Route 1");
+        let to = from.offset(EAST);
+        let mut game = Game::new(&world, "route1");
+        game.position = from;
+        game.facing = EAST;
+        game.motion = Some(Motion { from, to, target_map: "route1".into(), ticks: 16 - left, duration: 16, jump: false });
+        let s = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0., 0.],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: false,
+            ticks: 0,
+            accumulator: ticks / TICK_HZ,
+            controls: Input { direction: Some(EAST), run: false, interact: false },
+            moving: false,
+            dirty: false,
+        };
+        (s, to)
+    }
+
+    #[test]
+    fn a_frame_of_two_ticks_ends_on_the_tick_a_step_ended() {
+        // The step ends on the first of the frame's two ticks.
+        let (mut s, to) = route_1_ending_a_step(2.5, 1);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert!(s.game.motion.is_none() && s.game.position == to, "the frame ends with him standing on the cell the step ended on: the step events see it");
+        assert_eq!(s.game.ticks, ticks_before + 1, "the second tick was not run in this frame");
+        assert!(s.accumulator >= 1. / TICK_HZ, "the tick still due is kept for the next frame");
+        // The next frame runs it, and the held key begins the next step on it: no tick is lost.
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2);
+        assert!(s.game.motion.is_some(), "the held key begins the next step on the next frame's tick");
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_a_step_runs_all_its_ticks() {
+        let (mut s, _) = route_1_ending_a_step(2.5, 6);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2, "no step ended: both ticks run in the frame");
+        assert!(s.accumulator < 1. / TICK_HZ);
+    }
 }
 
 #[cfg(test)]
