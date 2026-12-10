@@ -1554,7 +1554,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
             // A ledge's drop face is FireRed's own: the quads either side of a ledge cell's jump edge (its behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
             // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope); every other steep quad keeps the rise rule.
-            let face = match g.walked_ground.then(|| super::world_fill::ledge_face_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., x1 - x0)).flatten() {
+            let face = match g.walked_ground.then(|| super::world_fill::ledge_face_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., 1. / g.res())).flatten() {
                 Some(ledge_face) => ledge_face,
                 None => rise > STEEP && !walked,
             };
