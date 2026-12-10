@@ -943,6 +943,35 @@ class DrawnFirst(unittest.TestCase):
             self.assertNotIn(name, pinned, name)
 
 
+    def test_the_six_shipped_rooms_take_the_rule_and_a_flat_frame_is_never_the_way_up_it_draws(self):
+        """rooms-drawn-piece-first-changes-six-ship: the six shipped rooms whose picks the rule changes (job k1-r798-rooms2's PICKDIFF) are named, each a room of
+        rooms.json. Seven of the eight changes are right (a slot machine, a fountain, plants, boxes, a computer drawn at its own size instead of scaled to nothing);
+        the eighth, Silph Co's 2F stairs turning into the flat kaidan_frame1, is not: a candidate that is not a way up is never "drawn", whatever its scale."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        import import_letsgo_rooms as R  # CI installs the importer's own packages: a missing one fails here, it is not skipped
+        six = ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"]
+        self.assertEqual(sorted(R.DRAWN_FIRST_SHIPPED), sorted(six))
+        for name in six:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, R.DRAWN_FIRST, name)
+        for name in six:
+            # a piece drawn at its own size (a plant, the slot machine, the boxes, the computer, the fountain) is drawn; one the room leaves out is not
+            self.assertTrue(R.is_drawn_first(name, True, True), name)
+            self.assertFalse(R.is_drawn_first(name, True, False), name)
+        # Silph Co 2F stairs: kaidan_frame1 (scale 1.0, so the room would draw it) is no way up; the way up the room keeps is not drawn either way
+        self.assertFalse(R.is_drawn_first("SilphCo_2F", False, True))
+        # a room that takes neither list keeps its nearest pick as shipped
+        self.assertFalse(R.is_drawn_first("Route1_Somewhere", True, True))
+        # and the importer's own way-up test refuses a flat frame (0.05 of a cell high: under the height stairs lead to, STAIRS_REACH): the
+        # made piece's extent is what way_up_whole reads
+        made = R.made
+        R.made = lambda mdl, bones, stairs: ([], ((0.0, R.UNIT), (0.0, 0.05 * R.UNIT), (0.0, R.UNIT)), 0, None)
+        try:
+            self.assertFalse(R.way_up_whole(None, 0, "stairs up", (1, 1), "south", {(0, 0)}))
+        finally:
+            R.made = made
+
+
 class RoomWater(unittest.TestCase):
     """stills10-cerulean-gym-no-pool: the room's own water is the largest part named water whose triangles are of a water material (Misty's pool:
     t004gym01_00's water_01 of water_com); a part named water of another material, or none, gives none."""
