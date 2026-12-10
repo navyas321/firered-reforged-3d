@@ -150,6 +150,39 @@ def write_sidecar(anm_path, out_glb, log=print):
     return dst
 
 
+def drawn_materials(glb_path):
+    """The names of the glTF materials that a mesh of a node of the glb still draws (a node whose mesh was left out draws nothing)."""
+    data = open(glb_path, 'rb').read()
+    n = struct.unpack_from('<I', data, 12)[0]
+    j = json.loads(bytes(data[20:20 + n]))
+    used = set()
+    for node in j['nodes']:
+        if 'mesh' in node:
+            for prim in j['meshes'][node['mesh']]['primitives']:
+                if 'material' in prim:
+                    used.add(j['materials'][prim['material']].get('name', ''))
+    return used
+
+
+def keep_drawn(sidecar_path, glb_path, log=print):
+    """Takes out of a written sidecar the materials no mesh of the finished glb draws (the importer leaves furniture out of the deck scene
+    after the clip is read; the game binds every material the clip names to a mesh of the scene and stops by name when one has none). Each
+    dropped material is named in the log. Returns the sidecar's path, or None (and removes it) when no material is left."""
+    d = json.load(open(sidecar_path, encoding='utf-8'))
+    used = drawn_materials(glb_path)
+    name = os.path.basename(sidecar_path)
+    for m in sorted(set(d['materials']) - used):
+        log(f'animation: {name}: material {m} is drawn by no mesh of the scene (its nodes are left out): its tracks are not kept')
+        del d['materials'][m]
+    if not d['materials']:
+        os.remove(sidecar_path)
+        log(f'animation: {name}: no material of the clip is drawn, no sidecar')
+        return None
+    with open(sidecar_path, 'w', encoding='utf-8') as f:
+        json.dump(d, f, separators=(',', ':'))
+    return sidecar_path
+
+
 def survey(romfs, log=print):
     """Every loose own animation (a .gfbanm with a .gfbmdl of the same name beside it) of bin/field/model: how many decode, how many are
     seamless, the size their sidecars would have. Returns (files, decoded, seamless, bytes)."""

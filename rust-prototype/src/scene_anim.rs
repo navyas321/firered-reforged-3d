@@ -198,10 +198,9 @@ pub(super) fn play(
             let handle = &material.expect("a Play target has its field material").0;
             let offset = r.data.offset(name, now - b.start).unwrap_or_else(|| panic!("scene animation: material {name} is bound but not in the clip"));
             let want = bevy::math::Affine2::from_translation(offset);
-            if field.get(handle).is_some_and(|m| m.base.uv_transform != want) {
-                if let Some(m) = field.get_mut(handle) {
-                    m.base.uv_transform = want;
-                }
+            let current = field.get(handle).unwrap_or_else(|| panic!("scene animation: the field material of {name} on {entity:?} is not in Assets<FieldMaterial>"));
+            if current.base.uv_transform != want {
+                field.get_mut(handle).expect("the material was just read").base.uv_transform = want;
             }
         }
     }

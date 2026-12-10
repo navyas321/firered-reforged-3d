@@ -185,7 +185,33 @@ def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():
         assert ma.write_sidecar(bad, os.path.join(t, 'Other_scene.glb'), log.append) is None
         assert not os.path.exists(os.path.join(t, 'Other_scene.anim.json'))
         assert ma.write_sidecar(os.path.join(t, 'none.gfbanm'), os.path.join(t, 'X.glb'), log.append) is None
-    assert any('not seamless at the wrap' in x and 'Transparent' in x for x in log)
+    assert "animation: bad.gfbanm: not seamless at the wrap, not played: [('sea', 'Transparent')]" in log
+
+
+def glb_with(path, nodes, meshes, materials):
+    body = json.dumps({'asset': {'version': '2.0'}, 'nodes': nodes, 'meshes': meshes, 'materials': materials}, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    open(path, 'wb').write(b'glTF' + struct.pack('<II', 2, 20 + len(body)) + struct.pack('<I', len(body)) + b'JSON' + body)
+
+
+def test_a_material_no_drawn_mesh_uses_is_dropped_from_the_sidecar_and_named():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        anm = os.path.join(t, 'a.gfbanm')
+        open(anm, 'wb').write(clip([('sea', [track('Tex01_Translate_U', 3, [0.0, 3.0], [0, 99])], []),
+                                    ('juice', [track('Tex01_Translate_V', 3, [0.0, 2.0], [0, 99])], [])]))
+        glb = os.path.join(t, 'Deck_scene.glb')
+        # node 1 (juice) has had its mesh left out: only the sea is drawn
+        glb_with(glb, [{'name': 'sea_node', 'mesh': 0}, {'name': 'juice_node'}], [{'primitives': [{'material': 0}]}, {'primitives': [{'material': 1}]}],
+                 [{'name': 'sea'}, {'name': 'juice'}])
+        assert ma.drawn_materials(glb) == {'sea'}
+        out = ma.write_sidecar(anm, glb, log.append)
+        assert ma.keep_drawn(out, glb, log.append) == out
+        assert sorted(json.load(open(out))['materials']) == ['sea']
+        assert 'animation: Deck_scene.anim.json: material juice is drawn by no mesh of the scene (its nodes are left out): its tracks are not kept' in log
+        glb_with(glb, [{'name': 'juice_node'}], [{'primitives': [{'material': 0}]}], [{'name': 'sea'}])
+        assert ma.keep_drawn(out, glb, log.append) is None and not os.path.exists(out)
+        assert 'animation: Deck_scene.anim.json: no material of the clip is drawn, no sidecar' in log
 
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
