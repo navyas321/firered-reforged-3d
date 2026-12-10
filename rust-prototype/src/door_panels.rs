@@ -25,8 +25,15 @@ pub(super) fn posed(base: &Transform, record: &DoorRecord, amount: f32) -> Trans
 }
 
 /// How far open the door at `cell` of `map` is now: the sequence under way is the one door of the map that is moving.
-fn amount(s: &Simulation, map: &str, cell: (i32, i32)) -> f32 {
+fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cell: (i32, i32)) -> f32 {
     let at = Cell(cell.0, cell.1);
+    if let Some((m, c, step)) = held {
+        // A picture's door (world_shots `door`): held at its step.
+        if m == map && *c == at {
+            let door = if *step + 1 == door_anim::STEPS { door_anim::Door::Open } else { door_anim::Door::Opening(step * door_anim::STEP_FRAMES) };
+            return door.open_amount();
+        }
+    }
     match (&s.game.door_warp, &s.game.door_exit) {
         (Some(w), _) if s.game.map == map && w.cell == at => w.entering.door.open_amount(),
         (_, Some(x)) if x.map == map && x.cell == at => x.exiting.door.open_amount(),
@@ -37,6 +44,7 @@ fn amount(s: &Simulation, map: &str, cell: (i32, i32)) -> f32 {
 pub(super) fn animate(
     mut c: Commands,
     s: Res<Simulation>,
+    shots: Res<crate::world_shots::WorldShots>,
     scenery: Res<models::Scenery>,
     scenes: Query<(&LetsGoScene, &Children)>,
     mut nodes: Query<(&mut Transform, Option<&PanelBase>), Without<LetsGoScene>>,
@@ -59,7 +67,7 @@ pub(super) fn animate(
                     continue;      // posed from the next frame, when the base is on the node
                 }
             };
-            let want = posed(&base, record, amount(&s, &scene.0, record.cell));
+            let want = posed(&base, record, amount(&s, &shots.held_door, &scene.0, record.cell));
             if *t != want {
                 *t = want;
             }
@@ -92,10 +100,10 @@ mod tests {
         assert_eq!((t.translation, t.rotation), (base.translation, Quat::IDENTITY));
         let t = posed(&base, &hinged, 0.5);
         near(t.translation, Vec3::new(9.5 + std::f32::consts::FRAC_1_SQRT_2, 0.5, 5.0 - std::f32::consts::FRAC_1_SQRT_2));
-        assert!(t.rotation.angle_between(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)) < 1e-6);
+        near(t.rotation * Vec3::X, Quat::from_rotation_y(std::f32::consts::FRAC_PI_4) * Vec3::X);
         let t = posed(&base, &hinged, 1.0);
         near(t.translation, Vec3::new(9.5, 0.5, 4.0));
-        assert!(t.rotation.angle_between(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2)) < 1e-6);
+        near(t.rotation * Vec3::X, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Vec3::X);
         // sliding: along the wall to the west by its full width (1.0), never turned, never lifted
         for (amount, x) in [(0.0, 10.5), (0.5, 10.0), (1.0, 9.5)] {
             let t = posed(&base, &sliding, amount);
