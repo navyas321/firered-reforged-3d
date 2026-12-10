@@ -197,14 +197,14 @@ def check_left_openings(floor, lefts, listed):
         raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s%s' % (floor, got, want, (' (why: ' + whys + ')') if whys else ''))
 
 
-def ladder_moves(ladders, warps, log=None):
+def ladder_moves(ladders, warps, log):
     """MC-3 under D-899: each FireRed ladder warp (`warps`: [(cell, destination map)], the ones to another floor of the same cave) is paired with the one
     Let's Go ladder (a thing: `centre` is its foot in tiles) on or within one cell of the warp's cell (the cell its foot stands in, `cell_of`; one cell is
     one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable; so is each of two
     warps that have the same single ladder within one cell (it cannot stand on both). A warp that is not pairable is logged (`log(line)`) and skipped; a ladder
     taken for no warp is taken away by the caller. A ladder stands ON its warp's cell (D-890: a ladder and its opening are one thing, both go to the warp
     cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps not paired])."""
-    say = log or (lambda line: None)
+    say = log
     feet = [cell_of(t['centre'][0], t['centre'][1]) for t in ladders]
     near = [[i for i, f in enumerate(feet) if max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= 1] for c, _ in warps]
     claims = collections.Counter(i for ns in near for i in ns if len(ns) == 1)

@@ -19,7 +19,7 @@
     "seafoam_islands_b2f",
     "seafoam_islands_b3f"
   ],
-  "changes": "In the caves of Mt. Moon, Diglett's Cave, Rock Tunnel, Victory Road, Cerulean Cave and Seafoam Islands, each ladder is paired with the FireRed ladder warp it stands on or within one cell of, and stands on that warp's cell; a ladder near no warp (or the only ladder near two) is not moved",
+  "changes": "In the caves of Mt. Moon, Diglett's Cave, Rock Tunnel, Victory Road, Cerulean Cave and Seafoam Islands, each ladder is paired with the FireRed ladder warp it stands on or within one cell of, and stands on that warp's cell; a warp with no ladder within one cell, or with two, is left as it was (logged), and so are two warps that share their one ladder; a ladder no warp takes is taken away",
   "gains": "ladders standing exactly on their stairs in these caves",
   "at": "0.20.0"
 }
