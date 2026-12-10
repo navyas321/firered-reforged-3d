@@ -2550,6 +2550,30 @@ mod tests {
             }
         }
     }
+    /// The pin under `step_elevation`: FireRed keeps the last currentElevation when a step goes from a 0 cell onto a 15 cell (event_object_movement.c
+    /// 8405-8408), which `step_elevation` (one rule, the kept height) does not carry. No cell of the made world has elevation 15, so that case is
+    /// unreachable; if the data ever gets one, this fails with the map and cell and that case becomes reachable, to be ported (current and previous
+    /// elevation as a pair carried by every search).
+    #[test]
+    fn no_cell_of_the_world_has_elevation_15() {
+        let w = world();
+        let found: Vec<String> = w
+            .maps
+            .iter()
+            .flat_map(|m| {
+                let (width, height) = (m.width(), m.height());
+                (0..height)
+                    .flat_map(move |y| (0..width).map(move |x| (x, y)))
+                    .filter(|&(x, y)| m.elevation(Cell(x as i32, y as i32)) == 15)
+                    .map(|(x, y)| format!("{} ({x}, {y})", m.id))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "elevation 15 cells exist: {found:?}; a step from a 0 cell onto one keeps currentElevation 0 in FireRed (event_object_movement.c 8405-8408), which step_elevation does not carry yet"
+        );
+    }
     /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
     /// Town's south shore: the water (8, 17), the land (8, 16).
     #[test]
