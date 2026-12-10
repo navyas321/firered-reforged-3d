@@ -1,0 +1,7 @@
+{
+  "id": "building-tops-and-foliage",
+  "areas": "all",
+  "changes": "Each Let's Go building keeps its roof height, and leaves (trees, hedges, plants) are marked: the camera treats a building as solid up to its roof and lifts over it, and clears leaves from in front of the lens",
+  "gains": "a camera that never ends up inside a building or a wall of leaves",
+  "at": "0.20.0"
+}

@@ -28,6 +28,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 REF = ROOT / 'reference' / 'pokefirered'
 FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|ViridianForest|PewterCity|Route3|MtMoon|Route4|CeruleanCity|Route24|Route25)(_|$)')
 # The stretch to the THUNDERBADGE (0.13.0, T-2): the decompilation's maps of Route 5 (with the Day Care and the south gate), the
@@ -314,8 +316,8 @@ def decoder_actions():
 def game_events():
     """source map name -> the script labels the game's own imported data gives its objects, signs, triggers and hidden items
     (data/world.json, with data/actors.json's objects and triggers), and whether the map is in the game."""
-    world = json.loads((ROOT / 'data/world.json').read_text(encoding='utf-8'))['maps']
-    actors = json.loads((ROOT / 'data/actors.json').read_text(encoding='utf-8'))['maps']
+    world = json.loads(Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))['maps']
+    actors = json.loads(Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))['maps']
     out = {}
     for m in world:
         scripts = {e.get('script') for group in ('npcs', 'signs', 'coords') for e in m.get(group, [])}
@@ -464,7 +466,7 @@ def coverage(pattern_list=(ALL_MAPS,)):
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
     (the engine's labels not in the archive)."""
-    archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
     code, labels = archive['bytes'], archive['labels']
 
     def u(at, n):
@@ -507,7 +509,7 @@ def reach_table(c):
     `dofieldeffect FLDEFF_X`, so a stand-in effect shows as one): (name, status, the maps that reach it). Each map is walked on
     its own (the walk of `coverage` follows each script once, so it credits a shared script to the first map only); the engine's own
     scripts are the map `(the engine)`."""
-    archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
     by_map = {}
     for start in c['starts']:
         by_map.setdefault(start[0], []).append(start)
@@ -538,7 +540,7 @@ def print_table(rows):
 class Coverage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not (ROOT / 'data/field.json').exists() or not (ROOT / 'data/world.json').exists() or not REF.exists():
+        if not Path(game_data.data_file('field.json', ROOT)).exists() or not Path(game_data.data_file('world.json', ROOT)).exists() or not REF.exists():
             # Where CI is set the data and the decomposition must be there: a skipped check is a check nobody runs.
             if os.environ.get('CI'):
                 raise AssertionError('CI: data/field.json, data/world.json or reference/pokefirered is missing, so the script coverage cannot be checked')

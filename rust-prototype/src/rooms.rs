@@ -883,6 +883,10 @@ pub fn plan(map: &Map) -> Plan {
             // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
             // table calls wall or void is wall mass only where FireRed blocks it; one it calls floor is wall mass where FireRed blocks it.
             || (matches!(name(c), Some("void" | "wall" | "floor")) && blocked(c))
+            // 0.20.0 (the Sevii harbours): a quay's pier is walkable, but FireRed blocks the cells of its rails and posts (One Island's
+            // harbour (6,4)): a pier cell it blocks is the rail's wall mass, as a blocked floor is. The water under a pier's end (the pier
+            // kind's 0x2ac..0x2af are MB_OCEAN_WATER) is the sea's, not a rail: water, below.
+            || (name(c) == Some("pier") && blocked(c) && !map.water(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -1135,7 +1139,7 @@ pub fn plan(map: &Map) -> Plan {
     }
     // The floor is open under a stairwell.
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
-    out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea"))).collect();
+    out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea" | "pier"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
     // wall, the way through a notch one cell wide) is a door one cell wide, with its mat on the floor row inside it, one cell wide: as wide
@@ -1551,7 +1555,13 @@ pub const RELEASED: [&str; 6] = ["PalletTown_", "ViridianCity_", "PewterCity_", 
 
 /// A map the builder makes: listed in rooms.json, and its plan has every fixture named.
 pub fn built(map: &Map) -> bool {
-    map.indoor && room(map).is_some() && plan(map).complete()
+    // The answer is a fact of the map's data, and the camera asks it every frame (presentation::clear_boom_up_to): made once per map.
+    static ANSWERS: OnceLock<std::sync::Mutex<HashMap<String, bool>>> = OnceLock::new();
+    if !map.indoor || room(map).is_none() {
+        return false;
+    }
+    let mut answers = ANSWERS.get_or_init(Default::default).lock().expect("the answers of rooms::built");
+    *answers.entry(map.source.clone()).or_insert_with(|| plan(map).complete())
 }
 
 /// How a map is drawn (the one answer the census asks, and what presentation.rs does with it): outdoors by the scenery (the kit, or the
@@ -1700,7 +1710,8 @@ mod tests {
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
     /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays (its ten unclear cells are now gate).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 5_083;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 3_310;
+    // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310).
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1757,6 +1768,7 @@ mod tests {
         assert_eq!(
             built,
             [
+                "BirthIsland_Harbor",
                 "CeladonCity_Condominiums_1F",
                 "CeladonCity_Condominiums_2F",
                 "CeladonCity_Condominiums_3F",
@@ -1794,11 +1806,13 @@ mod tests {
                 "CinnabarIsland_PokemonLab_ExperimentRoom",
                 "CinnabarIsland_PokemonLab_Lounge",
                 "CinnabarIsland_PokemonLab_ResearchRoom",
+                "FiveIsland_Harbor",
                 "FiveIsland_House1",
                 "FiveIsland_House2",
                 "FiveIsland_PokemonCenter_1F",
                 "FiveIsland_PokemonCenter_2F",
                 "FiveIsland_ResortGorgeous_House",
+                "FourIsland_Harbor",
                 "FourIsland_House1",
                 "FourIsland_House2",
                 "FourIsland_Mart",
@@ -1823,6 +1837,8 @@ mod tests {
                 "LavenderTown_PokemonCenter_1F",
                 "LavenderTown_PokemonCenter_2F",
                 "LavenderTown_VolunteerPokemonHouse",
+                "NavelRock_Harbor",
+                "OneIsland_Harbor",
                 "OneIsland_House1",
                 "OneIsland_House2",
                 "OneIsland_PokemonCenter_1F",
@@ -1928,6 +1944,7 @@ mod tests {
                 "SaffronCity_PokemonCenter_1F",
                 "SaffronCity_PokemonCenter_2F",
                 "SaffronCity_PokemonTrainerFanClub",
+                "SevenIsland_Harbor",
                 "SevenIsland_House_Room1",
                 "SevenIsland_House_Room2",
                 "SevenIsland_Mart",
@@ -1946,12 +1963,14 @@ mod tests {
                 "SilphCo_8F",
                 "SilphCo_9F",
                 "SilphCo_Elevator",
+                "SixIsland_Harbor",
                 "SixIsland_House",
                 "SixIsland_Mart",
                 "SixIsland_PokemonCenter_1F",
                 "SixIsland_PokemonCenter_2F",
                 "SixIsland_WaterPath_House1",
                 "SixIsland_WaterPath_House2",
+                "ThreeIsland_Harbor",
                 "ThreeIsland_House1",
                 "ThreeIsland_House2",
                 "ThreeIsland_House3",
@@ -1972,6 +1991,7 @@ mod tests {
                 "TrainerTower_Lobby",
                 "TrainerTower_Roof",
                 "TwoIsland_CapeBrink_House",
+                "TwoIsland_Harbor",
                 "TwoIsland_House",
                 "TwoIsland_JoyfulGameCorner",
                 "TwoIsland_PokemonCenter_1F",
@@ -2163,11 +2183,8 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        // 0.20.0 rooms-kanto-rest on the line that built the Sevii rooms (D-840): needs nothing 969 - Power Plant 969 = 0 (no entry); no rule 1,009 - Power Plant 991
-        // - Cinnabar 10 (unclear -> gate) - Restaurant 2 - Fuchsia 1 - Saffron 1 + the unclear the line left (15 - 10 - 2 - 1 - 1 = 1) = porthole 3 + 1 = 4;
-        // piece rule 325 - Restaurant 32 - Fuchsia 2 - Saffron 2 - the gates 30 + 30 = 229; structure 5,283 - Restaurant 35 - Fuchsia 99 - Saffron 269
-        // - the gates 20 + 20 + Cinnabar 10 = 4,850.
-        assert_eq!(rules, [("no rule", 4), ("piece rule", 229), ("structure", 4_850)]);
+        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755.
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 211), ("structure", 3_095)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
@@ -2554,7 +2571,10 @@ mod tests {
                         assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
                     } else {
-                        assert!(!free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
+                        // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
+                        // a floor cell it draws open is the fault.
+                        let floor_free = p.floor.contains(&c) && on <= 0.5;
+                        assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
             }
@@ -2888,6 +2908,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// One Island's harbour (rooms-sevii-harbours-rc): the water under the pier's end, (7..10, 7) (the pier kind's 0x2ac..0x2af, MB_OCEAN_WATER
+    /// in FireRed's data), is the sea's water with no floor; the pier's rail at (6,4) (MB_NORMAL, FireRed blocks it) is wall mass, no floor.
+    #[test]
+    fn one_islands_pier_end_is_water_and_its_rail_is_wall() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "OneIsland_Harbor").unwrap();
+        let p = plan(m);
+        for x in 7..=10 {
+            let c = Cell(x, 7);
+            assert!(m.water(c) && p.water.contains(&c) && !p.floor.contains(&c), "{c:?}: the water under the pier's end is water, no floor");
+        }
+        let rail = Cell(6, 4);
+        assert!(!m.terrain_walkable(rail) && !p.floor.contains(&rail) && !p.water.contains(&rail), "{rail:?}: the rail is wall mass");
     }
 
     /// The gyms and the Elite Four's rooms: the map, the leader's place in FireRed's own map.json (x, y, MOVEMENT_TYPE_FACE_DOWN for all of

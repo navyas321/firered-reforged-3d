@@ -11,6 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tools' / 'letsgo'))
+import game_data  # noqa: E402
 from c_init import Parser, tokens  # noqa: E402
 
 REF = ROOT / 'reference' / 'pokefirered'
@@ -40,8 +42,8 @@ class CReader(unittest.TestCase):
 class Sets(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.d = json.loads((ROOT / 'data/trainer_tower.json').read_text(encoding='utf-8'))
-        cls.ids = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))['ids']
+        cls.d = json.loads(Path(game_data.data_file('trainer_tower.json', ROOT)).read_text(encoding='utf-8'))
+        cls.ids = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['ids']
 
     def test_the_counts_are_the_sources(self):
         src = (REF / 'src/trainer_tower_sets.c').read_text(encoding='utf-8')

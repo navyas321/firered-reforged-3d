@@ -104,6 +104,8 @@ impl Kind {
 pub(super) struct LooksSmoke {
     result: Option<PathBuf>,
     phase: Phase,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     phase_frames: u32,
     /// The moves to play: (id, class, on itself), and the one being played.
@@ -352,13 +354,18 @@ pub(super) fn drive(
     tint: Query<&Visibility, With<move_screen::TintQuad>>,
     (mats, draw, stars, view, catalog): (Res<super::move_kit::Materials>, Res<move_look::DrawStats>, Query<(), With<super::shiny_sparkle::BattleStar>>, Query<(&Camera, &GlobalTransform), With<super::SceneCamera>>, Option<Res<models::Catalog>>),
     mut exit: MessageWriter<AppExit>,
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.phase_frames += 1;
     // The frame just ended, timed from this check's own run to its run a frame later: its wall time, and its CPU and the PC's from Windows.
     // (Time<Real>'s delta is the gap between the render world's present instants, bevy_render 0.17.3 renderer/mod.rs 108-110, read by bevy_time

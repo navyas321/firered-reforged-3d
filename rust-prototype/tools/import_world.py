@@ -678,12 +678,16 @@ for name,id in NAMES.items():
     # Presentation hints never determine collision: original map cells do.
     for s in signs:
         if id in ['pallet','route1']:props.append(dict(kind='sign',at=s['at'],size=[1,1]))
+    # A map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on and no FireRed object's: where the old
+    # hand value stood on one (the player drawn inside the Diglett's Cave hikers, on Route 2's CUT tree), it is FireRed's own arrival cell,
+    # the destination of the warp into the map; Ruin Valley's arrival from the Dotted Hole is the door, and the cell below it is where its
+    # scientist stands, so its spawn is the next one south (stills10-diglett-entrances-sealed; test every_spawn_is_free_of_objects in lib.rs).
     spawn = {
         'pallet': [10, 10], 'route1': [12, 36], 'home': [4, 7], 'bedroom': [10, 3],
         'rival_home': [4, 7], 'lab': [6, 11], 'viridian': [23, 26], 'viridian_mart': [4, 7],
         'viridian_center': [7, 8], 'viridian_house': [4, 7], 'viridian_school': [4, 7],
         'viridian_gym': [17, 21],
-        'route22': [39, 13], 'route2': [15, 69], 'route2_gate_south': [6, 7],
+        'route22': [39, 13], 'route2': [5, 51], 'route2_gate_south': [6, 7],
         'viridian_forest': [29, 61], 'route2_gate_north': [6, 7],
         'route2_house': [4, 7], 'route2_gate_east': [6, 7],
         'pewter': [23, 38], 'pewter_gym': [5, 12], 'pewter_mart': [4, 7],
@@ -706,8 +710,8 @@ for name,id in NAMES.items():
         'vermilion_fan_club': [5, 8], 'vermilion_house1': [4, 6],
         'vermilion_house2': [4, 6], 'vermilion_house3': [4, 6],
         'ssanne_exterior': [32, 6],
-        'digletts_cave_north_entrance': [4, 4], 'digletts_cave_b1f': [3, 4],
-        'digletts_cave_south_entrance': [4, 4], 'route11': [10, 8],
+        'digletts_cave_north_entrance': [4, 6], 'digletts_cave_b1f': [3, 4],
+        'digletts_cave_south_entrance': [4, 6], 'route11': [10, 8],
         'route11_gate_1f': [5, 6], 'route11_gate_2f': [5, 6],
         'ssanne_1f_corridor': [3, 9],
         'ssanne_1f_room1': [2, 3], 'ssanne_1f_room2': [2, 3], 'ssanne_1f_room3': [2, 3],
@@ -931,7 +935,7 @@ for name,id in NAMES.items():
         'dotted_hole_b3f': [6, 8],
         'dotted_hole_b4f': [6, 8],
         'dotted_hole_sapphire_room': [11, 8],
-        'ruin_valley': [24, 25],
+        'ruin_valley': [24, 26],
         'pattern_bush': [54, 25],
         'green_path': [63, 11],
         'outcast_island': [7, 22],
@@ -1377,7 +1381,7 @@ for name,id in NAMES.items():
         'birth_island_harbor': "Birth Island Harbor",
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),floor_number=original['floor_number'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary

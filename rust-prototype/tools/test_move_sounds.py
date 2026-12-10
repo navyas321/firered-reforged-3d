@@ -12,6 +12,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 import move_sounds as ms
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -253,7 +255,7 @@ class TheFile(unittest.TestCase):
 
     def test_it_is_what_the_tool_makes_now(self):
         base = pathlib.Path(os.environ.get('FR3D_MS_BASE', ROOT))      # a folder holding reference/ and data/ (CI: the tree)
-        decomp, data = base / 'reference/pokefirered', base / 'data'
+        decomp, data = base / 'reference/pokefirered', pathlib.Path(game_data.data_dir(base))
         showdown = base / 'reference/pokemon-showdown/data/moves.ts'
         if not (decomp / 'data/battle_anim_scripts.s').exists() or not (data / 'modern.json').exists() \
                 or not (data / 'battle_all.json').exists() or not showdown.exists():
