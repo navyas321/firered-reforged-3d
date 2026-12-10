@@ -779,11 +779,11 @@ foreach ($bad in @(@('half-written', '[ { "leg": "K01", "path": "x" ,'), @('not 
 [IO.File]::WriteAllText($smIdx, '[]', (New-Object Text.UTF8Encoding($false)))
 $msg = Try-Save
 Check ($msg -eq '' -and @(Get-Content -Raw $smIdx | ConvertFrom-Json).Count -eq 1) 'media index: an index that is an empty list is a good index'
-# (WaitOne(0) is a try, not a wait.) No fixed wait on a lock or between job starts: the table and the exe-copy mutexes are waited for without a limit (a dead holder's mutex is abandoned, so it is released),
+# (WaitOne(0) is a try, not a wait; WaitOne() has no limit.) No fixed wait on a lock or between job starts: the table and the exe-copy mutexes are waited for without a limit (a dead holder's mutex is abandoned, so it is released),
 # and a job start is not followed by a pause (each job checks memory itself and waits for its slot and the start gate).
 $ptText = Get-Content -Raw (Join-Path $PSScriptRoot 'playtest.ps1')
 $rsText = Get-Content -Raw (Join-Path $PSScriptRoot 'run-smoke.ps1')
-Check ($ptText -notmatch 'WaitOne\(\s*[1-9]' -and $rsText -notmatch 'WaitOne\(\s*[1-9]') 'no mutex is waited for with a time limit'
+Check ($ptText -notmatch 'WaitOne\((?!\s*0?\s*\))' -and $rsText -notmatch 'WaitOne\((?!\s*0?\s*\))') 'no mutex is waited for with a time limit'
 Check ($ptText -notmatch 'Start-Sleep -Seconds 8' -and $ptText -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'no fixed pause or one-minute memory check between two job starts'
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
