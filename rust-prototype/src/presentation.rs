@@ -136,6 +136,10 @@ pub(super) struct Art {
 /// D-562: one piece of the light that fills a way out of a room (a floor slab and an upright pane); the hour sets its colour.
 #[derive(Component)]
 pub(super) struct ExitLight;
+/// The material of every exit light (D-562): unlit and ADDED over what lies behind it, never a solid.
+fn exit_material() -> StandardMaterial {
+    StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, alpha_mode: AlphaMode::Add, ..default() }
+}
 const GRASS: usize = 0;
 const PATH: usize = 1;
 const BARK: usize = 2;
@@ -562,7 +566,8 @@ pub(super) fn setup(
             reflectance: 0.,
             ..default()
         }),
-        mat_exit: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.93, 0.72), unlit: true, ..default() }),
+        // The exit light is LIGHT, not a solid: added over what is behind it, so the opening glows and stays see-through (daynight_scene::exit_light tints it).
+        mat_exit: materials.add(exit_material()),
         mat_mark: materials.add(StandardMaterial { base_color: Color::srgb(0.92, 0.16, 0.14), unlit: true, ..default() }),
         mat_mark_edge: materials.add(StandardMaterial { base_color: Color::WHITE, unlit: true, cull_mode: Some(bevy::render::render_resource::Face::Front), ..default() }),
         beam_full: materials.add(StandardMaterial { base_color: Color::srgb(1., 0.86, 0.2), unlit: true, ..default() }),
@@ -3161,7 +3166,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         .collect();
     spawn_mats(c, a, meshes, &doors);
     // D-562: the way out is not black: its opening cells are filled with the daylight outside, a slab on the floor and an upright pane
-    // across the outer edge (the way the mat faces), unlit and tinted by the hour (`daynight_scene::exit_light`).
+    // across the outer edge (the way the mat faces), unlit, see-through (added light, never a solid) and tinted by the hour (`daynight_scene::exit_light`).
     for &o in &plan.openings {
         let Some(out) = doors.iter().find_map(|d| d.cells.iter().find(|c| (o.0 - c.0).abs() + (o.1 - c.1).abs() == 1).map(|c| (o.0 - c.0, o.1 - c.1))) else { continue };
         let (x, z) = (o.0 as f32, o.1 as f32);
@@ -6370,5 +6375,18 @@ mod keep_scenes_tests {
         let (now, kept, ids) = held(&app);
         assert_eq!(now, home, "scenery on again inside: the room is drawn");
         assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
+    }
+}
+
+#[cfg(test)]
+mod exit_light_tests {
+    use super::*;
+
+    /// The owner's photos (v0.19.4): the exit light was a solid cream/blue slab over the mat. It is light: added over what is behind it.
+    #[test]
+    fn the_exit_light_is_added_light_and_not_a_solid() {
+        let m = exit_material();
+        assert!(m.unlit);
+        assert!(matches!(m.alpha_mode, AlphaMode::Add), "{:?}", m.alpha_mode);
     }
 }

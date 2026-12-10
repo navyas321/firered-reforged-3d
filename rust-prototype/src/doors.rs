@@ -90,7 +90,7 @@ pub fn complete_door_warps(maps: &mut [Map]) {
     for m in maps.iter_mut().filter(|m| !m.indoor) {
         let add: Vec<Warp> = doorway_cells(m, &|id| indoor.contains(id))
             .into_iter()
-            .map(|(at, i)| Warp { at, map: m.warps[i].map.clone(), to: m.warps[i].to, source_index: LANE })
+            .map(|(at, i)| Warp { at, map: m.warps[i].map.clone(), to: m.warps[i].to, source_index: LANE, to_indoor: m.warps[i].to_indoor })
             .collect();
         m.warps.extend(add);
     }
