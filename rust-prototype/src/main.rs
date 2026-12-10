@@ -37,7 +37,7 @@ use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
-mod gpu_watch;
+use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
