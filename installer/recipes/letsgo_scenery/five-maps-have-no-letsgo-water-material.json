@@ -1,0 +1,9 @@
+{
+  "id": "five-maps-have-no-letsgo-water-material",
+  "areas": [
+    "route19"
+  ],
+  "changes": "Route 19 lies on Let's Go's own sea (the Route 20 sea sheet, with its waves and rocks) instead of the game's flat blue water sheet",
+  "gains": "Route 19's water drawn with Let's Go's own sea",
+  "at": "0.20.1"
+}
