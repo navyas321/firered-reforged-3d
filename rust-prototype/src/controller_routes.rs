@@ -74,6 +74,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("town_map_screen.rs", "move the cursor", &MOVE, Key(FIELD, b(B::DPadDown))),
     ("town_map_screen.rs", "choose a town to FLY to", &[K::Space, K::Enter], Key(FIELD, b(B::South))),
     ("town_map_screen.rs", "back", &[K::ShiftLeft, K::Backspace, K::Escape], Key(FIELD, b(B::East))),
+    ("town_map_screen.rs", "START: the cursor to the player's icon, the switch button, the cancel button", &[K::KeyX], Key(FIELD, b(B::North))),
     // The HALL OF FAME's record screen (a team entering it, and the PC's row).
     ("hall_of_fame_screen.rs", "turn to the other teams", &[K::ArrowLeft, K::KeyA, K::ArrowRight, K::KeyD], Key(FIELD, Source::Stick(Dir::Left))),
     ("hall_of_fame_screen.rs", "close", &[K::ShiftLeft, K::Backspace, K::Escape, K::Space, K::Enter], Key(FIELD, b(B::South))),

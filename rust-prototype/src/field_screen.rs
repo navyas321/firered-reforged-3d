@@ -181,6 +181,8 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The map asked for is the Town Map item's (the only one with a switch button), not a wall map.
+    pub(super) town_map_item: bool,
     /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
@@ -509,6 +511,7 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            town_map_item: false,
             hall_of_fame: 0,
             hof_pc: false,
             hof_reshow: false,
@@ -5824,6 +5827,7 @@ pub(super) fn update(
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
                             field.town_map = 1;
+                            field.town_map_item = false;
                         }
                         // GetBattleOutcome (field_specials.c 153-156): gBattleOutcome of the battle that just ended.
                         "GetBattleOutcome" => {
