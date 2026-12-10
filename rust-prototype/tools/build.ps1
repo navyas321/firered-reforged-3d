@@ -3,7 +3,8 @@
 # -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
 # -ShaderCheck: the game's own tests also run the test that compiles every shader of the game (cargo feature shader-check; src/shader_compile.rs).
 # -NoTests: run no test (D-868 and the line's own pushes: the game is built, or with -TestsOnly the tests are only compiled for the build cache).
-param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck)
+# -NoLibTests: the library's tests (cargo test --lib) are not run: the change is only in modules that the game's own program declares (D-1060, what_changed.py `libtests`).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck, [switch]$NoLibTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -26,8 +27,10 @@ try {
     } else {
     cargo run --bin firered-core-check --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
-    cargo test --lib --no-default-features --locked
-    if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    if (-not $NoLibTests) {
+        cargo test --lib --no-default-features --locked
+        if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    }
     # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
     if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked }
     else { cargo test --bin firered-native-prototype @feat --locked }

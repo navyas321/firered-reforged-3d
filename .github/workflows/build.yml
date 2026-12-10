@@ -12,7 +12,8 @@ name: Build
 # - it runs the wording and licence checks first, so a documentation-only change is still checked;
 # - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
 # - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
-#   save the build cache on main, where the next release pull request can read it (nobody waits for that run);
+#   save the build cache on main, where the next release pull request can read it (nobody waits for that run); since D-1060 only when
+#   main has no cache entry for the current compiler and lock files ("main-cache" looks), and then lean, with no compile check;
 # - pushes to the release's working branch (next/**) are built as a net nobody waits for, and lean: they build the game in the release
 #   profile (its exe is the game-exe artifact) and warm the build caches, but run no test and make no Setup file (Fable audit 12-09);
 #   pull requests and release pull requests keep the full run;
@@ -23,9 +24,10 @@ name: Build
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
 #   words and pictures (README, docs, notes)        the wording and licence checks, no build
 #   a README line a test reads (its table, box ...)  the tests that read it
-#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe)
+#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe);
+#                                                    only modules the game's own program declares (src/main.rs): not the library's tests (D-1060)
 #   Setup's own source                               Setup's tests and build; no game
-#   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
+#   what Setup stages (read from make_payload.py: the import tools, its tables, data, shaders), Cargo files, make_payload, VERSION   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
 #   the battle engine or its data                    the trainer census as well (D-1057; other changes skip it)
 #   importer, data-making or decomp-data files      the importers' own tests and data checks as well (D-1059); the labels playtest-tests and tour-tests run the play test runner's and the tour's tests
@@ -73,6 +75,8 @@ jobs:
       importers: ${{ steps.decide.outputs.importers }}
       playtest_label: ${{ steps.decide.outputs.playtest_label }}
       tour_label: ${{ steps.decide.outputs.tour_label }}
+      libtests: ${{ steps.decide.outputs.libtests }}
+      cache_only: ${{ steps.decide.outputs.cache_only }}
       reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
@@ -151,7 +155,9 @@ jobs:
               # request into main reads the caches saved on main and no other branch's, and nothing else is ever built
               # on main, so every release pull request compiled the third-party crates from scratch (22 minutes on
               # 0.10.1). Nobody waits for this run.
-              if [[ "$built" == success ]]; then say true "tree $tree is green in run $id ($sha): built once more on main for the next release's build cache"; exit 0; fi
+              # D-1060 (3): only when main has no cache entry for the current key ("main-cache" below looks), and then lean: the game built in the release
+              # profile and the test programs compiled for the cache, no test run, no Setup file, no compile check.
+              if [[ "$built" == success ]]; then echo "cache_only=true" >> "$GITHUB_OUTPUT"; say true "tree $tree is green in run $id ($sha): built on main for the next release's build cache only if main has no entry for its key"; exit 0; fi
             done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
           fi
           # D-868: a release pull request (head branch release/*) does not run the game's test suite when a green run of this workflow already
@@ -178,8 +184,8 @@ jobs:
   # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
   compile-check:
     needs: decide
-    # The same rule as "windows": whenever "windows" builds.
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    # The same rule as "windows": whenever "windows" builds; not for the main push that only saves a cache (its tree was checked when it was a pull request).
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -293,11 +299,48 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
 
-  windows:
+  # D-1060 (3): a push to main whose tree is green already is built only to save main's build cache. This job looks whether main has the entry for
+  # the current key (the compiler and the lock files: the same key as the cache step of "windows"); when it has, nothing is built.
+  main-cache:
     needs: decide
+    if: ${{ !cancelled() && needs.decide.outputs.cache_only == 'true' }}
+    runs-on: windows-2022
+    timeout-minutes: 20
+    outputs:
+      hit: ${{ steps.look.outputs.cache-hit }}
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+      - name: Does main have the build cache for this compiler and these lock files? (looks only, restores nothing)
+        id: look
+        uses: actions/cache/restore@v6
+        with:
+          lookup-only: true
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          # The same key as "Cache compiled Rust builds (a push reads and saves)" in "windows"; no restore-keys, so only the exact key is a hit.
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+
+  windows:
+    needs: [decide, main-cache]
     # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
-    # as passing, so a failed decision must not skip the build).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    # as passing, so a failed decision must not skip the build). Not when main already has its cache entry (main-cache).
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.main-cache.outputs.hit != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:
@@ -316,14 +359,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Player-facing wording (README, release notes, setup and game text)
-        working-directory: .
-        run: python .github/scripts/check_wording.py
-
-      - name: The project's licence is the published text
-        working-directory: .
-        run: python .github/scripts/check_licence.py
-
+      # D-1060 (11): the wording and licence checks run in "decide" only (they ran a second time here).
       - name: Version
         id: version
         run: |
@@ -378,12 +414,15 @@ jobs:
           $tour = $tools -or ('${{ needs.decide.outputs.tour_label }}' -eq 'true')
           # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
           # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
-          $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
+          # D-1060 (3): the push to main that only saves the build cache is lean too.
+          $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and ("$env:GITHUB_REF".StartsWith('refs/heads/next/') -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true'))
           if ($lean) { $setup = $false; $package = $false; $tools = $false; $shaders = $false }
           # D-868: a release pull request whose tree a green full run already tested does not run the game's test suite again.
           $reuse = $release -and ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and "$env:GITHUB_HEAD_REF".StartsWith('release/') -and ('${{ needs.decide.outputs.reuse_game_tests }}' -eq 'true')
           $gameTests = (-not $lean) -and (-not $reuse)
           $quick = $everyday -and (-not $package)
+          # D-1060 (4): an everyday pull request whose changes are all in modules only the game's own program declares does not run the library's tests.
+          $libTests = (-not $everyday) -or ('${{ needs.decide.outputs.libtests }}' -ne 'false')
           # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
           # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
           # everyday pull request then finds the third-party crates already compiled for the quick profile.
@@ -399,6 +438,7 @@ jobs:
           "tour=$("$tour".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
+          "libtests=$("$libTests".ToLower())" >> $env:GITHUB_OUTPUT
           "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
           "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
           $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run, no Setup file' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
@@ -452,6 +492,7 @@ jobs:
       # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
       # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
       - name: Cache compiled Rust builds (a push reads and saves)
+        id: release-cache
         if: ${{ github.event_name == 'push' && steps.version.outputs.release != 'true' }}
         uses: actions/cache@v6
         with:
@@ -469,6 +510,7 @@ jobs:
       # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
       # line's own build (the warm step below); an everyday pull request only reads it.
       - name: Cache compiled Rust builds (quick profile; the working line's build reads and saves)
+        id: quick-warm-cache
         if: ${{ steps.version.outputs.warm == 'true' }}
         uses: actions/cache@v6
         with:
@@ -726,7 +768,7 @@ jobs:
 
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
-        run: ./tools/build.ps1 -Release -CI${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}
+        run: ./tools/build.ps1 -Release -CI${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
 
       # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
       # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
@@ -755,7 +797,7 @@ jobs:
 
       - name: Test the game (quick profile; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
-        run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}
+        run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
 
       # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
       # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
@@ -775,8 +817,9 @@ jobs:
 
       # A push to the line saves the build cache that full pull requests read. It is complete only when the test programs and Setup are compiled
       # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
-      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs)
-        if: ${{ steps.version.outputs.lean == 'true' }}
+      # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
+      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs; only when its cache missed)
+        if: ${{ steps.version.outputs.lean == 'true' && steps.release-cache.outputs.cache-hit != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           cargo test --release --locked --bin firered-native-prototype --no-run
@@ -790,8 +833,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'setup build failed' }
           Pop-Location
 
-      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build)
-        if: ${{ steps.version.outputs.warm == 'true' }}
+      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build; only when its cache missed)
+        if: ${{ steps.version.outputs.warm == 'true' && steps.quick-warm-cache.outputs.cache-hit != 'true' }}
         run: |
           ./tools/build.ps1 -CI -TestsOnly -NoTests
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
