@@ -62,8 +62,8 @@ fn press(world: &World, (id, at, elevation, surfing): &Stand, d: Cell, can: Abil
         let e = e_or(*elevation, m.elevation(q));
         (target, q, e, on_water)
     };
-    // The elevation a step is checked against is FireRed's currentElevation: 0 on a 0 cell (Game::collision_elevation), else the one he keeps.
-    let checked = |map: &str, cell: Cell| if world.map(map).elevation(cell) == 0 { 0 } else { *elevation };
+    // The elevation a step is checked against is FireRed's currentElevation, from the game's own rule (step_elevation, also Game::collision_elevation).
+    let checked = |map: &str, cell: Cell| crate::step_elevation(world, map, cell, *elevation);
     match collision_with(world, id, *at, checked(id, *at), d, can, *surfing) {
         Collision::None => {
             let (target, q) = world.destination(id, at.offset(d))?;
