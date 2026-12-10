@@ -237,6 +237,9 @@ enum Step {
     SetHour(f32),
     /// The party's slot becomes the follower (follower::choose): the README's follower still.
     MakeFollower(usize),
+    /// battle-152-plus-pictures-census (`FR3D_RIDE_SMOKE=cards`): a Story game with an UNOWN of the letter B first (UNOWN's own personality
+    /// draw, fr_forms::unown::personality_for) and a CHIKORITA that follows him, on Route 1: two looks with no model, drawn as FireRed's pictures.
+    SetupCards,
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
     /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
@@ -372,6 +375,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("readme") {
             return Self { result: enabled.then_some(result), script: readme_script(), min_checks: 1, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("cards") {
+            return Self { result: enabled.then_some(result), script: cards_script(), min_checks: 3, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
             return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
@@ -687,6 +693,18 @@ fn status_script() -> Vec<Step> {
     v.extend([Step::Check("status: still poisoned after the battle"), Step::OpenCard(0), Step::Wait(30), Step::Check("status: the team screen's card says PSN"), Step::Shot("ride-status-02-team"), Step::Back(3), Step::Wait(20)]);
     v.extend([Step::UseAntidote, Step::Wait(60), Step::Shot("ride-status-03-chooser"), Step::Press(KeyCode::Space), Step::Wait(90), Step::Shot("ride-status-04-used"), Step::Dismiss, Step::Wait(30),
         Step::Check("status: ANTIDOTE cures the poison and nothing else")]);
+    v
+}
+
+/// battle-152-plus-pictures-census (`FR3D_RIDE_SMOKE=cards`): the looks with no model stand as FireRed's pictures. The CHIKORITA follows him
+/// up Route 1 as its front picture, then walks to the camera's right (the picture mirrored); in a wild battle the UNOWN of the letter B stands
+/// as its own letter's back picture. Pictures ride-cards-*.png.
+fn cards_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupCards, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("cards: the CHIKORITA follows as its picture"), Step::Shot("ride-cards-01-follower")]);
+    v.extend([Step::Hold(KeyCode::ArrowRight, 40), Step::Wait(40), Step::Check("cards: the CHIKORITA walks to the right as its picture"), Step::Shot("ride-cards-02-follower-right")]);
+    v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(240), Step::Check("cards: the UNOWN stands as the letter B"),
+        Step::Shot("ride-cards-03-battle"), Step::EndBattle, Step::Wait(60)]);
     v
 }
 
@@ -1785,8 +1803,45 @@ pub(super) fn drive(
             member(&mut session, "SPECIES_PIDGEY");
             let persistence::Session { state, .. } = &mut *session;
             let slot = state.party.len() - 1;
+            assert_eq!(firered_native_prototype::follower::choose(&mut state.party, slot), Some(firered_native_prototype::follower::Chosen::Follows), "the CHIKORITA is put to follow");
+            s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SetupCards => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            let persistence::Session { state, data, .. } = &mut *session;
+            let unown = data.ids["SPECIES_UNOWN"];
+            let personality = firered_native_prototype::fr_forms::unown::personality_for(1, || state.rng.next16());
+            let m = Pokemon::create(data, &mut state.rng, unown, 20, 31, Some(personality), OtId::Player, state.trainer_id).expect("an UNOWN");
+            state.party.insert(0, m);
+            member(&mut session, "SPECIES_CHIKORITA");
+            let persistence::Session { state, .. } = &mut *session;
+            let slot = state.party.len() - 1;
             let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
             s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("cards: ") => {
+            let (ok, detail) = match name {
+                "cards: the CHIKORITA follows as its picture" | "cards: the CHIKORITA walks to the right as its picture" => {
+                    let card = follow.card.as_ref().map(|(file, _)| file.clone());
+                    let shiny = session.state.party.last().is_some_and(|m| m.is_shiny());
+                    let want = if shiny { "battle/chikorita_front_shiny.png" } else { "battle/chikorita_front.png" };
+                    (card.as_deref() == Some(want) && follow.drawn.is_some_and(|d| d.pop >= 1.), format!("card {card:?} want {want} drawn {:?} hidden {:?}", follow.drawn.is_some(), follow.hidden))
+                }
+                "cards: the UNOWN stands as the letter B" => {
+                    let lead = battle.battle.mons.first();
+                    let key = lead.map(|m| m.picture_key());
+                    let shiny = lead.is_some_and(|m| m.is_shiny());
+                    let file = key.as_deref().and_then(|k| super::billboard::battle_file(super::billboard::exists, k, 0, shiny));
+                    let want = if shiny { "battle/unown_b_shiny.png" } else { "battle/unown_b.png" };
+                    (battle.active && key.as_deref() == Some("unown_b") && file.as_deref() == Some(want), format!("active {} key {key:?} file {file:?} want {want}", battle.active))
+                }
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
             sm.next();
         }
         Step::Check(name) if name.starts_with("follower: ") => {
@@ -1855,6 +1910,13 @@ pub(super) fn drive(
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
                     view.cut = true;
+                } else if sm.t % 600 == 0 {
+                    // What the place still waits for, in the log now and then, as the Scenery step says it: a place that never settles is
+                    // named with its reason, not only by the last "placed" line (#685's route16 sat 20 min with nothing after "placed").
+                    eprintln!(
+                        "[ride-smoke] capture {name}: still waiting for the scenery of {} (loaded {}, on the GPU {}): {:?}",
+                        s.game.map, loaded.is(&s.game.map), loaded.uploaded, loaded.waiting
+                    );
                 }
                 // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
                 // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
