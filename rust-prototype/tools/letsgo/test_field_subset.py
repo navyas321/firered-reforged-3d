@@ -1,0 +1,104 @@
+"""SETUP-BY-AREA: an update that names some maps makes exactly those maps over what the game has.
+
+Setup copies what the game has into the importer's output folder and sets FR3D_LETSGO_FIELD_MAPS to the maps its rows name. The importer
+starts those maps empty (clear_maps: what its rules write for the map, and what the map's scenery.json entry names), leaves every other map's
+files alone, and stops at a name it makes no map of. The tests run anywhere (a folder of made files stands for the game's).
+usage: python test_field_subset.py   (or pytest)
+"""
+import json
+import os
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import import_letsgo_field as f  # noqa: E402
+
+
+def made_folder(d):
+    """Files as a whole import leaves them for four maps whose names begin alike."""
+    names = {
+        'route2': ['route2_0.glb', 'route2_1.glb', 'route2_fills.glb', 'route2_height.json', 'route2_kept.json', 'route2_walls.json'],
+        'route24': ['route24_0.glb', 'route24_fills.glb', 'route24_height.json', 'route24_kept.json', 'route24_walls.json'],
+        'viridian': ['viridian_0.glb', 'viridian_height.json', 'viridian_walls.json'],
+        'viridian_forest': ['viridian_forest_0.glb', 'viridian_forest_height.json', 'viridian_forest_things.glb'],
+    }
+    manifest = {}
+    for mid, files in names.items():
+        for n in files:
+            open(os.path.join(d, n), 'w').write(n)
+        manifest[mid] = {'scenes': [{'path': 'letsgo/' + n} for n in files if n.endswith('.glb') and n[len(mid) + 1].isdigit()],
+                         'heights': 'letsgo/' + mid + '_height.json', 'kept': 'letsgo/' + mid + '_kept.json'}
+    json.dump(manifest, open(os.path.join(d, 'scenery.json'), 'w'))
+    open(os.path.join(d, 'rooms.json'), 'w').write('not a map')
+    return names
+
+
+def test_a_maps_files_are_its_own_and_no_other_maps_with_the_same_beginning():
+    with tempfile.TemporaryDirectory() as d:
+        names = made_folder(d)
+        for mid, files in names.items():
+            assert f.map_files(d, mid) == sorted(files), mid
+
+
+def test_clear_maps_removes_the_named_maps_and_leaves_every_other_file():
+    with tempfile.TemporaryDirectory() as d:
+        names = made_folder(d)
+        gone = f.clear_maps(d, ['route2', 'viridian'])
+        assert sorted(gone) == sorted(names['route2'] + names['viridian'])
+        assert sorted(os.listdir(d)) == sorted(names['route24'] + names['viridian_forest'] + ['scenery.json', 'rooms.json'])
+        # the manifest is the importer's to write: clearing does not touch it
+        assert set(json.load(open(os.path.join(d, 'scenery.json')))) == set(names)
+
+
+def test_a_file_the_entry_names_goes_with_its_map_even_if_the_rules_do_not_write_it_any_more():
+    with tempfile.TemporaryDirectory() as d:
+        made_folder(d)
+        open(os.path.join(d, 'route24_old_name.glb'), 'w').write('x')
+        manifest = json.load(open(os.path.join(d, 'scenery.json')))
+        manifest['route24']['scenes'].append({'path': 'letsgo/route24_old_name.glb'})
+        json.dump(manifest, open(os.path.join(d, 'scenery.json'), 'w'))
+        assert 'route24_old_name.glb' in f.clear_maps(d, ['route24'])
+        assert not os.path.exists(os.path.join(d, 'route24_old_name.glb'))
+
+
+def test_a_name_that_is_no_map_of_the_importer_stops_the_run():
+    try:
+        f.field_order('route24,not_a_map')
+    except SystemExit as e:
+        assert 'not_a_map' in str(e)
+    except (FileNotFoundError, OSError, KeyError):
+        try:
+            import pytest
+            pytest.skip('no data/world.json: field_order reads the world')
+        except ImportError:
+            print('skipped: no data/world.json')
+    else:
+        raise AssertionError('a name no map answers to must stop the run')
+
+
+def test_every_area_a_scenery_row_names_is_a_map_the_importer_makes():
+    """Setup passes the areas of the rows it makes as FR3D_LETSGO_FIELD_MAPS; a row naming something else would stop an update."""
+    try:
+        known = set(f.MAPS) | set(f.HARBOURS) | set(f.sevii_made(f.world()))
+    except (FileNotFoundError, OSError, KeyError):
+        try:
+            import pytest
+            pytest.skip('no data/world.json: the Sevii maps are read from the world')
+        except ImportError:
+            print('skipped: no data/world.json')
+        return
+    table = json.load(open(os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json'), encoding='utf-8'))
+    scenery = next(r for r in table['recipes'] if r['group'] == 'letsgo_scenery')
+    bad = {r['id']: [a for a in r['areas'] if a not in known] for r in scenery['rows'] if isinstance(r['areas'], list)}
+    bad = {k: v for k, v in bad.items() if v}
+    assert not bad, bad
+
+
+if __name__ == '__main__':
+    test_a_maps_files_are_its_own_and_no_other_maps_with_the_same_beginning()
+    test_clear_maps_removes_the_named_maps_and_leaves_every_other_file()
+    test_a_file_the_entry_names_goes_with_its_map_even_if_the_rules_do_not_write_it_any_more()
+    test_a_name_that_is_no_map_of_the_importer_stops_the_run()
+    test_every_area_a_scenery_row_names_is_a_map_the_importer_makes()
+    print('ok')
