@@ -686,7 +686,7 @@
       "title": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
       "start": "K17",
       "after": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
-      "end": "The METEORITE handed to the Joyful Game Corner's owner",
+      "end": "The ferry from One Island to Two Island",
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
@@ -695,7 +695,7 @@
           "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
           "number": "0x4076",
           "min": 1,
-          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); handing it over at Two Island (2) waits for the game corner scene, after LOSTELLE (S02)"
+          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); S01 ends on the ferry to Two Island with the METEORITE still held: the owner takes it only once LOSTELLE is rescued (S02)"
         }
       ],
       "makes": {
@@ -711,7 +711,7 @@
           {"item": "ITEM_TRI_PASS", "quantity": 1},
           {"item": "ITEM_METEORITE", "quantity": 1}
         ],
-        "place": {"map": "two_island_game_corner"},
+        "place": {"map": "two_island_harbor"},
         "healed_at": "one_island_center"
       }
     },
@@ -719,7 +719,7 @@
       "id": "S02",
       "title": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
       "start": "S01",
-      "after": "The METEORITE handed to the Joyful Game Corner's owner",
+      "after": "The ferry from One Island to Two Island",
       "end": "The MOON STONE from the Joyful Game Corner's owner",
       "written": true,
       "proofs": [
@@ -731,6 +731,7 @@
           "note": "FireRed sets 4 once the bikers are beaten (ThreeIsland/scripts.inc 260)"
         },
         {"kind": "flag", "name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "min": 2, "note": "TwoIsland_JoyfulGameCorner scripts.inc 152 sets 2 when the owner takes the METEORITE, after LOSTELLE is rescued"},
         {"kind": "flag", "name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
       ],
       "makes": {
