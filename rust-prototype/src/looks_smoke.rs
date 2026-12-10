@@ -259,6 +259,11 @@ impl LooksSmoke {
     }
 }
 
+/// The first still the run asked for whose capture has not come back (`recorded` says whether a still's file is written), if any.
+fn first_unwritten<'a>(shots: &'a [String], recorded: impl Fn(&str) -> bool) -> Option<&'a String> {
+    shots.iter().find(|n| !recorded(n))
+}
+
 /// Whether the next timed still (`--battle-looks-times`) is due: the clock has reached the time of the next one not yet taken. The caller takes
 /// at most one a frame (the engine saves one picture of a window per frame and skips the rest), so the stills come out in order, one file each.
 fn still_due(since: f32, times: &[f32], done: usize) -> bool {
@@ -267,7 +272,17 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::still_due;
+    use super::{first_unwritten, still_due};
+
+    /// A run ends only when every still it asked for has been written: the first one not yet back holds the run, in the order asked.
+    #[test]
+    fn the_run_waits_for_the_first_still_not_yet_written() {
+        let shots: Vec<String> = (1..=12).map(|i| format!("looks-ember-onix-0-1-{i}.png")).collect();
+        assert_eq!(first_unwritten(&shots, |_| false), Some(&shots[0]));
+        assert_eq!(first_unwritten(&shots, |n| n.ends_with("-1.png")), Some(&shots[1]));
+        assert_eq!(first_unwritten(&shots, |_| true), None);
+        assert_eq!(first_unwritten(&[], |_| false), None);
+    }
 
     /// A run asks for N stills; frames pass, one picture at most per frame is taken; N distinct pictures are taken, in order, whatever the clock
     /// held when the look began (the move's first look can begin long after the move was started: the clock then starts late, and every still is
@@ -737,6 +752,11 @@ pub(super) fn drive(
         }
         Phase::Moves => {
             if sm.at >= sm.moves.len() {
+                // A still asked for is on disk before the run ends: the capture comes back from the render side some frames after it is asked
+                // for, and the exit used to take the ones still on their way with it (11 of 12 stills of a timed run were listed, never written).
+                if first_unwritten(&sm.shots, |name| super::flat_check::capture_recorded(&path.with_file_name(name))).is_some() {
+                    return;
+                }
                 finish(sm, &session, &mut exit);
                 return;
             }
