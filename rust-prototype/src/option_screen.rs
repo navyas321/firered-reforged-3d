@@ -136,7 +136,12 @@ pub(super) fn help_for(row: &Row, changed_since_start: bool) -> String {
 }
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
-pub(super) const ACTIONS: [KeyCode; 3] = [KeyCode::KeyU, KeyCode::F18, KeyCode::F29];
+pub(super) const ACTIONS: [KeyCode; 4] = [KeyCode::KeyU, KeyCode::F18, KeyCode::F29, KeyCode::F19];
+
+/// Whether the row at `i` does something once (an action) and holds no value: only A, Space or Enter runs it; Left and Right change values, so they do nothing here.
+pub(super) fn is_action(i: usize) -> bool {
+    ACTIONS.contains(&at(i).key)
+}
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 
@@ -375,21 +380,28 @@ pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode
         return;
     }
     for key in keys.get_just_pressed() {
-        match key {
-            KeyCode::ArrowUp => pad.row = step(pad.row, -1),
-            KeyCode::ArrowDown => pad.row = step(pad.row, 1),
-            KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
-            KeyCode::KeyE => pad.row = change_group(pad.row, 1),
-            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
-                pad.option_dir = match key {
-                    KeyCode::ArrowLeft => -1,
-                    KeyCode::ArrowRight => 1,
-                    _ => 0,
-                };
-                pad.option_pick = Some(at(pad.row).key);
-            }
-            _ => {}
+        press(&mut pad, *key);
+    }
+}
+
+/// One key on OPTION, as `controls` reads it.
+fn press(pad: &mut Pad, key: KeyCode) {
+    match key {
+        KeyCode::ArrowUp => pad.row = step(pad.row, -1),
+        KeyCode::ArrowDown => pad.row = step(pad.row, 1),
+        KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
+        KeyCode::KeyE => pad.row = change_group(pad.row, 1),
+        // Left and Right change values: on an action row (no value) they do nothing.
+        KeyCode::ArrowLeft | KeyCode::ArrowRight if is_action(pad.row) => {}
+        KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+            pad.option_dir = match key {
+                KeyCode::ArrowLeft => -1,
+                KeyCode::ArrowRight => 1,
+                _ => 0,
+            };
+            pad.option_pick = Some(at(pad.row).key);
         }
+        _ => {}
     }
 }
 
@@ -596,6 +608,30 @@ mod tests {
         assert_eq!(help_for(r, false), r.help);
         assert_eq!(help_for(r, true), "This takes effect the next time you start the game.");
         assert!(!ACTIONS.contains(&KeyCode::F20));
+    }
+
+    /// Owner 12-10 (OPTION > HELP): Left or Right on I'M STUCK ran it. An action row runs only on A / Space / Enter and shows no value, on every page:
+    /// Left and Right on every action row of every page pick nothing, on the keyboard and on the pad, and an action row's value is empty.
+    #[test]
+    fn left_and_right_do_nothing_on_an_action_row_and_it_shows_no_value() {
+        let mut found = 0;
+        for i in 0..count() {
+            if !is_action(i) {
+                continue;
+            }
+            found += 1;
+            for arrow in [KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                let mut pad = Pad { row: i, ..Default::default() };
+                press(&mut pad, arrow);
+                assert_eq!((pad.option_pick, pad.option_dir), (None, 0), "{arrow:?} on {}", at(i).label);
+            }
+            let mut pad = Pad { row: i, ..Default::default() };
+            press(&mut pad, KeyCode::Enter);
+            assert_eq!(pad.option_pick, Some(at(i).key), "Enter runs {}", at(i).label);
+            let shown = shown(i, |_| true, |_| None, false, &Pad::default());
+            assert_eq!(shown.rows.iter().find(|r| r.0 == at(i).label).map(|r| r.1.as_str()), Some(""), "{} shows no value", at(i).label);
+        }
+        assert_eq!(found, ACTIONS.len(), "every action key is a row");
     }
 
     /// DENSE PARTICLES is not on the menu until it draws in a battle: no row names it, and the key it had is on no row.
