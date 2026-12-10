@@ -660,7 +660,7 @@ fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_h
         .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
         .filter_map(|(id, _)| {
             // An item whose row has no price is not weighed (the dearest-first rule needs one): it is left out, not given a made-up price.
-            let price = session.data.items.get(id)?.fields.get("price")?.parse::<u32>().ok()?;
+            let price = session.data.items.get(id)?.fields.get("price")?.as_u64()? as u32;
             Some(story_heal::Heal { id: *id, price })
         })
         .collect()
