@@ -1,0 +1,23 @@
+{
+  "id": "center-escalator-look",
+  "areas": [
+    "celadon_center",
+    "cinnabar_center",
+    "five_island_center",
+    "four_island_center",
+    "fuchsia_center",
+    "indigo_center",
+    "lavender_center",
+    "one_island_center",
+    "route10_center",
+    "saffron_center",
+    "seven_island_center",
+    "six_island_center",
+    "three_island_center",
+    "two_island_center",
+    "vermilion_center"
+  ],
+  "changes": "In the Pokemon Centers' 1F, the escalator up is laid over both of its cells (the one stepped on and the one beside it) and turned so its low end is at the east, instead of a jagged piece cut into the west wall with a loose slab beside it",
+  "gains": "the Pokemon Centers' escalator as one piece over both its cells",
+  "at": "0.20.0"
+}

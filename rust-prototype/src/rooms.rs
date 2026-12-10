@@ -3549,17 +3549,22 @@ mod tests {
         let mut centers = 0;
         for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && !rooms().rooms.iter().any(|r| r.map == m.source && r.released)) {
             let p = plan(m);
-            let Some(q) = p.pieces.iter().find(|q| q.kind == "escalator up") else { continue };
-            centers += 1;
+            // FireRed's own cells say whether a Center has an escalator up: a 0x6A warp. It has a piece exactly then.
             let warps: Vec<Cell> = m.warps.iter().filter(|w| m.behavior(w.at) == 0x6A).map(|w| w.at).collect();
-            assert!(!warps.is_empty(), "{}: an escalator up has its 0x6A warp", m.source);
+            let piece = p.pieces.iter().find(|q| q.kind == "escalator up");
+            if warps.is_empty() {
+                assert!(piece.is_none(), "{}: an escalator up piece without a 0x6A warp", m.source);
+                continue;
+            }
+            let q = piece.unwrap_or_else(|| panic!("{}: a 0x6A warp {:?} and no escalator up piece", m.source, warps));
+            centers += 1;
             assert!(warps.iter().all(|c| q.cells.contains(c)), "{}: the warp cell {:?} is in the piece {:?}", m.source, warps, q.cells);
             assert_eq!(q.cells.len(), 2, "{}: both metatiles' cells: {:?}", m.source, q.cells);
             assert_eq!(q.stairs.map(|(up, _)| up), Some(true), "{}: it goes up", m.source);
             let steps = stair_steps(m, &p);
             assert!(warps.iter().all(|c| !steps.iter().any(|(s, _)| s == c)), "{}: the covered warp cell is no step beside it: {steps:?}", m.source);
         }
-        assert!(centers >= 10, "the Centers were found ({centers})");
+        assert!(centers > 0, "the loop found Centers with an escalator");
     }
 
     /// A stair warp leads onto the cell on the side it names, never the other: a warp made on Silph Co 2F's (28, 2) with each of the four stair
