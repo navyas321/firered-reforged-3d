@@ -813,7 +813,8 @@ impl Field {
             // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
             // move by their own movement types (PA-5, 0.9.0 C-3).
             let map = simulation.game.map.clone();
-            if self.actors.map != map || !self.actors.fixture {
+            // (A warp onto the same map loads its people afresh too: nobody stands on, or steps into, the cell the player was placed on.)
+            if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
@@ -7316,7 +7317,6 @@ mod text_tests {
 pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
     simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
     simulation.went_through = true;
-    simulation.game.warps = simulation.game.warps.wrapping_add(1);
     simulation.game.script_locked = false;
     simulation.game.dialogue = None;
     Ok(())
@@ -9287,6 +9287,36 @@ pub(crate) mod chooser_tests {
             app.update();
         }
         app
+    }
+
+    /// run-placement-onto-a-stepping-person: a placement onto the map the player is already on (a run's `Simulation::place`) loads the map's people
+    /// afresh, as a warp onto the same map does (FireRed's LoadMapFromWarp), so a person who has begun a step into the cell cannot be inside him.
+    /// Pallet Town: wait until a person has begun a step, place the player on the cell it steps into, and over the frames after, no person stands on
+    /// the player's cell or is stepping into it.
+    #[test]
+    fn a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        let mut into = None;
+        for _ in 0..20_000 {
+            app.update();
+            let field = app.world().resource::<Field>();
+            if let Some(a) = field.actors.actors.iter().find(|a| a.also().is_some() && a.at != a.also().unwrap()) {
+                into = Some(a.at);
+                break;
+            }
+        }
+        let into = into.expect("a person begins a step");
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        app.world_mut().resource_mut::<Simulation>().place(&map, into, None);
+        for _ in 0..60 {
+            app.update();
+            let field = app.world().resource::<Field>();
+            let at = app.world().resource::<Simulation>().game.position;
+            assert_eq!(at, into, "the player stays where he was placed");
+            for a in &field.actors.actors {
+                assert!(a.at != at && a.also() != Some(at), "a person ({:?}, stepping from {:?}) is inside the player's cell {at:?}", a.at, a.also());
+            }
+        }
     }
 
     /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
