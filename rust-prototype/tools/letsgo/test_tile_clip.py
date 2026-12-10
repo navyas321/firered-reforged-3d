@@ -111,3 +111,32 @@ def test_waterfall_and_shallow_water_cells_keep_their_sea():
         assert all(fm['behaviors'][z * len(fm['tiles'][0]) + x] in area_rules.WET_BEHAVIOURS for x, z in cells)
         n += len(cells)
     assert n > 0, 'the game has waterfall or shallow water cells'
+
+
+def test_a_cut_face_gets_vertices_between_its_corners_and_an_uncut_face_is_left_alone():
+    near = lambda a, b: all(abs(x - y) < 1e-9 for x, y in zip(a, b))
+    pos = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (0.0, 0.0, 4.0)]
+    nrm = [(0.0, 1.0, 0.0)] * 3
+    colr = [0.0, 1.0, 0.5]
+    uv_ext = {3: [], 4: []}
+    src_cols = {1: None, 3: [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0)], 4: None, 7: [(0, 0, 0, 255), (255, 0, 0, 255), (0, 255, 0, 255)]}
+    col_ext = []
+    mix = lambda ids, w: gf2glb.mix_corners(ids, w, pos, nrm, colr, uv_ext, src_cols, col_ext)
+    # the face cut by the line x = 2: its left part is the quad corner A, the cut on AB, the cut on BC, corner C
+    left = [(1.0, 0.0, 0.0), (0.5, 0.5, 0.0), (0.0, 0.5, 0.5), (0.0, 0.0, 1.0)]
+    tris = gf2glb.cut_face_triangles([left], (0, 1, 2), mix)
+    assert tris == [(3, 4, 5), (3, 5, 6)], 'a quad is two triangles fanned from its first vertex'
+    assert [near(pos[i], e) for i, e in ((3, (0, 0, 0)), (4, (2, 0, 0)), (5, (2, 0, 2)), (6, (0, 0, 4)))] == [True] * 4
+    assert all(near(n, (0.0, 1.0, 0.0)) for n in nrm[3:]), 'unit normals'
+    assert near([colr[i] for i in (3, 4, 5, 6)], [0.0, 0.5, 0.75, 0.5])
+    for k in (3, 4):   # picture coordinates 4 have no table of their own: the first's are used
+        assert [near(uv, e) for uv, e in zip(uv_ext[k], ((0, 0), (0.5, 0), (0.5, 0.5), (0, 1)))] == [True] * 4, k
+    assert [near(c, e) for c, e in zip(col_ext, ((0, 0, 0, 1), (0.5, 0, 0, 1), (0.5, 0.5, 0, 1), (0, 1, 0, 1)))] == [True] * 4
+    # an uncut face (nothing to replace it) makes no vertex and is left as it is
+    before = (len(pos), len(nrm), len(colr), len(uv_ext[3]), len(col_ext))
+    assert gf2glb.cut_face_triangles(None, (0, 1, 2), mix) is None
+    assert (len(pos), len(nrm), len(colr), len(uv_ext[3]), len(col_ext)) == before
+    # a face with no picture table or vertex colours: zero coordinates and white
+    pos2, nrm2, colr2, uv2, col2 = list(pos[:3]), list(nrm[:3]), list(colr[:3]), {3: [], 4: []}, []
+    gf2glb.cut_face_triangles([left], (0, 1, 2), lambda ids, w: gf2glb.mix_corners(ids, w, pos2, nrm2, colr2, uv2, {1: None, 3: None, 4: None, 7: None}, col2))
+    assert uv2[3] == [(0.0, 0.0)] * 4 and col2 == [(1.0, 1.0, 1.0, 1.0)] * 4

@@ -701,6 +701,43 @@ def fence_units(pos, idx, margin=30.0):
     return list(out.values())
 
 
+def mix_corners(corner_ids, w, pos, nrm, colr, uv_ext, src_cols, col_ext):
+    """A vertex between the three corners `corner_ids` of a face, at the barycentric weights `w` (vermilion-canal-over-land-row14, a face the importer cuts):
+    its position, normal (unit), colour value, both picture coordinate tables (`uv_ext`, from `src_cols[k]`, else the first's, else zero) and vertex colour
+    (`col_ext`, from `src_cols[7]`, else white) are the corners' own, weighted. Appended to the lists; its index is returned."""
+    i = len(pos)
+    pos.append(tuple(sum(w[k] * pos[corner_ids[k]][q] for k in range(3)) for q in range(3)))
+    nv = tuple(sum(w[k] * nrm[corner_ids[k]][q] for k in range(3)) for q in range(3))
+    ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+    nrm.append(tuple(x / ln for x in nv))
+    colr.append(sum(w[k] * colr[corner_ids[k]] for k in range(3)))
+    for k_ in uv_ext:
+        tab = src_cols[k_] or src_cols[3]
+        if tab:
+            uvs = [tab[v] for v in corner_ids]
+            uv_ext[k_].append(tuple(sum(w[k] * uvs[k][q] for k in range(3)) for q in range(2)))
+        else:
+            uv_ext[k_].append((0.0, 0.0))
+    if src_cols[7]:
+        cs = [src_cols[7][v] for v in corner_ids]
+        col_ext.append(tuple(sum(w[k] * cs[k][q] for k in range(3)) / 255.0 for q in range(4)))
+    else:
+        col_ext.append((1.0, 1.0, 1.0, 1.0))
+    return i
+
+
+def cut_face_triangles(pieces, corner_ids, mix):
+    """The triangles that replace a face cut into `pieces` (polygons of barycentric weights of its corners `corner_ids`): each polygon's vertices are made
+    by `mix(corner_ids, weights)` and fanned from its first. None for a face the importer did not cut (`pieces` None): it is left as it is."""
+    if pieces is None:
+        return None
+    tris = []
+    for polygon in pieces:
+        ids = [mix(corner_ids, w) for w in polygon]
+        tris += [(ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1)]
+    return tris
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, cut=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
@@ -939,25 +976,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         face_cuts = {}
         if cut is not None:
             def _mix(corner_ids, w):
-                i = len(pos)
-                pos.append(tuple(sum(w[k] * pos[corner_ids[k]][q] for k in range(3)) for q in range(3)))
-                nv = tuple(sum(w[k] * nrm[corner_ids[k]][q] for k in range(3)) for q in range(3))
-                ln = math.sqrt(sum(x * x for x in nv)) or 1.0
-                nrm.append(tuple(x / ln for x in nv))
-                colr.append(sum(w[k] * colr[corner_ids[k]] for k in range(3)))
-                for k_ in uv_ext:
-                    tab = src_cols[k_] or src_cols[3]
-                    if tab:
-                        uvs = [tab[v] for v in corner_ids]
-                        uv_ext[k_].append(tuple(sum(w[k] * uvs[k][q] for k in range(3)) for q in range(2)))
-                    else:
-                        uv_ext[k_].append((0.0, 0.0))
-                if src_cols[7]:
-                    cs = [src_cols[7][v] for v in corner_ids]
-                    col_ext.append(tuple(sum(w[k] * cs[k][q] for k in range(3)) / 255.0 for q in range(4)))
-                else:
-                    col_ext.append((1.0, 1.0, 1.0, 1.0))
-                return i
+                return mix_corners(corner_ids, w, pos, nrm, colr, uv_ext, src_cols, col_ext)
             for pi, poly in enumerate(mesh['polys']):
                 name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']
@@ -972,11 +991,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     pieces = cut(name, corners)
                     if pieces is None:
                         continue
-                    tris = []
-                    for polygon in pieces:
-                        ids = [_mix((a, b2, c), w) for w in polygon]
-                        tris += [(ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1)]
-                    face_cuts[(pi, t)] = tris
+                    face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), _mix)
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
