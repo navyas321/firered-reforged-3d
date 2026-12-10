@@ -1357,16 +1357,47 @@ def base_texture(model, texdir, bone, level=False, sampler=None):
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
 
 
+def face_rates(pa, pb, pc, ua, ub, uc):
+    """room-wall-rows-thresholds: how fast the picture runs over one wall face, read exactly: the face's own two axes are its level direction
+    along it (the cross product of up with its normal) and its up-the-wall direction (in the face's plane); the picture's coordinates are a
+    linear function of the face's points, so its rates along and up are the lengths of the derivatives of (u, v) in those two directions.
+    Returns (along, up) in picture repeats per model unit, or None for a face with no area (in position or picture coordinates)."""
+    e1 = tuple(pb[k] - pa[k] for k in range(3))
+    e2 = tuple(pc[k] - pa[k] for k in range(3))
+    n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+    nl = math.sqrt(sum(x * x for x in n))
+    if nl == 0.0:
+        return None
+    n = tuple(x / nl for x in n)
+    along = (n[2], 0.0, -n[0])                       # up x n: level, in the face's plane
+    al = math.sqrt(along[0] ** 2 + along[2] ** 2)
+    if al == 0.0:
+        return None                                   # a face lying flat has no along or up
+    along = (along[0] / al, 0.0, along[2] / al)
+    up = (n[1] * along[2] - n[2] * along[1], n[2] * along[0] - n[0] * along[2], n[0] * along[1] - n[1] * along[0])
+    g11, g12, g22 = sum(x * x for x in e1), sum(a * b for a, b in zip(e1, e2)), sum(x * x for x in e2)
+    det = g11 * g22 - g12 * g12
+    if det == 0.0:
+        return None
+    du, dv = (ub[0] - ua[0], ub[1] - ua[1]), (uc[0] - ua[0], uc[1] - ua[1])
+
+    def rate(d):
+        r1, r2 = sum(a * b for a, b in zip(d, e1)), sum(a * b for a, b in zip(d, e2))
+        alpha, beta = (g22 * r1 - g12 * r2) / det, (g11 * r2 - g12 * r1) / det
+        return math.hypot(alpha * du[0] + beta * dv[0], alpha * du[1] + beta * dv[1])
+    return rate(along), rate(up)
+
+
 def wall_measure(model, texdir):
     """What wall_texture and wall_trim read from the model's upright faces at its bounds: the area of each material, the
     picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units),
-    and the rates up the wall (the fourth). (None when the model has no upright faces at its bounds.)"""
+    and the rates up the wall (the fourth), each face's own, read exactly (face_rates). (None when the model has no upright faces at its bounds.)"""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
         return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band, up = {}, {}, [], {}, {}
+    area, span, faces, band, up, plumb = {}, {}, [], {}, {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1395,6 +1426,10 @@ def wall_measure(model, texdir):
         band[t] = (min(lo, low), max(hi, top))
         uv = cols.get(3)
         if uv:
+            rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
+            if rates is not None:   # a face with an area has its up rate, a measured zero as well
+                up.setdefault(t, []).append(rates[1])
+            # The rate ALONG the wall (what wall.cells is made of) is read as it always was, on the level edges: this PR changes the rows only.
             for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
                 d = math.dist(cols[0][a][:3], cols[0][b][:3])
                 du = math.dist(uv[a][:2], uv[b][:2])
@@ -1405,9 +1440,9 @@ def wall_measure(model, texdir):
                     if lean <= 0.2:
                         span.setdefault(t, []).append(du / d)
                     elif lean >= 0.8:
-                        up.setdefault(t, []).append(du / d)
-    for t in up:
-        span.setdefault(t, list(up[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
+                        plumb.setdefault(t, []).append(du / d)
+    for t in plumb:
+        span.setdefault(t, list(plumb[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
     return (area, span, band, up) if area else None
 
 
@@ -1463,18 +1498,31 @@ def repeat_by_size(path, cells):
 
 
 def cells_per_repeat(span, t):
-    rates = sorted(span.get(t, [0.01]))
+    rates = sorted(span.get(t) or [])
+    if not rates:
+        raise ValueError(f"the wall picture {t}: no face measured the rate of its repeat")
     per_unit = rates[len(rates) // 2]
-    return round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
+    if per_unit <= 0.0:
+        raise ValueError(f"the wall picture {t}: its repeat has a measured rate of {per_unit} (the middle of {len(rates)} face(s)), no repeat to count in cells")
+    return round(1.0 / (per_unit * UNIT), 3)
 
 
 def wall_rows(model, texdir, t):
-    """How many cells one repeat of wall picture `t` covers UP the wall, read on the plumb edges of the faces wall_texture read
-    (None when the model gives none, or when it is the same as along: the key is then left out and the rooms' files do not change)."""
+    """How many cells one repeat of wall picture `t` covers UP the wall, read on the faces wall_texture read, each face's own up axis
+    (face_rates; None when the model gives none). The room's entry always carries it."""
     m = wall_measure(model, texdir)
     if m is None or not m[3].get(t):
         return None
     return cells_per_repeat(m[3], t)
+
+
+def wall_rows_of(name, model, texdir, t):
+    """The wall rows of room `name`'s wall picture `t`: every room's entry carries them. A wall picture none of whose faces gives a measure
+    (no face with an area and a picture) stops the import by name."""
+    rows = wall_rows(model, texdir, t)
+    if not rows:
+        raise ValueError(f"{name}: the wall picture {t} has no face that measures its rows up the wall (wall.rows)")
+    return rows
 
 
 def pillar_records(model):
@@ -2318,9 +2366,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
-            rows = wall_rows(own, texdir, t)
-            if rows and cells and abs(rows - cells) > 0.05 * cells:
-                entry["wall"]["rows"] = rows
+            entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
             # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:
