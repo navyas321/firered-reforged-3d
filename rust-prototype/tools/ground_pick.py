@@ -13,9 +13,10 @@ BLOCKS = {"right": (0x30, 0x34, 0x36), "left": (0x31, 0x35, 0x37), "up": (0x32, 
 LEDGE = {"right": 0x38, "left": 0x39, "up": 0x3A, "down": 0x3B}
 
 
-def entry_cells(width, height, spawn, warps, dynamic_warps, connections):
+def entry_cells(width, height, spawn, warps, dynamic_warps, connections, sizes):
     """The map's own entry cells (x, z): where the player is put on it by a new game (spawn), a warp (each warp's own cell and each
-    dynamic warp's) or a connection (the cells of the edge the connection is on)."""
+    dynamic warp's) or a connection: the cells of the edge the connection is on that the neighbour's own edge meets, the neighbour's cell
+    c lying at ours c + offset along the edge (`sizes`: {map id: (width, height)} of the world's maps; a neighbour not in it is a KeyError)."""
     out = []
     if spawn:
         out.append(tuple(spawn))
@@ -23,8 +24,11 @@ def entry_cells(width, height, spawn, warps, dynamic_warps, connections):
     out += [tuple(c) for c in dynamic_warps]
     for c in connections:
         dx, dz = SIDE[c["direction"]]
-        edge = [(x, 0 if dz < 0 else height - 1) for x in range(width)] if dz else [(0 if dx < 0 else width - 1, z) for z in range(height)]
-        out += edge
+        nw, nh = sizes[c["map"]]
+        if dz:
+            out += [(x, 0 if dz < 0 else height - 1) for x in range(width) if 0 <= x - c["offset"] < nw]
+        else:
+            out += [(0 if dx < 0 else width - 1, z) for z in range(height) if 0 <= z - c["offset"] < nh]
     return out
 
 
@@ -36,19 +40,19 @@ def reachable(cells, behaviors, width, entries):
       a cell elevation of 0 or 15 never does, else they must be equal); after a step the player takes the cell's elevation unless the cell he
       left or enters is 15 (ObjectEventUpdateElevation); he arrives with elevation 0, so on a 15 cell he has 0;
     - a side is shut by a MB_IMPASSABLE_* behaviour on the cell he leaves (that side) or the cell he enters (the side he comes in by) (IsMetatileDirectionallyImpassable);
-    - a ledge cell (MB_JUMP_*, collision 1) entered in its own direction is jumped: he lands two cells on (ShouldJumpLedge, GetLedgeJumpDirection).
-    An entry cell with collision bits is no place to stand and starts nothing. Raises ValueError when no entry is a cell one can stand on."""
+    - a ledge cell (MB_JUMP_*) entered in its own direction is jumped whatever the collision and the shut sides said: he lands two cells on (ShouldJumpLedge, GetLedgeJumpDirection).
+    The player is put on an entry cell whatever it holds (the game checks only the cell he steps to). Raises ValueError when no entry is on the map."""
     height = len(cells) // width
     elev = lambda i: cells[i] >> 12
     start = lambda i: 0 if elev(i) == 15 else elev(i)
     seen, todo = set(), []
     for x, z in entries:
         i = z * width + x
-        if 0 <= x < width and 0 <= z < height and not (cells[i] >> 10) & 3 and (i, start(i)) not in seen:
+        if 0 <= x < width and 0 <= z < height and (i, start(i)) not in seen:
             seen.add((i, start(i)))
             todo.append((i, start(i)))
     if not todo:
-        raise ValueError("no entry cell of the map is a cell the player can stand on")
+        raise ValueError("no entry cell of the map is on the map")
     def settle(i, e, n):
         """His elevation after a move from cell i to n."""
         return e if elev(i) == 15 or elev(n) == 15 else elev(n)
@@ -60,16 +64,16 @@ def reachable(cells, behaviors, width, entries):
             if not (0 <= nx < width and 0 <= nz < height):
                 continue
             n = nz * width + nx
-            if behaviors[i] in BLOCKS[d] or behaviors[n] in BLOCKS[OPPOSITE[d]]:
-                continue
-            if (cells[n] >> 10) & 3:
-                if behaviors[n] != LEDGE[d]:
-                    continue
+            if behaviors[n] == LEDGE[d]:
+                # ShouldJumpLedge is asked after the collision, whatever it said (CheckForPlayerAvatarCollision): the ledge is jumped.
                 lx, lz = nx + dx, nz + dz
                 if not (0 <= lx < width and 0 <= lz < height):
                     continue
-                n, e2 = lz * width + lx, settle(i, e, lz * width + lx)
+                n = lz * width + lx
+                e2 = settle(i, e, n)
             else:
+                if behaviors[i] in BLOCKS[d] or behaviors[n] in BLOCKS[OPPOSITE[d]] or (cells[n] >> 10) & 3:
+                    continue
                 ne = elev(n)
                 if e != 0 and ne not in (0, 15) and ne != e:
                     continue

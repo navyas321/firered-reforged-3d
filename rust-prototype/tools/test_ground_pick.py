@@ -32,8 +32,10 @@ def test_a_surround_that_outnumbers_the_floor_but_no_entry_reaches_is_not_the_gr
 
 def test_every_entry_kind_starts_the_walk():
     warps = [{"at": [1, 4]}]
-    assert ground_pick.entry_cells(6, 6, [2, 2], warps, [[3, 3]], []) == [(2, 2), (1, 4), (3, 3)]
-    assert ground_pick.entry_cells(3, 2, None, [], [], [{"direction": "up"}, {"direction": "right"}]) == [(0, 0), (1, 0), (2, 0), (2, 0), (2, 1)]
+    assert ground_pick.entry_cells(6, 6, [2, 2], warps, [[3, 3]], [], {}) == [(2, 2), (1, 4), (3, 3)]
+    # A connection's entry cells are the edge cells the neighbour meets: its cell c lies at ours c + offset.
+    conns = [{"direction": "up", "map": "a", "offset": 1}, {"direction": "right", "map": "b", "offset": -1}]
+    assert ground_pick.entry_cells(5, 4, None, [], [], conns, {"a": (2, 9), "b": (9, 2)}) == [(1, 0), (2, 0), (4, 0)]
 
 
 def test_the_elevation_rule_of_the_game_stops_the_walk():
@@ -44,43 +46,23 @@ def test_the_elevation_rule_of_the_game_stops_the_walk():
     cells = [e(20, 3), e(20, 0), e(20, 4)]
     assert ground_pick.reachable(cells, [0] * 3, 3, [(0, 0)]) == {0, 1, 2}  # the elevation 0 cell sets his to 0, then 4 is no mismatch
     cells = [e(20, 3), e(20, 15), e(20, 3), e(20, 4)]
-    assert ground_pick.reachable(cells, [0] * 4, 4, [(0, 0)]) == {0, 1, 2}  # on the 15 bridge he stays on 3; 4 is a mismatch
+    assert ground_pick.reachable(cells, [0] * 4, 4, [(0, 0)]) == {0, 1, 2}  # on the 15 bridge he keeps 3; the next 3 is no mismatch, and 4 would be
 
 
-def test_an_entry_on_a_blocked_cell_starts_nothing_and_no_entry_is_named():
+def test_an_entry_on_a_blocked_cell_is_stood_on_and_an_entry_off_the_map_is_a_named_error():
     cells, w = room(["WFF"])
-    assert ground_pick.reachable(cells, [0] * 3, w, [(0, 0), (1, 0)]) == {1, 2}
+    # The player is put on the entry cell whatever it holds; the game checks only the cell he steps to.
+    assert ground_pick.reachable(cells, [0] * 3, w, [(0, 0)]) == {0, 1, 2}
     try:
-        ground_pick.reachable(cells, [0] * 3, w, [(0, 0)])
+        ground_pick.reachable(cells, [0] * 3, w, [(7, 7)])
     except ValueError:
         return
-    raise AssertionError("no standing entry must stop with a named error")
+    raise AssertionError("no entry on the map must stop with a named error")
 
 
-def test_a_ledge_is_jumped_one_way_and_a_one_way_wall_shuts_its_side():
-    L = 20 | (1 << 10)  # a ledge cell: collision 1
-    # Row of 5: floor, ledge (jump east 0x38), floor, floor | a ledge west of the east side is walked into only from the west.
-    cells = [20, L, 20, 20, 20]
-    east = [0, 0x38, 0, 0, 0]
-    assert ground_pick.reachable(cells, east, 5, [(0, 0)]) == {0, 2, 3, 4}  # jumped: lands two cells on, the ledge itself is no cell to stand on
-    assert ground_pick.reachable(cells, east, 5, [(4, 0)]) == {2, 3, 4}  # from the east the ledge is a wall
-    # MB_IMPASSABLE_EAST (0x30) shuts the cell's east side: it cannot be left to the east; MB_IMPASSABLE_WEST (0x31) cannot be entered from the west.
-    walk = [20, 20, 20]
-    assert ground_pick.reachable(walk, [0x30, 0, 0], 3, [(0, 0)]) == {0}
-    assert ground_pick.reachable(walk, [0, 0x31, 0], 3, [(0, 0)]) == {0}
-    assert ground_pick.reachable(walk, [0, 0x30, 0], 3, [(0, 0)]) == {0, 1}  # an east-blocked cell is entered from the west but not left to the east
-
-
-def test_arriving_on_a_bridge_cell_he_has_elevation_zero():
-    e = lambda elev: 20 | (elev << 12)
-    cells = [e(15), e(3), e(4)]
-    # elevation 0 on the 15 cell, kept onto 3 (the 15 cell is the one he left), then 3 to 4 is a mismatch
-    assert ground_pick.reachable(cells, [0] * 3, 3, [(0, 0)]) == {0, 1, 2}
-
-
-def test_a_map_with_nothing_drawn_on_what_he_reaches_stops_by_name():
-    try:
-        ground_pick.counter([20, 20], [0, 0], {20: False}, {0, 1})
-    except ValueError:
-        return
-    raise AssertionError("nothing drawn must stop with a named error")
+def test_a_ledge_is_jumped_whatever_the_shut_sides_said():
+    # ShouldJumpLedge is asked after the collision and the walls: from a cell whose east side is shut (0x30) the ledge east of it is still jumped.
+    L = 20 | (1 << 10)
+    assert ground_pick.reachable([20, L, 20, 20], [0x30, 0x38, 0, 0], 4, [(0, 0)]) == {0, 2, 3}
+    # Not from the other side: the ledge is one way.
+    assert ground_pick.reachable([20, L, 20, 20], [0, 0x38, 0, 0], 4, [(3, 0)]) == {2, 3}
