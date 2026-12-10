@@ -224,7 +224,7 @@ pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: 
 /// FV-10: the model key of a kind's form: the kind's key and `_alola` for an Alolan form (`forms::Row::key`).
 pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, species: u16, form: u8) -> String {
     let key = species_key(data, species);
-    if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
+    if form == firered_native_prototype::forms::ALOLAN { format!("{key}{}", firered_native_prototype::forms::ALOLAN_SUFFIX) } else { key }
 }
 /// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
 /// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
@@ -262,7 +262,7 @@ impl Catalog {
     /// `deoxys_attack`; a shiny model that was not made: `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
         self.0.get(key).or_else(|| {
-            let kind = key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
+            let kind = key.strip_suffix(firered_native_prototype::forms::ALOLAN_SUFFIX).or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
             self.entry(kind)
         })
     }
@@ -1163,6 +1163,8 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+    /// stills10-cerulean-gym-no-pool: the room's own water picture and its repeat in cells (Misty's pool), laid on FireRed's water cells (RC-27).
+    pub water: Option<(Handle<StandardMaterial>, f32)>,
     /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the kind
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
@@ -1327,6 +1329,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             }), cells))
         };
         let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
+        let water = surface("water");
         // A piece below the squeeze bound (RC-19) is left out, not drawn scaled whole: the room is still built (`RoomArt::missing` names it) and its cells show blocks. A released room keeps its own.
         let released = firered_native_prototype::rooms::rooms().rooms.iter().any(|x| x.map == *map && x.released);
         let pieces = r["pieces"]
@@ -1398,7 +1401,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, fill });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill });
     }
     out
 }
@@ -1668,6 +1671,17 @@ impl SceneResidency {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
             }
         }
+    }
+    /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
+    pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .now
+            .iter()
+            .filter_map(|id| self.handles.get(id).map(|hs| (id, hs)))
+            .flat_map(|(id, hs)| hs.iter().filter(|h| failed(h)).map(move |h| format!("{id}: {}", h.path().map_or_else(|| format!("{:?}", h.id()), |p| p.to_string()))))
+            .collect();
+        out.sort();
+        out
     }
     /// How many of the drawn maps still have a scene loading (the fade waits for them after a way through): all of
     /// them when the held scenes are not yet chosen for `map`.
@@ -2170,6 +2184,10 @@ pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -
 /// forms, or one whose forms were not imported, draws the kind as it always has). Before the catalog is made every key is held.
 pub(super) fn drawn_key(wanted: &str, kind: &str) -> String {
     let Some(held) = HELD_KEYS.get() else { return wanted.to_owned() };
+    drawn_key_in(held, wanted, kind)
+}
+/// `drawn_key` against the catalog's held keys.
+pub(super) fn drawn_key_in(held: &std::collections::HashSet<String>, wanted: &str, kind: &str) -> String {
     if held.contains(wanted) {
         return wanted.to_owned();
     }
@@ -3788,7 +3806,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -3934,7 +3952,7 @@ mod tests {
     fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
         use super::MeshHandover;
-        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back };
+        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, held_back, ..Default::default() };
         assert!(!MeshHandover::default().on_the_way(&at(5, false, 0)), "nothing handed over: nothing to wait for");
         assert!(MeshHandover::default().on_the_way(&at(5, false, 2)), "a drawn map's mesh still held back");
         let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };

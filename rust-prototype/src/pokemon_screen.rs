@@ -146,6 +146,13 @@ impl HpShown {
     }
 }
 
+impl PokemonScreen {
+    /// An HP bar still rising to the HP a Pokemon was given (FireRed's own frames: `show::bar_value`): what the cards show is not final yet.
+    pub(super) fn hp_rising(&self) -> bool {
+        self.hp_shown.rise.iter().any(Option::is_some)
+    }
+}
+
 #[derive(Resource, Default)]
 pub(super) struct PokemonScreen {
     pub root: Option<Entity>,
