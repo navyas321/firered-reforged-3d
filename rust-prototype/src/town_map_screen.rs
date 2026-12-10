@@ -165,7 +165,7 @@ pub(super) fn controls(
             return;
         };
         let section = screen.nav.section(t, flag).to_string();
-        let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE).to_string();
+        let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or_else(|| panic!("map {}: no region_map_section, so no page to open the map on", s.game.map)).to_string();
         match town_map::fly_destination(&s.world, &standing, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
                 // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
