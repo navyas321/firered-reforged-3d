@@ -652,7 +652,7 @@ fn usable_not(battle: &battle_screen::Screen, i: usize) -> bool {
 
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power.
-fn best_move(battle: &battle_screen::Screen) -> KeyCode {
+pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
         let Some(mv) = me.moves.get(i).and_then(|id| battle.data.moves.get(id)) else { return 0 };
