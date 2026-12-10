@@ -2071,8 +2071,8 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 (Some(scene), Ok(records)) => {
                     out.door_panels.insert(map.clone(), DoorPanels { scene, records });
                 }
-                (None, _) => eprintln!("Let's Go scenery manifest: {map} has door records but no scene of door panels; its doors do not open"),
-                (_, Err(e)) => eprintln!("Let's Go scenery manifest: a door record of {map} is wrong ({e}); its doors do not open"),
+                (None, _) => panic!("Let's Go scenery manifest: {map} has door records but no scene of door panels"),
+                (_, Err(e)) => panic!("Let's Go scenery manifest: a door record of {map} is wrong: {e}"),
             }
         }
         for e in entry["scenes"].as_array().into_iter().flatten() {
@@ -4322,6 +4322,31 @@ mod tests {
         let cells = sc.door_cells();
         assert_eq!(cells["a"], [(Cell(3, 4), DoorSound::Normal), (Cell(8, 4), DoorSound::Sliding)]);
         assert!(!cells.contains_key("b"));
+    }
+    /// A manifest with door records and no scene of door panels, or a door record the game cannot read, stops the game naming the map.
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: a has door records but no scene of door panels")]
+    fn door_records_with_no_door_scene_stop_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-none-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/a_0.glb"), b"glb").unwrap();
+        let record = serde_json::json!({"cell": [3, 4], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}], "fit": {"door_panels": {"paired": 1, "doors": [record]}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: a door record of a is wrong")]
+    fn a_door_record_the_game_cannot_read_stops_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-bad-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        for f in ["a_0.glb", "a_doors.glb"] {
+            std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
+        }
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [{"cell": [3, 4]}]}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
     }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at

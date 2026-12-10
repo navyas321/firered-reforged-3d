@@ -56,12 +56,10 @@ pub(super) fn animate(
         }
         for record in &panels.records {
             let Some(&node) = children.get(record.root) else {
-                bevy::log::error_once!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cell);
-                continue;
+                panic!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cell);
             };
             let Ok((mut t, base)) = nodes.get_mut(node) else {
-                bevy::log::error_once!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cell);
-                continue;
+                panic!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cell);
             };
             let base = match base {
                 Some(b) => b.0,
@@ -87,14 +85,11 @@ mod tests {
         DoorRecord { cell: (3, 4), facing, sliding, root: 0, box_: DoorBox { lo, hi } }
     }
 
-    /// The system itself, on a scene the importer's record describes: the first frame keeps the panel's shut pose, the next poses it by the
-    /// held step of a picture's door (the real `amount`), and a panel of another record stays as it was made.
-    #[test]
-    fn the_system_keeps_the_shut_pose_and_then_poses_the_panel_of_its_record_by_root() {
+    /// The game's own Pallet Town simulation, as `animate` reads it.
+    fn sim() -> Simulation {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let game = firered_native_prototype::Game::new(&world, "pallet");
-        let mut app = App::new();
-        app.insert_resource(Simulation {
+        Simulation {
             went_through: false,
             free: firered_native_prototype::free::Controller::new(&game),
             free_vector: [0.; 2],
@@ -109,7 +104,15 @@ mod tests {
             controls: firered_native_prototype::Input::default(),
             moving: false,
             dirty: false,
-        });
+        }
+    }
+
+    /// The system itself, on a scene the importer's record describes: the first frame keeps the panel's shut pose, the next poses it by the
+    /// held step of a picture's door (the real `amount`), and a panel of another record stays as it was made.
+    #[test]
+    fn the_system_keeps_the_shut_pose_and_then_poses_the_panel_of_its_record_by_root() {
+        let mut app = App::new();
+        app.insert_resource(sim());
         let mut shots = crate::world_shots::WorldShots::default();
         shots.held_door = Some(("m".to_string(), Cell(3, 4), 3));
         let mut scenery = models::Scenery::default();
@@ -162,4 +165,20 @@ mod tests {
         assert_eq!((t.translation.y, t.scale), (0.7, Vec3::splat(2.0)));
         assert!(t.rotation.angle_between(Quat::from_rotation_y(0.3 + std::f32::consts::FRAC_PI_2)) < 1e-5);
     }
+    /// A record whose top node the scene does not have stops the game, naming the scene, the node and the door.
+    #[test]
+    #[should_panic(expected = "door panels: m has no top node 5 for its door at Cell(3, 4)")]
+    fn a_record_whose_top_node_is_not_in_the_scene_stops_by_name() {
+        let mut app = App::new();
+        app.insert_resource(sim());
+        let mut scenery = models::Scenery::default();
+        let mut r = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        r.root = 5;
+        scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![r] });
+        app.insert_resource(crate::world_shots::WorldShots::default()).insert_resource(scenery).add_systems(Update, animate);
+        let panel = app.world_mut().spawn(Transform::default()).id();
+        app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel]);
+        app.update();
+    }
+
 }
