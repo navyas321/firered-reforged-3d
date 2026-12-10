@@ -1068,8 +1068,8 @@ def reset_map_state():
 
 
 def reset_process_state(models, made, mid, out):
-    """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951; the route17 lane census passed
-    alone and failed in Setup's part of four maps): the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
+    """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
+    the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
     the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
     Run after every map, so the maps of one process never depend on one another, whatever FR3D_LETSGO_FIELD_PART_SIZE is."""
     reset_map_state()
