@@ -1,0 +1,7 @@
+{
+  "id": "setup-couplings",
+  "areas": "all",
+  "changes": "The trees, rocks, fences and signs that stand on the blocked cells Let's Go leaves bare come from each place's own area and the places beside it, and two places that meet stand at one height whichever was made first",
+  "gains": "bare blocked cells filled with things of each place's own area and its neighbours, and places that meet at one height",
+  "at": 47
+}

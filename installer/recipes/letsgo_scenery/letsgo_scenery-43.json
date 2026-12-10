@@ -1,0 +1,8 @@
+{
+  "id": "letsgo_scenery-43",
+  "was": 43,
+  "areas": "all",
+  "changes": "Route 2's buildings stand on their ground (a door's sill is never below the ground there), and nothing of Route 3 stands in the sky",
+  "gains": "Route 2's buildings on their ground and Route 3 without the strip in the sky",
+  "at": 42
+}
