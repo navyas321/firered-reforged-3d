@@ -33,6 +33,14 @@ pub(super) fn fixed_frame_time(probe: Res<MotionProbe>, mut commands: Commands) 
     }
 }
 
+/// The frame rate the game clock steps at: `--fps N` as given, and in a team-smoke run always a fixed 60 Hz. The smoke's scenes
+/// (the trade's stills, the evolution's) run on `Time<Real>`; a frame's real length then moves with the PC's load, a still's
+/// time is passed between two looks, and the step never ends (the 0.18.x team-smoke stopped at step 507 under load). A fixed step
+/// makes a scene's length a fixed count of frames, whatever else the PC is doing.
+pub(super) fn clock_fps(given: Option<f64>, team_smoke: bool) -> Option<f64> {
+    given.or(team_smoke.then_some(60.))
+}
+
 /// Frames while forward is held; recording stops a little after.
 const WALK: std::ops::Range<u32> = 60..360;
 const END: u32 = 380;
@@ -78,5 +86,33 @@ pub(super) fn record(
             eprintln!("motion probe: could not write {path}: {e}");
         }
         exit.write(AppExit::Success);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_team_smoke_clock_is_fixed_and_a_given_rate_wins() {
+        assert_eq!(clock_fps(None, true), Some(60.));
+        assert_eq!(clock_fps(Some(30.), true), Some(30.));
+        assert_eq!(clock_fps(None, false), None);
+    }
+
+    /// A slow frame (the PC under load) still moves a scene's clock by one step, so the frame count of a scene is the same busy or idle.
+    #[test]
+    fn a_slow_frame_moves_the_real_clock_by_one_fixed_step() {
+        let mut app = App::new();
+        app.add_plugins(bevy::time::TimePlugin);
+        app.insert_resource(MotionProbe::new(None, clock_fps(None, true)));
+        app.add_systems(Startup, fixed_frame_time);
+        app.update();
+        for slow in [0u64, 40, 5] {
+            std::thread::sleep(std::time::Duration::from_millis(slow));
+            app.update();
+            let dt = app.world().resource::<Time<Real>>().delta();
+            assert_eq!(dt, std::time::Duration::from_secs_f64(1. / 60.), "a frame that took {slow} ms moved the clock by {dt:?}");
+        }
     }
 }

@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-deck-rail-bow-zigzag",
+  "areas": [
+    "ssanne_deck"
+  ],
+  "changes": "the S.S. ANNE deck's handrail is one smooth rail at the bow: none is hung along the blocked cells' staircase edge inside the deck model's own rail",
+  "gains": "one smooth handrail round the S.S. ANNE's bow",
+  "at": 21
+}

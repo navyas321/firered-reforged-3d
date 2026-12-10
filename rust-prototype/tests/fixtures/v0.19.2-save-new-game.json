@@ -1,0 +1,2218 @@
+{
+  "save_format": 3,
+  "saved_at": 1796859842,
+  "state": {
+    "version": 1,
+    "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+    "rng": {
+      "state": 2653586246,
+      "calls": 3
+    },
+    "trainer_id": 2805315539,
+    "money": 3000,
+    "party": [],
+    "storage": {
+      "current_box": 0,
+      "boxes": [
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "names": [
+        "BOX1",
+        "BOX2",
+        "BOX3",
+        "BOX4",
+        "BOX5",
+        "BOX6",
+        "BOX7",
+        "BOX8",
+        "BOX9",
+        "BOX10",
+        "BOX11",
+        "BOX12",
+        "BOX13",
+        "BOX14"
+      ],
+      "wallpapers": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3,
+        0,
+        1
+      ]
+    },
+    "pokedex": {
+      "seen": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "owned": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "national_enabled": false,
+      "unown_personality": 0,
+      "spinda_personality": 0,
+      "looks": []
+    },
+    "bag": {
+      "pockets": [
+        [
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ]
+      ],
+      "meta": {
+        "clock": 0,
+        "got": {},
+        "used": {},
+        "sort": [
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    "events": {
+      "flags": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        232,
+        176,
+        0,
+        128,
+        0,
+        4,
+        4,
+        248,
+        112,
+        56,
+        0,
+        16,
+        247,
+        226,
+        255,
+        95,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        128,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "vars": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "map": "bedroom",
+    "position": [
+      6,
+      6
+    ],
+    "play_seconds": 0,
+    "day_time": 36000,
+    "respawn": 1,
+    "escape_warp": null,
+    "dynamic_warp": null,
+    "moves_caught_up": true,
+    "met_here": {},
+    "stood_on": [],
+    "rules": {
+      "boxes_from_menu": true,
+      "remember_moves": true,
+      "split": true,
+      "autosave": true,
+      "exp_share": true,
+      "abilities": true,
+      "catch_formula": true,
+      "poison_field": false,
+      "nickname_catch": false,
+      "premier_bonus": true,
+      "tms_kept": true,
+      "bag_unlimited": true,
+      "repel_again": true,
+      "mega": true,
+      "badge_boost": false,
+      "regional_forms": true,
+      "wild_size": true,
+      "smart_trainers": true,
+      "sensible_wild": true,
+      "egg_nature": true,
+      "egg_ivs": true,
+      "egg_mother_moves": true,
+      "egg_ball": true,
+      "egg_ability": true,
+      "egg_cycles": true,
+      "master_trainers": true,
+      "day_night": "game_time",
+      "battle_scenes": 0,
+      "battle_camera": 0,
+      "text_speed": 2
+    },
+    "play": "Story",
+    "roamers": {
+      "started": 0,
+      "history": [
+        "",
+        "",
+        ""
+      ]
+    },
+    "lati": {
+      "started": 0,
+      "history": [
+        "",
+        "",
+        ""
+      ]
+    },
+    "pp_modern": true,
+    "stats_modern": true,
+    "selected_ball": 4,
+    "pc_items": [
+      {
+        "item": 13,
+        "quantity": 1
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      }
+    ],
+    "saved_music": 0,
+    "registered_item": 0,
+    "registered_more": [],
+    "coins": 0,
+    "berry_powder": 0,
+    "safari_balls": 0,
+    "safari_steps": 0,
+    "vs_seeker": {
+      "battery": 0,
+      "wait": 0,
+      "ready": []
+    },
+    "fame_checker": {
+      "persons": [
+        {
+          "pick": 2,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        }
+      ]
+    }
+  },
+  "exploration_fixture": {
+    "map": "bedroom",
+    "cell": [
+      6,
+      6
+    ],
+    "facing": [
+      0,
+      -1
+    ],
+    "running_shoes": true
+  },
+  "actors": {
+    "bedroom": []
+  },
+  "actor_initialized": true,
+  "manual": 1
+}

@@ -1,0 +1,8 @@
+{
+  "id": "letsgo_scenery-3",
+  "was": 3,
+  "areas": "all",
+  "changes": "Pallet Town's houses and lab standing on their doors, Route 1 level with Pallet Town, no gap between them, and every blocked tile outdoors showing what blocks it",
+  "gains": "doors where you walk in, and Pallet Town and Route 1 joined as one",
+  "at": 2
+}

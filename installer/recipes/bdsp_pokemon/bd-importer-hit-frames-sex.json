@@ -1,0 +1,7 @@
+{
+  "id": "bd-importer-hit-frames-sex",
+  "areas": "all",
+  "changes": "Each Pokémon's hit frames per sex, the female looks read from their own files, glowing and see-through parts drawn with the game's own blend, and a table, a kind or a picture the game cannot supply stops the import instead of being skipped",
+  "gains": "hit frames for each sex, the female looks and the glowing parts",
+  "at": 1
+}

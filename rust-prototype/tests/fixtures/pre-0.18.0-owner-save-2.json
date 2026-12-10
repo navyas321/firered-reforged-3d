@@ -1,0 +1,4973 @@
+{
+  "save_format": 3,
+  "saved_at": 1796622071,
+  "state": {
+    "version": 1,
+    "revision": "037335f4c725d7c9aecdac87066f2002b4bd7e14",
+    "rng": {
+      "state": 1250044881,
+      "calls": 34541
+    },
+    "trainer_id": 993089576,
+    "money": 30844,
+    "party": [
+      {
+        "species": 5,
+        "personality": 1894254440,
+        "ot_id": 993089576,
+        "experience": 33340,
+        "level": 34,
+        "ivs": [
+          6,
+          12,
+          15,
+          16,
+          0,
+          22
+        ],
+        "evs": [
+          32,
+          26,
+          58,
+          102,
+          17,
+          8
+        ],
+        "stats": [
+          88,
+          48,
+          54,
+          73,
+          66,
+          57
+        ],
+        "hp": 88,
+        "moves": [
+          280,
+          91,
+          53,
+          232
+        ],
+        "pp": [
+          15,
+          10,
+          15,
+          35
+        ],
+        "pp_bonuses": 0,
+        "friendship": 181,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "forgotten": [
+          45,
+          108,
+          10,
+          52,
+          424,
+          5,
+          15
+        ],
+        "follows": true
+      },
+      {
+        "species": 2,
+        "personality": 4139836432,
+        "ot_id": 993089576,
+        "experience": 12173,
+        "level": 25,
+        "ivs": [
+          26,
+          4,
+          10,
+          4,
+          15,
+          19
+        ],
+        "evs": [
+          3,
+          11,
+          6,
+          36,
+          10,
+          8
+        ],
+        "stats": [
+          71,
+          37,
+          42,
+          34,
+          49,
+          50
+        ],
+        "hp": 71,
+        "moves": [
+          36,
+          79,
+          73,
+          402
+        ],
+        "pp": [
+          20,
+          15,
+          10,
+          15
+        ],
+        "pp_bonuses": 0,
+        "friendship": 164,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "forgotten": [
+          74,
+          77,
+          22,
+          75,
+          331
+        ],
+        "met_place": "MAPSEC_CERULEAN_CITY"
+      },
+      {
+        "species": 17,
+        "personality": 2091930004,
+        "ot_id": 993089576,
+        "experience": 21755,
+        "level": 29,
+        "ivs": [
+          11,
+          4,
+          14,
+          31,
+          31,
+          1
+        ],
+        "evs": [
+          33,
+          25,
+          57,
+          100,
+          17,
+          8
+        ],
+        "stats": [
+          81,
+          46,
+          45,
+          62,
+          44,
+          30
+        ],
+        "hp": 81,
+        "moves": [
+          355,
+          98,
+          16,
+          17
+        ],
+        "pp": [
+          5,
+          30,
+          35,
+          35
+        ],
+        "pp_bonuses": 0,
+        "friendship": 179,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "forgotten": [
+          28,
+          119,
+          33
+        ]
+      },
+      {
+        "species": 25,
+        "personality": 2561847152,
+        "ot_id": 993089576,
+        "experience": 21636,
+        "level": 27,
+        "ivs": [
+          5,
+          31,
+          21,
+          23,
+          24,
+          28
+        ],
+        "evs": [
+          22,
+          25,
+          29,
+          68,
+          17,
+          8
+        ],
+        "stats": [
+          58,
+          48,
+          34,
+          57,
+          39,
+          40
+        ],
+        "hp": 58,
+        "moves": [
+          86,
+          85,
+          280,
+          91
+        ],
+        "pp": [
+          20,
+          15,
+          15,
+          10
+        ],
+        "pp_bonuses": 0,
+        "friendship": 202,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "forgotten": [
+          39,
+          45,
+          104,
+          84,
+          98,
+          24
+        ]
+      },
+      {
+        "species": 56,
+        "personality": 1843101339,
+        "ot_id": 993089576,
+        "experience": 18838,
+        "level": 26,
+        "ivs": [
+          25,
+          25,
+          1,
+          10,
+          11,
+          9
+        ],
+        "evs": [
+          25,
+          25,
+          43,
+          81,
+          17,
+          8
+        ],
+        "stats": [
+          64,
+          54,
+          26,
+          53,
+          27,
+          27
+        ],
+        "hp": 64,
+        "moves": [
+          2,
+          67,
+          154,
+          69
+        ],
+        "pp": [
+          25,
+          20,
+          15,
+          20
+        ],
+        "pp_bonuses": 0,
+        "friendship": 199,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "forgotten": [
+          43,
+          116,
+          10,
+          269
+        ]
+      },
+      {
+        "species": 130,
+        "personality": 954379349,
+        "ot_id": 993089576,
+        "experience": 18562,
+        "level": 24,
+        "ivs": [
+          18,
+          1,
+          5,
+          20,
+          1,
+          0
+        ],
+        "evs": [
+          12,
+          24,
+          29,
+          60,
+          17,
+          8
+        ],
+        "stats": [
+          84,
+          66,
+          45,
+          52,
+          35,
+          53
+        ],
+        "hp": 84,
+        "moves": [
+          150,
+          33,
+          352,
+          99
+        ],
+        "pp": [
+          40,
+          35,
+          20,
+          20
+        ],
+        "pp_bonuses": 0,
+        "friendship": 188,
+        "ability_num": 0,
+        "held_item": 0,
+        "status": 0,
+        "poke_ball": 4,
+        "met_place": "MAPSEC_ROUTE_4"
+      }
+    ],
+    "storage": {
+      "current_box": 0,
+      "boxes": [
+        [
+          {
+            "species": 10,
+            "personality": 2225370134,
+            "ot_id": 993089576,
+            "experience": 64,
+            "ivs": [
+              17,
+              7,
+              11,
+              29,
+              25,
+              6
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              81,
+              33,
+              0,
+              0
+            ],
+            "pp": [
+              40,
+              35,
+              0,
+              0
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4
+          },
+          {
+            "species": 19,
+            "personality": 672779711,
+            "ot_id": 993089576,
+            "experience": 2805,
+            "ivs": [
+              10,
+              2,
+              2,
+              10,
+              13,
+              25
+            ],
+            "evs": [
+              21,
+              1,
+              28,
+              38,
+              0,
+              0
+            ],
+            "moves": [
+              33,
+              39,
+              98,
+              44
+            ],
+            "pp": [
+              35,
+              30,
+              30,
+              25
+            ],
+            "pp_bonuses": 0,
+            "friendship": 87,
+            "ability_num": 1,
+            "held_item": 0,
+            "poke_ball": 4,
+            "forgotten": [
+              116
+            ],
+            "kept": [
+              34,
+              0
+            ]
+          },
+          {
+            "species": 41,
+            "personality": 2157652514,
+            "ot_id": 993089576,
+            "experience": 729,
+            "ivs": [
+              4,
+              31,
+              8,
+              25,
+              25,
+              20
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              71,
+              48,
+              17,
+              44
+            ],
+            "pp": [
+              25,
+              20,
+              35,
+              25
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "met_place": "MAPSEC_MT_MOON",
+            "size": 126
+          },
+          {
+            "species": 46,
+            "personality": 3369248783,
+            "ot_id": 993089576,
+            "experience": 512,
+            "ivs": [
+              15,
+              9,
+              1,
+              5,
+              31,
+              23
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              10,
+              79,
+              78,
+              77
+            ],
+            "pp": [
+              35,
+              15,
+              30,
+              35
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "met_place": "MAPSEC_MT_MOON",
+            "size": 157
+          },
+          {
+            "species": 74,
+            "personality": 373721054,
+            "ot_id": 993089576,
+            "experience": 419,
+            "ivs": [
+              4,
+              4,
+              4,
+              13,
+              0,
+              25
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              33,
+              28,
+              117,
+              88
+            ],
+            "pp": [
+              35,
+              15,
+              10,
+              15
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "met_place": "MAPSEC_MT_MOON",
+            "size": 184
+          },
+          {
+            "species": 15,
+            "personality": 1440191013,
+            "ot_id": 993089576,
+            "experience": 10447,
+            "ivs": [
+              9,
+              15,
+              8,
+              19,
+              10,
+              6
+            ],
+            "evs": [
+              30,
+              14,
+              51,
+              62,
+              7,
+              0
+            ],
+            "moves": [
+              40,
+              81,
+              99,
+              31
+            ],
+            "pp": [
+              34,
+              40,
+              20,
+              19
+            ],
+            "pp_bonuses": 0,
+            "friendship": 125,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "kept": [
+              6,
+              0
+            ]
+          },
+          {
+            "species": 52,
+            "personality": 3964914528,
+            "ot_id": 993089576,
+            "experience": 1000,
+            "ivs": [
+              5,
+              15,
+              24,
+              15,
+              11,
+              13
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              252,
+              45,
+              10,
+              269
+            ],
+            "pp": [
+              10,
+              40,
+              35,
+              20
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "met_place": "MAPSEC_CERULEAN_CITY",
+            "size": 58
+          },
+          {
+            "species": 43,
+            "personality": 2141019421,
+            "ot_id": 993089576,
+            "experience": 2535,
+            "ivs": [
+              25,
+              10,
+              27,
+              26,
+              23,
+              3
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              51,
+              77,
+              78,
+              79
+            ],
+            "pp": [
+              30,
+              35,
+              30,
+              15
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 0,
+            "poke_ball": 4,
+            "met_place": "MAPSEC_CERULEAN_CITY",
+            "size": 28
+          },
+          {
+            "species": 83,
+            "personality": 353977303,
+            "ot_id": 8810,
+            "experience": 3375,
+            "ivs": [
+              20,
+              25,
+              21,
+              24,
+              15,
+              20
+            ],
+            "evs": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "moves": [
+              28,
+              116,
+              15,
+              75
+            ],
+            "pp": [
+              15,
+              30,
+              30,
+              25
+            ],
+            "pp_bonuses": 0,
+            "friendship": 70,
+            "ability_num": 0,
+            "held_item": 225,
+            "poke_ball": 4,
+            "nickname": "CH'DING",
+            "ot_name": "ELYSSA",
+            "met_place": "MAPSEC_VERMILION_CITY",
+            "kept": [
+              43,
+              0
+            ]
+          },
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      ],
+      "names": [
+        "BOX1",
+        "BOX2",
+        "BOX3",
+        "BOX4",
+        "BOX5",
+        "BOX6",
+        "BOX7",
+        "BOX8",
+        "BOX9",
+        "BOX10",
+        "BOX11",
+        "BOX12",
+        "BOX13",
+        "BOX14"
+      ],
+      "wallpapers": [
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3,
+        0,
+        1,
+        2,
+        3,
+        0,
+        1
+      ]
+    },
+    "pokedex": {
+      "seen": [
+        219,
+        254,
+        93,
+        151,
+        64,
+        37,
+        136,
+        194,
+        146,
+        82,
+        133,
+        194,
+        8,
+        16,
+        168,
+        1,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "owned": [
+        27,
+        242,
+        21,
+        1,
+        0,
+        37,
+        136,
+        0,
+        0,
+        2,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "national_enabled": false,
+      "unown_personality": 0,
+      "spinda_personality": 0,
+      "looks": []
+    },
+    "bag": {
+      "pockets": [
+        [
+          {
+            "item": 13,
+            "quantity": 3
+          },
+          {
+            "item": 94,
+            "quantity": 1
+          },
+          {
+            "item": 18,
+            "quantity": 2
+          },
+          {
+            "item": 85,
+            "quantity": 1
+          },
+          {
+            "item": 68,
+            "quantity": 1
+          },
+          {
+            "item": 109,
+            "quantity": 1
+          },
+          {
+            "item": 24,
+            "quantity": 1
+          },
+          {
+            "item": 22,
+            "quantity": 1
+          },
+          {
+            "item": 110,
+            "quantity": 1
+          },
+          {
+            "item": 34,
+            "quantity": 2
+          },
+          {
+            "item": 17,
+            "quantity": 1
+          },
+          {
+            "item": 76,
+            "quantity": 1
+          },
+          {
+            "item": 21,
+            "quantity": 1
+          },
+          {
+            "item": 75,
+            "quantity": 1
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 366,
+            "quantity": 1
+          },
+          {
+            "item": 364,
+            "quantity": 1
+          },
+          {
+            "item": 358,
+            "quantity": 1
+          },
+          {
+            "item": 363,
+            "quantity": 1
+          },
+          {
+            "item": 265,
+            "quantity": 1
+          },
+          {
+            "item": 375,
+            "quantity": 1
+          },
+          {
+            "item": 262,
+            "quantity": 1
+          },
+          {
+            "item": 365,
+            "quantity": 1
+          },
+          {
+            "item": 360,
+            "quantity": 1
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 4,
+            "quantity": 6
+          },
+          {
+            "item": 3,
+            "quantity": 2
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 327,
+            "quantity": 1
+          },
+          {
+            "item": 297,
+            "quantity": 1
+          },
+          {
+            "item": 293,
+            "quantity": 1
+          },
+          {
+            "item": 333,
+            "quantity": 1
+          },
+          {
+            "item": 331,
+            "quantity": 1
+          },
+          {
+            "item": 291,
+            "quantity": 1
+          },
+          {
+            "item": 316,
+            "quantity": 1
+          },
+          {
+            "item": 319,
+            "quantity": 1
+          },
+          {
+            "item": 332,
+            "quantity": 1
+          },
+          {
+            "item": 339,
+            "quantity": 1
+          },
+          {
+            "item": 322,
+            "quantity": 1
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ],
+        [
+          {
+            "item": 134,
+            "quantity": 1
+          },
+          {
+            "item": 133,
+            "quantity": 1
+          },
+          {
+            "item": 135,
+            "quantity": 1
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          },
+          {
+            "item": 0,
+            "quantity": 0
+          }
+        ]
+      ]
+    },
+    "events": {
+      "flags": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        246,
+        231,
+        188,
+        0,
+        128,
+        0,
+        4,
+        4,
+        248,
+        112,
+        56,
+        128,
+        16,
+        247,
+        226,
+        252,
+        223,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        192,
+        255,
+        222,
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        192,
+        3,
+        192,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        190,
+        128,
+        3,
+        34,
+        16,
+        1,
+        16,
+        0,
+        6,
+        0,
+        0,
+        0,
+        130,
+        8,
+        0,
+        0,
+        0,
+        0,
+        16,
+        128,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        17,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        4,
+        7,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        254,
+        193,
+        255,
+        113,
+        237,
+        192,
+        255,
+        199,
+        3,
+        0,
+        6,
+        224,
+        1,
+        0,
+        0,
+        0,
+        144,
+        1,
+        4,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        64,
+        18,
+        0,
+        128,
+        29,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        192,
+        225,
+        4,
+        0,
+        0,
+        0,
+        0,
+        128,
+        0,
+        8,
+        0,
+        0,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        7,
+        131,
+        16,
+        64,
+        128,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        47,
+        0,
+        244,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "vars": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        32,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        11,
+        2,
+        0,
+        0,
+        500,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        1,
+        0,
+        2,
+        6,
+        1,
+        2,
+        1,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        2,
+        0,
+        0,
+        0,
+        2,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        1,
+        3,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "map": "vermilion",
+    "position": [
+      18,
+      9
+    ],
+    "play_seconds": 40671,
+    "day_time": 47911,
+    "respawn": 6,
+    "escape_warp": {
+      "map": "vermilion",
+      "cell": [
+        15,
+        7
+      ]
+    },
+    "dynamic_warp": null,
+    "moves_caught_up": true,
+    "met_here": {
+      "mt_moon_1f": [
+        41
+      ],
+      "mt_moon_b1f": [
+        46
+      ],
+      "mt_moon_b2f": [
+        74
+      ],
+      "route1": [
+        16,
+        19
+      ],
+      "route11": [
+        21
+      ],
+      "route2": [
+        19,
+        13,
+        16
+      ],
+      "route22": [
+        56
+      ],
+      "route24": [
+        10
+      ],
+      "route25": [
+        10
+      ],
+      "route5": [
+        52,
+        43
+      ],
+      "route6": [
+        43
+      ],
+      "viridian_forest": [
+        13,
+        10,
+        11,
+        25,
+        14
+      ]
+    },
+    "stood_on": [
+      "cerulean",
+      "mt_moon_1f",
+      "mt_moon_b1f",
+      "mt_moon_b2f",
+      "pewter",
+      "route11",
+      "route12",
+      "route2",
+      "route24",
+      "route25",
+      "route3",
+      "route4",
+      "route5",
+      "route6",
+      "route9",
+      "ssanne_exterior",
+      "vermilion",
+      "viridian_forest"
+    ],
+    "rules": {
+      "boxes_from_menu": true,
+      "remember_moves": true,
+      "split": true,
+      "autosave": true,
+      "exp_share": true,
+      "abilities": true,
+      "catch_formula": true,
+      "poison_field": false,
+      "nickname_catch": false,
+      "premier_bonus": true,
+      "tms_kept": true,
+      "bag_unlimited": true,
+      "repel_again": true,
+      "mega": true,
+      "badge_boost": false,
+      "regional_forms": true,
+      "wild_size": true,
+      "egg_nature": true,
+      "egg_ivs": true,
+      "egg_mother_moves": true,
+      "egg_ball": true,
+      "egg_ability": true,
+      "egg_cycles": true,
+      "master_trainers": true,
+      "day_night": "game_time",
+      "battle_scenes": 0
+    },
+    "play": "Story",
+    "player_name": "ASH",
+    "rival_name": "GARY",
+    "roamers": {
+      "started": 0,
+      "history": [
+        "vermilion",
+        "vermilion_center",
+        "vermilion"
+      ]
+    },
+    "lati": {
+      "started": 0,
+      "history": [
+        "vermilion",
+        "vermilion_center",
+        "vermilion"
+      ]
+    },
+    "pp_modern": true,
+    "selected_ball": 4,
+    "pc_items": [
+      {
+        "item": 13,
+        "quantity": 1
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      },
+      {
+        "item": 0,
+        "quantity": 0
+      }
+    ],
+    "saved_music": 0,
+    "registered_item": 0,
+    "coins": 0,
+    "berry_powder": 0,
+    "safari_balls": 0,
+    "safari_steps": 0,
+    "vs_seeker": {
+      "battery": 0,
+      "wait": 0,
+      "ready": []
+    },
+    "fame_checker": {
+      "persons": [
+        {
+          "pick": 2,
+          "flavor": 2
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 2,
+          "flavor": 26
+        },
+        {
+          "pick": 2,
+          "flavor": 22
+        },
+        {
+          "pick": 2,
+          "flavor": 22
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 2,
+          "flavor": 3
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        },
+        {
+          "pick": 0,
+          "flavor": 0
+        }
+      ]
+    },
+    "day_care": {
+      "mons": [
+        null,
+        null
+      ],
+      "offspring": 0,
+      "step_counter": 11
+    }
+  },
+  "exploration_fixture": {
+    "map": "vermilion",
+    "cell": [
+      18,
+      9
+    ],
+    "facing": [
+      0,
+      1
+    ],
+    "running_shoes": true
+  },
+  "actors": {
+    "ssanne_1f_room3": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          4
+        ],
+        "movement": 52
+      },
+      {
+        "local_id": 2,
+        "at": [
+          4,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          0,
+          4
+        ],
+        "movement": 10
+      }
+    ],
+    "cerulean_bike_shop": [
+      {
+        "local_id": 1,
+        "at": [
+          9,
+          3
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 2,
+        "at": [
+          9,
+          7
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 3,
+        "at": [
+          5,
+          5
+        ],
+        "movement": 1
+      }
+    ],
+    "pallet": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          10
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 2,
+        "at": [
+          13,
+          17
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 3,
+        "at": [
+          10,
+          8
+        ],
+        "movement": 7
+      }
+    ],
+    "ssanne_captains_office": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          4
+        ],
+        "movement": 7
+      }
+    ],
+    "ssanne_1f_room7": [
+      {
+        "local_id": 1,
+        "at": [
+          4,
+          3
+        ],
+        "movement": 9
+      }
+    ],
+    "cerulean_center": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          12,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          5,
+          4
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 4,
+        "at": [
+          4,
+          8
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 5,
+        "at": [
+          3,
+          3
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 6,
+        "at": [
+          2,
+          1
+        ],
+        "movement": 76
+      },
+      {
+        "local_id": 7,
+        "at": [
+          3,
+          1
+        ],
+        "movement": 76
+      },
+      {
+        "local_id": 210,
+        "at": [
+          1,
+          5
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 211,
+        "at": [
+          1,
+          7
+        ],
+        "movement": 10
+      }
+    ],
+    "ssanne_2f_room4": [
+      {
+        "local_id": 1,
+        "at": [
+          0,
+          5
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 2,
+        "at": [
+          3,
+          3
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          2,
+          4
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_2f_room2": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          5
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 2,
+        "at": [
+          1,
+          4
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 3,
+        "at": [
+          3,
+          3
+        ],
+        "movement": 8
+      }
+    ],
+    "route22_gate_north": [
+      {
+        "local_id": 1,
+        "at": [
+          8,
+          2
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_1f_room5": [
+      {
+        "local_id": 1,
+        "at": [
+          2,
+          6
+        ],
+        "movement": 7
+      }
+    ],
+    "ssanne_b1f_room1": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          3,
+          2
+        ],
+        "movement": 8
+      }
+    ],
+    "lab": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          11
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 2,
+        "at": [
+          2,
+          10
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 3,
+        "at": [
+          11,
+          10
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 4,
+        "at": [
+          6,
+          3
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 5,
+        "at": [
+          8,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          9,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 7,
+        "at": [
+          10,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          5,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          4,
+          1
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 10,
+        "at": [
+          5,
+          1
+        ],
+        "movement": 8
+      }
+    ],
+    "route5_daycare": [
+      {
+        "local_id": 1,
+        "at": [
+          4,
+          4
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_exterior": [
+      {
+        "local_id": 1,
+        "at": [
+          30,
+          16
+        ],
+        "movement": 8
+      }
+    ],
+    "underground_path_tunnel": [
+      {
+        "local_id": 381,
+        "at": [
+          4,
+          31
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 382,
+        "at": [
+          2,
+          29
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_deck": [
+      {
+        "local_id": 1,
+        "at": [
+          12,
+          10
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 2,
+        "at": [
+          14,
+          11
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          13,
+          13
+        ],
+        "movement": 27
+      },
+      {
+        "local_id": 4,
+        "at": [
+          6,
+          9
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 5,
+        "at": [
+          11,
+          5
+        ],
+        "movement": 9
+      }
+    ],
+    "viridian_center": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          12,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          4,
+          7
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 4,
+        "at": [
+          2,
+          3
+        ],
+        "movement": 2
+      }
+    ],
+    "route6_gate_north": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          5
+        ],
+        "movement": 9
+      }
+    ],
+    "mt_moon_1f": [
+      {
+        "local_id": 1,
+        "at": [
+          20,
+          26
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          36,
+          30
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 3,
+        "at": [
+          30,
+          35
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 4,
+        "at": [
+          33,
+          4
+        ],
+        "movement": 47
+      },
+      {
+        "local_id": 5,
+        "at": [
+          7,
+          26
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          13,
+          17
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 7,
+        "at": [
+          7,
+          10
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 8,
+        "at": [
+          2,
+          22
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          11,
+          35
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 10,
+        "at": [
+          26,
+          32
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 11,
+        "at": [
+          42,
+          35
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 12,
+        "at": [
+          44,
+          21
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 13,
+        "at": [
+          3,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 14,
+        "at": [
+          42,
+          7
+        ],
+        "movement": 17
+      },
+      {
+        "local_id": 336,
+        "at": [
+          24,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 440,
+        "at": [
+          23,
+          18
+        ],
+        "movement": 8
+      }
+    ],
+    "pewter": [
+      {
+        "local_id": 1,
+        "at": [
+          6,
+          15
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 2,
+        "at": [
+          33,
+          17
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          21,
+          28
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 4,
+        "at": [
+          33,
+          27
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 5,
+        "at": [
+          42,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          30,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 7,
+        "at": [
+          46,
+          20
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 321,
+        "at": [
+          24,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 339,
+        "at": [
+          21,
+          21
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 344,
+        "at": [
+          22,
+          18
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 441,
+        "at": [
+          23,
+          23
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_b1f_room5": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          2,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          2,
+          2
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_b1f_room3": [
+      {
+        "local_id": 1,
+        "at": [
+          4,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          1,
+          5
+        ],
+        "movement": 8
+      }
+    ],
+    "viridian": [
+      {
+        "local_id": 1,
+        "at": [
+          8,
+          26
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          11,
+          24
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          34,
+          11
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 4,
+        "at": [
+          21,
+          6
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 5,
+        "at": [
+          20,
+          12
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 6,
+        "at": [
+          33,
+          26
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 7,
+        "at": [
+          16,
+          22
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 8,
+        "at": [
+          18,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          17,
+          5
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_1f_room4": [
+      {
+        "local_id": 1,
+        "at": [
+          2,
+          4
+        ],
+        "movement": 2
+      }
+    ],
+    "cerulean_house4": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          3
+        ],
+        "movement": 7
+      }
+    ],
+    "route12": [
+      {
+        "local_id": 1,
+        "at": [
+          17,
+          32
+        ],
+        "movement": 13
+      },
+      {
+        "local_id": 2,
+        "at": [
+          9,
+          40
+        ],
+        "movement": 14
+      },
+      {
+        "local_id": 3,
+        "at": [
+          16,
+          47
+        ],
+        "movement": 17
+      },
+      {
+        "local_id": 4,
+        "at": [
+          13,
+          59
+        ],
+        "movement": 13
+      },
+      {
+        "local_id": 5,
+        "at": [
+          14,
+          70
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          13,
+          92
+        ],
+        "movement": 37
+      },
+      {
+        "local_id": 7,
+        "at": [
+          10,
+          99
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          18,
+          108
+        ],
+        "movement": 14
+      },
+      {
+        "local_id": 9,
+        "at": [
+          11,
+          100
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 10,
+        "at": [
+          18,
+          36
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 11,
+        "at": [
+          9,
+          101
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 12,
+        "at": [
+          19,
+          64
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 13,
+        "at": [
+          19,
+          63
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 14,
+        "at": [
+          12,
+          111
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 307,
+        "at": [
+          12,
+          59
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 318,
+        "at": [
+          9,
+          60
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 360,
+        "at": [
+          12,
+          63
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 417,
+        "at": [
+          12,
+          55
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 418,
+        "at": [
+          15,
+          58
+        ],
+        "movement": 8
+      }
+    ],
+    "mt_moon_b2f": [
+      {
+        "local_id": 1,
+        "at": [
+          13,
+          7
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          14,
+          7
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 3,
+        "at": [
+          14,
+          8
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 4,
+        "at": [
+          37,
+          21
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 5,
+        "at": [
+          12,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          35,
+          12
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 7,
+        "at": [
+          18,
+          27
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          30,
+          26
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          35,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 10,
+        "at": [
+          24,
+          6
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 11,
+        "at": [
+          3,
+          11
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 235,
+        "at": [
+          17,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 438,
+        "at": [
+          24,
+          20
+        ],
+        "movement": 8
+      }
+    ],
+    "pewter_mart": [
+      {
+        "local_id": 1,
+        "at": [
+          8,
+          2
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 2,
+        "at": [
+          6,
+          4
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          2,
+          3
+        ],
+        "movement": 10
+      }
+    ],
+    "route25_sea_cottage": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          3
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          10,
+          6
+        ],
+        "movement": 1
+      }
+    ],
+    "pewter_gym": [
+      {
+        "local_id": 1,
+        "at": [
+          6,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          3,
+          8
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 3,
+        "at": [
+          7,
+          12
+        ],
+        "movement": 8
+      }
+    ],
+    "route11_gate_2f": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          3
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 2,
+        "at": [
+          2,
+          6
+        ],
+        "movement": 1
+      }
+    ],
+    "viridian_forest": [
+      {
+        "local_id": 1,
+        "at": [
+          29,
+          58
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 2,
+        "at": [
+          45,
+          58
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 3,
+        "at": [
+          47,
+          45
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 4,
+        "at": [
+          47,
+          29
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 5,
+        "at": [
+          7,
+          22
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 6,
+        "at": [
+          5,
+          41
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 7,
+        "at": [
+          40,
+          21
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          21,
+          34
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          43,
+          6
+        ],
+        "movement": 13
+      },
+      {
+        "local_id": 10,
+        "at": [
+          16,
+          5
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 11,
+        "at": [
+          49,
+          60
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 313,
+        "at": [
+          23,
+          34
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 325,
+        "at": [
+          19,
+          34
+        ],
+        "movement": 8
+      }
+    ],
+    "vermilion": [
+      {
+        "local_id": 1,
+        "at": [
+          22,
+          11
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 2,
+        "at": [
+          17,
+          9
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          36,
+          10
+        ],
+        "movement": 17
+      },
+      {
+        "local_id": 4,
+        "at": [
+          35,
+          11
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 5,
+        "at": [
+          31,
+          30
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 6,
+        "at": [
+          24,
+          33
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 7,
+        "at": [
+          19,
+          24
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          25,
+          7
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 202,
+        "at": [
+          13,
+          8
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 368,
+        "at": [
+          24,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 383,
+        "at": [
+          20,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 398,
+        "at": [
+          22,
+          18
+        ],
+        "movement": 8
+      }
+    ],
+    "rival_home": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          4
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 2,
+        "at": [
+          6,
+          4
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_b1f_room4": [
+      {
+        "local_id": 1,
+        "at": [
+          3,
+          3
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          2,
+          6
+        ],
+        "movement": 1
+      }
+    ],
+    "ssanne_2f_room6": [
+      {
+        "local_id": 1,
+        "at": [
+          1,
+          4
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 2,
+        "at": [
+          4,
+          4
+        ],
+        "movement": 9
+      }
+    ],
+    "viridian_mart": [
+      {
+        "local_id": 1,
+        "at": [
+          2,
+          3
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 2,
+        "at": [
+          6,
+          2
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 3,
+        "at": [
+          9,
+          5
+        ],
+        "movement": 3
+      }
+    ],
+    "route4_center": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          1,
+          3
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          12,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 4,
+        "at": [
+          5,
+          4
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 5,
+        "at": [
+          14,
+          4
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 6,
+        "at": [
+          12,
+          6
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_1f_room2": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          3
+        ],
+        "movement": 17
+      },
+      {
+        "local_id": 2,
+        "at": [
+          0,
+          4
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 3,
+        "at": [
+          2,
+          6
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 4,
+        "at": [
+          5,
+          7
+        ],
+        "movement": 8
+      }
+    ],
+    "vermilion_center": [
+      {
+        "local_id": 1,
+        "at": [
+          7,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          4,
+          8
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 3,
+        "at": [
+          12,
+          5
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 4,
+        "at": [
+          14,
+          4
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 5,
+        "at": [
+          6,
+          4
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          2,
+          1
+        ],
+        "movement": 76
+      },
+      {
+        "local_id": 7,
+        "at": [
+          3,
+          1
+        ],
+        "movement": 76
+      },
+      {
+        "local_id": 212,
+        "at": [
+          1,
+          5
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 213,
+        "at": [
+          1,
+          7
+        ],
+        "movement": 10
+      }
+    ],
+    "ssanne_kitchen": [
+      {
+        "local_id": 1,
+        "at": [
+          1,
+          5
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 2,
+        "at": [
+          6,
+          6
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 3,
+        "at": [
+          10,
+          4
+        ],
+        "movement": 18
+      },
+      {
+        "local_id": 4,
+        "at": [
+          8,
+          9
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 5,
+        "at": [
+          14,
+          5
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 6,
+        "at": [
+          14,
+          7
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 7,
+        "at": [
+          14,
+          9
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 8,
+        "at": [
+          1,
+          10
+        ],
+        "movement": 8
+      }
+    ],
+    "pewter_center": [
+      {
+        "local_id": 1,
+        "at": [
+          2,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          4,
+          8
+        ],
+        "movement": 14
+      },
+      {
+        "local_id": 3,
+        "at": [
+          7,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 4,
+        "at": [
+          1,
+          2
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 5,
+        "at": [
+          13,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          10,
+          7
+        ],
+        "movement": 10
+      },
+      {
+        "local_id": 7,
+        "at": [
+          14,
+          6
+        ],
+        "movement": 9
+      }
+    ],
+    "vermilion_house2": [
+      {
+        "local_id": 1,
+        "at": [
+          4,
+          4
+        ],
+        "movement": 7
+      }
+    ],
+    "vermilion_gym": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          2,
+          11
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          8,
+          13
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 4,
+        "at": [
+          4,
+          17
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 5,
+        "at": [
+          7,
+          8
+        ],
+        "movement": 9
+      }
+    ],
+    "bedroom": [],
+    "cerulean": [
+      {
+        "local_id": 1,
+        "at": [
+          31,
+          12
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          33,
+          6
+        ],
+        "movement": 1
+      },
+      {
+        "local_id": 3,
+        "at": [
+          16,
+          21
+        ],
+        "movement": 3
+      },
+      {
+        "local_id": 4,
+        "at": [
+          9,
+          23
+        ],
+        "movement": 2
+      },
+      {
+        "local_id": 5,
+        "at": [
+          32,
+          29
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 6,
+        "at": [
+          33,
+          29
+        ],
+        "movement": 9
+      },
+      {
+        "local_id": 7,
+        "at": [
+          34,
+          22
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 8,
+        "at": [
+          22,
+          0
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 9,
+        "at": [
+          26,
+          32
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 11,
+        "at": [
+          12,
+          30
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 12,
+        "at": [
+          1,
+          13
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 200,
+        "at": [
+          25,
+          19
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 320,
+        "at": [
+          24,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 361,
+        "at": [
+          20,
+          20
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 362,
+        "at": [
+          22,
+          22
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 384,
+        "at": [
+          24,
+          24
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 424,
+        "at": [
+          25,
+          17
+        ],
+        "movement": 7
+      },
+      {
+        "local_id": 449,
+        "at": [
+          26,
+          22
+        ],
+        "movement": 8
+      }
+    ],
+    "route22": [
+      {
+        "local_id": 1,
+        "at": [
+          25,
+          5
+        ],
+        "movement": 10
+      }
+    ],
+    "ssanne_2f_room3": [
+      {
+        "local_id": 1,
+        "at": [
+          2,
+          5
+        ],
+        "movement": 5
+      },
+      {
+        "local_id": 2,
+        "at": [
+          3,
+          2
+        ],
+        "movement": 8
+      }
+    ],
+    "ssanne_2f_room5": [
+      {
+        "local_id": 1,
+        "at": [
+          5,
+          2
+        ],
+        "movement": 8
+      },
+      {
+        "local_id": 2,
+        "at": [
+          3,
+          5
+        ],
+        "movement": 1
+      }
+    ]
+  },
+  "actor_initialized": true,
+  "manual": 2
+}

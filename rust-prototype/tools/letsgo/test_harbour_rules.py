@@ -107,3 +107,21 @@ class DockPlace(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class CaveFloor(unittest.TestCase):
+    """D-890: a cave floor's hole (the cell a ladder left) is floor of the model's own rock, never the game's fill; a ladder's own opening is kept."""
+
+    def floor(self, cells):
+        path = os.path.join(tempfile.mkdtemp(), 'floor.glb')
+        hr.write_walk(path, [((x, 0), 'rock01_com') for x in cells], {}, [], [[0.0] * 6], 1)
+        return path
+
+    def test_the_cell_a_ladder_left_gets_a_quad_of_the_floors_own_rock(self):
+        fm = fm_of(['....'])
+        path = self.floor([0, 1, 3])                                  # no ground on cell 2
+        holes = [[False] * 4]
+        quads, grass, _ = hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True)
+        self.assertEqual(quads, [((2, 0), 'rock01_com')])
+        self.assertEqual(grass, [])
+        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True, keep={(2, 0)})[0], [], "a ladder's own opening stays the game's")
+        self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1)[0], [], "outdoors a rock is no walk surface: the rule is a cave's only")

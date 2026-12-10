@@ -1,0 +1,7 @@
+{
+  "id": "scenery-textures-decoded",
+  "areas": "all",
+  "changes": "Every scenery picture comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them",
+  "gains": "scenery that takes far less memory as you travel",
+  "at": 51
+}

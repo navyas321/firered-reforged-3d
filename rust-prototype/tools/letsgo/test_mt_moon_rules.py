@@ -68,44 +68,39 @@ def test_a_closed_ledge_is_wall_in_a_cave_and_an_open_one_is_a_ledge():
     assert nothing is openl and none == set()
 
 
-def test_a_ladder_on_a_warp_moves_onto_it_and_any_other_is_taken_away():
+def test_a_ladder_is_paired_one_to_one_with_a_warp_and_stands_on_its_cell():
+    """MC-3, D-890: every warp gets a ladder (or every ladder a warp) by the least total distance, however far (no reach), and the ladder ends ON the
+    warp's cell. The odd ladder out is taken away."""
     ladders = [dict(centre=(5.2, 6.1)), dict(centre=(20.0, 3.0)), dict(centre=(5.9, 6.0))]
     warps = [((5, 6), 'mt_moon_b1f'), ((12, 12), 'mt_moon_b2f')]
     moves, bare = area_rules.ladder_moves(ladders, warps)
-    assert set(moves) == {0} and moves[0][0] == (5, 6)                     # nearest to the warp wins, one to one
-    dx, dz = moves[0][1]
-    assert abs(dx - (5 - 5.2)) < 1e-9 and abs(dz - (6 - 6.1)) < 1e-9
-    assert bare == [(12, 12)]                                                  # a warp with no ladder is a finding
-    # Farther than a cell: not its ladder.
-    assert area_rules.ladder_moves([dict(centre=(7.0, 6.0))], warps[:1])[0] == {}
+    assert bare == []
+    # total least: (5.2, 6.1) and (5.9, 6.0) each take one of the warps; the far ladder at (20, 3) is the one out
+    assert {i: cell for i, (cell, _) in moves.items()} == {0: (5, 6), 2: (12, 12)}
+    assert 1 not in moves, 'the ladder at (20, 3) is the one out: the least total gives (5, 6) to (5.2, 6.1) and (12, 12) to (5.9, 6.0)'
+    for i, (cell, (dx, dz)) in moves.items():
+        assert abs(ladders[i]['centre'][0] + dx - cell[0]) < 1e-9 and abs(ladders[i]['centre'][1] + dz - cell[1]) < 1e-9
+    # Farther than a cell is still its ladder: a lone ladder 3 cells off its lone warp.
+    far, bare = area_rules.ladder_moves([dict(centre=(8.0, 6.0))], warps[:1])
+    assert far[0][0] == (5, 6) and bare == []
+    # More warps than ladders: the warp the ladder is not paired to is a finding.
+    one, bare = area_rules.ladder_moves([dict(centre=(5.2, 6.1))], warps)
+    assert one[0][0] == (5, 6) and bare == [(12, 12)]
 
 
-def test_a_ladder_sits_in_the_hole_of_let_s_go_s_own_ground_not_on_its_models_middle():
-    """G4 (the owner: Mt. Moon's ladder looks off-centre to its hole): the hole's middle is read from the ground's own missing samples, and the ladder
-    moves by the model's lean only (to the middle of its hole); the warp is the cell that hole lies in."""
+def test_the_holes_of_let_s_go_s_ground_are_found_by_their_runs():
+    """hole_anchors: one anchor per connected run of missing ground samples, in the middle of the run."""
     res = 4
-    # one opening of 4 x 4 samples, and a lone one elsewhere
     holes = [[False] * 40 for _ in range(40)]
     for j in range(22, 26):
         for i in range(18, 22):
             holes[j][i] = True
-    holes[2][2] = True                                    # a lone hole sample elsewhere is a hole of its own
+    holes[2][2] = True
     anchors = area_rules.hole_anchors(holes, res)
     assert len(anchors) == 2
     (hx, hz, n) = max(anchors, key=lambda a: a[2])
     assert n == 16
     assert abs(hx - (sum((i + 0.5) / res - 0.5 for i in range(18, 22)) / 4)) < 1e-9 and abs(hz - (sum((j + 0.5) / res - 0.5 for j in range(22, 26)) / 4)) < 1e-9
-    # A ladder whose model middle leans 0.3 east and 0.2 south of its hole, the warp on the hole's cell.
-    ladder = dict(centre=(hx + 0.3, hz + 0.2))
-    cell = (round(hx), round(hz))
-    moves, bare = area_rules.ladder_moves([ladder], [(cell, 'mt_moon_b1f')], anchors=anchors)
-    assert moves[0][0] == cell and bare == []
-    dx, dz = moves[0][1]
-    assert abs(dx + 0.3) < 1e-9 and abs(dz + 0.2) < 1e-9, "the move takes out the lean only: the ladder ends on the hole's middle"
-    # With no hole near, the model's middle moves onto the warp as before.
-    far = area_rules.ladder_moves([dict(centre=(30.0, 30.0))], [((30, 30), 'x')], anchors=anchors)[0]
-    assert abs(far[0][1][0]) < 1e-9 and abs(far[0][1][1]) < 1e-9
-    assert area_rules.ladder_foot(dict(centre=(1.0, 1.0)), anchors) == (1.0, 1.0)
 
 
 def test_cull_takes_a_ladder_unless_it_was_kept():
@@ -226,7 +221,7 @@ def test_the_walking_height_never_ramps_across_a_one_way_wall():
     assert 0.0 < height(1.5, 0.6) < 1.0
 
 def test_a_warp_on_a_ladder_cell_keeps_its_ladder_wherever_it_leads():
-    """MC-3 (receipts 12-06 #6) on FireRed's real world.json (data/world.json, or FIRERED_WORLD_JSON; skipped without it): Mt. Moon B1F's
+    """MC-3 (receipts 12-06 #6) on FireRed's real world.json (FR3D_GAME_DATA's world.json, else data/world.json; skipped without it): Mt. Moon B1F's
     (45, 4) up to Route 4 and Rock Tunnel 1F's (17, 2) up to Route 10 stand on MB_LADDER cells, so their ladders stay; Rock Tunnel 1F's
     (18, 37) to Route 10 is its cave exit (not a ladder cell, not a cave floor) and has none."""
     import import_letsgo_field as f
@@ -243,8 +238,8 @@ def test_a_warp_on_a_ladder_cell_keeps_its_ladder_wherever_it_leads():
     assert area_rules.is_ladder_cell(b1f, 45, 4) and area_rules.is_ladder_cell(rt1, 17, 2)
     assert not area_rules.is_ladder_cell(rt1, 18, 37)
     rows = f.plan()
-    assert ((45, 4), 'route4') in f.ladder_warps(b1f, maps, rows)
-    on = f.ladder_warps(rt1, maps, rows)
+    assert ((45, 4), 'route4') in f.ladder_places(b1f)
+    on = f.ladder_places(rt1)
     assert ((17, 2), 'route10') in on and ((18, 37), 'route10') not in on
 
 

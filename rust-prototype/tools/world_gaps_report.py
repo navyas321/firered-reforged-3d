@@ -416,7 +416,8 @@ def bush_spot(cell, boxes, cave=False):
     """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box."""
     x, z = float(cell[0]), float(cell[1])
     reach, shift, spill = (CAVE_BUSH_REACH, CAVE_SHIFT, 1e9) if cave else (BUSH_REACH, 0.3, SPILL)
-    for x0, x1, z0, z1 in boxes:
+    for b in boxes:
+        x0, x1, z0, z1 = b[:4]     # a building box's footprint (world_fit.building_boxes adds its top)
         over_z = z0 - reach < z < z1 + reach
         over_x = x0 - reach < x < x1 + reach
         if over_z and x < x0 and x0 - x < reach:
