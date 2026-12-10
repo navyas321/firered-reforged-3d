@@ -157,6 +157,10 @@ def classes(files, w, h, res):
             short = name.split('|')[0]
             if scenery_kinds.is_water(short):
                 cls = 'water'
+                if uv and name not in rates:
+                    r = _uv_rate(tri, uv)
+                    if r:
+                        rates[name] = (r, path)
             elif scenery_kinds.kind(short) in scenery_kinds.STANDING:
                 cls = 'standing'
             elif scenery_kinds.kind(short) in ('ground', 'paving', 'bridge', 'walk', 'rock') or is_walk_surface(short):
@@ -226,9 +230,9 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the
     return quads, grass, rates
 
 
-def write_walk(path, quads, rates, files, grid, res, lift=0.004):
+def write_walk(path, quads, rates, files, grid, res, lift=0.004, levels=None):
     """`<map>_walk.glb`: one quad per cell at the walking height of its corners, in the material (picture) of the walk surface it was taken from.
-    Returns the glb's manifest info, or None when there are no quads."""
+    `levels` ({cell: height}): the quad lies flat at that height (the wet rules' water sheets). Returns the glb's manifest info, or None when there are no quads."""
     if not quads:
         return None
     g = gf2glb.GLB()
@@ -257,7 +261,7 @@ def write_walk(path, quads, rates, files, grid, res, lift=0.004):
             base = len(pos)
             for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
                 x, z = cx + dx, cz + dz
-                pos.append((x, terrain.sample(res, grid, x, z) + lift, z))
+                pos.append((x, (levels[(cx, cz)] if levels else terrain.sample(res, grid, x, z)) + lift, z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
                 nrm.append((0.0, 1.0, 0.0))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]
