@@ -30,8 +30,8 @@ pub fn shut(map: &Map) -> Vec<Cell> {
 mod tests {
     use super::*;
 
-    /// At entry every gate is shut: the 15 gate cells of the map, exactly (each quiz's two cells in a row of the wall, and the three
-    /// cells of the way to BLAINE). A script that opens a gate (the cell set open, as OpenDoor1 sets (26, 9) and (27, 9)) takes its cells
+    /// At entry every gate is shut: the 16 gate cells of the map, exactly (each quiz's two cells in a row of the wall, BLAINE's door
+    /// frame in row 20, and the three cells of the way to BLAINE). A script that opens a gate (the cell set open, as OpenDoor1 sets (26, 9) and (27, 9)) takes its cells
     /// out and no other.
     #[test]
     fn a_gate_is_drawn_while_it_is_shut_and_is_floor_once_opened() {
@@ -40,7 +40,7 @@ mod tests {
         let key = |c: &Cell| (c.1, c.0);
         let mut shut_now = shut(&map);
         shut_now.sort_by_key(key);
-        let mut expected: Vec<Cell> = [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17), (10, 20), (12, 20), (11, 21), (11, 22), (11, 23)]
+        let mut expected: Vec<Cell> = [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17), (10, 20), (11, 20), (12, 20), (11, 21), (11, 22), (11, 23)]
             .iter()
             .map(|(x, z)| Cell(*x, *z))
             .collect();

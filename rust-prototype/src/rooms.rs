@@ -1710,7 +1710,7 @@ mod tests {
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
     /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays (its ten unclear cells are now gate).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 3_310;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 2_997;
     // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310).
 
     fn built_maps(w: &World) -> Vec<&Map> {
@@ -1799,6 +1799,7 @@ mod tests {
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
                 "CeruleanCity_PokemonCenter_2F",
+                "CinnabarIsland_Gym",
                 "CinnabarIsland_Mart",
                 "CinnabarIsland_PokemonCenter_1F",
                 "CinnabarIsland_PokemonCenter_2F",
@@ -2067,7 +2068,9 @@ mod tests {
                         || p.openings.contains(&c)
                         || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
-                        || (m.terrain_walkable(c) && p.floor.contains(&c));
+                        || (m.terrain_walkable(c) && p.floor.contains(&c))
+                        // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                        || matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate");
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2573,7 +2576,8 @@ mod tests {
                     } else {
                         // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
                         // a floor cell it draws open is the fault.
-                        let floor_free = p.floor.contains(&c) && on <= 0.5;
+                        // A quiz gate (kind gate) is floor under its panel, which gym_gates draws from the cell.
+                        let floor_free = p.floor.contains(&c) && on <= 0.5 && !matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate");
                         assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
@@ -2591,7 +2595,8 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    if m.terrain_walkable(c) {
+                    // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                    if m.terrain_walkable(c) || matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate") {
                         continue;
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
@@ -2995,7 +3000,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !matches!(cell_kind(m, **c), CellKind::Kind(ref k) if k == "gate") && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
