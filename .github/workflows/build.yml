@@ -7,7 +7,7 @@ name: Build
 # - every build: checkout, version, Python and Pillow (the data step runs Python), MinGW, Rust, the build caches;
 # - when the game is built: the game's data from the decomp, then the game in the release profile (no tests);
 # - pushes to the working line (next/**), or a pull request with the game-exe label (game-exe.yml): the game exe artifact;
-# - pushes to the working line, only when the cache is missing: the cache warm-up builds;
+# - pushes to the working line, only when the cache is missing: Setup compiled into the build cache a release reads;
 # - releases only (a release pull request or a tag build): Setup built, packaged and uploaded;
 # - a tag: the publish job publishes the Setup file the release pull request built.
 # An everyday pull request runs "decide" only ("windows" is skipped, which counts as passing). No test runs in this workflow.
@@ -337,38 +337,6 @@ jobs:
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      # The quick profile has its own cache entry: the quick profile's build folder (target/debug) and the crate
-      # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
-      # line's own build (the warm step below); an everyday pull request only reads it.
-      - name: Cache compiled Rust builds (quick profile; the working line's build reads and saves)
-        id: quick-warm-cache
-        if: ${{ steps.version.outputs.warm == 'true' }}
-        uses: actions/cache@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/debug
-          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
-          restore-keys: |
-            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      - name: Read the quick profile's build cache (an everyday pull request reads, never saves)
-        id: quick-cache
-        if: ${{ steps.version.outputs.quick == 'true' }}
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/debug
-          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
-          restore-keys: |
-            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
       # A pull request with the full build (Setup touched), a release pull request, a tag build and a run started by
       # hand: read only.
       - name: Read the build cache (a pull request and a release build read, never save)
@@ -423,31 +391,17 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      # A push to the line saves the build cache that full pull requests read. It is complete only when the test programs and Setup are compiled
-      # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
+      # A push to the line saves the build cache that a release pull request reads. It is complete only when Setup is compiled too: without it
+      # every release would compile Setup from scratch after the next Cargo.lock change. No test program: no test runs (D-1069).
       # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
-      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs; only when its cache missed)
+      - name: Compile Setup too, for the cache (a push to the working line; only when its cache missed)
         if: ${{ steps.version.outputs.lean == 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --bin firered-native-prototype --no-run
-          if ($LASTEXITCODE) { throw 'the game''s release tests did not compile' }
-          cargo test --release --no-default-features --locked --test readme_facts --no-run
-          if ($LASTEXITCODE) { throw 'the README table test did not compile' }
           Push-Location ../installer
-          cargo test --release --locked --no-run
-          if ($LASTEXITCODE) { throw 'the setup tests did not compile' }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
           Pop-Location
-
-      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build; only when its cache missed)
-        if: ${{ steps.version.outputs.warm == 'true' && steps.quick-warm-cache.outputs.cache-hit != 'true' }}
-        run: |
-          ./tools/build.ps1 -CI -TestsOnly -NoTests
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --no-default-features --locked --test readme_facts --no-run
-          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
 
       - name: Package the setup exe (game + import tools; releases only)
         if: ${{ steps.version.outputs.release == 'true' }}
