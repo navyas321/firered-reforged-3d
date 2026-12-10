@@ -38,6 +38,8 @@ param(
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # Where a failed run's files are kept (default runs-failed beside runs; with -InPlace, nowhere unless this is given: tests).
+    [string]$FailedRoot = '',
     # Tests only, with -InPlace (the stand-in program carries no stamp): the file the stamp is read from.
     [string]$StampFrom,
     # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
@@ -374,13 +376,16 @@ if ($fail) {
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
-        Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
+        Copy-Item -Force $f $kept
     }
     # The same files (and the game's crash log) where the next build's run does not remove them: named by build and stamp.
     $keptAlso = ''
-    if (!$InPlace) {
-        $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) (Join-Path $root 'runs-failed') $buildName $stamp $Name
-        $keptAlso = "; and in $keepDir"
+    $keepRoot = if ($FailedRoot) { $FailedRoot } elseif (!$InPlace) { Join-Path $root 'runs-failed' } else { '' }      # -InPlace (tests) keeps nowhere unless told
+    if ($keepRoot) {
+        try {
+            $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) $keepRoot $buildName $stamp $Name
+            $keptAlso = "; and in $keepDir"
+        } catch { $keptAlso = "; its files could NOT be copied to runs-failed: $($_.Exception.Message)" }   # the run's own failure is still the error thrown below
     }
     # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
     # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a

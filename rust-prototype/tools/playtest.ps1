@@ -1904,7 +1904,7 @@ function Invoke-Notes {
 function Get-PublicCause([string]$Text) {
     $t = Get-Plain $Text
     $t = $t -replace '\s*\[free commit at its end: [^\]]*\]', ''
-    $t = $t -replace '\s*\(kept: [^)]*\)', ''
+    $t = $t -replace '(?s)\s*\(kept: .*$', ''   # the note is the end of the cause (run-smoke's throw ends with it); a cause cut short inside it loses the rest too
     $t = [regex]::Replace($t, '(?i)(?<![\w/\\])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|/[a-z]/)[^\s"''<>|;,()\[\]]*', {
         param($m)
         $parts = @($m.Value -split '[\\/]' | Where-Object { $_ -ne '' })
