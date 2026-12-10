@@ -28,7 +28,7 @@ const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
 const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
 /// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 152 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
 const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
-/// FLAG_RESCUED_LOSTELLE (flags.h 700): ThreeIsland_BerryForest scripts.inc 35 sets it once LOSTELLE's HYPNO is fought and the berry is hers.
+/// FLAG_RESCUED_LOSTELLE (flags.h 700): ThreeIsland_BerryForest scripts.inc 35 sets it once LOSTELLE's HYPNO is fought and the berry is given to the player.
 const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3;
 
 pub(super) const BEATS: &[Beat] = &[
