@@ -50,7 +50,7 @@ def destination(maps, mid, x, z):
 
 
 def seeds(maps):
-    """Where the player is put on a map by a way the game has: each warp's landing on its target map and each dynamic warp's cell, on the map. A door's own cell is a wall he is put on and walks out of; a landing on water is surfing (src/surf.rs keep), except on Seafoam Islands B3F and B4F where a fall puts him on the water on foot (FallWarpEffect_7). A hand-set spawn (where a test or a tour puts him) is no way in."""
+    """Where the player is put on a map by a way the game has: each warp's landing on its target map and each dynamic warp's cell, on the map. A door's own cell is a wall he is put on and walks out of; a landing on water is surfing (src/surf.rs keep; FallWarpEffect_7 for Seafoam B3F and B4F). A hand-set spawn (where a test or a tour puts him) is no way in."""
     out = []
     for m in maps.values():
         out += [(w["map"], w["to"][0], w["to"][1]) for w in m["warps"]]
@@ -71,7 +71,7 @@ def reachable(maps, entries):
     - a ledge cell (MB_JUMP_*) entered in its own direction is jumped on foot whatever the collision and the shut sides said: he lands two cells on;
     - SURF (src/surf.rs): from land at height 3 facing water whose height he cannot walk on (an elevation mismatch), not fast water (MB_FAST_WATER),
       he jumps onto it and is surfing; surfing he moves over water by the same step rules; walking at land of height 3 (collision 0) takes him off.
-    Waterfalls are not climbed. Cells that are water are never in the result."""
+    Waterfalls are neither climbed nor descended, and a surfer's ledge is not modelled (simplifications: no foot set today depends on them). A door or stair cell he is put on counts as stood on. Cells that are water are never in the result."""
     sides = {mid: (len(m["tiles"][0]), len(m["tiles"])) for mid, m in maps.items()}
     elev = lambda m, i: m["cells"][i] >> 12
     def settle(m, i, e):
@@ -79,7 +79,7 @@ def reachable(maps, entries):
     seen, todo = set(), []
     for mid, x, z in entries:
         i = z * sides[mid][0] + x
-        st = (mid, i, settle(maps[mid], i, LAND), water(maps[mid], i) and mid not in FOOT_ON_WATER)
+        st = (mid, i, settle(maps[mid], i, LAND), water(maps[mid], i))
         if st not in seen:
             seen.add(st)
             todo.append(st)
@@ -132,7 +132,9 @@ def reachable(maps, entries):
                 elif mismatch:
                     continue
                 else:
-                    nxt = (tid, n, settle(tm, n, e), False)
+                    se = settle(tm, n, e)
+                    # src/surf.rs keep: walking onto water with no mismatch, he is surfing unless his height is 3 or the map is Seafoam B3F/B4F.
+                    nxt = (tid, n, se, water(tm, n) and se != LAND and tid not in FOOT_ON_WATER)
             if nxt not in seen:
                 seen.add(nxt)
                 todo.append(nxt)

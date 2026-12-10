@@ -85,7 +85,7 @@ def test_a_ledge_is_jumped_whatever_the_shut_sides_said_and_only_one_way():
 
 def test_surf_crosses_water_from_land_of_height_three_and_lands_on_land_of_height_three_only():
     assert walk([world(["LL~~LL"])], [("a", 0, 0)])["a"] == {0, 1, 4, 5}
-    # fast water (MB_FAST_WATER 0x11) is not started on; a floor of elevation 0 is not a landing; a waterfall is not climbed.
+    # fast water (MB_FAST_WATER 0x11) is not started on; a waterfall is not climbed.
     assert walk([world(["LL~~LL"], behaviors=[0, 0, 0x11, 0, 0, 0])], [("a", 0, 0)])["a"] == {0, 1}
     assert walk([world(["LL~~FF"])], [("a", 0, 0)])["a"] == {0, 1, 4, 5}  # onto a floor with no mismatch he simply walks
     assert walk([world(["LL~~LL"], elevs={4: 4})], [("a", 0, 0)])["a"] == {0, 1}  # a height he cannot step to is no landing
@@ -96,11 +96,14 @@ def test_a_ledge_with_a_blocked_landing_is_not_jumped():
     assert walk([world(["FLWF"], behaviors=[0, 0x38, 0, 0])], [("a", 0, 0)])["a"] == {0}
 
 
-def test_a_landing_in_the_sea_is_surfing_except_where_a_fall_puts_him_on_the_water_on_foot():
+def test_a_landing_in_the_sea_is_surfing_and_so_is_a_walk_onto_it_but_for_seafoam_b3f_and_b4f():
     a = world(["L~~"], mid="a")
     assert walk([a], [("a", 1, 0)])["a"] == {0}
-    b = world(["L~~"], mid="seafoam_islands_b3f")
-    assert walk([b], [("seafoam_islands_b3f", 1, 0)])["seafoam_islands_b3f"] == set()  # on foot on water at height 1, land of height 3 is a mismatch
+    # Walking onto water with no height mismatch (a cell of height 1 that is no water, then water) he is surfing, and lands on height 3; not on Seafoam B3F/B4F.
+    c = world(["FF~L"], elevs={0: 1, 1: 1})
+    assert walk([c], [("a", 0, 0)])["a"] == {0, 1, 3}
+    c["id"] = "seafoam_islands_b3f"
+    assert walk([c], [("seafoam_islands_b3f", 0, 0)])["seafoam_islands_b3f"] == {0, 1}
 
 
 def test_a_map_whose_only_way_in_is_by_water_is_reached_by_surf():
@@ -140,6 +143,7 @@ def test_over_the_real_world_the_s_s_anne_corridor_is_its_floor_and_route_21_nor
     assert ground_pick.counter(c["cells"], c["behaviors"], every, foot["ssanne_1f_corridor"]).most_common(1)[0][0] == 664
     assert foot["route21_north"]
     # The maps no walk reaches (view-only) are exactly these: a second one is noticed the day it appears.
+    assert not any(ground_pick.water(maps[k], i) for k in foot for i in foot[k])
     assert sorted(set(maps) - reached) == ["saffron_connection"]
     assert all(foot[k] for k in reached)
 
