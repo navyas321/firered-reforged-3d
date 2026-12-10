@@ -190,6 +190,16 @@ impl Typed {
     }
 }
 
+/// The GBA cycles of `dt` seconds of the game's clock, as the printer counts them (`Typed::show`).
+pub fn cycles_of(dt: f32) -> u64 {
+    (f64::from(dt) * CYCLES_PER_SEC).round() as u64
+}
+
+/// The whole game frames in `cycles` GBA cycles.
+pub fn frames_in(cycles: u64) -> u64 {
+    cycles / CYCLES_PER_FRAME
+}
+
 /// Who is talking now: the person a script is speaking for (a local id, 0 for none), while the field's box is printing their page.
 pub fn talking(spoken_to: Option<u16>, printing: bool) -> Option<u16> {
     spoken_to.filter(|who| *who != 0 && printing)

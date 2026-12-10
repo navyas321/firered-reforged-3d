@@ -134,6 +134,15 @@ def test_free_play_places_what_it_placed_before():
             [i for i, n in objects(original[m['id']]) if n.get('flag', '0') == '0'], m['id']
 
 
+def test_every_imported_map_carries_the_floor_number_of_its_own_map_json():
+    """D-956: world.json keeps each map's floor_number as FireRed's data/maps/<Map>/map.json gives it (the rooms import tells a way down by it)."""
+    assert world['maps'] and len(world['maps']) == len(original)
+    for m in world['maps']:
+        assert isinstance(m['floor_number'], int) and m['floor_number'] == original[m['id']]['floor_number'], m['id']
+    by = {m['id']: m['floor_number'] for m in world['maps']}
+    assert by['rocket_hideout_b1f'] == -1 and by['underground_path_north_entrance'] == 0
+
+
 if __name__ == '__main__':
     for name, fn in list(globals().items()):
         if name.startswith('test_'):

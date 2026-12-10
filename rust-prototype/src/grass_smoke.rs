@@ -61,6 +61,8 @@ pub(super) struct GrassSmoke {
     result: Option<PathBuf>,
     pub mode: Mode,
     frame: u32,
+    /// The frames in which nothing was loading: `frame` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     strip: Option<(Cell, Cell)>,
     last: Option<Cell>,
     steps: u32,
@@ -118,11 +120,16 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     battle: Res<battle_screen::Screen>,
     field: Res<field_screen::Field>,
+    loading: super::smoke_clock::Loading,
 ) {
     if !smoke.enabled() || battle.active {
         return;
     }
-    smoke.frame += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !smoke.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    smoke.frame = smoke.clock.counted;
     for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Space, KeyCode::Tab, KeyCode::KeyU] {
         keys.release(k);
     }

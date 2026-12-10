@@ -571,6 +571,7 @@ impl Session {
         let party: Vec<(u16, u32, u16)> = saved.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
         game.mount = saved.exploration_fixture.mount.filter(|m| m.still_ridden(&party) && world.map(&game.map).allow_cycling);
         game.elevation = world.map(&game.map).elevation(game.position);
+        game.previous = (game.map.clone(), game.position);   // a loaded player is set down: previous coords are the current ones (FireRed sets both)
         // The scripts-off Route 1 Potion is in the real bag; only its "picked up" mark goes to the field.
         if saved.state.events.flag_get(0x230) {
             game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
