@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
-/// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
-/// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
 /// A script that starts with no speaker named: its speaker is the person its own commands move or turn (field_screen.rs `person_name`).
 pub const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+/// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
+/// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
 pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
 /// The repository's folder, one above the project's (.github/, installer/, captures/): the one place that steps up from PROJECT_ROOT.
 pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
