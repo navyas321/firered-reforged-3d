@@ -72,30 +72,57 @@ def placement(zones):
     """zones: [(zone hash, [(model name, x, y, z)])] as the game's file holds them."""
     f = Flat()
 
-    def warp(name, x, y, z):
+    def warp(name, x, y, z, scale=(1.0, 1.0, 1.0)):
         def make():
             def wt():
                 def tr():
-                    return f.table({0: ('f', x), 1: ('f', y), 2: ('f', z)})
+                    fields = {0: ('f', x), 1: ('f', y), 2: ('f', z)}
+                    if scale is not None:
+                        fields.update({6: ('f', scale[0]), 7: ('f', scale[1]), 8: ('f', scale[2])})
+                    return f.table(fields)
                 return f.table({0: ('ref', tr), 10: ('ref', lambda: f.string(dp.MODEL_DIR + name + '.gfbmdl'))})
             return f.table({0: ('ref', wt)})
         return make
 
     def zone(h, doors):
+        """h None: a zone with no name row; doors None: a zone with no warps."""
         def make():
-            return f.table({0: ('ref', lambda: f.table({1: ('q', h)})), 4: ('ref', lambda: f.vector([warp(*d) for d in doors]))})
+            fields = {}
+            if h is not None:
+                fields[0] = ('ref', lambda: f.table({1: ('q', h)}))
+            if doors is not None:
+                fields[4] = ('ref', lambda: f.vector([warp(*d) for d in doors]))
+            return f.table(fields)
         return make
     root = f.table({0: ('ref', lambda: f.vector([zone(h, d) for h, d in zones]))})
     return f.done(root)
 
 
 def test_the_door_instances_of_a_placement_file_are_read():
-    data = placement([(11, [('town001_door01', 1588.0, 0.0, 595.0), ('town001_door02', 2629.0, 0.0, 1285.0)]), (22, [('combldg_pc_door01', 2350.0, 350.0, -5250.0)])])
+    data = placement([(11, [('town001_door01', 1588.0, 0.0, 595.0), ('town001_door02', 2629.0, 0.0, 1285.0), ('town001_cave01', 1.0, 2.0, 3.0)]),
+                      (22, [('combldg_pc_door01', 2350.0, 350.0, -5250.0)]), (33, None)])
     got = dp.instances_of(data, {11: 'town001', 22: 'town002', 33: 'other'})
-    assert sorted(got) == ['town001', 'town002']
+    assert sorted(got) == ['other', 'town001', 'town002']       # a zone with no warps is listed with no door; a warp to a cave names no door
+    assert got['other'] == []
     assert [(i['model'], i['x'], i['y'], i['z']) for i in got['town001']] == [('town001_door01', 1588.0, 0.0, 595.0), ('town001_door02', 2629.0, 0.0, 1285.0)]
     assert [(i['model'], i['x'], i['y'], i['z']) for i in got['town002']] == [('combldg_pc_door01', 2350.0, 350.0, -5250.0)]
     assert got['town001'][0]['rot'] == (0.0, 0.0, 0.0) and got['town001'][0]['scale'] == (1.0, 1.0, 1.0)
+
+
+def raises(fn, text):
+    try:
+        fn()
+    except dp.DoorPanelError as e:
+        assert text in str(e), str(e)
+    else:
+        raise AssertionError('no DoorPanelError for ' + text)
+
+
+def test_a_placement_that_does_not_say_what_a_door_needs_stops_with_a_name():
+    names = {11: 'town001'}
+    raises(lambda: dp.instances_of(placement([(11, [('town001_door01', 1.0, 0.0, 2.0, None)])]), names), 'no scale')
+    raises(lambda: dp.instances_of(placement([(None, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'no name hash')
+    raises(lambda: dp.instances_of(placement([(99, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'ZoneNameHashTable')
 
 
 def frame(x0, x1, z0, z1):
@@ -122,7 +149,7 @@ def test_every_doorway_frame_has_exactly_one_door_instance_and_no_instance_stand
         pairs, no_instance, no_frame = dp.pair(frames, doors, CENTRE_X)
         print('%s: %d doorway frame(s), %d door instance(s), %d paired' % (town, len(frames), len(doors), len(pairs)))
         assert no_instance == [] and no_frame == []
-        assert sorted(f for f, _ in pairs) == list(range(len(frames))) and sorted(i for _, i in pairs) == list(range(len(doors)))
+        assert sorted(pairs) == [(i, i) for i in range(len(frames))]     # frame i holds door i, each by itself (the two houses' doors are not swapped)
     pairs, _, _ = dp.pair(VIRIDIAN_FRAMES, VIRIDIAN_DOORS, CENTRE_X)
     assert {VIRIDIAN_DOORS[i]['model'] for f, i in pairs if f == 4} == {'combldg_pc_door01'}    # the Center's frame takes the Center's glass doors
     assert {VIRIDIAN_DOORS[i]['model'] for f, i in pairs if f == 2} == {'combldg_gym_door01'}   # the Gym's takes the Gym's
@@ -189,21 +216,32 @@ def importer_door(i, fr, kind='house'):
     return dict(node='door%d' % i, centre=((x0 + x1) / 2, (z0 + z1) / 2), bbox=(x0, x1, z0, z1), opening='down', kind=kind)
 
 
+class merging:
+    """glb_merge.merge replaced by a function that records what it is asked to merge (the pictures of the doors are read from the game's own files)."""
+
+    def __init__(self, seen):
+        self.seen = seen
+
+    def __enter__(self):
+        self.real = field.glb_merge.merge
+
+        def merge(sources, path):
+            self.seen.update(sources=sources)
+            open(path, 'wb').write(b'glb')
+        field.glb_merge.merge = merge
+
+    def __exit__(self, *a):
+        field.glb_merge.merge = self.real
+
+
 def run_entry(name, frames, doors, monkeypatch_log):
     rec = dict(name=name, root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(frames)])
     seen = {}
-    real = field.glb_merge.merge
-    def merge(sources, path):
-        seen.update(sources=sources)
-        open(path, 'wb').write(b'glb')
-    field.glb_merge.merge = merge
-    try:
+    with merging(seen):
         import tempfile
         with tempfile.TemporaryDirectory() as out:
             jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None) for d in rec['doors']]
             return field.door_panel_entry('town', jobs, FakeModels(doors), out, monkeypatch_log.append), seen
-    finally:
-        field.glb_merge.merge = real
 
 
 def test_every_drawn_doorway_of_pallet_and_viridian_gets_its_panel_through_the_one_function():
@@ -212,9 +250,68 @@ def test_every_drawn_doorway_of_pallet_and_viridian_gets_its_panel_through_the_o
         (scene, rep), seen = run_entry(name, frames, doors, log)
         print(town, log[-1])
         assert rep['paired'] == len(frames) == len(doors) and rep['frames_without'] == [] and rep['instances_without'] == [] and rep['not_drawn'] == []
-        points = sorted(p for _, pts in seen['sources'] for p in pts)
-        # the transform of the building: cell = (10, 20) + 0.01 * unit, height 0.01 * unit + 0.5
-        assert points == sorted((10.0 + 0.01 * d['x'], round(0.01 * d['y'] + 0.5, 3), 20.0 + 0.01 * d['z'], 1.0) for d in doors)
+        # the transform of the building: cell = (10, 20) + 0.01 * unit, height 0.01 * unit + 0.5; each door model's file holds its own doors' points
+        want = {}
+        for d in doors:
+            want.setdefault('%s.glb' % d['model'], []).append((10.0 + 0.01 * d['x'], round(0.01 * d['y'] + 0.5, 3), 20.0 + 0.01 * d['z'], 1.0))
+        assert {path: sorted(pts) for path, pts in seen['sources']} == {path: sorted(pts) for path, pts in want.items()}
+
+
+def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    # the building's model unit (50, 50) from its root stands at (11, 22) in a map: scale 2, so cell = groot + 0.02 * unit
+    placed = [(dict(scale=2.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.25), rec, None, rec['doors'][0])]
+    jobs = field.panel_jobs(placed)
+    assert len(jobs) == 1 and jobs[0][0] is rec and jobs[0][1] is rec['doors'][0] and jobs[0][3] == 0.25 and jobs[0][4] is None
+    assert [round(v, 6) for v in jobs[0][2]] == [10.0, 21.0, 0.02]
+    log, seen = [], {}
+    with merging(seen):
+        import tempfile
+        with tempfile.TemporaryDirectory() as out:
+            _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append)
+    assert rep['paired'] == 1
+    (path, pts), = seen['sources']
+    assert path == 'town001_door01.glb'
+    assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(10.0 + 0.02 * 1588.0, 6), 0.25, round(21.0 + 0.02 * 595.0, 6), 2.0)]
+
+
+def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
+    import json
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+
+    class Models(FakeModels):
+        def get(self, area, name, root):
+            return rec
+
+    fx, fz = field.world_fit.door_face(rec['doors'][1])
+    move = [0.12, 0.34]
+    tile = (fx + move[0], fz + move[1] - 0.5)      # the entry tile whose south face is the frame's face moved by `move`
+    with tempfile.TemporaryDirectory() as out:
+        def write(m):
+            json.dump({'pallet': dict(scenes=[], fit=dict(doors=[dict(tile=list(tile), opening='down', move=m)]))}, open(os.path.join(out, 'scenery.json'), 'w'))
+        seen = {}
+        write(move)
+        with merging(seen):
+            field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', log=lambda *a: None)
+        entry = json.load(open(os.path.join(out, 'scenery.json')))['pallet']
+        assert [sc.get('doors') for sc in entry['scenes']] == [True] and entry['fit']['door_panels']['paired'] == 1
+        (path, pts), = seen['sources']
+        assert path == 'town001_door01.glb'
+        assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(move[0] + 0.01 * 2386.0, 6), 0.0, round(move[1] + 0.01 * 595.0, 6), 1.0)]
+        write([0.5, 0.5])         # a move that puts no frame's face on the entry's: the import stops
+        raises(lambda: field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', log=lambda *a: None), 'doorway frame')
+
+
+def test_a_zone_that_is_in_no_row_of_the_placement_file_stops_the_import():
+    models = field.Models('no-romfs', 'no-work')
+    real = field.door_panels.instances
+    field.door_panels.instances = lambda romfs: {'town001': PALLET_DOORS}
+    try:
+        assert models.door_instances('town001') == PALLET_DOORS
+        raises(lambda: models.door_instances('town009'), 'town009')
+    finally:
+        field.door_panels.instances = real
 
 
 def test_a_building_scaled_along_one_axis_is_listed_not_drawn():

@@ -1199,7 +1199,9 @@ class Models:
         """The door instances Let's Go's placement file sets in a zone (door_panels.instances), read once."""
         if self._doors is None:
             self._doors = door_panels.instances(self.romfs)
-        return self._doors.get(zone, [])
+        if zone not in self._doors:
+            raise door_panels.DoorPanelError('the zone %s of an area model is in no row of placement.gfpak' % zone)
+        return self._doors[zone]
 
     def door_model(self, mid, name):
         """A door model as a file of this map's own in the work folder (a map is made in a process of its own: no file is shared): the glb and
@@ -1891,7 +1893,7 @@ def add_door_panels(out, mid, models, root, area, name, log=print):
     for fd in entry['fit']['doors']:
         want = world_fit.tile_face(fd['tile'], fd['opening'])
         match = [d for d in rec['doors'] if d['opening'] == fd['opening']
-                 and all(abs(a + m - w) < 0.002 for a, m, w in zip(world_fit.door_face(d), fd['move'], want))]
+                 and [round(w - a, 3) for a, w in zip(world_fit.door_face(d), want)] == fd['move']]
         if len(match) != 1:
             raise door_panels.DoorPanelError('%s: the door at %s opening %s is on %d doorway frame(s) of %s' % (mid, fd['tile'], fd['opening'], len(match), name))
         jobs.append((rec, match[0], (rec['root'][0] + fd['move'][0], rec['root'][1] + fd['move'][1], SCALE), 0.0, None))

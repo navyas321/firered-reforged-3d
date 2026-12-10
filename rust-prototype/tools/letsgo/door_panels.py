@@ -58,26 +58,31 @@ def instances_of(b, names):
         return out
     for z in _vec(b, root[0]):
         zt = _tab(b, z)
-        if 0 not in zt or 4 not in zt:
-            continue
+        if 0 not in zt:
+            raise DoorPanelError('a placement zone has no name hash')
         hash_ = _q(b, _tab(b, _ref(b, zt[0])), 1)
+        if hash_ is None and 4 not in zt:
+            continue   # a zone with neither a name hash nor warps: nothing to place
         if hash_ not in names:
             raise DoorPanelError('a placement zone with the name hash %s is in no ZoneNameHashTable.tbl row' % hash_)
         name = names[hash_]
+        out.setdefault(name, [])
+        if 4 not in zt:
+            continue
         for w in _vec(b, zt[4]):
             wt = _tab(b, _ref(b, _tab(b, w)[0]))
             if 10 not in wt or 0 not in wt:
                 continue
             v = _ref(b, wt[10])
             path = b[v + 4:v + 4 + _u32(b, v)].decode()
-            if not path.startswith(MODEL_DIR) or 'door' not in path:
+            if not path.startswith(MODEL_DIR) or not re.fullmatch(r'[a-z0-9_]+_door\d\d\.gfbmdl', path[len(MODEL_DIR):]):
                 continue
             tr = _tab(b, _ref(b, wt[0]))
-            if 0 not in tr or 2 not in tr:
-                raise DoorPanelError('the door %s in zone %s has no x or no z' % (path, name))
+            if 0 not in tr or 2 not in tr or not {6, 7, 8} <= set(tr):
+                raise DoorPanelError('the door %s in zone %s has no x, no z or no scale' % (path, name))
             f = lambda k: struct.unpack_from('<f', b, tr[k])[0] if k in tr else 0.0   # an absent number is 0 (a flatbuffer's default): y of a door on the zone's floor
             out.setdefault(name, []).append(dict(model=os.path.basename(path)[:-len('.gfbmdl')], x=f(0), y=f(1), z=f(2),
-                                                 rot=(f(3), f(4), f(5)), scale=tuple(f(k) if k in tr else 1.0 for k in (6, 7, 8))))
+                                                 rot=(f(3), f(4), f(5)), scale=(f(6), f(7), f(8))))
     return out
 
 
@@ -129,17 +134,16 @@ def pair(frames, insts, centre_x):
 
 def check_rotation(inst):
     """A door set turned is not placed (the kit's doors are laid unturned): stop, naming it."""
-    if any(abs(r) > 1e-6 for r in inst['rot']) or any(abs(k - 1.0) > 1e-6 for k in inst['scale']):
+    if any(r != 0.0 for r in inst['rot']) or any(k != 1.0 for k in inst['scale']):
         raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s or scaled %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot'], inst['scale']))
 
 
 def export_textures(romfs, texdir):
     """The pictures of buildmodel.gfpak, exported once (before any map is made: maps are made in processes of their own) to `texdir`."""
     import bntx
-    if not os.path.isdir(texdir):
-        for _, d in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')):
-            if d[:4] == b'BNTX':
-                bntx.export(d, texdir)
+    for _, d in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')):
+        if d[:4] == b'BNTX':
+            bntx.export(d, texdir)
 
 
 def export_models(romfs, texdir, out, names, prefix=''):
