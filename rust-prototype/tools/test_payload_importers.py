@@ -100,7 +100,7 @@ def test_an_empty_worktree_toolchain_falls_back_to_the_shared_one():
 
 def scripts_setup_runs():
     """Every script Setup runs, read from Setup's own lists (no copy kept here): install.rs FIRERED_STAGES and the Let's Go STAGES table, and
-    every group's `stages` in installer/recipes.json. 0.19.2 packed a hand-kept list that lacked import_item_icons.py: Setup failed for everyone."""
+    every group's `stages` in the joined table (installer/recipes/). 0.19.2 packed a hand-kept list that lacked import_item_icons.py: Setup failed for everyone."""
     import json
     import re
     rs = (PROTO.parent / 'installer' / 'src' / 'install.rs').read_text(encoding='utf-8')
@@ -108,7 +108,10 @@ def scripts_setup_runs():
     table = re.search(r'const STAGES: \[\(&str, &str\); \d+\] = \[(.*?)^\];', rs, re.S | re.M)
     assert fired and table, "install.rs: FIRERED_STAGES or the Let's Go STAGES table not found"
     names = set(re.findall(r'"([^"]+\.py)"', fired.group(1))) | set(re.findall(r'\("([^"]+\.py)",', table.group(1)))
-    recipes = json.loads((PROTO.parent / 'installer' / 'recipes.json').read_text(encoding='utf-8'))['recipes']
+    # D-1039: the joined table is in no commit; it is made from the row files by tools/join_recipes.py, as the build does.
+    sys.path.insert(0, str(PROTO.parent / 'tools'))
+    import join_recipes
+    recipes = json.loads(join_recipes.join(PROTO.parent / 'installer' / 'recipes'))['recipes']
     for g in recipes:
         names |= set(g['stages'])
     assert len(names) >= 14, f'too few stage scripts found: {sorted(names)}'
