@@ -184,6 +184,10 @@ class LadderOpeningError(Exception):
     pass
 
 
+class LadderPairingError(Exception):
+    pass
+
+
 def check_left_openings(floor, lefts, listed):
     """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
     (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
@@ -200,23 +204,21 @@ def check_left_openings(floor, lefts, listed):
 def ladder_moves(ladders, warps, log):
     """MC-3 under D-899: each FireRed ladder warp (`warps`: [(cell, destination map)], the ones to another floor of the same cave) is paired with the one
     Let's Go ladder (a thing: `centre` is its foot in tiles) on or within one cell of the warp's cell (the cell its foot stands in, `cell_of`; one cell is
-    one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable; so is each of two
-    warps that have the same single ladder within one cell (it cannot stand on both). A warp that is not pairable is logged (`log(line)`) and skipped; a ladder
+    one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable: it is logged (`log(line)`) and skipped (D-899 (a)); a ladder that is the only one within one cell of two
+    warps cannot stand on both and D-899 does not say which: the import stops by name (LadderPairingError). A ladder
     taken for no warp is taken away by the caller. A ladder stands ON its warp's cell (D-890: a ladder and its opening are one thing, both go to the warp
     cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps not paired])."""
-    say = log
     feet = [cell_of(t['centre'][0], t['centre'][1]) for t in ladders]
     near = [[i for i, f in enumerate(feet) if max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= 1] for c, _ in warps]
     claims = collections.Counter(i for ns in near for i in ns if len(ns) == 1)
     out, bare = {}, []
     for (c, to), ns in zip(warps, near):
         if len(ns) != 1:
-            say("ladder pairing: warp %s to %s is not pairable: %d Let's Go ladders on or within one cell (D-899), skipped" % (list(c), to, len(ns)))
+            log("ladder pairing: warp %s to %s is not pairable: %d Let's Go ladders on or within one cell (D-899), skipped" % (list(c), to, len(ns)))
             bare.append(tuple(c))
         elif claims[ns[0]] > 1:
-            say('ladder pairing: warp %s to %s is not pairable: its one ladder %s is also the only ladder within one cell of %d warps (D-899), skipped'
-                % (list(c), to, list(feet[ns[0]]), claims[ns[0]]))
-            bare.append(tuple(c))
+            raise LadderPairingError('ladder pairing: warp %s to %s: its one ladder %s is also the only ladder within one cell of %d warps; D-899 does not say which warp it stands on'
+                                     % (list(c), to, list(feet[ns[0]]), claims[ns[0]]))
         else:
             i = ns[0]
             out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))

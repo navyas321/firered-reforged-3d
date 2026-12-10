@@ -3,6 +3,7 @@ usage: python test_mt_moon_rules.py   (or pytest)
 """
 import os
 import sys
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules  # noqa: E402
@@ -73,34 +74,37 @@ def test_a_warp_is_paired_with_the_one_ladder_on_or_within_one_cell_of_it_and_th
     warp's cell; none or two within one cell: the warp is not pairable, logged and skipped; the ladder taken for no warp is left to the caller (taken away)."""
     warps = [((5, 6), 'mt_moon_b1f'), ((12, 12), 'mt_moon_b2f')]
     lines = []
-    ladders = [dict(centre=(5.2, 6.1)), dict(centre=(20.0, 3.0)), dict(centre=(12.9, 12.9))]
+    # Feet on binary-exact numbers, so each move is an exact value: (5.25, 6.125) -> (5, 6); (12.75, 12.75) is in cell (13, 13), a corner of the warp (12, 12).
+    ladders = [dict(centre=(5.25, 6.125)), dict(centre=(20.0, 3.0)), dict(centre=(12.75, 12.75))]
     moves, bare = area_rules.ladder_moves(ladders, warps, lines.append)
-    assert bare == [] and lines == []
-    # (12.9, 12.9) is in cell (13, 13): a corner of the warp (12, 12), one cell off. The ladder at (20, 3) is the one out.
-    assert {i: cell for i, (cell, _) in moves.items()} == {0: (5, 6), 2: (12, 12)}
-    for i, (cell, (dx, dz)) in moves.items():
-        assert abs(ladders[i]['centre'][0] + dx - cell[0]) < 1e-9 and abs(ladders[i]['centre'][1] + dz - cell[1]) < 1e-9
+    # The ladder at (20, 3) is the one out.
+    assert bare == [] and lines == [] and moves == {0: ((5, 6), (-0.25, -0.125)), 2: ((12, 12), (-0.75, -0.75))}
     # Two cells off is not near: the warp is not pairable, however alone the ladder is, and it is logged.
     lines = []
     far, bare = area_rules.ladder_moves([dict(centre=(8.0, 6.0))], warps[:1], lines.append)
-    assert far == {} and bare == [(5, 6)] and len(lines) == 1 and '0 Let' in lines[0]
+    assert far == {} and bare == [(5, 6)]
+    assert lines == ["ladder pairing: warp [5, 6] to mt_moon_b1f is not pairable: 0 Let's Go ladders on or within one cell (D-899), skipped"]
     # Two ladders within one cell of one warp: not pairable, neither is moved.
     lines = []
-    two, bare = area_rules.ladder_moves([dict(centre=(5.2, 6.1)), dict(centre=(4.0, 5.0))], warps[:1], lines.append)
-    assert two == {} and bare == [(5, 6)] and len(lines) == 1 and '2 Let' in lines[0]
-    # The nearer of two is no winner: no score. One ladder 0.1 and one 0.9 off the warp are still two.
+    two, bare = area_rules.ladder_moves([dict(centre=(5.25, 6.125)), dict(centre=(4.0, 5.0))], warps[:1], lines.append)
+    assert two == {} and bare == [(5, 6)]
+    assert lines == ["ladder pairing: warp [5, 6] to mt_moon_b1f is not pairable: 2 Let's Go ladders on or within one cell (D-899), skipped"]
+    # The nearer of two is no winner: no score. One ladder 0.125 and one 0.875 off the warp are still two.
     lines = []
-    near_far, bare = area_rules.ladder_moves([dict(centre=(5.1, 6.0)), dict(centre=(5.9, 6.0))], warps[:1], lines.append)
-    assert near_far == {} and bare == [(5, 6)] and len(lines) == 1 and '2 Let' in lines[0]
-    # One ladder that is the only one near two warps cannot stand on both: neither is paired.
+    near_far, bare = area_rules.ladder_moves([dict(centre=(5.125, 6.0)), dict(centre=(5.875, 6.0))], warps[:1], lines.append)
+    assert near_far == {} and bare == [(5, 6)]
+    assert lines == ["ladder pairing: warp [5, 6] to mt_moon_b1f is not pairable: 2 Let's Go ladders on or within one cell (D-899), skipped"]
+    # One ladder that is the only one near two warps cannot stand on both and D-899 does not say which: the import stops by name.
     lines = []
-    shared, bare = area_rules.ladder_moves([dict(centre=(6.0, 6.0))], [((5, 6), 'a'), ((7, 6), 'b')], lines.append)
-    assert shared == {} and bare == [(5, 6), (7, 6)] and len(lines) == 2 and all('also the only ladder' in l and 'of 2 warps' in l for l in lines)
+    with pytest.raises(area_rules.LadderPairingError) as stop:
+        area_rules.ladder_moves([dict(centre=(6.0, 6.0))], [((5, 6), 'a'), ((7, 6), 'b')], lines.append)
+    assert str(stop.value) == ("ladder pairing: warp [5, 6] to a: its one ladder [6, 6] is also the only ladder within one cell of 2 warps; "
+                               "D-899 does not say which warp it stands on")
     # More warps than ladders: the warp with no ladder is a finding.
-    lines.clear()
-    one, bare = area_rules.ladder_moves([dict(centre=(5.2, 6.1))], warps, lines.append)
-    assert one[0][0] == (5, 6) and bare == [(12, 12)]
-    assert len(lines) == 1 and "warp [12, 12]" in lines[0] and "0 Let's Go ladders" in lines[0]
+    lines = []
+    one, bare = area_rules.ladder_moves([dict(centre=(5.25, 6.125))], warps, lines.append)
+    assert one == {0: ((5, 6), (-0.25, -0.125))} and bare == [(12, 12)]
+    assert lines == ["ladder pairing: warp [12, 12] to mt_moon_b2f is not pairable: 0 Let's Go ladders on or within one cell (D-899), skipped"]
 
 
 def test_the_holes_of_let_s_go_s_ground_are_found_by_their_runs():
