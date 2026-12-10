@@ -31,7 +31,8 @@ name: Build
 #   the smoke runner or the machine lock             their tests as well
 #   importer, data-making or decomp-data files      the importers' own tests and data checks as well (D-1059); the labels playtest-tests and tour-tests run the play test runner's and the tour's tests
 #   this workflow or its scripts                     everything
-# A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
+# A push to main and a run by hand run everything in the full release build (a push to next/** is lean). A release pull request and a tag
+# run only the chosen steps (D-1068): the game and Setup built, Setup packaged and uploaded, no test (each change was tested in its own pull request).
 
 on:
   push:
@@ -82,9 +83,12 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      # D-1068: a release check runs only the chosen steps (build, package, upload); these two checks run for every other event.
       - name: Player-facing wording (README, release notes, setup and game text)
+        if: ${{ !startsWith(github.head_ref, 'release/') && github.ref_type != 'tag' }}
         run: python3 .github/scripts/check_wording.py
       - name: The project's licence is the published text
+        if: ${{ !startsWith(github.head_ref, 'release/') && github.ref_type != 'tag' }}
         run: python3 .github/scripts/check_licence.py
       - name: Is a build needed?
         id: decide
@@ -191,7 +195,7 @@ jobs:
   compile-check:
     needs: decide
     # The same rule as "windows": whenever "windows" builds; not for the main push that only saves a cache (its tree was checked when it was a pull request).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && needs.decide.outputs.busy != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && needs.decide.outputs.busy != 'true' && !startsWith(github.head_ref, 'release/') && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 30
     permissions:
@@ -396,9 +400,6 @@ jobs:
           }
           "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
-          # D-1057: the README's "How far you can go today" table is checked on an X.Y.0 release build only (a release pull request or a tag whose version ends .0).
-          $readmeTable = $release -and ($version -match '\.0$')
-          "readme_table=$("$readmeTable".ToLower())" >> $env:GITHUB_OUTPUT
           "Building $version"
           # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
           # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request whose Setup file is not made.
@@ -430,6 +431,9 @@ jobs:
           $exe = (-not $lean) -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true') -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')   # the cache-only push on main always builds: its cache must hold the build
           $gameTests = (-not $lean) -and (-not $reuse) -and $gameCode
           $quick = $everyday -and (-not $package)
+          # D-1068 (owner 12-10): a release check runs only the chosen steps: the game and Setup built, Setup packaged and uploaded. No test runs:
+          # every change was tested in its own pull request.
+          if ($release) { $tools = $false; $shaders = $false; $importers = $false; $playtest = $false; $tour = $false; $gameTests = $false }
           # D-1060 (4): an everyday pull request whose changes are all in modules only the game's own program declares does not run the library's tests.
           $libTests = (-not $everyday) -or ('${{ needs.decide.outputs.libtests }}' -ne 'false')
           # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
@@ -566,40 +570,6 @@ jobs:
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      - name: Compile the project's own code fresh in a release build
-        if: ${{ steps.version.outputs.release == 'true' }}
-        run: |
-          # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
-          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          $failed = $false
-          cargo clean --release -p firered-native-prototype -p fr3d-core -p fr3d-app-base
-          if ($LASTEXITCODE) { $failed = $true }
-          Push-Location ../installer
-          cargo clean --release -p firered-setup
-          if ($LASTEXITCODE) { $failed = $true }
-          Pop-Location
-          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}'
-          if ($failed) {
-            # A clean that fails falls back to a build from scratch: both build folders go, whole.
-            foreach ($dir in 'target', '../installer/target') {
-              if (Test-Path $dir) {
-                Remove-Item -Recurse -Force $dir
-                if (Test-Path $dir) { throw "could not remove the build folder $dir" }
-              }
-            }
-            $line = 'Release build: a clean failed; both build folders removed; everything compiled from scratch.'
-          }
-          elseif ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
-          else {
-            $line = 'Release build: NO BUILD CACHE ENTRY WAS READ; everything compiles from scratch (about 20 minutes more). Main should hold one: see .github/workflows/keep-cache.yml.'
-            "::warning::$line"
-          }
-          $line
-          "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          # The step ends with the last native command's exit code; a failed clean was handled above.
-          $global:LASTEXITCODE = 0
-          exit 0
-
       # A cache that is not read costs twenty minutes and looks like nothing: it is said aloud, in the run's
       # summary and as a warning on the run.
       - name: Say whether an everyday pull request read the build cache
@@ -730,14 +700,6 @@ jobs:
       # The cheap steps run BEFORE the long one (LG-54d): a release check on 0.10.1 failed at its 26th minute on
       # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
       # these steps reads what the long build makes.
-      - name: The README's "How far you can go today" table is what the game does (an X.Y.0 release build only)
-        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.readme_table == 'true' }}
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
-          else { cargo test --release --no-default-features --locked --test readme_facts }
-          if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
-
       - name: Smoke runner never takes an old result for a new run
         if: ${{ steps.version.outputs.tools == 'true' }}
         run: ./tools/test-run-smoke.ps1
@@ -759,20 +721,22 @@ jobs:
         run: ./tools/test-run-slow-tests.ps1
 
       - name: Release picture page and import work list (LG-22; generated pictures, no game)
-        if: ${{ steps.version.outputs.lean != 'true' }}
+        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.release != 'true' }}
         run: |
           python tools/test_release_page.py
           if ($LASTEXITCODE) { throw 'release page tests failed' }
 
-      - name: Build and test the setup program
+      - name: Build and test the setup program (a release builds it only, D-1068)
         if: ${{ steps.version.outputs.setup == 'true' }}
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
           $env:RUSTUP_HOME = "$tools\rustup"; $env:CARGO_HOME = "$tools\cargo"
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked
-          if ($LASTEXITCODE) { throw 'setup unit tests failed' }
+          if ('${{ steps.version.outputs.release }}' -ne 'true') {
+            cargo test --release --locked
+            if ($LASTEXITCODE) { throw 'setup unit tests failed' }
+          }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
@@ -850,12 +814,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
       - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
-        if: ${{ steps.version.outputs.package == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' && steps.version.outputs.release != 'true' }}
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
 
       - name: The Setup file's size and SHA-256 (a release tag's message names this value)
-        if: ${{ steps.version.outputs.package == 'true' }}
+        if: ${{ steps.version.outputs.package == 'true' && steps.version.outputs.release != 'true' }}
         working-directory: .
         run: |
           $f = Get-Item "dist/$env:SETUP_EXE"
