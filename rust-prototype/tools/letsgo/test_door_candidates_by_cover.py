@@ -35,3 +35,47 @@ def test_the_order_is_the_last_tie_break():
     same = [(2, FULL, 'later'), (1, set(FULL), 'earlier')]
     assert imp.choose_by_cover(same, BLOCKED) == 'earlier'
     assert imp.choose_by_cover([(3, set(), 'x'), (1, set(), 'y')], BLOCKED) == 'y'     # no cover at all: the order alone
+
+
+def two_candidates(pinned):
+    """place_building for an entry two buildings of the kind fit (neither is the entry's own), on a map whose ground is all walkable but the
+    entry's row. Returns the log lines, the records and the records `lighten` was asked to let go."""
+    from test_meet_ground import box_building
+    from test_area_rules import made_map
+    fm = made_map(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', '........', '........', '........', '........'])
+    let_go, made_by = [], []
+
+    def building(name):
+        door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node=name, parts=[(1, 0)], kind='gate')
+        return dict(doors=[door], name=name), door
+
+    class Models:
+        def aparts(self, rec):
+            if 'aparts' not in rec:
+                made_by.append(rec['name'])
+                rec['aparts'] = [box_building(0.0, 8.0, 1.0, 4.5)]
+            return rec['aparts']
+        boxes = aparts
+
+        def lighten(self, rec):
+            let_go.append(rec['name'])
+            rec.pop('aparts', None)
+
+    recs = [building('a'), building('b')]
+    cands = [(r, d) for r, d in recs]
+    entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
+    lines = []
+    chosen = imp.place_building(Models(), cands, entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned)
+    return chosen, lines, let_go, made_by
+
+
+def test_a_candidate_that_fits_is_judged_once_whether_or_not_the_map_pins_its_fits():
+    for pinned in (False, True):
+        chosen, lines, _, _ = two_candidates(pinned)
+        assert chosen is not None
+        assert any('2 building(s) fit' in l for l in lines), (pinned, lines)      # not 4: no candidate is added a second time, squashed
+
+
+def test_a_model_read_only_to_be_judged_is_let_go_again():
+    chosen, _, let_go, made_by = two_candidates(False)
+    assert sorted(made_by) == ['a', 'b'] and sorted(let_go) == ['a', 'b'], (made_by, let_go)
