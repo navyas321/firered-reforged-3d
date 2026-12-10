@@ -190,7 +190,9 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
         plan = [{"kind": "table", "cells": [[12, 7], [13, 7]], "size": [2.0, 1.0]}, {"kind": "crates", "cells": [[14, 5]], "size": [1.0, 1.0]}]
         room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 90, "scene_at": [0, 0, 0]}
-        fr = {"tiles": ["...."], "cells": [0, 0, 0, 0]}
+        # No walkable cell: this test is about the pieces, and the deck rule's rule 1 (ground under every walkable cell) stops a scene with no ground part
+        # over a walkable cell, which this made scene does not have.
+        fr = {"tiles": ["####"], "cells": [0, 0, 0, 0]}
         lines = []
         with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
             entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
