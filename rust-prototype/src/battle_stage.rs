@@ -2106,7 +2106,7 @@ pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scene
 pub(super) fn scene_up(screen: &battle_screen::Screen, director: &super::battle_director::Director) -> bool {
     scene_is_up(screen.active, screen.integrated, director.directing(), director.player.over_field)
 }
-fn scene_is_up(active: bool, integrated: bool, directing: bool, over_field: bool) -> bool {
+pub(super) fn scene_is_up(active: bool, integrated: bool, directing: bool, over_field: bool) -> bool {
     active && (!integrated || (directing && !over_field))
 }
 
