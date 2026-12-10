@@ -392,3 +392,21 @@ def test_a_model_read_only_for_its_doors_never_pays_for_its_trees(monkeypatch):
     assert len(asked) == 3 and asked[2] is not None, 'a drawn model gets its parts with trees, once'
     models.aparts(rec)
     assert len(asked) == 3
+
+
+def test_the_parts_without_trees_are_the_parts_with_trees_but_for_the_tree_of_each_part():
+    """The door kind (wall_kind) and the stand-in boxes read parts made WITHOUT trees (Models.aparts trees=False): on a made model with batched trees every part
+    has the same key, kind, bbox, triangles, centre and everything else as with trees; only `tree` is the difference."""
+    import area_rules
+    trees = [place_tree(tree_shape(), 0.0, (0.0, 0.0, 0.0)), place_tree(tree_shape(), math.pi, (30.0, 0.0, 0.0)),
+             place_tree(tree_shape(), 1.0, (500.0, 0.0, 500.0))]
+    tris, cols, _ = batch(trees)
+    m = batched_model(tris, cols)
+    decode = lambda mesh: (len(cols[0]), cols)
+    tree_of = lambda m_, mesh, mi: tree_crowns.trees(tris, cols, tree_crowns.owners(tris, cols))
+    with_trees = area_rules.model_parts(m, (0.0, 0.0, 0.01), False, decode, tree_of=tree_of)
+    without = area_rules.model_parts(m, (0.0, 0.0, 0.01), False, decode)
+    assert len(with_trees) == len(without) and without
+    assert any('tree' in p for p in with_trees) and not any('tree' in p for p in without)
+    for a, b in zip(with_trees, without):
+        assert {k: v for k, v in a.items() if k != 'tree'} == b
