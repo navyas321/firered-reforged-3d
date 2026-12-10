@@ -1188,6 +1188,18 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
+def flight_way(e):
+    """D-956: which way a flight of stairs goes, from its model's two extents against the floor (height 0): it is a way down
+    when it descends (its lowest point, below the floor) by more than it rises (its highest point), a way up when it rises
+    by more than it descends. A flight that descends and rises by the same is neither: None, and the caller names it."""
+    descends, rises = max(-e[1][0], 0), max(e[1][1], 0)
+    if descends > rises:
+        return "down"
+    if rises > descends:
+        return "up"
+    return None
+
+
 def way_up_whole(mdl, bone, kind, sq, side, group):
     """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
     its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
@@ -2406,8 +2418,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
-                            if stairs and (e[1][0] < 0) != kind.endswith("down"):
-                                continue  # stairs down sink below the floor (the lowest point under it), stairs up stand on it (D-956)
+                            if stairs:
+                                way = flight_way(e)
+                                if way is None:
+                                    log(f"rooms: {name}: {kind}: {mdl.name(bone)} is neither a way up nor a way down (it descends {-e[1][0]} and rises {e[1][1]}), not used")
+                                    continue
+                                if (way == "down") != kind.endswith("down"):
+                                    continue  # a flight is a way down when it descends more than it rises, a way up when it rises more (D-956)
                             under = support(mdl, bone, e) if info["class"] == "piece" else None
                             if under is not None and info.get("device"):
                                 mdl.narrow_pairs.add((bone, under))  # RC-13: the support gives way, the device does not

@@ -635,6 +635,19 @@ class Rules(unittest.TestCase):
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
+    def test_d956_a_flight_is_a_way_down_when_it_descends_more_than_it_rises(self):
+        import import_letsgo_rooms as R
+        ext = lambda lo, hi: ((0, 100), (lo, hi), (0, 100))
+        # stairs_02_04: lowest -0.001 (float noise), highest 308: a way UP, though its lowest point is below 0.
+        self.assertEqual(R.flight_way(ext(-0.001, 308)), "up")
+        # its mirror: lowest -308, highest 0.001: a way DOWN.
+        self.assertEqual(R.flight_way(ext(-308, 0.001)), "down")
+        self.assertEqual(R.flight_way(ext(0, 308)), "up")
+        self.assertEqual(R.flight_way(ext(-308, 0)), "down")
+        # a flight that descends and rises the same is neither (named by the caller, never guessed).
+        self.assertIsNone(R.flight_way(ext(-100, 100)))
+        self.assertIsNone(R.flight_way(ext(0, 0)))
+
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
         # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
