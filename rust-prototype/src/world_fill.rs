@@ -289,6 +289,28 @@ pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     out
 }
 
+/// Whether a ground quad of side `step` centred at map-local (`cx`, `cz`) is a ledge's drop face, read from FireRed's own ledge cells
+/// (their behaviour code gives the cell and the way it drops), never from how steep the drawn ground happens to be there. The height
+/// map steps from a ledge cell's last sample row over the jump edge (the cell's border toward the drop) to the first row of the cell
+/// beyond (`Heights::step_ties`), so the face is the quad on either side of that border. `Some(true)`: it is that face; `Some(false)`:
+/// a quad of a ledge cell away from the border (level ground); `None`: not in a ledge cell and not touching the border of one, so
+/// the caller's own rule for steep ground applies.
+pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if let Some(d) = ledge_drop(m, x, z) {
+        let edge = 0.5 - ((cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32);
+        return Some(edge < step);
+    }
+    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let (lx, lz) = (x - d.0, z - d.1);
+        if ledge_drop(m, lx, lz) == Some(d) {
+            let edge = (cx - lx as f32) * d.0 as f32 + (cz - lz as f32) * d.1 as f32 - 0.5;
+            return if edge < step { Some(true) } else { None };
+        }
+    }
+    None
+}
+
 /// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
 /// raised; the ledge cell itself is a ridge. It rises over its own depth from the ground on the upper side to this
 /// height at the edge one jumps over (Route 1's own step is about this much), shows a
@@ -1497,6 +1519,33 @@ mod tests {
         let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
         println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
         assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn a_ledge_s_drop_face_is_the_quads_either_side_of_its_jump_edge_from_the_cells_not_from_the_rise() {
+        // Row 0: a ledge of two cells (1 and 2) jumped south, the cells at both ends (0 and 3) not ledges; row 1 is the ground below it.
+        let mut m = map(&["XLLX", "...."], vec![1; 8]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
+        let step = 0.25;
+        // The jump edge is z = 0.5; quads of a quarter tile have their centres at 0.375 (in the ledge cell) and 0.625 (in the cell below).
+        // Both end cells of the run (x 1 and x 2) have their face on either side of the edge.
+        for x in [1.0f32, 1.125, 1.875, 2.0, 2.375] {
+            assert_eq!(ledge_face_quad(&m, x, 0.375, step), Some(true), "in the cell, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.625, step), Some(true), "below the edge, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.125, step), Some(false), "the cell's level top, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.875, step), None, "the foot below the face, x {x}");
+        }
+        // The cells beyond the run's ends (x 0 and x 3) are not ledge cells: nothing there is a face from the cells; the rise rule is the caller's.
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.625, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.625, step), None);
+        // A ledge jumped north (0x3a) has its face at the cell's top border (z = 0.5 for the cell at z = 1).
+        let mut n = map(&["....", "XLLX"], vec![1; 8]);
+        n.behaviors = vec![0, 0, 0, 0, 0, 0x3a, 0x3a, 0];
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.625, step), Some(true), "in the cell");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.375, step), Some(true), "above the edge");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.875, step), Some(false), "the cell's level top");
     }
 
     #[test]

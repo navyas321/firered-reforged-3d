@@ -1552,7 +1552,13 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = ground_kind(rise > STEEP && !walked, cave);
+            // A ledge's drop face is FireRed's own: the quads either side of a ledge cell's jump edge (its behaviour code gives the cell and the way it drops), whatever the drawn ground's rise
+            // there (a measured rise left the face's ends, where the ground eases back to level, as grass on a slope); every other steep quad keeps the rise rule.
+            let face = match g.walked_ground.then(|| super::world_fill::ledge_face_quad(m, (x0 + x1) / 2., (z0 + z1) / 2., x1 - x0)).flatten() {
+                Some(ledge_face) => ledge_face,
+                None => rise > STEEP && !walked,
+            };
+            let k = ground_kind(face, cave);
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
