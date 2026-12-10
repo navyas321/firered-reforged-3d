@@ -29,6 +29,12 @@ $playtest = Join-Path $tools 'playtest.ps1'
   { "id": "C02", "title": "a check with no smoke", "written": false, "owed": "a smoke that plays it" }
 ] }
 '@ | Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-route.json')
+# The route is a real commit of the test's own tree: the build the runs below carry is that commit, so a reached leg's route at its run's commit is readable (-Init compares
+# its proofs with the route as it is now) and unchanged.
+& git -C $wt init -q
+& git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+& git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the route'
+$routeCommit = (& git -C $wt rev-parse HEAD).Trim()
 $stub = Join-Path $top 'stand-in.ps1'
 @'
 $leg = $env:FR3D_STORY_LEG
@@ -113,7 +119,7 @@ New-Item -ItemType Directory -Force $gameData | Out-Null
 '{ "maps": [ { "id": "alpha_town" }, { "id": "beta_cave" }, { "id": "gamma_road" }, { "id": "test_map" } ] }' | Set-Content -Encoding ascii (Join-Path $gameData 'world.json')
 $env:FR3D_GAME_DATA = $gameData
 # The build is what the exe says: the stand-in carries no stamp, so the test makes a file that does (the stamp is made here, never typed).
-$goodStamp = ([guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')).Substring(0, 40)
+$goodStamp = $routeCommit
 function New-StampFile([string]$Name, [string]$Stamp) {
     $f = Join-Path $top $Name
     [IO.File]::WriteAllBytes($f, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$Stamp] padding"))
