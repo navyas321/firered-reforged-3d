@@ -680,14 +680,21 @@ class Rules(unittest.TestCase):
         # the same part on pieces that all fit stays a fit
         self.assertTrue(R.squeeze_every(e, 0, (3.92, 1.92), [(3.92, 1.92)])[2])
 
-    def test_rc19_a_joined_piece_is_counted_on_the_cells_of_both_kinds(self):
-        # SS Anne's kitchen food joins the counter (RC-13): the pick checks it on both kinds' touching cells, so its counted squeeze is on them too.
+    def test_rc19_a_joined_piece_is_counted_on_the_cells_of_every_touching_pair(self):
+        # SS Anne's kitchen food joins the counter (RC-13): the pick checks it on the touching cells of each pair, and so does its counted squeeze.
         import import_letsgo_rooms as R
-        groups = {"food": [{(0, 0), (1, 0)}], "counter": [{(0, 1), (1, 1), (2, 1)}], "stove": [{(5, 5)}]}
-        self.assertEqual(R.counted_cells(groups, "food", "counter", (2.0, 1.0)), (3, 2))
-        self.assertEqual(R.counted_cells(groups, "food", None, (2.0, 1.0)), (2.0, 1.0))
-        # kinds that do not touch: the piece's own cells
-        self.assertEqual(R.counted_cells(groups, "food", "stove", (2.0, 1.0)), (2.0, 1.0))
+        # two foods, each touching a counter: a pair 3 x 2 and a smaller pair 1 x 2
+        groups = {"food": [{(0, 0), (1, 0)}, {(8, 0)}], "counter": [{(0, 1), (1, 1), (2, 1)}, {(8, 1)}], "stove": [{(5, 5)}]}
+        self.assertEqual(R.touching_pairs(groups, "food", "counter"), [(3, 2), (1, 2)])
+        self.assertEqual(R.neighbours(groups, "food", "counter"), (3, 2))
+        e = ([0, 200], [0, 80], [0, 200])   # 2.0 x 2.0 cells of part
+        sx, sz, fits = R.squeeze_pairs(e, 0, groups, "food", "counter")
+        self.assertEqual((round(sx, 3), round(sz, 3), fits), (0.5, 1.0, True))
+        e = ([0, 300], [0, 80], [0, 200])   # 3.0 wide: the 1 x 2 pair squeezes it to 0.333: not a fit, though it fits the first pair whole
+        self.assertTrue(R.squeeze(e, 0, (3, 2))[2])
+        self.assertEqual(R.squeeze_pairs(e, 0, groups, "food", "counter")[2], False)
+        with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
+            R.squeeze_pairs(e, 0, groups, "food", "stove")
 
     def test_the_pinned_rooms_are_the_released_rooms(self):
         # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,

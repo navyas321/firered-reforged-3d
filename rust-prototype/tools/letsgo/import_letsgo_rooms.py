@@ -202,15 +202,22 @@ def rectangles(cells):
     return out
 
 
-def neighbours(groups, a, b):
-    """The cells of kind a's piece and kind b's piece that touch, as one bounding size in cells (w, d), or None."""
+def touching_pairs(groups, a, b):
+    """The cells of each piece of kind a with a piece of kind b that touches it, as one bounding size in cells (w, d) per touching pair."""
+    out = []
     for ga in groups.get(a, []):
         for gb in groups.get(b, []):
             if any(abs(p[0] - q[0]) + abs(p[1] - q[1]) == 1 for p in ga for q in gb):
                 cells = ga | gb
                 xs, zs = [c[0] for c in cells], [c[1] for c in cells]
-                return (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
-    return None
+                out.append((max(xs) - min(xs) + 1, max(zs) - min(zs) + 1))
+    return out
+
+
+def neighbours(groups, a, b):
+    """The cells of kind a's piece and kind b's piece that touch, as one bounding size in cells (w, d), or None (the first touching pair)."""
+    pairs = touching_pairs(groups, a, b)
+    return pairs[0] if pairs else None
 
 
 def partnered(groups, a, b):
@@ -243,10 +250,14 @@ def squeeze_every(e, quarter, want, wants):
     return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
 
 
-def counted_cells(groups, kind, joins_kind, want):
-    """RC-19, RC-13: the cells a chosen piece's squeeze is counted on: a piece joined to another kind is laid over both kinds' touching cells
-    (the pick's own `cells`), any other on its `want`."""
-    return (neighbours(groups, kind, joins_kind) if joins_kind else None) or want
+def squeeze_pairs(e, quarter, groups, kind, joins_kind):
+    """RC-19, RC-13: `squeeze` of a piece joined to another kind on the cells of EVERY touching pair of the two kinds (it is laid over each pair):
+    the worst of each side, and it fits only where it fits each. A joined kind with no touching pair stops with a named error."""
+    pairs = touching_pairs(groups, kind, joins_kind)
+    if not pairs:
+        raise KeyError(f"{kind} is joined to {joins_kind} but no piece of the two touches")
+    sqs = [squeeze(e, quarter, c) for c in pairs]
+    return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
 
 
 def repeat_squeeze(e, quarter, want):
@@ -2462,6 +2473,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
                                 # (a kind with one plain piece and a group piece was checked on the one plain size only: worst below the bound, not unbound).
                                 sq = squeeze_every(ext_m, q, want, wants_of[kind])
+                            elif joins:
+                                sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
                                 sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
@@ -2514,7 +2527,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
             # RC-19: a piece joined to another kind (RC-13) is laid over both kinds' cells, and the pick counted it on them: so is `counted`.
-            counted = squeeze(e_c, q_c, counted_cells(room_kinds.groups, kind, joins_kind, want))[:2] if e_c else (1.0, 1.0)
+            counted = (squeeze_pairs(e_c, q_c, room_kinds.groups, kind, joins_kind) if joins_kind else squeeze(e_c, q_c, want))[:2] if e_c else (1.0, 1.0)
             # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
             # Let's Go raised (a floor cushion on its alcove step, the Pewter rock's lump from the upper heap) is lowered
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
