@@ -5144,6 +5144,12 @@ mod foe_hiding_tests {
             }
         }
         assert_eq!(at, girl.at.offset(Cell(0, 1)));
+        // The home cell itself: the world holds her at it, so the walk cannot land there (collision answers Npc for her own claim). It must still be
+        // a cell her step is free to take: walkable terrain, none of the blocked cells, and the step into it refused by nothing but her own claim
+        // (the collision check puts terrain, direction and elevation before the NPC claim, so Npc here means those passed) and by no other person.
+        assert!(walkable(&world, girl.at) && !basin.contains(&girl.at), "her home cell is walkable and not a blocked cell");
+        assert_eq!(collision(&world, "celadon", at, girl.elevation, Cell(0, -1)), Collision::Npc, "only her own claim stands in the step into her home cell");
+        assert_eq!(world.map("celadon").npcs.iter().filter(|n| n.claims(girl.at)).count(), 1, "nobody but her claims her home cell");
         assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
         // With the scenery off again the cells are FireRed's own.
         for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
