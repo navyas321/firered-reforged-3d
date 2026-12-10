@@ -3,7 +3,7 @@
 //! branches, and a branch that does something (sets a flag or a scene variable, gives or takes an item or a Pokemon) is only reached when its
 //! gate holds. Such a branch needs a state some other script sets: that setter has to be a script of a beat that comes EARLIER in the chain
 //! (`story_smoke::chain`), or one that a map-script row starts once an earlier beat has set that row's variable. A beat none of whose branches can
-//! be reached by then, with a branch whose only setters stand in later beats, is out of order (the Sevii half had the METEORITE hand-over before
+//! be reached by then, with a branch whose only setters stand in later beats and no gate on a bag or party check (whose intent is not read), is out of order (the Sevii half had the METEORITE hand-over before
 //! the rescue that enables it). What the check does not read is listed by the test as not checked, never assumed fine: a person or sign that is not
 //! found on the map, a setter that is no beat's script (a trainer, a map script, the engine), a flag no script sets, and what the scripts ask
 //! of the bag and the party (`checkitem`, `checkpartymove`: the result variables 0x8000 and up are not a state).
@@ -27,6 +27,12 @@ mod tests {
     }
 
     /// What a branch needs: a flag set, a variable equal to a value, or a variable at least a value.
+    enum Want {
+        Free,
+        Unread,
+        State(Need),
+    }
+
     #[derive(Clone, PartialEq, Eq, Debug)]
     enum Need {
         Flag(u16),
@@ -127,31 +133,31 @@ mod tests {
             let h = |j: usize| u16::from_le_bytes([b[j], b[j + 1]]);
             let w = |j: usize| u32::from_le_bytes(b[j..j + 4].try_into().unwrap());
             let mut out = Vec::new();
-            for i in 0..b.len().saturating_sub(10) {
-                if b[i] == cmp && (b[i + 5] == goto_if || b[i + 5] == call_if) && self.is_start(w(i + 7)) {
+            for i in 0..b.len() {
+                if i + 11 <= b.len() && b[i] == cmp && (b[i + 5] == goto_if || b[i + 5] == call_if) && self.is_start(w(i + 7)) {
                     out.push(Gate { flag: false, what: h(i + 1), value: h(i + 3), cond: b[i + 6], target: w(i + 7) });
                 }
-                if b[i] == cf && (b[i + 3] == goto_if || b[i + 3] == call_if) && self.is_start(w(i + 5)) {
+                if i + 9 <= b.len() && b[i] == cf && (b[i + 3] == goto_if || b[i + 3] == call_if) && self.is_start(w(i + 5)) {
                     out.push(Gate { flag: true, what: h(i + 1), value: 0, cond: b[i + 4], target: w(i + 5) });
                 }
             }
             out
         }
         /// What reaching the branch behind a gate needs, when it needs a state: a flag that is set, a variable that has a value or at least one
-        /// (the condition numbers are scripts.inc's: 1 equal, 2 greater, 4 greater or equal, 5 not equal to 0; a result variable, 0x8000 and up, is no state).
-        fn need(g: &Gate) -> Option<Need> {
+        /// (the condition numbers are scripts.inc's: 1 equal, 2 greater, 4 greater or equal, 5 not equal to 0; any other gate needs no state: Free; a result variable, 0x8000 and up, is no state to read: Unread).
+        fn need(g: &Gate) -> Want {
             if g.flag {
-                return (g.cond == 1).then_some(Need::Flag(g.what));
+                return if g.cond == 1 { Want::State(Need::Flag(g.what)) } else { Want::Free };
             }
             if g.what >= 0x8000 {
-                return None;
+                return Want::Unread;
             }
             match g.cond {
-                1 if g.value != 0 => Some(Need::Var(g.what, g.value)),
-                2 => Some(Need::VarFrom(g.what, g.value + 1)),
-                4 if g.value > 0 => Some(Need::VarFrom(g.what, g.value)),
-                5 if g.value == 0 => Some(Need::VarFrom(g.what, 1)),
-                _ => None,
+                1 if g.value != 0 => Want::State(Need::Var(g.what, g.value)),
+                2 => Want::State(Need::VarFrom(g.what, g.value + 1)),
+                4 if g.value > 0 => Want::State(Need::VarFrom(g.what, g.value)),
+                5 if g.value == 0 => Want::State(Need::VarFrom(g.what, 1)),
+                _ => Want::Free,
             }
         }
         /// The scripts that set the state: every `setvar` of the value, or `setflag` of the flag, in FireRed's scripts.
@@ -208,8 +214,9 @@ mod tests {
             }
             for (var, value) in rows {
                 if value == 0 {
-                    seen.pop();
-                    return Met::Earlier(0);
+                    // A row at 0 starts when the map is entered: which beat enters it is not read.
+                    unknown = true;
+                    continue;
                 }
                 match met(a, &Need::Var(var, value), n, reached, seen) {
                     Met::Earlier(j) => {
@@ -304,18 +311,18 @@ mod tests {
                 }
             };
             // The branches that do something, with what each needs (None: it needs no state, a flag not set or a variable at 0).
-            let needs: Vec<Option<Need>> = a.gates(l).iter().filter(|g| a.does_something(g.target)).map(Archive::need).collect();
+            let needs: Vec<Want> = a.gates(l).iter().filter(|g| a.does_something(g.target)).map(Archive::need).collect();
             if needs.is_empty() {
                 free += 1;
                 continue;
             }
-            let results: Vec<Option<Met>> = needs.iter().map(|n_| n_.as_ref().map(|nd| met(&a, nd, *n, &reached, &mut Vec::new()))).collect();
-            if results.iter().any(|r| matches!(r, None | Some(Met::Earlier(_)) | Some(Met::InThisBeat))) {
+            let results: Vec<Result<Met, Want>> = needs.into_iter().map(|w| if let Want::State(nd) = w { Ok(met(&a, &nd, *n, &reached, &mut Vec::new())) } else { Err(w) }).collect();
+            if results.iter().any(|r| matches!(r, Err(Want::Free) | Ok(Met::Earlier(_)) | Ok(Met::InThisBeat))) {
                 checked += 1;
-            } else if let Some(j) = results.iter().filter_map(|r| if let Some(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min() {
+            } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
                 out_of_order.push(format!("{name} ({map}, {who}) needs a state that only beat {j}'s script sets, and that beat comes later"));
             } else {
-                not_checked.push(format!("{name} ({map}, {who}): {:?}", results.iter().flatten().map(|r| r.says()).collect::<Vec<_>>()));
+                not_checked.push(format!("{name} ({map}, {who}): {:?}", results.iter().map(|r| match r { Ok(m) => m.says(), Err(_) => "a gate on a result variable (bag or party), not read".to_string() }).collect::<Vec<_>>()));
             }
         }
         println!("story order: {} beats run a script; {checked} reach a branch that an earlier beat enables or that needs no state, {free} have no gated branch, {} out of order, {} not checked", found.len(), out_of_order.len(), not_checked.len());
