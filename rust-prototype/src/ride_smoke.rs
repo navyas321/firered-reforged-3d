@@ -1601,7 +1601,7 @@ pub(super) fn drive(
             let done = if rising { s.game.sky.as_ref().is_some_and(|k| k.rising && !k.moving()) } else { s.game.sky.is_none() };
             if done {
                 sm.next();
-            } else if let Some(said) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+            } else if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
                 let what = if rising { "the rise ends high in the sky" } else { "the landing ends on the ground" };
                 sm.check(what, false, format!("the game said {said:?} at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky));
                 sm.next();
@@ -2037,7 +2037,7 @@ pub(super) fn drive(
                     );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
                     // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
-                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    // rest of its batch with it (without it the whole batch would hang on that map, and every map after it get no sheet).
                     sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
                     sm.tour_i += 1;
                     sm.t = 0;
