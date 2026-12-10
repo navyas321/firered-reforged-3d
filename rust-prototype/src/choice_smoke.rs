@@ -35,6 +35,8 @@ pub(super) struct ChoiceSmoke {
     t: u32,
     open_t: Option<u32>,
     step: u32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     started: bool,
     /// The last frame a key was pressed on: a press needs a few frames to be read and drawn.
@@ -79,13 +81,18 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     field: Res<field_screen::Field>,
     mut exit: MessageWriter<AppExit>,
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.stage == Stage::Done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowLeft, KeyCode::ArrowRight, KeyCode::Escape] {
         keys.release(k);
