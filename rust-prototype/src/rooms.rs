@@ -205,6 +205,13 @@ pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
     (ts, mid)
 }
 
+/// The kind the cell's metatile NOW has in the room's kind table (a script's setmetatile changes it; `cell_kind` reads the shipped one).
+pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
+    let mid = map.cell(c) & 0x3ff;
+    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
+    kinds().by_metatile.get(&(ts, mid)).cloned()
+}
+
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
         // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
@@ -1784,9 +1791,9 @@ mod tests {
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
-    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays (its ten unclear cells are now gate).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 3_310;
-    // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310).
+    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays here until rooms-cinnabar-gym-gate-rule.
+    const FIXTURE_CELLS_NOT_BUILT: usize = 2_997;
+    // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310), less Cinnabar's Gym, now a room (rooms-cinnabar-gym-gate-rule): its 313 fixture cells (piece rule 36, structure 277) = 2,997.
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1874,6 +1881,7 @@ mod tests {
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
                 "CeruleanCity_PokemonCenter_2F",
+                "CinnabarIsland_Gym",
                 "CinnabarIsland_Mart",
                 "CinnabarIsland_PokemonCenter_1F",
                 "CinnabarIsland_PokemonCenter_2F",
@@ -2143,7 +2151,9 @@ mod tests {
                         || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
                         || (m.terrain_walkable(c) && p.floor.contains(&c))
-                        || p.unseen.contains(&c);
+                        || p.unseen.contains(&c)
+                        // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                        || crate::gym_gates::draws(m, c);
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2259,8 +2269,8 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755.
-        assert_eq!(rules, [("no rule", 4), ("piece rule", 211), ("structure", 3_095)]);
+        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755, less Cinnabar's Gym (rooms-cinnabar-gym-gate-rule): piece rule 36, structure 277 (211 -> 175, 3,095 -> 2,818).
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 175), ("structure", 2_818)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
@@ -2649,7 +2659,8 @@ mod tests {
                     } else {
                         // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
                         // a floor cell it draws open is the fault. An invisible wall (Plan::unseen, Koga's maze) is FireRed's blocked cell drawn as floor, on purpose.
-                        let floor_free = p.floor.contains(&c) && on <= 0.5;
+                        // A quiz gate (kind gate) is floor under its panel, which gym_gates draws from the cell.
+                        let floor_free = p.floor.contains(&c) && on <= 0.5 && !crate::gym_gates::draws(m, c);
                         assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)) || p.unseen.contains(&c), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
@@ -2667,7 +2678,8 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    if m.terrain_walkable(c) {
+                    // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                    if m.terrain_walkable(c) || crate::gym_gates::draws(m, c) {
                         continue;
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
@@ -3169,7 +3181,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !crate::gym_gates::draws(m, **c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
@@ -3211,8 +3223,8 @@ mod tests {
 
     /// 0.20.0 rooms-kanto-rest: FireRed's collision decides wall or floor, not the metatile's picture. In every built room, an open cell the
     /// kind table calls wall or void is floor with no wall box, and a blocked cell it calls floor is a wall box. Only the Power Plant (MB_CAVE:
-    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose ten unclear cells are named
-    /// gate (the quiz gates), keeps its stand-in until a gate opens with its quiz.
+    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose quiz gates are named
+    /// gate and drawn by gym_gates from the cells now, is a room.
     #[test]
     fn firereds_collision_decides_wall_or_floor() {
         const OPEN_WALL: [(i32, i32); 22] = [
@@ -3256,7 +3268,8 @@ mod tests {
         for (x, z) in [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17)] {
             assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
         }
-        assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
+        // The gates are drawn by gym_gates from the cells now (a gate opens with its quiz), so the room has no unclear cell and is listed.
+        assert!(plan(gym).complete() && room(gym).is_some(), "Cinnabar's Gym is a room: its gates are drawn by gym_gates (missing {:?}, unclear {:?})", plan(gym).missing, plan(gym).unclear);
     }
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a

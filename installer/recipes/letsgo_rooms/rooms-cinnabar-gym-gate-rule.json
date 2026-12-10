@@ -1,0 +1,9 @@
+{
+  "id": "rooms-cinnabar-gym-gate-rule",
+  "areas": [
+    "cinnabar_gym"
+  ],
+  "changes": "The Cinnabar Gym is now a built Let's Go room: BLAINE's quiz gates are drawn as low red panels while shut (they drop out when the quiz opens them)",
+  "gains": "the Cinnabar Gym as a built room with its quiz gates",
+  "at": "0.20.0"
+}
