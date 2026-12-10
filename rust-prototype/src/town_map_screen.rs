@@ -124,7 +124,8 @@ pub(super) fn controls(
         };
         let Some(t) = s.world.town_map.as_ref() else { return };
         let section = t.section(screen.cursor.0, screen.cursor.1).to_string();
-        match town_map::fly_destination(&s.world, &section, |f| session.state.events.flag_get(f)) {
+        let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE).to_string();
+        match town_map::fly_destination(&s.world, &standing, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
                 // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
                 // team Pokemon on FLY's learner list, else the lent PIDGEOT.

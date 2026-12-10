@@ -2058,7 +2058,7 @@ mod tests {
             serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
         };
         for (section, _) in sections {
-            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let dest = crate::town_map::fly_destination(&w, crate::town_map::NONE, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
             let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
             let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
             let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
