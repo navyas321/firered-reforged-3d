@@ -1495,7 +1495,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
         let Some((way, _)) = p.stairs else { continue };
         for w in stairs_warps_of(map, &p.cells) {
             // A warp cell an escalator covers is the piece's own cell, not a step beside it.
-            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.cells.contains(&w.at)) {
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.kind.starts_with("escalator") && q.cells.contains(&w.at)) {
                 out.push((w.at, way));
             }
         }
@@ -1506,7 +1506,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
             .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
-            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.cells.contains(&w.at)) {
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.kind.starts_with("escalator") && q.cells.contains(&w.at)) {
                 out.push((w.at, up));
             }
         }
