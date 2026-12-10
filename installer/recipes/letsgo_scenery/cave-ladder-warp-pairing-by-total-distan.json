@@ -1,0 +1,25 @@
+{
+  "id": "cave-ladder-warp-pairing-by-total-distan",
+  "areas": [
+    "mt_moon_1f",
+    "mt_moon_b1f",
+    "mt_moon_b2f",
+    "digletts_cave_north_entrance",
+    "digletts_cave_b1f",
+    "digletts_cave_south_entrance",
+    "rock_tunnel_1f",
+    "rock_tunnel_b1f",
+    "victory_road_1f",
+    "victory_road_2f",
+    "victory_road_3f",
+    "cerulean_cave_1f",
+    "cerulean_cave_2f",
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "In the caves of Mt. Moon, Diglett's Cave, Rock Tunnel, Victory Road, Cerulean Cave and Seafoam Islands, each ladder is paired with the FireRed ladder warp it stands on or within one cell of, and stands on that warp's cell; a ladder near no warp (or the only ladder near two) is not moved",
+  "gains": "ladders standing exactly on their stairs in these caves",
+  "at": "0.20.0"
+}
