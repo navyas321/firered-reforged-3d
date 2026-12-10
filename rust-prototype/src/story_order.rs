@@ -174,8 +174,9 @@ mod tests {
                 if at(3, "yesnobox") || at(5, "multichoice") || at(6, "multichoicedefault") || at(1, "checkplayergender") || at(5, "checkitemspace") {
                     return Made::Inside;
                 }
-                // `givemon` (species u16, level u8, item u16, two u32, one u8: 15 bytes) leaves VAR_RESULT 0, 1 or 2: the party had room, the PC took it, no room.
-                // The party's room is no story state. `callstd 5` (STD_MSGBOX_YESNO, `msgbox ..., MSGBOX_YESNO`) leaves the player's answer.
+                // `givemon` (species u16, level u8, item u16, two u32, one u8: 15 bytes with the opcode, asm/macros/event.inc 989-997) leaves VAR_RESULT 0, 1 or 2 (ScrCmd_givemon,
+                // scrcmd.c 1734-1757: gSpecialVar_Result = ScriptGiveMon; include/constants/pokemon.h 193-195): the party had room, the PC took it, no room.
+                // The party's room is no story state. `callstd 5` (MSGBOX_YESNO = 5, event.inc 60; Std_MsgboxYesNo, data/scripts/std_msgbox.inc 24-28: `yesnobox 20, 8`) leaves the player's answer.
                 if at(15, "givemon") || (at(2, "callstd") && b[i - 1] == 5) {
                     return Made::Inside;
                 }
@@ -552,7 +553,7 @@ mod tests {
         gate(&mut plain);
         plain.resize(60, 0);
         let a = Archive { b: &plain, starts: vec![0, 40], op };
-        assert!(matches!(a.gates(0)[0].made, Made::Other(_)), "callstd 4 leaves no answer");
+        assert!(matches!(a.gates(0)[0].made, Made::Other("a result whose command is not read")), "callstd 4 leaves no answer");
     }
 
     /// An item given by an item ball or giveitem (setorcopyvar VAR_0x8000 item, setorcopyvar VAR_0x8001 count, callstd 0 or 1) is a setter of the item.
