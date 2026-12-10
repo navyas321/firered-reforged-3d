@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, story_heal, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_after, story_smoke_sevii, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
+use super::{Simulation, battle_screen, story_buy, story_heal, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_after, story_smoke_sevii, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -50,6 +50,9 @@ pub(super) enum Act {
     Answer(bool),
     /// Walk up to every trainer on the map the player is on that has not been fought, nearest first, and fight them.
     Spar,
+    /// Buy healing items at the Mart on this map (D-1014): talk to its clerk, and through the game's own SHOP screen buy the best healing item it sells until the bag holds
+    /// five (story_buy.rs). Only the first Mart of a run is shopped at (a leg's route buys at the first one it passes); a bag already holding five buys nothing.
+    Buy(&'static str),
     /// Heal the team at this Pokémon Center: talk to the nurse (across her counter) until every Pokémon is whole.
     Heal(&'static str),
     /// Walk to and fro in the map's tall grass, fighting what comes, until the lead is the level the goal's rule gives
@@ -165,26 +168,26 @@ const BEATS: &[Beat] = &[
     // (the rival's highest Pokemon, as for the other rivals), and the beat is the fight WON: Route22_EventScript_EarlyRival sets the scene
     // variable to 2 only after the battle (trainerbattle_earlyrival with flags 0 whites out on a loss and the rival comes again).
     Beat { name: "Route 22's rival", reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_ROUTE22), Ok(v) if v >= 2),
-        acts: &[Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
+        acts: &[Act::Buy("viridian_mart"), Act::Heal("viridian_center"), Act::Train("route1", Goal::Leader("TRAINER_RIVAL_ROUTE22_EARLY_CHARMANDER"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // The old man stands aside once the POKéDEX is yours: the road north (Route 2) is open.
     Beat { name: "The old man lets you pass", reached: |w| w.s.game.map == "route2", acts: &[Act::Go("route2", None)] },
     // A player trains before the forest and before Brock, and heals first: so does the smoke, by ONE rule (G-2, Goal).
     Beat {
         name: "Viridian Forest to Pewter City",
         reached: |w| w.s.game.map == "pewter",
-        acts: &[Act::Heal("viridian_center"), Act::Train("route2", Goal::Way("pewter"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("pewter", None)],
+        acts: &[Act::Buy("viridian_mart"), Act::Heal("viridian_center"), Act::Train("route2", Goal::Way("pewter"), "viridian_center"), Act::Heal("viridian_center"), Act::Go("pewter", None)],
     },
     Beat {
         name: "Brock's BOULDERBADGE",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG),
-        acts: &[Act::Heal("pewter_center"), Act::Train("viridian_forest", Goal::Leader("TRAINER_LEADER_BROCK"), "pewter_center"), Act::Heal("pewter_center"), Act::Talk("pewter_gym", "Brock")],
+        acts: &[Act::Buy("pewter_mart"), Act::Heal("pewter_center"), Act::Train("viridian_forest", Goal::Leader("TRAINER_LEADER_BROCK"), "pewter_center"), Act::Heal("pewter_center"), Act::Talk("pewter_gym", "Brock")],
     },
     // 0.12.0 G-1: on from Pewter City to Cerulean City, as a player goes: Route 3 (every trainer that sees the player
     // is fought), the Center at Mt. Moon's door, the cave by its ladders, the fossil, Route 4 down to Cerulean City.
     Beat {
         name: "Route 3's trainers, on to Route 4",
         reached: |w| w.s.game.map == "route4",
-        acts: &[Act::Heal("pewter_center"), Act::Train("route3", Goal::Way("route4"), "pewter_center"), Act::Heal("pewter_center"), Act::Go("route4", None)],
+        acts: &[Act::Buy("pewter_mart"), Act::Heal("pewter_center"), Act::Train("route3", Goal::Way("route4"), "pewter_center"), Act::Heal("pewter_center"), Act::Go("route4", None)],
     },
     Beat {
         name: "Healed at the Pokémon Center under Mt. Moon",
@@ -467,6 +470,8 @@ pub(super) struct StorySmoke {
     /// The trash cans read so far (Act::Cans) and where the keys for CUT's teaching (Act::Teach) stand.
     cans: Cans,
     teach: Teach,
+    /// The run has been to a Mart (Act::Buy): the first one passed is the only one shopped at.
+    shopped: bool,
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
@@ -657,6 +662,14 @@ fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_h
             Some(story_heal::Heal { id: *id, price })
         })
         .collect()
+}
+
+/// What the bag holds of healing items, and what a Mart visit buys of them (D-1014 b): the Mart's stock is weighed as the bag's items are.
+fn mart_plan(session: &persistence::Session, shop: &firered_native_prototype::shops::Shop) -> (u32, Option<(u16, u32)>) {
+    let list = battle_screen::battle_items(session, 0);
+    let held: u32 = bag_heals(session, &list).iter().map(|h| list.iter().find(|(id, _)| *id == h.id).map_or(0, |(_, q)| u32::from(*q))).sum();
+    let stock: Vec<(u16, u16)> = shop.stock.iter().map(|i| (*i, 0)).collect();
+    (held, story_heal::buy_plan(&bag_heals(session, &stock), session.state.money, held, story_buy::WANT))
 }
 
 /// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
@@ -869,7 +882,7 @@ pub(super) fn drive(
     (field, battle, welcome, roamers, fade, team, evo, director, blur): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>, Res<super::battle_blur::Blur>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
-    (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
+    (menu, bag, bag_shown, town, shop): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>, Res<super::shop_screen::ShopScreen>),
     loading: super::smoke_clock::Loading,
     stills: Query<(), With<crate::flat_check::PendingShot>>,
 ) {
@@ -1289,6 +1302,14 @@ pub(super) fn drive(
         }
         return;
     }
+    // D-1014 (b): the SHOP is open from the clerk Act::Buy talked to: its keys are the shop's (story_buy.rs), not the A that reads a script's lines on.
+    if shop.shop.open && matches!(sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)), Some(Act::Buy(_))) {
+        sm.shopped = true;
+        if sm.frames % 20 == 0 {
+            keys.press(story_buy::key(&shop.shop, mart_plan(&session, &shop.shop).1));
+        }
+        return;
+    }
     if busy {
         if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) && (!town.open || sm.tm_shot) {
             keys.press(KeyCode::Space);
@@ -1665,6 +1686,15 @@ pub(super) fn drive(
                     }
                     talk(sm, &s, &at, &map, &script, &mut keys, &p);
                 }
+            }
+        }
+        Act::Buy(mart) => {
+            let (held, _) = mart_plan(&session, &shop.shop);
+            if sm.shopped || held >= story_buy::WANT {
+                sm.shopped = true;
+                next(sm);
+            } else {
+                talk(sm, &s, &at, mart, "Clerk", &mut keys, &p);
             }
         }
         Act::Heal(center) => {

@@ -104,7 +104,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "SABRINA's MARSHBADGE and TM04",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 5) && has_item(w.session, "ITEM_TM04"),
-        acts: &[Act::Heal("saffron_center"), Act::Talk("saffron_gym", "Sabrina")],
+        acts: &[Act::Buy("saffron_mart"), Act::Heal("saffron_center"), Act::Talk("saffron_gym", "Sabrina")],
     },
     into!("Out of the gym into Saffron City", "saffron"),
     // ---- The Power Plant (Route 10's far bank, over water: SURF is stretch 5's): the two ELECTRODE static battles and ZAPDOS at level 50
@@ -112,7 +112,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The Power Plant",
         reached: |w| w.s.game.map == "power_plant",
-        acts: &[Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(50), "saffron_center"), Act::Heal("saffron_center"), Act::Go("power_plant", None)],
+        acts: &[Act::Buy("saffron_mart"), Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(50), "saffron_center"), Act::Heal("saffron_center"), Act::Go("power_plant", None)],
     },
     Beat {
         name: "The two ELECTRODE",

@@ -77,7 +77,8 @@
         ],
         "vars": [],
         "items": [
-          {"item": "ITEM_DOME_FOSSIL", "quantity": 1}
+          {"item": "ITEM_DOME_FOSSIL", "quantity": 1},
+          {"item": "ITEM_POTION", "quantity": 5}
         ],
         "place": {"map": "cerulean"},
         "healed_at": "route4_center"
@@ -99,7 +100,8 @@
         ],
         "vars": [],
         "items": [
-          {"item": "ITEM_TM03", "quantity": 1}
+          {"item": "ITEM_TM03", "quantity": 1},
+          {"item": "ITEM_SUPER_POTION", "quantity": 5}
         ],
         "place": {"map": "cerulean_gym"},
         "team": {"leader": "TRAINER_LEADER_MISTY"},

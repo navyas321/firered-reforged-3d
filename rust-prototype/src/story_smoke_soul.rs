@@ -33,7 +33,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Route 13",
         reached: |w| w.s.game.map == "route13",
-        acts: &[Act::Heal("lavender_center"), Act::Train("route12", Goal::Way("route13"), "lavender_center"), Act::Heal("lavender_center"), Act::Go("route13", None)],
+        acts: &[Act::Buy("lavender_mart"), Act::Heal("lavender_center"), Act::Train("route12", Goal::Way("route13"), "lavender_center"), Act::Heal("lavender_center"), Act::Go("route13", None)],
     },
     Beat {
         name: "Route 14",
