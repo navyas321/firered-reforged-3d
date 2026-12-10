@@ -58,10 +58,10 @@ def instances_of(b, names):
         return out
     for z in _vec(b, root[0]):
         zt = _tab(b, z)
-        if 0 not in zt:
-            raise DoorPanelError('a placement zone has no name hash')
-        hash_ = _q(b, _tab(b, _ref(b, zt[0])), 1)
-        if hash_ is None and 4 not in zt:
+        hash_ = _q(b, _tab(b, _ref(b, zt[0])), 1) if 0 in zt else None
+        if hash_ is None:
+            if 4 in zt:
+                raise DoorPanelError('a placement zone with warps has no name hash')
             continue   # a zone with neither a name hash nor warps: nothing to place
         if hash_ not in names:
             raise DoorPanelError('a placement zone with the name hash %s is in no ZoneNameHashTable.tbl row' % hash_)
@@ -71,12 +71,14 @@ def instances_of(b, names):
             continue
         for w in _vec(b, zt[4]):
             wt = _tab(b, _ref(b, _tab(b, w)[0]))
-            if 10 not in wt or 0 not in wt:
+            if 10 not in wt:
                 continue
             v = _ref(b, wt[10])
             path = b[v + 4:v + 4 + _u32(b, v)].decode()
             if not path.startswith(MODEL_DIR) or not re.fullmatch(r'[a-z0-9_]+_door\d\d\.gfbmdl', path[len(MODEL_DIR):]):
                 continue
+            if 0 not in wt:
+                raise DoorPanelError('the door %s in zone %s has no transform' % (path, name))
             tr = _tab(b, _ref(b, wt[0]))
             if 0 not in tr or 2 not in tr or not {6, 7, 8} <= set(tr):
                 raise DoorPanelError('the door %s in zone %s has no x, no z or no scale' % (path, name))

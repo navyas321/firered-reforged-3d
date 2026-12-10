@@ -80,7 +80,10 @@ def placement(zones):
                     if scale is not None:
                         fields.update({6: ('f', scale[0]), 7: ('f', scale[1]), 8: ('f', scale[2])})
                     return f.table(fields)
-                return f.table({0: ('ref', tr), 10: ('ref', lambda: f.string(dp.MODEL_DIR + name + '.gfbmdl'))})
+                fields = {10: ('ref', lambda: f.string(dp.MODEL_DIR + name + '.gfbmdl'))}
+                if x is not None:      # x None: a warp with no transform
+                    fields[0] = ('ref', tr)
+                return f.table(fields)
             return f.table({0: ('ref', wt)})
         return make
 
@@ -122,6 +125,9 @@ def test_a_placement_that_does_not_say_what_a_door_needs_stops_with_a_name():
     names = {11: 'town001'}
     raises(lambda: dp.instances_of(placement([(11, [('town001_door01', 1.0, 0.0, 2.0, None)])]), names), 'no scale')
     raises(lambda: dp.instances_of(placement([(None, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'no name hash')
+    raises(lambda: dp.instances_of(placement([(0, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'ZoneNameHashTable')
+    raises(lambda: dp.instances_of(placement([(11, [('town001_door01', None, 0.0, 2.0)])]), names), 'no transform')
+    assert dp.instances_of(placement([(11, [('town001_cave01', None, 0.0, 2.0)])]), names) == {'town001': []}   # a warp that is no door needs no transform
     raises(lambda: dp.instances_of(placement([(99, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'ZoneNameHashTable')
 
 
