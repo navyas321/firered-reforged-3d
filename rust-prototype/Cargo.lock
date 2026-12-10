@@ -2065,7 +2065,6 @@ dependencies = [
  "serde",
  "serde_json",
  "ttf-parser 0.21.1",
- "windows 0.61.3",
 ]
 
 [[package]]
@@ -2168,6 +2167,8 @@ version = "0.18.6"
 dependencies = [
  "bevy",
  "fr3d-core",
+ "serde_json",
+ "windows 0.61.3",
 ]
 
 [[package]]

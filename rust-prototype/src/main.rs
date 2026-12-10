@@ -1,14 +1,8 @@
 #![windows_subsystem = "windows"]
-/// Every line the game prints also goes into the memory of its last lines that a report of a problem
-/// carries (RP-4, report.rs). Defined before the modules, so it stands in for std's in all of them.
-macro_rules! eprintln {
-    () => { ::std::eprintln!() };
-    ($($t:tt)*) => {{
-        let line = format!($($t)*);
-        ::std::eprintln!("{line}");
-        $crate::report::log_line(&line);
-    }};
-}
+/// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs): the
+/// game's one `eprintln!` is the base package's (app-base), which stands in for std's in every module of this program.
+#[macro_use]
+extern crate fr3d_app_base;
 mod bag_draw;
 mod item_balls;
 mod boxes_screen;
@@ -17,7 +11,6 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -40,22 +33,22 @@ mod battle_flow_smoke;
 mod battle_strip;
 mod sound_proof;
 mod battle_screen;
-mod hand_back;
+use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
-mod gpu_watch;
+use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
-mod move_kit;
+use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
-mod trade_cable;
+use fr3d_app_base::trade_cable;
 mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
@@ -72,7 +65,7 @@ mod field_hud;
 mod field_screen;
 mod legend_look;
 mod gamepad;
-mod input_gate;
+use fr3d_app_base::input_gate;
 mod menu_sounds;
 mod music;
 #[cfg(test)]
@@ -92,7 +85,9 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
-mod story_smoke_boulders;
+mod story_buy;
+mod story_heal;
+use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;
@@ -106,10 +101,11 @@ mod story_smoke_volcano;
 // for the runner and the state-maker come with their own pieces.
 #[allow(dead_code)]
 mod story_route;
+mod story_legs_static;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
-mod prompt_keys;
+use fr3d_app_base::prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
 #[allow(dead_code)]
 mod palette;
@@ -132,7 +128,7 @@ mod setup_marker;
 mod story_bot;
 mod smoke;
 mod smoke_clock;
-mod motion_probe;
+use fr3d_app_base::motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
@@ -158,11 +154,11 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod list_window;
-mod name_entry;
+use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
-mod welcome;
+use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
@@ -191,6 +187,7 @@ mod exhibit_smoke;
 mod smoke_report;
 mod flat_check;
 mod sky_band;
+mod still_camera;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
@@ -200,75 +197,8 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
-use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
-#[derive(Resource)]
-struct Preferences {
-    /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
-    /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
-    own: Own,
-    field_scripts: bool,
-    /// Wild Pokémon appear in tall grass: always on in a player's game; the test runs switch it off (no OPTION row).
-    wild_encounters: bool,
-    /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
-    game_speed: u8,
-    /// The one-time "how to change it back" line after the first speed change (D-24).
-    speed_hint: SpeedHint,
-    /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
-    roaming: bool,
-    /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
-    /// (false, FireRed's default) does.
-    battle_set: bool,
-    /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
-    import_line: String,
-    /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
-    autosave: bool,
-    actor_scenes: bool,
-    red_model: bool,
-    character_animation: bool,
-    trainer_models: bool,
-    pokemon_models: bool,
-    letsgo_scenery: bool,
-    effects: bool,
-    quick_start: bool,
-    battle_3d: bool,
-    letsgo_shading: bool,
-    native_state: bool,
-    battle_slice: bool,
-    source_art: bool,
-    music: bool,
-    /// The two volume rows of OPTION SOUND, 0 to 10 (W-3, Z-6).
-    music_volume: u8,
-    sound_volume: u8,
-    free_move: bool,
-    diagonal: bool,
-    third_person: bool,
-    captured: bool,
-    pitch: f32,
-    orbit: bool,
-    smooth: bool,
-    angle: f32,
-    menu: bool,
-    reset_pending: bool,
-    /// The launcher is open or closed this frame (BL-3014): the start menu and the Team screen stay shut.
-    title: bool,
-    /// Borderless fullscreen (display.rs).
-    fullscreen: bool,
-    /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
-    hud_hidden: bool,
-    /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
-    /// `fullscreen` for that run, so saving another setting does not store the override.
-    saved_fullscreen: bool,
-    /// GPU PREPROCESSING (BL-3098, D-255): Bevy's GPU mesh preprocessing, `gpu_preprocessing=` in config.ini, on
-    /// when the line is missing. Read once, before the window is made; a change takes effect at the next start.
-    gpu_preprocessing: bool,
-    /// The value config.ini held when the game started: OPTION says the change waits for the next start.
-    gpu_preprocessing_at_start: bool,
-    /// DENSE PARTICLES (0.11.0 L7, ML-9): fire, smoke, spray and sparks as GPU particles (dense.rs), `dense_particles=` in
-    /// config.ini; a missing line is dense::DENSE_DEFAULT (decided by the frame-time counts, dense_smoke.rs).
-    dense_particles: bool,
-    pub(crate) path: PathBuf,
-}
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
 /// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.
 fn gpu_preprocessing_on(setting: bool, hidden_off: bool) -> bool {
@@ -300,10 +230,6 @@ impl Plugin for CpuPreprocessingEverywhere {
         }
     }
 }
-/// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
-fn volume_line(ini: &str, key: &str) -> u8 {
-    ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
-}
 /// The next value of a volume row: left and right step by one without wrapping; A, Space and Enter step up and
 /// come round from 10 to 0.
 pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
@@ -318,100 +244,6 @@ fn player_is_held(script_running: bool, trainer_has_seen: bool, entering: bool, 
 }
 
 
-impl Preferences {
-    fn load(path: PathBuf) -> Self {
-        let ini = std::fs::read_to_string(&path).unwrap_or_default();
-        let own = Own { scenes: ini.contains("actor_scenes=1"), scripts: ini.contains("field_scripts=1"), quick_start: !ini.contains("quick_start=0") };
-        Self {
-            own,
-            field_scripts: own.scripts,
-            // Wild Pokémon are part of the game: no row switches them off, and a stored wild_encounters=0 is read as on (0.10.1).
-            wild_encounters: true,
-            // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
-            // (D-24). An old game_speed= line is ignored, and dropped on the next save.
-            game_speed: 1,
-            speed_hint: SpeedHint::default(),
-            roaming: !ini.contains("roaming=0"),
-            battle_set: ini.contains("battle_style=set"),
-            autosave: ini.contains("autosave=1"),
-            import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
-            actor_scenes: own.scenes,
-            red_model: !ini.contains("red_model=0"),
-            character_animation: !ini.contains("character_animation=0"),
-            trainer_models: !ini.contains("trainer_models=0"),
-            pokemon_models: !ini.contains("pokemon_models=0"),
-            letsgo_scenery: !ini.contains("letsgo_scenery=0"),
-            effects: !ini.contains("effects=0"),
-            quick_start: own.quick_start,
-            battle_3d: !ini.contains("battle_3d=0"),
-            letsgo_shading: !ini.contains("letsgo_shading=0"),
-            native_state: ini.contains("native_state=1"),
-            // The practice battle against the rival is for hidden runs and tests, which set this themselves: no key, button or
-            // row starts it in a player's game, and a stored battle_slice= is not read (0.10.1, BL-3198).
-            battle_slice: false,
-            source_art: !ini.contains("source_textures=0"),
-            music: ini.contains("music=1"),
-            music_volume: volume_line(&ini, "music_volume="),
-            sound_volume: volume_line(&ini, "sound_volume="),
-            free_move: !ini.contains("free_movement=0"),
-            diagonal: !ini.contains("diagonal_movement=0"),
-            third_person: !ini.contains("third_person=0"),
-            captured: true,
-            pitch: 0.42,
-            orbit: !ini.contains("camera_rotation=0"),
-            smooth: !ini.contains("smooth_movement=0"),
-            angle: 0.,
-            menu: false,
-            reset_pending: false,
-            title: false,
-            fullscreen: ini.contains("fullscreen=1"),
-            hud_hidden: false,
-            saved_fullscreen: ini.contains("fullscreen=1"),
-            gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
-            gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
-            dense_particles: dense::from_ini(&ini),
-            path,
-        }
-    }
-    /// Switch between windowed and borderless fullscreen, and remember it.
-    fn toggle_fullscreen(&mut self) {
-        self.fullscreen = !self.fullscreen;
-        self.saved_fullscreen = self.fullscreen;
-        self.save();
-    }
-    fn save(&self) {
-        let text = format!(
-            "[Prototype]\nfield_scripts={}\nnative_state={}\nbattle_slice={}\nsource_textures={}\nmusic={}\nfree_movement={}\ndiagonal_movement={}\nthird_person={}\ncamera_rotation={}\nsmooth_movement={}\n",
-            u8::from(self.own.scripts),
-            u8::from(self.native_state),
-            u8::from(self.battle_slice),
-            u8::from(self.source_art),
-            u8::from(self.music),
-            u8::from(self.free_move),
-            u8::from(self.diagonal),
-            u8::from(self.third_person),
-            u8::from(self.orbit),
-            u8::from(self.smooth)
-        );
-        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.own.scenes), u8::from(self.red_model));
-        let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
-        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.own.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!(
-            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
-            u8::from(self.saved_fullscreen),
-            u8::from(self.wild_encounters),
-            u8::from(self.roaming),
-            if self.battle_set { "set" } else { "shift" },
-            u8::from(self.autosave)
-        );
-        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\ndense_particles={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume, u8::from(self.dense_particles));
-        let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
-", self.import_line) };
-        if let Err(e) = std::fs::write(&self.path, text) {
-            eprintln!("Cannot save prototype settings: {e}");
-        }
-    }
-}
 #[derive(Resource)]
 struct Capture {
     path: Option<String>,
@@ -1190,7 +1022,9 @@ fn main() {
         .insert_resource(report_run)
         .add_systems(PreUpdate, report_smoke::drive.after(gamepad::translate).before(report::controls))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
+        .add_systems(PreUpdate, story_smoke::forget_due_still.before(story_smoke::drive))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, story_smoke::take_still.after(hud))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
         .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
@@ -1670,13 +1504,16 @@ fn main() {
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
+        .add_systems(Update, models::follow_scenery_blocks.after(models::follow_scenery_flag).before(field_screen::update))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
+        // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
+        // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
+        .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
@@ -2857,7 +2694,8 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
+        // The game's sources are in the program (src) and in the base package (app-base/src).
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
@@ -3277,5 +3115,17 @@ mod message_identity_tests {
         assert!(printer.progress().0 >= before, "the same message count goes on");
         printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
         assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
+    }
+}
+
+#[cfg(test)]
+mod scene_order_tests {
+    /// look-viridian-forest-drawn-without-trees: the schedule main() builds asks for a map's scenes after `input` (which runs a LOAD GAME and sets the
+    /// map) and before `rebuild`; the order is read from the source that builds it.
+    #[test]
+    fn keep_scenes_runs_after_input_and_before_rebuild() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
+        assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
     }
 }
