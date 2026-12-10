@@ -1204,9 +1204,10 @@ pub struct Game {
     pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
-    /// Walking north into a warp door runs FireRed's Task_DoorWarp (door_anim.rs): the real game sets this; the tests' games keep the
-    /// step-and-warp they were written for.
-    pub door_sequences: bool,
+    /// The doors that open before the step into them (FireRed's Task_DoorWarp, door_anim.rs), by map: the cell of each door whose panel the
+    /// install draws (the importer's per-door records, scenery.json fit.door_panels.doors) and how it sounds. A map with no records keeps
+    /// the step-and-warp it always had: no door wait, no sequence. The real game fills this from the install; the tests' games keep it empty.
+    pub door_cells: HashMap<String, Vec<(Cell, door_anim::DoorSound)>>,
     /// The door sequence under way, and whether the player is hidden by it (Task_DoorWarp case 2 hides him as the door closes).
     pub door_warp: Option<DoorWarp>,
     pub door_hidden: bool,
@@ -1311,7 +1312,7 @@ impl Game {
             sky_pass: flight::Pass::default(),
             sky_said: None,
             pending_push: None,
-            door_sequences: false,
+            door_cells: HashMap::new(),
             door_warp: None,
             door_hidden: false,
             pushing: 0,
@@ -1507,11 +1508,12 @@ impl Game {
         }
         // TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a warp opens the door first; the step
         // is the sequence's own, once it has opened.
-        if self.door_sequences && d == NORTH && self.last_collision == Collision::None {
+        if d == NORTH && self.last_collision == Collision::None {
             let ahead = self.position.offset(NORTH);
             let m = world.map(&self.map);
-            if door_anim::animates(m.behavior(ahead)) && m.warps.iter().any(|w| w.at == ahead) {
-                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(door_anim::DoorSound::Normal), walked: false });
+            let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
+            if let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warps.iter().any(|w| w.at == ahead)) {
+                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
                 return;
             }
         }
@@ -2930,6 +2932,32 @@ mod tests {
             assert_eq!((g.map.as_str(), g.position), (inside, room), "in at {at:?}");
             complete(&mut g, &w, SOUTH, false);
             assert_eq!((g.map.as_str(), g.position), ("saffron", at), "out of {inside}");
+        }
+    }
+    /// Row door-opening-animation: a door opens before the step into it only where the map has a record for its cell (the importer's per-door
+    /// records); a game with no records at all, or records for other maps only, takes the step-and-warp it always took (no door wait, no sequence).
+    #[test]
+    fn a_door_with_a_record_opens_before_the_step_and_a_map_without_records_does_not() {
+        let w = world();
+        let door = Cell(24, 38);      // Saffron's Pokemon Center door: the cell north of the one the test above walks in from
+        for (records, opens) in [(vec![("saffron", door)], true), (vec![("pallet", door)], false), (vec![("saffron", Cell(25, 38))], false), (vec![], false)] {
+            let mut g = Game::new(&w, "saffron");
+            g.position = Cell(24, 39);
+            g.elevation = w.map("saffron").elevation(g.position);
+            for (map, cell) in records {
+                g.door_cells.entry(map.to_string()).or_default().push((cell, door_anim::DoorSound::Normal));
+            }
+            g.facing = NORTH;
+            g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+            assert_eq!(g.door_warp.is_some(), opens);
+            assert_eq!(g.motion.is_some(), !opens, "without a record the step begins at once");
+            let mut ticks = 1;
+            while g.map == "saffron" && ticks < 600 {
+                g.tick(&w, Input::default());
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), ("saffron_center", Cell(7, 7), true, false));
+            assert_eq!(ticks > 60, opens, "the door's opening, his step, its closing and the fade take frames the plain step does not ({ticks})");
         }
     }
     /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:

@@ -81,6 +81,7 @@ mod script_music;
 mod sound_device;
 mod billboard;
 mod models;
+mod door_panels;
 mod files;
 mod imports;
 mod launcher;
@@ -836,7 +837,6 @@ fn main() {
             "pallet"
         },
     );
-    game.door_sequences = true;      // a door opens before the step into it (door_anim.rs)
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
         if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
@@ -867,6 +867,11 @@ fn main() {
         game.facing = Cell(1, -1);
     }
     let mut prefs = Preferences::load(base.join("config.ini"));
+    // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
+    // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
+    if prefs.letsgo_scenery {
+        game.door_cells = models::door_cells_of_install();
+    }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
@@ -1589,6 +1594,7 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
             // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
             let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();

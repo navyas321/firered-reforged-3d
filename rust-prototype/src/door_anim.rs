@@ -147,6 +147,25 @@ pub fn slide(out: (i32, i32), panel: &PanelBox, amount: f32) -> (f32, f32) {
     (l.0 as f32 * by, l.1 as f32 * by)
 }
 
+/// Where a door panel's node stands and how far it is turned, `amount` open: the node's own origin `origin` (x, z on the map) goes to `at`
+/// and the node is turned `yaw` about +y (radians, the sense of `Swing`). A normal door is `swing` (turned about the hinge, the quarter turn
+/// at 1.0); a sliding door is `slide` (not turned).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelPose {
+    pub at: (f32, f32),
+    pub yaw: f32,
+}
+
+pub fn pose(sliding: bool, out: (i32, i32), panel: &PanelBox, origin: (f32, f32), amount: f32) -> PanelPose {
+    if sliding {
+        let by = slide(out, panel, amount);
+        PanelPose { at: (origin.0 + by.0, origin.1 + by.1), yaw: 0.0 }
+    } else {
+        let s = swing(out, panel, amount);
+        PanelPose { at: s.apply(origin), yaw: s.sin.atan2(s.cos) }
+    }
+}
+
 /// What the caller does in the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -466,6 +485,57 @@ mod tests {
             assert_eq!(slide(out, &p, 1.0), by, "facing {out:?}: its whole width, along the wall");
             assert_eq!(slide(out, &p, 0.5), (by.0 / 2.0, by.1 / 2.0));
             assert_eq!(slide(out, &p, 2.0), by, "no further than open");
+        }
+    }
+}
+
+#[cfg(test)]
+mod pose_tests {
+    use super::*;
+    use std::f32::consts::{FRAC_1_SQRT_2 as H, FRAC_PI_2, FRAC_PI_4};
+
+    fn near(a: (f32, f32), b: (f32, f32)) {
+        assert!((a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5, "{a:?} is not {b:?}");
+    }
+
+    /// A made door for each way out: its box is one cell wide along the wall and 0.2 deep, centred at (10, 5); its node's origin is the
+    /// right-hand edge as seen from outside (a single door's origin is its right-hand hinge). Cells: x east, z south.
+    /// (out, box half, origin, the hinge, where the origin goes at a quarter turn: the panel opens to the inside)
+    const FACINGS: [((i32, i32), (f32, f32), (f32, f32), (f32, f32), (f32, f32)); 4] = [
+        ((0, 1), (0.5, 0.1), (10.5, 5.0), (9.5, 5.0), (9.5, 4.0)),    // a south door: out is south, its hinge on the west, it opens to the north
+        ((0, -1), (0.5, 0.1), (9.5, 5.0), (10.5, 5.0), (10.5, 6.0)),  // a north door opens to the south
+        ((1, 0), (0.1, 0.5), (10.0, 4.5), (10.0, 5.5), (9.0, 5.5)),   // an east door opens to the west
+        ((-1, 0), (0.1, 0.5), (10.0, 5.5), (10.0, 4.5), (11.0, 4.5)), // a west door opens to the east
+    ];
+
+    #[test]
+    fn a_hinged_door_turns_a_quarter_inward_about_its_left_edge_for_each_facing_at_0_half_and_1() {
+        for (out, half, origin, hinge, open) in FACINGS {
+            let panel = PanelBox { centre: (10.0, 5.0), half };
+            near(panel.hinge(out), hinge);
+            let shut = pose(false, out, &panel, origin, 0.0);
+            assert_eq!((shut.at, shut.yaw), (origin, 0.0), "shut: nothing moves, facing {out:?}");
+            let full = pose(false, out, &panel, origin, 1.0);
+            assert_eq!(full.yaw, FRAC_PI_2);
+            near(full.at, open);
+            // half open: an eighth of a turn about the hinge, cos 45 of the way out from the shut spot plus sin 45 of the way round to the open one
+            let mid = pose(false, out, &panel, origin, 0.5);
+            assert!((mid.yaw - FRAC_PI_4).abs() < 1e-6);
+            let d = (open.0 - hinge.0, open.1 - hinge.1);
+            near(mid.at, (hinge.0 + (origin.0 - hinge.0) * H + d.0 * H, hinge.1 + (origin.1 - hinge.1) * H + d.1 * H));
+        }
+    }
+
+    #[test]
+    fn a_sliding_door_goes_its_full_width_along_the_wall_to_its_left_for_each_facing_at_0_half_and_1() {
+        // (out, box half, the step along the wall to the left as seen from outside)
+        for (out, half, left) in [((0, 1), (0.5, 0.1), (-1.0, 0.0)), ((0, -1), (0.5, 0.1), (1.0, 0.0)), ((1, 0), (0.1, 0.5), (0.0, 1.0)), ((-1, 0), (0.1, 0.5), (0.0, -1.0))] {
+            let panel = PanelBox { centre: (10.0, 5.0), half };
+            for (amount, by) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
+                let p = pose(true, out, &panel, (10.0, 5.0), amount);
+                near(p.at, (10.0 + left.0 * by, 5.0 + left.1 * by));
+                assert_eq!(p.yaw, 0.0, "a sliding door is never turned");
+            }
         }
     }
 }
