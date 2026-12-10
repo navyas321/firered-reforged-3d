@@ -50,12 +50,12 @@ pub(super) const BEATS: &[Beat] = &[
     // A Cut tree is hidden by a temporary flag (FLAG_TEMP_12): it grows back at every map load, so the one before Vermilion's Gym is in the
     // way again on the way out, and a player cuts it again (FireRed's own rule).
     Beat { name: "Vermilion's Cut tree cut again", reached: |w| gone(w, "vermilion", "CutTree"), acts: &[Act::Talk("vermilion", "CutTree")] },
-    Beat { name: "Route 9", reached: |w| w.s.game.map == "route9", acts: &[Act::Heal("vermilion_center"), Act::Go("route9", None)] },
+    Beat { name: "Route 9", reached: |w| w.s.game.map == "route9", acts: &[Act::Buy("vermilion_mart"), Act::Heal("vermilion_center"), Act::Go("route9", None)] },
     Beat { name: "Route 9's Cut tree cut", reached: |w| gone(w, "route9", "CutTree"), acts: &[Act::Talk("route9", "CutTree")] },
     Beat {
         name: "The Rock Tunnel",
         reached: |w| w.s.game.map == "rock_tunnel_1f",
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("rock_tunnel_1f", None)],
+        acts: &[Act::Buy("cerulean_mart"), Act::Heal("cerulean_center"), Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("rock_tunnel_1f", None)],
     },
     // A battle lost in the tunnel sends the player back to train on Route 9 (by battles, two levels past the lead's), then through again.
     Beat { name: "Lavender Town", reached: |w| w.s.game.map == "lavender", acts: &[Act::Train("route9", Goal::Way("lavender"), "cerulean_center"), Act::Go("lavender", None)] },
@@ -127,7 +127,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Into the Pokemon Tower",
         reached: |w| w.s.game.map == "pokemon_tower_1f",
-        acts: &[Act::Heal("lavender_center"), Act::Train("route10", Goal::Leader(TOWER_RIVAL), "lavender_center"), Act::Heal("lavender_center"), Act::Go("pokemon_tower_1f", None)],
+        acts: &[Act::Buy("lavender_mart"), Act::Heal("lavender_center"), Act::Train("route10", Goal::Leader(TOWER_RIVAL), "lavender_center"), Act::Heal("lavender_center"), Act::Go("pokemon_tower_1f", None)],
     },
     Beat { name: "The rival on the Tower's second floor", reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_POKEMON_TOWER_CHARMANDER"), acts: &[Act::Go("pokemon_tower_3f", None)] },
     into!("The Tower's sixth floor", "pokemon_tower_6f"),
@@ -142,7 +142,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Route 12's SNORLAX woken and beaten",
         reached: |w| gone(w, "route12", "Snorlax"),
-        acts: &[Act::Heal("lavender_center"), Act::Train("route10", Goal::Level(32), "lavender_center"), Act::Heal("lavender_center"), Act::Go("route12", None), Act::Talk("route12", "Snorlax")],
+        acts: &[Act::Buy("lavender_mart"), Act::Heal("lavender_center"), Act::Train("route10", Goal::Level(32), "lavender_center"), Act::Heal("lavender_center"), Act::Go("route12", None), Act::Talk("route12", "Snorlax")],
     },
     Beat {
         name: "Route 16's SNORLAX woken and beaten",

@@ -86,6 +86,8 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
+mod story_buy;
+mod story_heal;
 use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
