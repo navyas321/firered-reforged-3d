@@ -1397,7 +1397,7 @@ mod tests {
     #[test]
     fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
         use bevy::prelude::AlphaMode;
-        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let py = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/letsgo/bdsp_eyes.py")).unwrap();
         let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, ["add", "add_one"]);
@@ -1816,7 +1816,7 @@ mod chain_tests {
         let made = std::process::Command::new("python")
             .args(["-I", "tools/letsgo/test_mips.py", how])
             .arg(dir.join("tree.glb"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(firered_native_prototype::PROJECT_ROOT)
             .output()
             .expect("python runs the importer's writer");
         assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));

@@ -510,6 +510,21 @@ def compare(want, have):
     return bad
 
 
+def write_table(t, path=None):
+    """Writes the table whole or not at all: beside it first (<table>.new), then one os.replace. A failure at any point (a value that is
+    not JSON, a full disk) leaves the table as it was and no half-written file behind; the table is never edited in place."""
+    path = path or TABLE
+    new = path + ".new"
+    try:
+        with open(new, "w", encoding="utf-8") as f:
+            json.dump(t, f, indent=1)
+        os.replace(new, path)
+    except BaseException:
+        if os.path.exists(new):
+            os.remove(new)
+        raise
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__.splitlines()[2])
@@ -533,7 +548,7 @@ def main(argv):
         t['pending'] = []
     else:
         t['models'] = register(argv[1], rows, released=t.get('released'))
-    json.dump(t, open(TABLE, 'w', encoding='utf-8'), indent=1)
+    write_table(t)
     print('wrote', TABLE)
     return 0
 

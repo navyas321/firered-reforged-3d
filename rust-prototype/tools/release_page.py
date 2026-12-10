@@ -37,7 +37,7 @@ MISSING = (120, 40, 40)
 # folder, and the files whose change means the screen should be looked at. Paths are from rust-prototype/.
 SCREENS = {
     'team': {'mode': 'team-smoke', 'arguments': ['--team-smoke'], 'patterns': ['team-*.png'], 'max': 8,
-             'files': ['src/team_screen.rs', 'src/team_smoke.rs', 'src/pokemon_screen.rs', 'src/evolution_screen.rs', 'src/learn.rs', 'src/name_entry.rs']},
+             'files': ['src/team_screen.rs', 'src/team_smoke.rs', 'src/pokemon_screen.rs', 'src/evolution_screen.rs', 'src/learn.rs', 'app-base/src/name_entry.rs']},
     'bag': {'mode': 'team-smoke', 'arguments': ['--team-smoke'], 'patterns': ['bag-*.png'], 'max': 6,
             'files': ['src/bag_screen.rs', 'src/bag_draw.rs']},
     'service': {'mode': 'service-smoke', 'arguments': ['--service-smoke'], 'patterns': ['service-*.png'], 'max': 6,
@@ -47,7 +47,7 @@ SCREENS = {
     'battle-flow': {'mode': 'battle-flow-smoke', 'arguments': ['--battle-flow-smoke'], 'patterns': ['battle-flow-*.png'], 'max': 8,
                     'files': ['src/battle_screen.rs', 'src/battle_director.rs', 'src/battle_stage.rs', 'src/battle_flow_smoke.rs']},
     'pad': {'mode': 'pad-smoke', 'arguments': ['--pad-smoke'], 'patterns': ['pad-smoke-*.png'], 'max': 6,
-            'files': ['src/gamepad.rs', 'src/controller_routes.rs', 'src/prompt_keys.rs', 'src/input_gate.rs']},
+            'files': ['src/gamepad.rs', 'src/controller_routes.rs', 'app-base/src/prompt_keys.rs', 'app-base/src/input_gate.rs']},
     'launcher': {'mode': 'launcher-smoke', 'arguments': ['--launcher-smoke'], 'patterns': ['launcher-*.png'], 'max': 6,
                  'files': ['src/launcher.rs', 'src/launcher_smoke.rs']},
     'menu': {'mode': 'style-sheet', 'arguments': ['--style-sheet', 'style-sheet'], 'patterns': ['style-sheet/start-menu-720.png'], 'max': 2,

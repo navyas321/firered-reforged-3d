@@ -1,0 +1,7 @@
+{
+  "id": "fountain-cells-are-not-walked-through",
+  "areas": "all",
+  "changes": "A Let's Go fountain drawn over cells FireRed lets one walk (Celadon City's, over the row of paving below its basin) writes those cells to a file of their own, <map>_blocks.json, for the game to refuse a step onto; FireRed's own map is not edited",
+  "gains": "no walking into a fountain's basin: the player and people stop at its rim (Celadon City)",
+  "at": "0.20.0"
+}
