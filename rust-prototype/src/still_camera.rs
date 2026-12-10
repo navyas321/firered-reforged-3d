@@ -6,12 +6,13 @@
 //! viewport, the size of the picture it draws). Nothing is recomputed from the still's spec: the pitch of a test still is eased and lifted by the
 //! view (presentation.rs `eased_view`) and is not the camera's tilt.
 //!
-//! Read by `tools/sky_band_pixels.py` (the pixel check of the sky band: the horizon row of each column comes from this line, and only the pixels above
+//! Read by `tools/letsgo/sky_band_pixels.py` (the pixel check of the sky band: the horizon row of each column comes from this line, and only the pixels above
 //! it are judged). A still with no camera line there is "not checked", never passed. Only test runs write it.
 use super::*;
 use std::path::Path;
 
-/// The camera line of one frame: `None` for a projection of a kind the check cannot read a horizon from, said by its kind.
+/// The camera line of one frame (an `Err` names why none could be made). A projection the check cannot read a horizon from (an orthographic or custom
+/// one) still gets its line, which says its kind.
 pub(super) fn line(cam: &Camera, projection: &Projection, at: &GlobalTransform) -> Result<serde_json::Value, String> {
     let size = cam.physical_viewport_size().ok_or("the camera has no picture size yet")?;
     let v = |d: Vec3| serde_json::json!([d.x, d.y, d.z]);
@@ -35,7 +36,11 @@ pub(super) fn line(cam: &Camera, projection: &Projection, at: &GlobalTransform) 
 /// a still never reads another picture's camera; a still with no active scene camera (a menu) gets none, and is "not checked" for it.
 pub(super) fn write(world: &mut bevy::ecs::world::World, file: &Path) {
     let to = file.with_extension("camera.json");
-    let _ = std::fs::remove_file(&to);
+    match std::fs::remove_file(&to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("still camera: the old camera line {} could not be removed: {e}", to.display()),
+    }
     let mut cams = world.query_filtered::<(&Camera, &Projection, &GlobalTransform), With<SceneCamera>>();
     let Some((cam, projection, at)) = cams.iter(world).find(|(c, _, _)| c.is_active) else { return };
     let text = match line(cam, projection, at) {

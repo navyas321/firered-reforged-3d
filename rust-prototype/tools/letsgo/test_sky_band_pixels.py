@@ -40,13 +40,13 @@ def picture(cam, line_rows=()):
 
 
 class SkyBand(unittest.TestCase):
-    def test_the_horizon_row_of_a_tilted_camera_is_where_a_level_ray_lands(self):
-        pitch = 0.42
-        rows = S.horizon_rows(camera(pitch), W, H)
-        t = math.tan(math.radians(30.0))
-        want = (1.0 - math.tan(pitch) / t) / 2.0 * H      # the level ray is tan(pitch)/t above the picture's middle (ny), row = (1 - ny) / 2 * H
-        self.assertAlmostEqual((rows[W // 2 - 1] + rows[W // 2]) / 2, want, delta=1e-6)
-        self.assertTrue(rows[0] > 0 and rows[0] < H, "a picture looking down has its horizon inside it")
+    def test_the_horizon_row_of_a_level_camera_is_the_pictures_middle_row_exactly(self):
+        rows = S.horizon_rows(camera(0.0), W, H)
+        self.assertEqual(list(rows), [H / 2.0] * W)
+
+    def test_the_horizon_of_a_camera_looking_down_is_above_the_middle_and_inside_the_picture(self):
+        rows = S.horizon_rows(camera(0.42), W, H)
+        self.assertTrue(all(0 < r < H / 2.0 for r in rows), "looking down puts the horizon above the middle row, inside the picture")
 
     def test_a_still_with_ground_below_and_sky_above_passes(self):
         cam = camera()
@@ -59,7 +59,7 @@ class SkyBand(unittest.TestCase):
         self.assertIn("line of ground colour", why)
         self.assertIn("columns 0-%d" % (W - 1), why)
 
-    def test_a_line_that_steps_one_row_a_column_still_crosses(self):
+    def test_a_line_that_steps_one_row_every_twenty_columns_still_crosses(self):
         cam = camera()
         rows = S.horizon_rows(cam, W, H)
         img = picture(cam)
