@@ -2447,9 +2447,6 @@ fn advance(
     // ticks stopped on a started script (its events end with the script).
     let mut started = false;
     run_ticks(&mut s, |s| {
-        if p.menu {
-            return false;
-        }
         started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
         started
     });
@@ -3134,8 +3131,9 @@ fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }
 
-/// A frame that holds two game ticks must still end on the tick a step ended (`run_ticks`): the field's step events look at the cell he stands on
-/// once a frame and only while no step is under way, so a frame that ran on into the next step's first tick passed the cell without them.
+/// A frame that holds two game ticks runs the events of a step on the tick the step ended (`run_ticks`'s hook, before the next tick moves the
+/// player): the field's step events look at the cell he stands on once a frame and only while no step is under way, so a frame that ran on
+/// into the next step's first tick would pass the cell without them. The frame's ticks stop where an event started something.
 #[cfg(test)]
 mod tick_frame_tests {
     use super::*;
