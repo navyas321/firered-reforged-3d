@@ -15,16 +15,6 @@ LEDGE = {"right": 0x38, "left": 0x39, "up": 0x3A, "down": 0x3B}
 
 
 MB_WATERFALL = 0x13
-
-
-def dry(m, x, z):
-    """Whether the player can stand on cell (x, z) of world map `m` dry: collision 0 and not water (the map's own terrain bit 2, the waterfall
-    excepted: src/lib.rs Map::water, terrain_walkable)."""
-    i = z * len(m["tiles"][0]) + x
-    return (m["cells"][i] >> 10) & 3 == 0 and not (m["behaviors"][i] != MB_WATERFALL and m["terrains"][i] & 2)
-
-
-MB_WATERFALL = 0x13
 MB_FAST_WATER = 0x11
 LAND = 3
 
@@ -60,16 +50,20 @@ def destination(maps, mid, x, z):
 
 
 def seeds(maps):
-    """Where the player is put on a map by a way the game has: each warp's landing on its target map and each dynamic warp's cell, kept when it is not water (a door's own cell is a wall he is put on and walks out of, as the game has it). A hand-set spawn (where a test or a tour puts him) is no way in."""
+    """Where the player is put on a map by a way the game has: each warp's landing on its target map and each dynamic warp's cell, on the map. A door's own cell is a wall he is put on and walks out of; a landing on water is surfing (src/surf.rs keep), except on Seafoam Islands B3F and B4F where a fall puts him on the water on foot (FallWarpEffect_7). A hand-set spawn (where a test or a tour puts him) is no way in."""
     out = []
     for m in maps.values():
         out += [(w["map"], w["to"][0], w["to"][1]) for w in m["warps"]]
         out += [(m["id"], c[0], c[1]) for c in m["dynamic_warps"]]
-    return [(mid, x, z) for mid, x, z in out if 0 <= x < len(maps[mid]["tiles"][0]) and 0 <= z < len(maps[mid]["tiles"]) and not water(maps[mid], z * len(maps[mid]["tiles"][0]) + x)]
+    return [(mid, x, z) for mid, x, z in out if 0 <= x < len(maps[mid]["tiles"][0]) and 0 <= z < len(maps[mid]["tiles"])]
+
+
+FOOT_ON_WATER = ("seafoam_islands_b3f", "seafoam_islands_b4f")
 
 
 def reachable(maps, entries):
-    """{map id: the set of cell indexes he can stand on FOOT, dry, walking and surfing from `entries` [(map id, x, z)]}. The game's own rules:
+    """(foot, reached): `foot` {map id: the set of cell indexes he can stand on FOOT, not on water, walking and surfing from `entries` [(map id, x, z)]},
+    `reached` the ids of the maps he can come to at all (on foot or on water). The game's own rules:
     - a step needs the next cell's collision 0 and no elevation mismatch (IsElevationMismatchAt: a cell elevation of 0 or 15 never mismatches,
       else it must equal his); he arrives with the cell's own elevation, or 3 on a cell of 0 or 15, and keeps his elevation over a cell of 0 or 15
       (ObjectEventUpdateElevation), as src/water_rule.rs walks;
@@ -85,7 +79,7 @@ def reachable(maps, entries):
     seen, todo = set(), []
     for mid, x, z in entries:
         i = z * sides[mid][0] + x
-        st = (mid, i, settle(maps[mid], i, LAND), False)
+        st = (mid, i, settle(maps[mid], i, LAND), water(maps[mid], i) and mid not in FOOT_ON_WATER)
         if st not in seen:
             seen.add(st)
             todo.append(st)
@@ -108,22 +102,31 @@ def reachable(maps, entries):
                 tid, tx, tz = t2
                 tm = maps[tid]
                 n = tz * sides[tid][0] + tx
+                if (tm["cells"][n] >> 10) & 3:
+                    continue  # a blocked landing cancels the jump
                 nxt = (tid, n, settle(tm, n, e), False)
             else:
                 if m["behaviors"][i] in BLOCKS[d] or tm["behaviors"][n] in BLOCKS[OPPOSITE[d]] or (tm["cells"][n] >> 10) & 3:
                     continue
                 ne = elev(tm, n)
-                mismatch = ne not in (0, 15) and ne != e
+                cur = 0 if elev(m, i) == 0 else e  # src/lib.rs step_elevation: on a cell of 0 nothing mismatches
+                mismatch = cur != 0 and ne not in (0, 15) and ne != cur
                 if surf and not water(tm, n):
-                    if ne != LAND:
+                    # He steps off onto land of height 3 (CanStopSurfing) or onto any land with no mismatch (a plain step); a waterfall is no land.
+                    if tm["behaviors"][n] == MB_WATERFALL and tm["terrains"][n] & 2:
                         continue
-                    nxt = (tid, n, LAND, False)
+                    if ne == LAND:
+                        nxt = (tid, n, LAND, False)
+                    elif not mismatch:
+                        nxt = (tid, n, settle(tm, n, e), False)
+                    else:
+                        continue
                 elif surf:
                     if mismatch:
                         continue
                     nxt = (tid, n, settle(tm, n, e), True)
                 elif water(tm, n) and mismatch:
-                    if e != LAND or tm["behaviors"][n] == MB_FAST_WATER:
+                    if cur != LAND or tm["behaviors"][n] == MB_FAST_WATER:
                         continue
                     nxt = (tid, n, ne, True)
                 elif mismatch:
@@ -137,15 +140,17 @@ def reachable(maps, entries):
     for mid, i, e, surf in seen:
         if not water(maps[mid], i):
             out[mid].add(i)
-    return out
+    return out, {mid for mid, _, _, _ in seen}
 
 
-def stood_on(m, foot):
-    """The cell indexes to take map `m`'s ground from: those he stands on on foot (`foot`, from `reachable`). A map no walk reaches at all (no warp into it,
-    no open connection edge, not by sea) is view-only: he never stands in it, so no cell is preferred and the ground is picked among all its dry
+def stood_on(m, foot, reached):
+    """The cell indexes to take map `m`'s ground from: those he stands on on foot (`foot`, from `reachable`). A map no walk reaches at all (`reached` False:
+    no warp into it, no open connection edge, not by sea) is view-only: he never stands in it, so no cell is preferred and the ground is picked among all its dry
     collision-0 cells."""
     if foot:
         return foot
+    if reached:
+        raise ValueError(f"{m['id']} is reached only on water: no cell he stands on foot")
     w = len(m["tiles"][0])
     return {i for i in range(len(m["cells"])) if dry(m, i % w, i // w)}
 
@@ -154,6 +159,7 @@ def counter(cells, behaviors, drawn, reach):
     """The metatile counts to take the ground from. `cells` are the map's cell words, `behaviors` each cell's behaviour, `drawn` which
     metatiles have anything drawn, `reach` the cell indexes the player can reach on foot. A metatile with nothing drawn (the Pokemon Tower's
     void) is never the ground, and a map whose floor cells all carry a behaviour (the Tower's) still gets the tile it walks on."""
+    # A tie goes to the metatile that comes first in the map's cell order (Counter keeps first-seen order).
     tiers = (
         lambda i, v: i in reach and behaviors[i] == 0 and drawn[v & 1023],
         lambda i, v: i in reach and drawn[v & 1023],

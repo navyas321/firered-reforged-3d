@@ -152,7 +152,7 @@ def save(name,image):
     rgb=image.convert('RGB');path=OUT/name;rgb.save(path)
     outputs[name]=hashlib.sha256(f'{rgb.mode} {rgb.width}x{rgb.height};'.encode()+rgb.tobytes()).hexdigest()
 maps_by_id={x['id']:x for x in world['maps']}
-foot=ground_pick.reachable(maps_by_id,ground_pick.seeds(maps_by_id))
+foot,reached=ground_pick.reachable(maps_by_id,ground_pick.seeds(maps_by_id))
 for m in world['maps']:
     original=json.loads(read(pathlib.Path('data/maps')/m['source']/'map.json'))
     layout=layouts[original['layout']];primary=layout['primary_tileset'];secondary=layout['secondary_tileset']
@@ -160,8 +160,8 @@ for m in world['maps']:
     # The ground is the metatile the player mostly walks on that has a picture: a metatile with nothing drawn (the Pokemon Tower's void,
     # the S.S. Anne corridor's floor layer) saves as black, and the Tower's floor cells carry a behaviour, so the plain-cell test found none.
     drawn={mid:decode(primary,secondary,mid).getbbox() is not None for mid in decoded}
-    if not foot[m['id']]: print(f"view-only map (no walk reaches it): {m['id']}")
-    plain=ground_pick.counter(m['cells'],m['behaviors'],drawn,ground_pick.stood_on(m,foot[m['id']]))
+    if m['id'] not in reached: print(f"view-only map (no walk reaches it): {m['id']}")
+    plain=ground_pick.counter(m['cells'],m['behaviors'],drawn,ground_pick.stood_on(m,foot[m['id']],m['id'] in reached))
     base=decoded[plain.most_common(1)[0][0]]
     w=len(m['tiles'][0]);h=len(m['tiles']);ground=Image.new('RGBA',(w*16,h*16),(189,255,139,255))
     preview=ground.copy()
