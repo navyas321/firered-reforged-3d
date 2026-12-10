@@ -79,6 +79,8 @@ impl Map {
 #[derive(Deserialize)]
 pub struct Data {
     pub revision: String,
+    /// The graphics FireRed's graphics info marks `.inanimate` (object_event_graphics_info.h): things, not people.
+    pub inanimate: Vec<String>,
     pub maps: HashMap<String, Map>,
 }
 impl Data {
@@ -92,8 +94,25 @@ impl Data {
         let Some(o) = m.object_of(n) else { return true };
         !m.changed_on_entry(o) && (o.flag == 0 || !flag(o.flag))
     }
+    /// Whether `graphics` (an OBJ_EVENT_GFX name, a variable one already resolved) is an inanimate thing: an item ball, a boulder, a cut tree.
+    pub fn is_inanimate(graphics: &str) -> bool {
+        static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
+        SET.get_or_init(|| {
+            #[derive(Deserialize)]
+            struct List {
+                inanimate: Vec<String>,
+            }
+            let list: List = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
+            list.inanimate.into_iter().collect()
+        })
+        .contains(graphics)
+    }
+    /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
+    pub fn file_source() -> Self {
+        serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data")
+    }
     pub fn source() -> Self {
-        let mut data: Self = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
+        let mut data = Self::file_source();
         crate::own_scenes::merge_people(&mut data);
         data
     }

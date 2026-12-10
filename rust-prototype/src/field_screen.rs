@@ -65,10 +65,7 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
-/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
-/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
-/// carries no tag. Never a label of the game's own.
-const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
     /// A trade's chooser took the boxed Pokemon at (box, place).
@@ -99,7 +96,7 @@ fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<Stri
 
 /// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
 fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
-    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
 #[derive(Resource)]
@@ -8133,6 +8130,78 @@ pub(crate) mod trainer_battle_tests {
         let objects = &ActorData::source().maps["viridian_forest"].objects;
         let seen = objects.iter().find(|o| o.trainer_type != 0).expect("a trainer of Viridian Forest");
         assert!(person_name(map, seen.local_id).is_some_and(|n| !n.is_empty()), "the trainer who sees him is named");
+    }
+    /// look-oak-lab-speaker-tag-item-ball-on-oa: a thing (FireRed's graphics info says `.inanimate`: an item ball, a boulder, a cut tree) is no
+    /// speaker. Talking to one starts its script with the script-follows-speaker marker, not the thing's name; the chip is then the person the
+    /// script's own commands name: Oak, in the lab's starter-ball scripts (he turns to the player), and none for an ordinary item ball.
+    #[test]
+    fn a_thing_is_no_speaker_and_the_person_its_script_names_is() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field_data = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        // Every thing FireRed's graphics info marks inanimate that has a script, over all maps (the world holds only the always-there ones; the
+        // actors' own data holds every object).
+        let things = ActorData::source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
+        // FireRed's own number (its objects in actors.json, read as the file has them, before the game's own scenes' people are merged in) and
+        // the own scenes' built people that are things with a script: the two make the actors' data.
+        let firered = ActorData::file_source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
+        let own = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).count();
+        assert_eq!(firered, 389, "FireRed's things with a script, over all maps");
+        assert_eq!(things, firered + own, "the actors' data: FireRed's things and the own scenes' built ones ({own})");
+        let (route, found) = {
+            let data = ActorData::source();
+            let mut ids: Vec<&String> = data.maps.keys().filter(|k| k.starts_with("route")).collect();
+            ids.sort();
+            ids.into_iter().find_map(|k| data.maps[k].objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL" && o.script != "0x0").map(|o| (k.clone(), o.clone()))).expect("an item ball on a route")
+        };
+        let state = firered_native_prototype::core::State::new(&core, 42, 1234);
+        let mut field = Field::new(0);
+        // Talking to a thing starts its script with the script-follows-speaker marker, not the thing's own name (here as the field has the map's
+        // people: Oak's lab starter ball, and an item ball on a route).
+        for (map, local, script) in [("lab", 5u16, "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall".to_owned()), (route.as_str(), found.local_id, found.script.clone())] {
+            field.actors.load(&field.actor_data, map, &state, &[]).unwrap();
+            field.actors.sync(&mut world, &state);
+            let n = world.map(map).npcs.iter().find(|n| n.local_id == local).unwrap_or_else(|| panic!("{map}: object {local} is there")).clone();
+            assert_eq!((n.script.as_str(), n.graphics.as_str()), (script.as_str(), "OBJ_EVENT_GFX_ITEM_BALL"), "{map}");
+            let mut game = firered_native_prototype::Game::new(&world, map);
+            game.field_scripts = true;
+            game.interact_at(&world, n.at);
+            assert_eq!(game.pending_script, Some((script, SPEAKER_FROM_SCRIPT.to_owned())), "{map}: a thing names no speaker of its own");
+            assert_eq!(person_name(world.map(map), local), None, "{map}: the ball is no one to name");
+        }
+        // The chip: the person the last command before the first message names, as the field's update takes it (it sets the name at every
+        // command that names a person while the speaker follows the script). A script that reaches neither its end nor a message stops the
+        // test by name: nothing is dropped.
+        let chip = |world: &firered_native_prototype::World, map: &str, label: &str, scene: Option<u16>| {
+            let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            if let Some(scene) = scene {
+                state.events.var_set(0x4055, scene).unwrap(); // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB
+            }
+            let mut vm = Vm::start(&field_data, label).unwrap();
+            let mut said = None;
+            for _ in 0..64 {
+                match vm.run(&field_data, &core, &mut state, 64).unwrap() {
+                    Step::End => return said,
+                    Step::Host(Host::Message(_)) => return said,
+                    Step::Host(host) => {
+                        said = host_speaker(world.map(map), &host).or(said);
+                    }
+                    Step::Budget => {}
+                }
+            }
+            panic!("{label}: the script reached neither its end nor a message in 64 rounds of 64 steps");
+        };
+        // Oak's lab: the starter ball's confirmation turns Oak (local id 4) before he speaks; his name is the chip, never ITEM BALL.
+        field.actors.load(&field.actor_data, "lab", &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        let oak = world.map("lab").npcs.iter().find(|n| n.local_id == 4).expect("Oak").clone();
+        assert!(!oak.name.is_empty() && oak.graphics == "OBJ_EVENT_GFX_PROF_OAK", "{oak:?}");
+        // The ball's own script, as the player reaches it: BulbasaurBall jumps to ConfirmStarterChoice when the lab's scene variable is 2 (scripts.inc:1077).
+        assert_eq!(chip(&world, "lab", "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall", Some(2)), Some(oak.name.clone()), "the chip is Oak's own name");
+        // An ordinary item ball on a route: no one speaks, no chip.
+        field.actors.load(&field.actor_data, &route, &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        assert_eq!(chip(&world, &route, &found.script, None), None, "{route}: picking up an item ball shows no speaker chip");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
