@@ -5,7 +5,9 @@
 //!   --uninstall                 open straight on the remove page
 //!   --unattended                no window: install (or uninstall) and write a JSON result
 //!     --dir <folder> --rom <gba> --letsgo <nsp> --update <nsp> --keys <prod.keys>
-//!     --no-shortcuts --no-register --fullscreen --keep-save --result <json>
+//!     --no-shortcuts --no-register --register-as <name> --fullscreen --keep-save --result <json>
+//!       --register-as: a test or proof run writes (and reads, and removes) its own Add/Remove Programs entry,
+//!       HKCU\Software\FR3DSetupTest-<name>, never the player's; only with --unattended
 //!   --payload <zip>             use this zip instead of the data appended to the exe
 
 #![cfg_attr(not(test), windows_subsystem = "windows")]
@@ -59,6 +61,25 @@ fn arg_value(args: &[String], name: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
+    // A test or proof run names its own Add/Remove Programs entry; every other run uses the player's.
+    let registry = match (flag("--register-as"), arg_value(&args, "--register-as")) {
+        (true, None) => {
+            install::trail("--register-as needs a name after it");
+            std::process::exit(2);
+        }
+        (true, Some(_)) if !flag("--unattended") => {
+            install::trail("--register-as is for an unattended run only");
+            std::process::exit(2);
+        }
+        (true, Some(name)) => match system::Registry::named(&name) {
+            Ok(r) => r,
+            Err(e) => {
+                install::trail(&e);
+                std::process::exit(2);
+            }
+        },
+        (false, _) => system::Registry::real(),
+    };
     let source = match payload::Source::locate(arg_value(&args, "--payload").map(PathBuf::from)) {
         Ok(s) => s,
         Err(_) => return,
@@ -88,10 +109,10 @@ fn main() {
     install::trail_start(if flag("--unattended") { "unattended" } else { "window" });
     // Clean up after a setup that was killed or lost power mid-import (temporary game data, keys).
     install::trail("removing what an earlier setup left");
-    install::sweep_leftovers();
+    install::sweep_leftovers(&registry);
     install::trail("ready");
     if flag("--unattended") {
-        std::process::exit(unattended(&args, source));
+        std::process::exit(unattended(&args, source, &registry));
     }
     let uninstall = flag("--uninstall");
     let mut viewport = eframe::egui::ViewportBuilder::default()
@@ -119,7 +140,7 @@ fn main() {
 
 /// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns
 /// the exit code (0 only when every requested part worked).
-fn unattended(args: &[String], source: payload::Source) -> i32 {
+fn unattended(args: &[String], source: payload::Source, registry: &system::Registry) -> i32 {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let dir = arg_value(args, "--dir").map(PathBuf::from).unwrap_or_else(system::default_install_dir);
     let result_path = arg_value(args, "--result").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("fr3d-setup-result.json"));
@@ -149,7 +170,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
             })
             .collect();
         // What this setup offers the game in `dir` (D-234), when `dir` is the install Windows names.
-        let update = match (system::installed_made(&dir), system::installed(), source.open()) {
+        let update = match (registry.installed_made(&dir), registry.installed(), source.open()) {
             (Some(installed_made), Some((_, installed_version)), Ok(mut a)) => {
                 let (version, made) = (payload::version(&mut a), payload::made(&mut a));
                 let offer = system::offer((&version, made), (&installed_version, installed_made));
@@ -161,7 +182,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         return 0;
     }
     if flag("--uninstall") {
-        return match install::uninstall(&dir, flag("--keep-save")) {
+        return match install::uninstall(&dir, flag("--keep-save"), registry) {
             Ok(()) => write(true, vec![("Remove".into(), "Done".into(), String::new())]),
             Err(e) => write(false, vec![("Remove".into(), "Failed".into(), e)]),
         };
@@ -212,7 +233,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         desktop: shortcuts,
         // A test or proof run never writes the player's own Add/Remove Programs entry.
         register: !flag("--no-register"),
-        registry: system::Registry::real(),
+        registry: registry.clone(),
         rom,
         letsgo,
         bdsp,
@@ -255,7 +276,7 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
             // A step that does not look at the cancel (a copy into the game's folder) may still be reading the work
             // folder: then it is left for the next start's sweep, never removed from under it.
             if install::wait_finished(&job.status, std::time::Duration::from_secs(60)) {
-                install::sweep_leftovers();
+                install::sweep_leftovers(registry);
             }
             write(false, parts)
         }

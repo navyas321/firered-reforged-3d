@@ -8,9 +8,9 @@ param(
 )
 # Playtest check C11 (kind_of_run "script-run"): one real Setup run on this PC's own game files, into the run's own folder $Out (Setup's
 # install, its TEMP and its result all live under $Out; the owner's installed files are not read). It is installer/test-setup.ps1
-# (install, validate, import, uninstall) with TEMP moved into $Out, so the run leaves its evidence there. Windows has one uninstall entry
-# for the game (HKCU) and every Setup run writes it: test-setup.ps1 exports the real entry, lets Setup replace it for the run and puts
-# its export back at the end; this script exports it too and fails (putting its export back) unless it ends byte for byte as it started.
+# (install, validate, import, uninstall) with TEMP moved into $Out, so the run leaves its evidence there.
+# Windows has one uninstall entry for the game (HKCU): test-setup.ps1 runs Setup with --register-as (its own entry, never the player's), and this script reads the
+# player's entry before and after and fails unless it ends byte for byte as it started. Nothing of the player's is put back: nothing writes it.
 # The files are named, never looked for: -Setup or FR3D_SETUP_EXE, -Rom or FR3D_TEST_ROM (a FireRed file); for the Let's Go part also
 # -LetsGo or FR3D_LETSGO with -Keys or FR3D_KEYS (and -Update or FR3D_LETSGO_UPDATE if there is one). A file that is named and not there
 # is no result, never skipped.
@@ -58,13 +58,7 @@ $ErrorActionPreference = 'Stop'
 $hasAfter = Export-Entry $after
 $same = if ($hadBefore -and $hasAfter) { [IO.File]::ReadAllText($before) -ceq [IO.File]::ReadAllText($after) } else { $hadBefore -eq $hasAfter }
 if (-not $same) {
-    # Put the entry back as it started (the export taken before the run), then fail: the run broke what it must not touch.
-    if (Test-Path -LiteralPath $regPs) { Remove-Item -LiteralPath $regPs -Recurse }
-    if ($hadBefore) {
-        cmd.exe /c "reg.exe import `"$before`" >nul 2>&1"
-        if ($LASTEXITCODE -ne 0) { throw "reg.exe import of $before failed (exit $LASTEXITCODE): put the owner's uninstall entry back by hand" }
-    }
-    Write-Host "the uninstall entry did not end as it started (before: $(if ($hadBefore) { $before } else { 'none' }); after: $(if ($hasAfter) { $after } else { 'none' })); put back from the export taken before the run"
+    Write-Host "the uninstall entry did not end as it started (before: $(if ($hadBefore) { $before } else { 'none' }); after: $(if ($hasAfter) { $after } else { 'none' })): a run wrote the player's entry"
     exit 1
 }
 Write-Host "the uninstall entry ended exactly as it started ($(if ($hadBefore) { 'same export, byte for byte' } else { 'none before, none after' }))"

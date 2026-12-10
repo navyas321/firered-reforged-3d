@@ -122,9 +122,9 @@ impl App {
         };
         // Pictures show a first install in a made-up folder: never this PC's install or its user name.
         let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
-        let installed = if pictures.is_some() { None } else { system::installed_for(here.as_deref(), system::installed(), &version) };
+        let installed = if pictures.is_some() { None } else { system::installed_for(here.as_deref(), system::Registry::real().installed(), &version) };
         // A copy Windows does not name (this setup run from its own game folder) is this setup's own game.
-        let installed_made = installed.as_ref().map_or(0, |(d, _)| system::installed_made(d).unwrap_or(made));
+        let installed_made = installed.as_ref().map_or(0, |(d, _)| system::Registry::real().installed_made(d).unwrap_or(made));
         let dir = match (&installed, pictures.is_some()) {
             (_, true) => PathBuf::from(r"C:\Games\FireRed Reforged 3D"),
             (Some((d, _)), _) => d.clone(),
@@ -795,8 +795,8 @@ impl App {
             }
             Page::Done => {
                 if ui.add(secondary("Back to game files")).clicked() || esc {
-                    self.installed = system::installed().or(self.installed.take());
-                    self.installed_made = self.installed.as_ref().map_or(0, |(d, _)| system::installed_made(d).unwrap_or(self.made));
+                    self.installed = system::Registry::real().installed().or(self.installed.take());
+                    self.installed_made = self.installed.as_ref().map_or(0, |(d, _)| system::Registry::real().installed_made(d).unwrap_or(self.made));
                     self.imports = None;
                     self.page = Page::GameFiles;
                 }
@@ -873,7 +873,7 @@ impl App {
                     let remove = egui::Button::new(RichText::new("Remove").strong().color(Color32::WHITE)).fill(BAD).corner_radius(CornerRadius::same(PILL)).min_size(Vec2::new(120.0, 34.0));
                     if ui.add(remove).clicked() {
                         if let Some((dir, _)) = &self.installed {
-                            match install::uninstall(dir, self.keep_save) {
+                            match install::uninstall(dir, self.keep_save, &system::Registry::real()) {
                                 Ok(()) => self.page = Page::Removed,
                                 Err(e) => self.message = Some(e),
                             }
