@@ -1859,6 +1859,16 @@ def door_panel_entry(mid, jobs, models, out, log):
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
 
 
+def shared_panel_job(meet_jobs, own, keep, mid, entry):
+    """The panel job of an entry whose own door `own` (model record, door) is on a building already placed for another entry: that building's
+    placement (the entry's own door on it). The building was put in `placed_buildings` and `meet_jobs` by the same two statements, so it always has
+    one; if it has none the import stops, naming the entry: a door with no panel is never left silently."""
+    host = next((j for j in meet_jobs if j[1] is own[0] and keep & set(j[0]['keep'])), None)
+    if host is None:
+        raise door_panels.DoorPanelError('%s: the door %s of %s (entry %s) is on a building already placed, but that building has no placement' % (mid, own[1]['node'], own[0]['name'], list(entry['at'])))
+    return (host[0], own[0], entry, own[1])
+
+
 def panel_jobs(placed):
     """door_panel_entry's jobs for the buildings of a map made here: `placed` = (pl, rec, entry, door) of each building drawn (and, for a
     building drawn once for several entries, the entry's own door on it)."""
@@ -2186,11 +2196,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             theirs = building_of(models, *own)
             if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
-                host = next((j for j in meet_jobs if j[1] is own[0] and theirs & set(j[0]['keep'])), None)
-                if host is not None:
-                    shared_panel_jobs.append((host[0], own[0], e, own[1]))
-                else:
-                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed but that building has no placement job: no door panel for this entry')
+                shared_panel_jobs.append(shared_panel_job(meet_jobs, own, theirs, mid, e))
                 report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue

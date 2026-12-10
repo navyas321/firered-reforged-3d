@@ -266,6 +266,33 @@ def test_every_drawn_doorway_of_pallet_and_viridian_gets_its_panel_through_the_o
         assert {path: sorted(pts) for path, pts in seen['sources']} == {path: sorted(pts) for path, pts in want.items()}
 
 
+def test_an_entry_on_a_building_placed_for_another_gets_its_own_panel_and_every_entry_exactly_one():
+    """The wiring import_map has for a made room: one placement per building drawn (meet_jobs), an entry whose own door is on that building
+    takes shared_panel_job; panel_jobs(meet_jobs + shared) gives one job per entry's door, and door_panel_entry sets one panel each."""
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0, keep={(1, 0), (2, 0)})
+    first = dict(at=(3, 4), kind='house')
+    second = dict(at=(5, 4), kind='house')
+    meet_jobs = [(pl, rec, first, rec['doors'][0])]
+    shared = [field.shared_panel_job(meet_jobs, (rec, rec['doors'][1]), {(2, 0)}, 'town', second)]
+    jobs = field.panel_jobs(meet_jobs + shared)
+    assert [j[1]['node'] for j in jobs] == ['door0', 'door1'], 'one job per entry, each its own door'
+    log, seen = [], {}
+    with merging(seen):
+        import tempfile
+        with tempfile.TemporaryDirectory() as out:
+            _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append)
+    assert rep['paired'] == 2
+    assert sum(len(pts) for _, pts in seen['sources']) == 2, 'two panels in all, none doubled'
+
+
+def test_an_entry_on_a_shared_building_with_no_placement_stops_the_import_by_name():
+    import pytest
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    with pytest.raises(field.door_panels.DoorPanelError, match=r'town001_00.*\(entry \[5, 4\]\).*no placement'):
+        field.shared_panel_job([], (rec, rec['doors'][1]), {(2, 0)}, 'town', dict(at=(5, 4), kind='house'))
+
+
 def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     # the building's model unit (50, 50) from its root stands at (11, 22) in a map: scale 2, so cell = groot + 0.02 * unit
