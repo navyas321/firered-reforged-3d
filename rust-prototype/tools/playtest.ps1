@@ -1512,6 +1512,24 @@ function Write-ReadList {
     Save-Json $listPath @($rows) 6
     Say "read-list: $(@($rows).Count) pictures ($(@($rows | Where-Object { -not $_.read }).Count) not read yet) in $listPath"
 }
+# The first life sign of the game a started job runs: its run folder holds a story-progress.json written after the job began (the same signal as
+# run-smoke's -ClockFromFile), or the job has ended without one (a game that died first leaves the wait; the job's own result says why). The wait has
+# no time limit: it is bounded by the job, which ends when its game does. Returns $true for a life sign, $false for a job that ended without one.
+function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
+    $life = Join-Path $Dir 'story-progress.json'
+    $script:LifeSignAt = $null
+    while ($true) {
+        # The write time compared is kept in $script:LifeSignAt, the one value the round's log line prints (no second read of the file).
+        $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+        if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+        if ($Job.State -in 'Completed', 'Failed', 'Stopped') {
+            $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+            if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+            return $false
+        }
+        $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
+    }
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
@@ -1547,8 +1565,12 @@ function Invoke-Round {
                 $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
                 if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
                 if ($i -gt 0) {
-                    Start-Sleep -Seconds 8
-                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
+                    # The first game holds its memory only once it lives: this job starts, and its free-memory check runs, after the first game's first
+                    # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
+                    $prev = $started[$started.Count - 1]
+                    $seen = Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since
+                    Say ("round: {0} {1}{2}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), $(if ($seen) { ", the story-progress.json write time the gate compared: {0:HH:mm:ss.fff}" -f $script:LifeSignAt.ToLocalTime() } else { '' }), $j.run_id)
+                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
                 }
@@ -1560,8 +1582,9 @@ function Invoke-Round {
                 }
                 $specFile = Join-Path (Join-Path $PT '.tmp') ("spec-{0}.json" -f ($j.name))
                 Save-Json $specFile $specObj 6
+                $since = Get-Date
                 $job = Start-Job -ScriptBlock { param($self, $spec) & $self -RunOne -Spec $spec } -ArgumentList $PSCommandPath, $specFile
-                $started += [pscustomobject]@{ job = $job; spec = $j }
+                $started += [pscustomobject]@{ job = $job; spec = $j; since = $since }
                 $i++
             } catch {
                 $refused += [pscustomobject]@{ job = $j; why = "$($_.Exception.Message)" }
