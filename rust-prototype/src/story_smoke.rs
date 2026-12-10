@@ -1099,7 +1099,10 @@ pub(super) fn drive(
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
     // while a line prints is pictured when the box has finished it (field_hud::BoxPrinter, the printer talk_stills and the team check read).
-    let still_now = holds && sm.still_beat != Some(sm.beat) && the_line_is_whole(s.game.dialogue.is_some(), &printer);
+    // And not while the after-battle evolution scene is up (K02.3's story-02, Brock's BOULDERBADGE: the badge is set by the gym's script while the
+    // battle's evolution plays, and the still showed "BULBASAUR is evolving!"): the beat is reached, and pictured, when the scene is over.
+    let evolution_up = evo.blocks_field() || !evo.queue.is_empty();
+    let still_now = holds && sm.still_beat != Some(sm.beat) && a_still_may_be_taken(evolution_up, s.game.dialogue.is_some(), &printer);
     if still_now {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
@@ -1107,7 +1110,8 @@ pub(super) fn drive(
         sm.shots.push(shot);
         sm.still_beat = Some(sm.beat);
     }
-    if !busy && !menus && holds {
+    // A beat is reached once its still is asked for (the still waited for the evolution scene or the line, so is not yet).
+    if !busy && !menus && holds && sm.still_beat == Some(sm.beat) {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -1981,6 +1985,11 @@ fn space_press_due(frame: u32, talking: bool, town_map_allows: bool, still_now: 
     frame % 14 == 0 && talking && town_map_allows && !still_now
 }
 
+/// Whether a beat's still may be taken now: no evolution scene is up, and the box shows a whole line.
+fn a_still_may_be_taken(evolution_up: bool, dialogue: bool, printer: &super::field_hud::BoxPrinter) -> bool {
+    !evolution_up && the_line_is_whole(dialogue, printer)
+}
+
 /// Whether the box shows a whole line: no line is on it, or the printer has printed the page on it (IsTextPrinterActive is false).
 fn the_line_is_whole(dialogue: bool, printer: &super::field_hud::BoxPrinter) -> bool {
     !dialogue || !printer.printing()
@@ -2280,6 +2289,15 @@ mod tests {
             assert!(!super::space_press_due(frame, true, true, true), "frame {frame}: no press on the frame of a still");
             assert!(!super::space_press_due(frame, false, true, false) && !super::space_press_due(frame, true, false, false), "frame {frame}");
         }
+    }
+
+    /// story-still-badge-beat-shows-evolution: no still is taken while the evolution scene is up, whatever the box shows; after it, the line rule holds.
+    #[test]
+    fn a_beats_picture_waits_for_the_evolution_scene_to_end() {
+        let printer = crate::field_hud::BoxPrinter::default();
+        assert!(!super::a_still_may_be_taken(true, false, &printer), "the evolution scene is up: no still");
+        assert!(!super::a_still_may_be_taken(true, true, &printer), "the evolution scene is up with a line on the box: no still");
+        assert!(super::a_still_may_be_taken(false, false, &printer), "nothing up: the still is taken");
     }
 
     /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
