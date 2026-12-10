@@ -124,7 +124,8 @@ pub(super) fn controls(
         };
         let Some(t) = s.world.town_map.as_ref() else { return };
         let section = t.section(screen.cursor.0, screen.cursor.1).to_string();
-        match town_map::fly_destination(&s.world, &section, |f| session.state.events.flag_get(f)) {
+        let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or_else(|| panic!("map {}: no region_map_section, so no page to open the map on", s.game.map)).to_string();
+        match town_map::fly_destination(&s.world, &standing, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
                 // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
                 // team Pokemon on FLY's learner list, else the lent PIDGEOT.
@@ -188,7 +189,7 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let Some(map) = s.world.town_map.as_ref() else { return };
     let fly = screen.fly.is_some();
-    let kinds: Vec<Vec<Kind>> = map.grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
+    let kinds: Vec<Vec<Kind>> = map.grid().iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
     let here = town_map::section_of(&s.world, &s.game.map).map(str::to_string);
     let pad_ui = pad.shows_pad();
     // FL-19: the sections whose sky is open to him are tinted (only while he has FLY).
@@ -236,7 +237,7 @@ pub(super) fn draw(
                     let at = |x: i32, y: i32| (px((8. * x as f32 + 28.) * SCALE), px((8. * y as f32 + 28.) * SCALE));
                     body.spawn((ImageNode::new(server.load(PICTURE)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
                         // FL-19: a light tint over each cell of an open sky, under the icons.
-                        for (y, row) in map.grid.iter().enumerate() {
+                        for (y, row) in map.grid().iter().enumerate() {
                             for (x, sec) in row.iter().enumerate() {
                                 if sky.contains(sec) {
                                     p.spawn((Node { position_type: PositionType::Absolute, left: px((8. * x as f32 + 32.) * SCALE), top: px((8. * y as f32 + 32.) * SCALE), width: px(8. * SCALE), height: px(8. * SCALE), ..default() }, BackgroundColor(Color::srgba(1., 1., 0.7, 0.35))));
@@ -259,7 +260,7 @@ pub(super) fn draw(
                     });
                 } else {
                 parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, ..default() }, |p| {
-                    for (y, row) in map.grid.iter().enumerate() {
+                    for (y, row) in map.grid().iter().enumerate() {
                         p.spawn(Node { flex_direction: FlexDirection::Row, ..default() }).with_children(|r| {
                             for (x, sec) in row.iter().enumerate() {
                                 let mut cell = r.spawn((Node { width: px(CELL), height: px(CELL), ..default() }, BackgroundColor(if sky.contains(sec) { Color::srgb_u8(0xF3, 0xF0, 0xA8) } else { colour(kinds[y][x]) })));

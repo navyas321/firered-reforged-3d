@@ -29,6 +29,8 @@ pub(super) struct BoxPrinter {
     /// Which message is on the box: one script text, its pages as the field gave them, is one message with one printer (AddTextPrinter).
     serial: u64,
     pages: Vec<String>,
+    /// The field's message count when the message on the box began (`Field::messages`).
+    message: u64,
     /// The page of the message on the box.
     index: usize,
     /// The printer is still printing the page (IsTextPrinterActive), and the letters on the box of the page's letters; nothing while no
@@ -51,12 +53,19 @@ impl BoxPrinter {
     /// message. Returns what is on the box.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn print(&mut self, pages: &[String], index: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        self.print_message(0, pages, index, page, dt, speed, new_press, held)
+    }
+    /// `print`, with the field's message count: a count that has moved is a new message even where the pages are the same ones again (the same
+    /// text shown twice in a row, the same item PC line twice), as AddTextPrinter is called again for each.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn print_message(&mut self, message: u64, pages: &[String], index: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
         // The press that turned the page was the printed page's answer (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow takes it);
         // JOY_NEW is over by the next page's first frame, so it does not speed the next page up.
         let turned = self.pages == pages && index != self.index;
-        if self.pages != pages {
+        if self.pages != pages || self.message != message {
             self.serial += 1;
             self.pages = pages.to_vec();
+            self.message = message;
         }
         self.index = index;
         let printed = self.typed.show(self.serial, index, page, dt, speed, new_press && !turned, held);
