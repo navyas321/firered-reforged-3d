@@ -31,6 +31,10 @@ class MaterialAnimError(Exception):
     pass
 
 
+class NoMaterialTable(MaterialAnimError):
+    """The file holds no material table at all: a bone or visibility clip (a door, a lamp), not a broken file."""
+
+
 def _keys(kind, table, width, frames):
     """The keys (frame, value) of a track, by gfbanm._vec_track (the one track-kind reader); `width` 1 for a float, 3 for a colour. A
     fixed track left out of the table is the FlatBuffer default 0. Layouts the decoder was not read from raise."""
@@ -63,7 +67,7 @@ def decode(data):
             raise MaterialAnimError('frames %s, fps %s' % (frames, fps))
         mats = root.table(2)
         if mats is None:
-            raise MaterialAnimError('no material table (root slot 2)')
+            raise NoMaterialTable('no material table (root slot 2)')
         out = {}
         for e in mats.tables(0):
             name = e.string(0)
@@ -238,18 +242,23 @@ def pack_files(romfs, model_names, log=print):
     (the first bone of each buildmodel.gfpak model). Ambient = stem is a model name. A file that holds no material table (a bone clip) is counted
     as bone-only whichever class it is in."""
     base = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
-    ambient, event, bone_only = [], [], []
+    ambient, event, bone_only, broken = [], [], [], []
     for n in sorted(os.listdir(base)):
         if not n.endswith('.gfbanm'):
             continue
         stem = n[:-len('.gfbanm')]
         try:
             moves = bool(decode(open(os.path.join(base, n), 'rb').read())['materials'])
-        except MaterialAnimError:
+        except NoMaterialTable:
             moves = False
+        except MaterialAnimError as x:
+            log(f'animation: shared pack: {n}: not decoded, counted as neither moving nor a bone clip: {x}')
+            broken.append(stem)
+            (ambient if stem in model_names else event).append(stem)
+            continue
         if not moves:
             bone_only.append(stem)
         (ambient if stem in model_names else event).append(stem)
     log(f'animation: shared pack: {len(ambient) + len(event)} file(s): {len(ambient)} ambient (named as their model), {len(event)} event clip(s) not played, '
-        f'{len(bone_only)} move no material (bone clips, counted not built)')
+        f'{len(bone_only)} move no material (bone clips, counted not built), {len(broken)} not decoded (named above)')
     return ambient, event, bone_only
