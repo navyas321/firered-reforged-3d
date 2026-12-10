@@ -991,13 +991,14 @@ pub(super) fn drive(
     if sm.done {
         return;
     }
-    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
-    if !sm.clock.counts(loading.pending(), "scene files and people") {
-        return;
-    }
     // A picture asked for waits for the render side's uploads (flat_check::release_shots), then for its file to be written: the script holds
     // still till it is saved, so it shows the place it was asked for in, and no step after it (nor the run's end) comes before it is on disk.
+    // (The held frames are not counted: the hold comes before the count, as it came before the old counter.)
     if holds(sm, !asked.is_empty()) {
+        return;
+    }
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
         return;
     }
     sm.frames = sm.clock.counted;
