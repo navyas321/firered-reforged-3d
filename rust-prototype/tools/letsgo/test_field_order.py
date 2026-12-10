@@ -18,7 +18,8 @@ def old_order():
 
 def real_world_or_skip():
     import pytest
-    path = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    import game_data
+    path = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
     if not os.path.exists(path):
         pytest.skip('data/world.json is made by the import; not in a clean tree')
 
