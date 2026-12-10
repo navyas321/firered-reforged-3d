@@ -1071,7 +1071,8 @@ def reset_process_state(models, made, mid, out):
     """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
     the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
     the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
-    Run after every map, so the maps of one process never depend on one another, whatever FR3D_LETSGO_FIELD_PART_SIZE is."""
+    Run after every map made by import_map (the plan's maps and the Sevii islands), so the maps of one process never depend on one another,
+    whatever FR3D_LETSGO_FIELD_PART_SIZE is."""
     reset_map_state()
     models.cache.clear()
     _AREA_THINGS.clear()
@@ -1080,10 +1081,9 @@ def reset_process_state(models, made, mid, out):
     gf2glb._FITTED.clear()
     for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
         cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
-    hp = os.path.join(out, mid + '_height.json')
-    if os.path.exists(hp):
-        with open(hp, encoding='utf-8') as f:
-            made[mid] = json.load(f)
+    # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
+    with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
+        made[mid] = json.load(f)
     gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
 
 
@@ -3406,6 +3406,7 @@ def main(romfs, out, work, only=None, log=print):
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
+            reset_process_state(models, made, mid, out)
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:

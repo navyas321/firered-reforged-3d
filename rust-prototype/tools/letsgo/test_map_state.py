@@ -4,6 +4,8 @@ import ast
 import os
 import sys
 
+import pytest
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import import_letsgo_field as f  # noqa: E402
@@ -143,11 +145,20 @@ def test_the_reset_after_a_map_leaves_nothing_a_lone_run_of_the_next_map_would_n
 def test_main_resets_the_process_after_every_map():
     tree = ast.parse(open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read())
     main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
-    loops = [n for n in ast.walk(main) if isinstance(n, ast.For) and any(
-        isinstance(st, ast.Assign) and any(isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'import_map' for c in ast.walk(st)) for st in n.body)]
-    assert len(loops) == 1
-    calls = [getattr(c.func, 'id', None) for st in loops[0].body for c in ast.walk(st) if isinstance(c, ast.Call)]
-    assert 'reset_process_state' in calls and calls.index('import_map') < calls.index('reset_process_state')
+    def makes(n):
+        return any(isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'import_map' for c in ast.walk(n))
+    fors = [n for n in ast.walk(main) if isinstance(n, ast.For) and makes(n)]
+    loops = [n for n in fors if not any(m is not n and isinstance(m, ast.For) and makes(m) for m in ast.walk(n))]
+    assert len(loops) == 2, 'the plan loop and the Sevii islands loop'
+    for loop in loops:
+        calls = [getattr(c.func, 'id', None) for st in loop.body for c in ast.walk(st) if isinstance(c, ast.Call)]
+        assert 'reset_process_state' in calls and calls.index('import_map') < calls.index('reset_process_state')
+
+
+def test_the_reset_stops_by_name_when_the_height_file_is_missing(tmp_path):
+    models = type('M', (), {'cache': {}})()
+    with pytest.raises(FileNotFoundError, match='route16_height.json'):
+        f.reset_process_state(models, {'route16': {}}, 'route16', str(tmp_path))
 
 
 if __name__ == '__main__':
