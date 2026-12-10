@@ -2731,6 +2731,9 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(0x4057).unwrap(), 1); // VAR_MAP_SCENE_VIRIDIAN_CITY_MART
         assert_eq!(state.events.var_get(0x4055).unwrap(), 5); // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB
 
+        // Owner D-1056: Daisy's gift is owed (Modern) only once the parcel is delivered and while the map is not held; her own script
+        // (what leaving Route 1 runs) gives it once, and then nothing is owed.
+        assert!(!state.daisy_gift_due(&core), "the parcel is not delivered yet");
         // Now run Oak's lab dex scene with the parcel delivered
         state.events.var_set(0x800c, 2).unwrap(); // VAR_FACING = DIR_NORTH
         let mut vm_oak =
@@ -2754,6 +2757,32 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(0x4051).unwrap(), 1); // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN
         assert_eq!(state.events.var_get(0x4058).unwrap(), 1); // VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE
         assert_eq!(state.events.var_get(0x4054).unwrap(), 1); // VAR_MAP_SCENE_ROUTE22
+        // Parcel delivered, no Town Map: Daisy's gift is owed; her own GiveTownMap script (the one leaving Route 1 runs) gives the map, once.
+        assert!(!state.has_town_map(&core) && state.daisy_gift_due(&core));
+        let mut vm = Vm::start(&field, crate::core::DAISY_GIFT_SCRIPT).unwrap();
+        let mut steps = 0;
+        loop {
+            match vm.run(&field, &core, &mut state, 32).unwrap() {
+                Step::End => break,
+                Step::Budget => {}
+                Step::Host(_host) => {}
+            }
+            steps += 1;
+            assert!(steps < 200, "Daisy's gift took too many steps");
+        }
+        assert!(state.has_town_map(&core), "the Town Map is in the bag");
+        assert!(!state.daisy_gift_due(&core), "nothing is owed once the map is held");
+        // Only the step that leaves Route 1 runs it (owed again would be true here: so the map was taken out for the check).
+        let mut owed = state.clone();
+        owed.bag = crate::core::State::new(&core, 42, 1234).bag;
+        assert!(owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "pallet") && owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "viridian"));
+        assert!(!owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, crate::core::ROUTE_1), "still on Route 1");
+        assert!(!owed.daisy_gift_on_leaving(&core, "pallet", "viridian"), "not leaving Route 1");
+        assert!(!state.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "pallet"), "the map is held: once");
+        let mut original = state.clone();
+        original.rules = Some(crate::core::Rules::firered());
+        original.bag = crate::core::State::new(&core, 42, 1234).bag;
+        assert!(!original.has_town_map(&core) && !original.daisy_gift_due(&core), "FireRed original owes no gift");
     }
 
     /// BL-2861 T6 (D-41): Mom's "rest a while" branch runs to its end through the engine and heals.

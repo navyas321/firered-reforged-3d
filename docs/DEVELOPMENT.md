@@ -96,7 +96,7 @@ The one timed first install on record is the published v0.19.4 Setup on 12-10 (a
 
 ### When an import changes what it makes: add a row
 
-`installer/recipes.json` lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
+Setup's recipe table lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
 the `rows` its import is made by. Setup writes the ids of those rows into the group's note
 (`import.json` beside the files) and makes a group again for a player when the table has a row the
 note lacks. So when a change to an importer changes what a group's files are, add **one row file**,
@@ -108,11 +108,11 @@ and nothing else:
 {"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs", "at": "0.20.0"}
 ```
 
-then run `python tools/join_recipes.py` and commit the file it writes, `installer/recipes.json`. That is the
-table every reader (Setup, the game, the tools) reads, and it is **never edited by hand**: a test fails when
-it is not the join of the row files (`python tools/join_recipes.py --check` says the same). Two pull requests
-that add rows never conflict in the row files (different names). The rule at a merge: on a conflict in
-`installer/recipes.json` take the line's side, make your row a file, run `tools/join_recipes.py`.
+and that is all. The table every reader (Setup, the game, the tools) reads is made from the row files by the
+build (`tools/join_recipes.py`, run by the game's and Setup's `build.rs` into their own output folder, and by the
+Python tools through `join()`); it is in no commit and nothing joins it by hand, so a pull request that adds a row
+touches only its own file and never conflicts with another. Python must be on the PATH of every build; a build
+without it stops with "recipes: ...", never with an empty or old table.
 
 - `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
   same one and the order they merge in does not matter. Never a number.
@@ -230,18 +230,10 @@ Until then work merges with `VERSION` unchanged; CI builds call themselves `<VER
 **What counts as a release pull request:** one from a `release/...` branch, or any pull request into
 `main` whose `VERSION` has no published tag yet. Either way CI compiles the game's and Setup's own code
 fresh and takes Bevy and the other crates from the build cache that the last push to `main` saved, gives it
-the release's own version, and runs the update test. Only pushes to `main` and to the working line save a
+and the release's own version. Only pushes to `main` and to the working line save a
 build cache; a pull request (and a run started by hand) only reads one, and the run's summary says so when none was read (the build then
 takes about twenty minutes longer). `keep-cache.yml` reads `main`'s entry every third day so that GitHub
-keeps it between releases. The reviewer names the run whose update-test step passed: the same
-commit in two pull requests carries the first one's green check.
-
-**The update test runs in CI, not on the development PC.** On every release pull request and tag
-build, CI downloads the last published release, lets that version's own game write a save, updates
-over it with the file just built, and fails unless the save and settings come through byte-identical
-and read the same in the new game (`installer\test-update.ps1`). Nobody has to fetch a file or
-approve a download for a release. To carry a real save through as well, run the same script locally:
-`installer\test-update.ps1 -Previous <last release's setup> -Setup <new setup> -Save <native-state.json> -Config <config.ini>`.
+keeps it between releases. The same commit in two pull requests carries the first one's green check.
 
 **Every release pull request also brings the README up to date.** Read it from the first line to the
 last, every section, and change whatever this release adds, changes or removes: what is new moves from

@@ -194,6 +194,7 @@ pub(super) fn shine(
 }
 
 /// D-562: the light in a room's way out takes the colour of the hour outside (warm by day, dim blue at night), whatever the room's own light.
+/// Its material adds the colour over what lies behind it (presentation.rs `exit_material`), so the opening glows and stays see-through.
 pub(super) fn exit_light(
     session: Res<persistence::Session>,
     pin: Res<HourPin>,
