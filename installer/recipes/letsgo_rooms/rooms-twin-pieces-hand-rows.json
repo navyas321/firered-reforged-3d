@@ -1,0 +1,10 @@
+{
+  "id": "rooms-twin-pieces-hand-rows",
+  "areas": [
+    "route25_sea_cottage",
+    "route11_gate_2f"
+  ],
+  "changes": "In the rooms, a part that is two twins joined by a tube (BILL's machine at the Sea Cottage, the binoculars at the Route 11 gate's 2F) now offers each twin as its own piece, the tube left out",
+  "gains": "each twin of BILL's machine and of the Route 11 binoculars as a piece of its own",
+  "at": "0.20.0"
+}
