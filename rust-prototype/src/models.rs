@@ -1298,7 +1298,7 @@ fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
     Some((v3("lo")?, v3("hi")?))
 }
 /// The sidecar of a cut piece (assets/<anim path>, next to rooms.json's `letsgo/rooms` folder): one that cannot be read or is off the layout is an
-/// error that names the piece, not a still piece. Tracks the game does not play are listed.
+/// error that names the piece (logged; the piece is then drawn still, never with a guessed clip). Tracks the game does not play are listed.
 fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Option<std::sync::Arc<super::scene_anim::SceneAnimData>> {
     let Some(assets) = rooms_json.ancestors().nth(3) else {
         error!("piece animation {kind}: {} has no assets folder above it", rooms_json.display());
