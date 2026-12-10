@@ -1075,9 +1075,11 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if !whole {
             cmd.arg("--only").arg(scripts.join(","));
         }
-        if let Some(maps) = &field_maps {
-            cmd.env("FR3D_LETSGO_FIELD_MAPS", maps);
-        }
+        // Set for an update's areas and for nothing else: a variable the player's own environment holds must not narrow a whole run.
+        match &field_maps {
+            Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
+            None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
+        };
         // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
             if let Some((i, name)) = letsgo_stage(seen, &scripts) {
