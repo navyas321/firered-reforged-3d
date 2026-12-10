@@ -4957,7 +4957,7 @@ RATTATA") } else { name.to_string() };
     }
 
     /// Finding text-speed-waitmessage-in-frames: a waitmessage counts the printer's own game frames (Cmd_waitmessage), not the beat clock, which
-    /// stands still in a hold (MO-22). A line waited 120 frames is counted 120 frames after it was printed, hold or no hold (the next beat starts on the frame after); it is up at 118.
+    /// stands still in a hold (MO-22). A line waited 120 frames is counted 120 frames after it was printed, hold or no hold (the next beat starts on the frame after).
     #[test]
     fn a_waitmessage_counts_game_frames_not_the_beat_clock_a_hold_stills() {
         let frame = firered_native_prototype::talk::FRAME_SECS;
