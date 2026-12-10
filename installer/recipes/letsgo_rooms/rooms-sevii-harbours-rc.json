@@ -1,0 +1,17 @@
+{
+  "id": "rooms-sevii-harbours-rc",
+  "areas": [
+    "one_island_harbor",
+    "two_island_harbor",
+    "three_island_harbor",
+    "four_island_harbor",
+    "five_island_harbor",
+    "six_island_harbor",
+    "seven_island_harbor",
+    "navel_rock_harbor",
+    "birth_island_harbor"
+  ],
+  "changes": "the nine Sevii harbours (One to Seven Island, Navel Rock and Birth Island) in the walls and floor of Let's Go's Saffron gate, with the screen by the door, the pier and the sea as FireRed lays them",
+  "gains": "the Sevii harbours as real rooms",
+  "at": "0.20.0"
+}
