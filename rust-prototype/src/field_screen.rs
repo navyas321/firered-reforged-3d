@@ -309,6 +309,11 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
+    /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
+    pub(super) messages: u64,
+    /// The item PC's last show was its quantity question (an arrow on it is the same message).
+    item_pc_was_asking: bool,
     /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
@@ -545,6 +550,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            messages: 0,
+            item_pc_was_asking: false,
             easy_chat: None,
             braille_cursor: None,
             braille_reading: None,
@@ -732,6 +739,7 @@ impl Field {
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
         self.item_pc = None;
+        self.item_pc_was_asking = false;
         self.easy_chat = None;
         self.braille_cursor = None;
         self.braille_reading = None;
@@ -3034,7 +3042,14 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
     use firered_native_prototype::item_pc::{Out, SHOWN};
     let Some(flow) = field.item_pc.as_ref() else { return };
     let name = field.name.clone();
-    match flow.out(&session.data, &session.state) {
+    let out = flow.out(&session.data, &session.state);
+    // Each new thing the PC says is a message; an arrow on the quantity question only changes the amount.
+    let asking = matches!(out, Out::Ask { .. });
+    if !(asking && field.item_pc_was_asking) {
+        field.messages += 1;
+    }
+    field.item_pc_was_asking = asking;
+    match out {
         Out::List(l) => {
             let first_line = l.lines.get(l.start.min(l.lines.len().saturating_sub(1))).cloned().unwrap_or_default();
             // The menus stand at the top left as the PC's list does; an item list to its right (item_pc.c's window).
@@ -4761,6 +4776,7 @@ pub(super) fn update(
                         field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
+                        field.messages += 1;
                     }
                     // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame with the text in the braille font (the cells as
                     // braille patterns); the script waits for its button by itself.

@@ -2655,7 +2655,7 @@ fn hud(
             }
             let at_once = field.item_pc_active() && field.choice().is_some() && !field.item_pc_asking();
             // TEXT SPEED's INSTANT is the setting 3 (talk::SPEEDS).
-            let mut printed = printer.print(&keyed, *i, question, dt, if at_once { 3 } else { speed }, new_press, held);
+            let mut printed = printer.print_message(field.messages, &keyed, *i, question, dt, if at_once { 3 } else { speed }, new_press, held);
             printed.push_str(amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
@@ -3258,5 +3258,27 @@ mod item_pc_question_tests {
         }
         assert!(letters.windows(2).all(|w| w[1] >= w[0]), "the letters on the box never go back: {letters:?}");
         assert!(letters[7] > letters[2], "it kept printing across the presses: {letters:?}");
+    }
+}
+
+/// TEXT SPEED: the same pages shown twice in a row are two messages when the field counted two (a repeated message, the same item PC line
+/// twice): the second is printed again from its first letter, not passed on as the first's finished page.
+#[cfg(test)]
+mod message_identity_tests {
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_same_pages_under_a_new_message_count_are_printed_again() {
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        for _ in 0..30 {
+            printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        let before = printer.progress().0;
+        assert!(before > 3, "the first message has printed some letters: {before}");
+        printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 >= before, "the same message goes on");
+        printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 < before, "a new message count starts the printer again: {} letters", printer.progress().0);
     }
 }
