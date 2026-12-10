@@ -661,7 +661,9 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
     & git -C $pfWt checkout -q -- installer/recipes.json
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
-    Check ($pfProveNoAssets -notmatch 'no assets folder named' -and $pfProveNoAssets -notmatch 'preflight:') '-Prove of a record of a check that runs no game, with no -Assets, is not refused for lacking them'
+    $pfProveNoCode = $LASTEXITCODE
+    # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -ne 0 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -831,18 +833,45 @@ foreach ($c in $naCases) {
     $naA = $c.args
     $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
     $naCode = $LASTEXITCODE
-    Check ($naCode -ne 0 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
-# A run that never reads assets is not refused for lacking -Assets: a foot-slide check (the same kind as cargo-test: no game) and a -Round -NoLegs go on
-# past the assets question (the named stop does not fire; what they do after it is their own business).
+# A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: the same exit code and the same output (digits aside).
 $nxWt = Join-Path $top 'na-wt'
 New-Item -ItemType Directory -Force (Join-Path $nxWt 'rust-prototype') | Out-Null
-'{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" }, { "id": "C10", "title": "a unit test set", "written": true, "kind_of_run": "cargo-test" } ] }' | Set-Content -Encoding ascii (Join-Path $nxWt 'rust-prototype\playtest-route.json')
-foreach ($nx in @(@{ name = '-Check of a foot-slide check'; args = @('-Check', '-Id', 'C09') }, @{ name = '-Check of a cargo-test check'; args = @('-Check', '-Id', 'C10') }, @{ name = '-Round -NoLegs'; args = @('-Round', '-NoLegs') })) {
+'{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $nxWt 'rust-prototype\playtest-route.json')
+& git -C $nxWt init -q
+& git -C $nxWt add rust-prototype/playtest-route.json
+& git -C $nxWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+$nxAssets = Join-Path $top 'na-assets'
+New-Item -ItemType Directory -Force $nxAssets | Out-Null
+foreach ($nx in @(@{ name = '-Round -NoLegs'; args = @('-Round', '-NoLegs'); verdict = '' })) {
     $nxA = $nx.args
     $nxOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @nxA -Wt $nxWt 2>&1 | Out-String
-    Check ($nxOut -notmatch 'no assets folder named' -and $nxOut -notmatch 'preflight:') "no -Assets: $($nx.name) is not refused for lacking an assets folder it never reads"
+    $nxCode = $LASTEXITCODE
+    $nxWith = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @nxA -Wt $nxWt -Assets $nxAssets 2>&1 | Out-String
+    $nxWithCode = $LASTEXITCODE
+    $nxNorm = { param($t) (($t -replace '\d+', '#') -replace '\s+', ' ').Trim() }
+    Check ($nxOut -notmatch 'no assets folder named' -and $nxCode -eq $nxWithCode -and (& $nxNorm $nxOut) -eq (& $nxNorm $nxWith) -and (& $nxNorm $nxOut) -match $nx.verdict) "no -Assets: $($nx.name) ends as it does with one (exit $nxCode, the same output: $((& $nxNorm $nxOut).Substring(0, [Math]::Min(80, (& $nxNorm $nxOut).Length))))"
 }
+# A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
+$fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
+$fsCode = $LASTEXITCODE
+Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'install-copy-0\.19\.4') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
+# A waiting proof saved with an empty assets field (an old file) is not played on a made-up folder: the round that picks it up stops by name (exit 1).
+$waWt = Join-Path $top 'wa-wt'
+New-Item -ItemType Directory -Force (Join-Path $waWt 'rust-prototype') | Out-Null
+'{ "legs": [ { "id": "L01", "title": "a leg", "written": true, "kind": "leg", "end": "E1" } ], "checks": [] }' | Set-Content -Encoding ascii (Join-Path $waWt 'rust-prototype\playtest-route.json')
+& git -C $waWt init -q
+& git -C $waWt add rust-prototype/playtest-route.json
+& git -C $waWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+'{"id":"BUG-0wa0c011","leg":"L01","kind":"stuck","signature":"stuck|L01|E1","count":1,"commit":"","text":"planted"}' | Set-Content -Encoding ascii (Join-Path $naOpen 'BUG-0wa0c011.json')
+$waDir = Join-Path $env:FR3D_PLAYTEST_DIR 'waiting'
+New-Item -ItemType Directory -Force $waDir | Out-Null
+'{"id":"BUG-0wa0c011","exe":"' + ($naExe.Replace([string][char]92, '/')) + '","wt":"' + ($waWt.Replace([string][char]92, '/')) + '","assets":"","pr":"","queued":"2026-12-10T00:00:00Z","resume_state":"","resume_after":"","reached_seen":[]}' | Set-Content -Encoding ascii (Join-Path $waDir 'BUG-0wa0c011.json')
+$waOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $waWt 2>&1 | Out-String
+$waCode = $LASTEXITCODE
+Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'install-copy-0\.19\.4') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
+Remove-Item -LiteralPath (Join-Path $waDir 'BUG-0wa0c011.json') -Force
 $naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'
 

@@ -1794,7 +1794,8 @@ function Invoke-Close {
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
-    $script:AssetsDir = if ($isTest) { "$Assets" } else { Get-AssetsDir }   # a cargo-test or foot-slide check reads no assets
+    # A cargo-test check reads no assets; a foot-slide check plays no game but measures the made models in assets/models, so it names the folder too.
+    $script:AssetsDir = if ($isTest -and "$(Pick $Rr.raw @('kind_of_run') 'smoke')" -ne 'foot-slide') { "$Assets" } else { Get-AssetsDir }
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
     $ranOn = ''
@@ -2679,6 +2680,7 @@ function Invoke-Check {
                 Say "${cid}: NOT A RESULT, $($_.Exception.Message)"
                 continue
             }
+            if ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -eq 'foot-slide') { $script:AssetsDir = Get-AssetsDir; $build.assets = $script:AssetsDir }   # it measures the made models in assets/models
         } else {
             $build.exe = (Get-ExePath)
             $script:AssetsDir = Get-AssetsDir
