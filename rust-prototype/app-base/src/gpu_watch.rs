@@ -259,7 +259,7 @@ pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render
             }
         }
         // An error nobody asked for ends the game at the first one, by name (a validation error is a fault of the game's own pass or shader:
-        // it must not run on, 28,000 times, until memory is gone): the stop text names the kind, the pass and the shader.
+        // it must not run on, 28,000 times, until memory is gone): the stop text names the kind, the time and wgpu's whole text of the error.
         let text = firered_native_prototype::surface_guard::uncaptured_stop_text(kind, since_start(), &error);
         firered_native_prototype::crash_log::record("graphics error (the game stops)", &text);
         panic!("{text}");

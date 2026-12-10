@@ -68,16 +68,10 @@ pub fn is_surface_panic(message: &str) -> bool {
 }
 
 /// The text the game stops with for an error wgpu reports that no one asked for (`Device::on_uncaptured_error`): any such error ends the
-/// game at the first one, by name. `kind` is the first word of its Debug form (`OutOfMemory`, `Validation`, `Internal`); the error's own
-/// text and every cause under it are kept, because wgpu writes the pass, the pipeline and the shader labels into those causes.
-pub fn uncaptured_stop_text(kind: &str, ms: u128, error: &dyn std::error::Error) -> String {
-    let mut text = error.to_string();
-    let mut cause = error.source();
-    while let Some(c) = cause {
-        text.push_str(&format!(": caused by: {c}"));
-        cause = c.source();
-    }
-    format!("wgpu {kind} error {ms} ms after the start: {text}")
+/// game at the first one, by name. `kind` is the first word of its Debug form (`OutOfMemory`, `Validation`, `Internal`). wgpu's own text of the
+/// error already holds its whole cause tree (the command, the pass or encoder label, the pipeline or bind group and the sizes), so it is kept as it is.
+pub fn uncaptured_stop_text(kind: &str, ms: u128, error: &dyn std::fmt::Display) -> String {
+    format!("wgpu {kind} error {ms} ms after the start: {error}")
 }
 
 #[cfg(test)]
@@ -114,31 +108,26 @@ mod tests {
         assert!(!is_surface_panic("index out of bounds: the len is 3 but the index is 7"));
     }
 
-    #[derive(Debug)]
-    struct Cause(&'static str);
-    impl std::fmt::Display for Cause {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
-    }
-    impl std::error::Error for Cause {}
-    #[derive(Debug)]
-    struct Outer(&'static str, Cause);
-    impl std::fmt::Display for Outer {
-        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
-    }
-    impl std::error::Error for Outer {
-        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.1) }
-    }
-
-    /// A validation error stops the game with its kind, the time, its own text and every cause under it (the pass and the shader).
+    /// A validation error stops the game with its kind, the time and wgpu's whole text (here the text wgpu 26 writes for a binding that is
+    /// smaller than the shader expects: the command, the pass and the sizes).
     #[test]
-    fn an_uncaptured_validation_error_stops_the_game_naming_the_pass_and_the_shader() {
-        let error = Outer(
-            "Validation Error: Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0",
-            Cause("In a draw command, in render pass `main_opaque_pass_3d`, with shader `letsgo_field.wgsl`"),
-        );
+    fn an_uncaptured_validation_error_stops_the_game_with_wgpus_whole_text() {
+        let error = "Validation Error
+
+Caused by:
+  In a draw command, kind: Draw
+    In render pass `main_opaque_pass_3d`
+      Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0
+";
         assert_eq!(
             uncaptured_stop_text("Validation", 1234, &error),
-            "wgpu Validation error 1234 ms after the start: Validation Error: Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0: caused by: In a draw command, in render pass `main_opaque_pass_3d`, with shader `letsgo_field.wgsl`"
+            "wgpu Validation error 1234 ms after the start: Validation Error
+
+Caused by:
+  In a draw command, kind: Draw
+    In render pass `main_opaque_pass_3d`
+      Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0
+"
         );
     }
 }
