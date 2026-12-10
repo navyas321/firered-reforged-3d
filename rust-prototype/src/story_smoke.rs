@@ -657,7 +657,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
 }
 
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
-fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
+pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
     use firered_native_prototype::item_use;
     list.iter()
         .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
@@ -1222,7 +1222,7 @@ pub(super) fn drive(
                 } else {
                     return;
                 }
-            } else if let Some(open) = &battle.bag {
+            } else if let (Some(open), None) = (&battle.bag, &battle.team) {
                 // D-1014: the BAG is up for a healing item, as a player uses it: to the ITEMS pocket, the dearest potion's row of the page,
                 // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
