@@ -528,6 +528,19 @@ def is_tree_layer(layer):
             return True
     return False
 _trees={}
+def door_metatiles():
+    """FireRed's door table (src/field_door.c sDoorGraphics) as the metatile numbers it names, by the sound its door makes: GetDoorGraphics
+    finds a warp door's animation by the metatile at its cell, GetDoorSoundEffect (field_door.c) says SE_SLIDING_DOOR for DOOR_SOUND_SLIDING and
+    SE_DOOR for DOOR_SOUND_NORMAL. A metatile in neither list has no door animation. The labels are include/constants/metatile_labels.h's."""
+    labels_h={m.group(1):int(m.group(2),16) for m in re.finditer(r'^#define\s+(METATILE_\w+)\s+(0x[0-9A-Fa-f]+)',read('include/constants/metatile_labels.h').decode('utf-8'),re.M)}
+    out=dict(normal=[],sliding=[])
+    for label,sound in re.findall(r'^\s*\{(METATILE_\w+),\s*DOOR_SOUND_(NORMAL|SLIDING),',read('src/field_door.c').decode('utf-8'),re.M):
+        out[sound.lower()].append(labels_h[label])
+    rows=re.findall(r'^\s*\{METATILE_\w+,',read('src/field_door.c').decode('utf-8'),re.M)
+    if len(rows)!=len(out['normal'])+len(out['sliding']) or not rows:
+        raise ValueError(f"src/field_door.c: sDoorGraphics has {len(rows)} rows, {len(out['normal'])+len(out['sliding'])} of them read with a sound DOOR_SOUND_NORMAL or DOOR_SOUND_SLIDING")
+    return {k:sorted(set(v)) for k,v in out.items()}
+DOOR_METATILES=door_metatiles()
 def tree_metatiles(primary,secondary):
     """Every metatile number of a map with these two tilesets that draws a tree (secondary numbers from 640)."""
     key=(primary,secondary)
@@ -1390,6 +1403,8 @@ for name,id in NAMES.items():
                      tilesets=[TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']]],
                      # The metatiles that draw FireRed's tree (tree_metatiles above): the game puts a tree or
                      # undergrowth on a blocked cell of these, never on an open one
+                     # FireRed's door table (door_metatiles above): the metatiles a warp door's animation is found by, by the sound it makes (normal door or sliding)
+                     door_metatiles=DOOR_METATILES,
                      tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
                      if original['map_type']!='MAP_TYPE_INDOOR' else [],
                      # The metatiles of each kind of blocked cell (kind_metatiles above): a round bush or hedge, a post or railing,
