@@ -3987,31 +3987,47 @@ mod tests {
     /// get the room's floor. With the piece drawn, the well stays open. Every built room, through the real plan and `look`.
     #[test]
     fn a_stairwell_whose_stairs_piece_is_left_out_keeps_the_rooms_floor() {
-        use super::{RoomArt, RoomLook};
+        use super::{RoomArt, RoomLook, RoomPiece};
         use bevy::prelude::*;
         use std::collections::HashMap;
         use firered_native_prototype::rooms;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
         let mut wells = 0;
+        let mut seen: Vec<String> = Vec::new();
         for map in world.maps.iter().filter(|m| rooms::built(m)) {
             let plan = rooms::plan(map);
             let down: Vec<&rooms::Piece> = plan.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).collect();
             if down.is_empty() {
                 continue;
             }
-            let mut art = RoomArt::default();
-            art.rooms.insert(
-                map.source.clone(),
-                RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
-            );
-            let (_, left_out) = art.look(map).expect("a look");
+            let look_with = |drawn: bool| {
+                let mut art = RoomArt::default();
+                let pieces: HashMap<String, RoomPiece> = if drawn {
+                    down.iter()
+                        .map(|p| (p.kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
+                        .collect()
+                } else {
+                    HashMap::new()
+                };
+                art.rooms.insert(
+                    map.source.clone(),
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() },
+                );
+                art.look(map).expect("a look").1
+            };
+            let (left_out, drawn) = (look_with(false), look_with(true));
             for p in &down {
                 for c in &p.cells {
                     assert!(left_out.floor.contains(c), "{} {c:?}: a way-down stairs piece left out leaves the room's floor, not a hole", map.source);
                     assert!(!plan.floor.contains(c), "{} {c:?}: the plan itself keeps the well open for a drawn piece", map.source);
+                    assert!(!drawn.floor.contains(c), "{} {c:?}: a room that draws its stairs piece keeps the well open", map.source);
                     wells += 1;
                 }
             }
+            seen.push(map.source.clone());
+        }
+        for room in ["SilphCo_2F", "SilphCo_4F"] {
+            assert!(seen.iter().any(|s| s == room), "{room} is a built room with a way-down stairs piece: seen {seen:?}");
         }
         assert!(wells > 0, "a built room has a stairwell");
     }
