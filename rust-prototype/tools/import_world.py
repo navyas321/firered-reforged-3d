@@ -1497,7 +1497,15 @@ seviis=seviis[:seviis.index('};')]
 def sevii_sections(index):
     body=re.search(r'\[REGIONMAP_SEVII%s - 1\]\s*=\s*\{(.*?)MAPSEC_NONE'%index,seviis,re.S)
     return re.findall(r'MAPSEC_\w+',body.group(1))
-pages=[dict(id=pid,grid=page_grid(file),**(dict(sections=sevii_sections(idx)) if idx else {})) for pid,file,idx in PAGES]
+pages=[dict(id=pid,grid=page_grid(file),sections=sevii_sections(idx) if idx else []) for pid,file,idx in PAGES]
+# InitRegionMapType (region_map.c 1032-1045) looks a section from SEVII_MAPSEC_START (= MAPSEC_ONE_ISLAND, in region_map_sections.json's order) up in
+# sSeviiMapsecs and would run past the array for one in no list: stop on a map whose section is such.
+_all_sections=[e['id'] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections']]
+_sevii_start=_all_sections.index('MAPSEC_ONE_ISLAND')
+_listed={s for pg in pages for s in pg['sections']}
+for _m in maps:
+    _sec=_m['region_section']
+    assert _sec not in _all_sections[_sevii_start:] or _sec in _listed,_m['id']+': section '+_sec+' is from SEVII_MAPSEC_START on and in no sSeviiMapsecs list (region_map.c 1032-1045 would read past the array)'
 grid=pages[0]['grid']
 visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):region_c.index('static u8 GetDungeonMapsecType(u8 mapsec)')])}
 heal_ids=[h['id'] for h in heal]

@@ -26,8 +26,8 @@ pub struct Page {
     pub id: String,
     /// LAYER_MAP, row by row: the section of each of the 22 by 15 cells.
     pub grid: Vec<Vec<String>>,
-    /// A Sevii page's own list of sections (region_map.c sSeviiMapsecs): a player standing in one is on this page when the map opens.
-    #[serde(default)]
+    /// A Sevii page's own list of sections (region_map.c sSeviiMapsecs): a player standing in one is on this page when the map opens. Kanto's
+    /// page has an empty list; the import writes it for every page, and a world without it does not load.
     pub sections: Vec<String>,
 }
 
@@ -77,7 +77,7 @@ pub enum Refusal {
 impl TownMap {
     /// The Kanto page's grid (the first page): what a map without the Sevii pages is.
     pub fn grid(&self) -> &[Vec<String>] {
-        self.pages.first().map_or(&[], |p| p.grid.as_slice())
+        self.pages.first().expect("the town map has no Kanto page").grid.as_slice()
     }
     pub fn width(&self) -> i32 {
         self.grid().first().map_or(0, |r| r.len() as i32)
@@ -97,24 +97,23 @@ impl TownMap {
         self.pages.get(page).and_then(|p| p.grid.get(y as usize)).and_then(|r| r.get(x as usize)).map_or(NONE, String::as_str)
     }
     /// InitRegionMapType (region_map.c 1007-1050): the page the map opens on is the Sevii page whose list holds the section the player
-    /// stands in, else Kanto's.
+    /// stands in (the loop at 1032-1045, which only looks for a section from SEVII_MAPSEC_START on), else Kanto's. A section from
+    /// SEVII_MAPSEC_START on that is in no list (only MAPSEC_SPECIAL_AREA, no map's) would run the C loop past its array: the import stops on it
+    /// (import_world.py), so it never gets here.
     pub fn start_page(&self, section: &str) -> usize {
         self.pages.iter().position(|p| p.sections.iter().any(|s| s == section)).unwrap_or(0)
     }
-    /// The pages the player can show: only Kanto's without FLAG_SYS_SEVII_MAP_123 (no switch button, InitRegionMapType 1028); with it Kanto
-    /// and Sevii 1-2-3; with FLAG_SYS_SEVII_MAP_4567 all four (InitSwitchMapMenu 1556-1559: maxSelection 3, 1 or 0).
-    /// The page the player stands on is always one of them: InitRegionMapType opens the map on it whatever the flags say (1028-1048), so
-    /// `standing` (the section the player is in) adds `start_page(standing)` when the flags alone do not open it.
+    /// The pages the player can show. Without FLAG_SYS_SEVII_MAP_123 there is no switch button (InitRegionMapType 1028-1029), so the map shows
+    /// the one page it opened on (1047-1048: selectedRegion = playersRegion = `start_page(standing)`), never another. With the flag: Kanto and
+    /// Sevii 1-2-3; with FLAG_SYS_SEVII_MAP_4567 all four (InitSwitchMapMenu 1556-1559: maxSelection 3, 1 or 0); the page the player stands on
+    /// is one of them too, whatever the flags say, since the map opens on it.
     pub fn open_pages(&self, standing: &str, flag: impl Fn(u16) -> bool) -> Vec<usize> {
-        let last = if !flag(self.unlock.sevii_123) {
-            0
-        } else if flag(self.unlock.sevii_4567) {
-            3
-        } else {
-            1
-        };
-        let mut open: Vec<usize> = (0..self.pages.len().min(last + 1)).collect();
         let here = self.start_page(standing);
+        if !flag(self.unlock.sevii_123) {
+            return vec![here];
+        }
+        let last = if flag(self.unlock.sevii_4567) { 3 } else { 1 };
+        let mut open: Vec<usize> = (0..self.pages.len().min(last + 1)).collect();
         if !open.contains(&here) {
             open.push(here);
         }
@@ -165,7 +164,7 @@ impl TownMap {
             return Vec::new();
         }
         let mut cells = Vec::new();
-        for (y, row) in self.pages.get(page).map_or(&[][..], |p| p.grid.as_slice()).iter().enumerate() {
+        for (y, row) in self.pages.get(page).unwrap_or_else(|| panic!("the town map has no page {page}")).grid.iter().enumerate() {
             for (x, section) in row.iter().enumerate() {
                 if self.kind(section, true, &flag) == Kind::Visited {
                     cells.push((x as i32, y as i32));
@@ -325,7 +324,11 @@ mod tests {
         assert!(t.has_switch(|f| f == 10));
         assert_eq!(t.open_pages(NONE, |f| f == 10 || f == 11), vec![0, 1, 2, 3]);
         assert_eq!(t.open_pages(NONE, |f| f == 11), vec![0], "the second flag alone gives no switch button, so no page");
-        assert_eq!(t.open_pages("MAPSEC_NAVEL_ROCK", |_| false), vec![0, 2], "the page the player stands on is open whatever the flags say (InitRegionMapType)");
+        // Standing on Navel Rock without the first flag: no switch button, so the map shows that page and only that page (1028-1029, 1047-1048).
+        assert_eq!(t.open_pages("MAPSEC_NAVEL_ROCK", |_| false), vec![2]);
+        assert_eq!(t.open_pages("MAPSEC_NAVEL_ROCK", |f| f == 11), vec![2]);
+        // With the first flag its page is open as well as Kanto's and Sevii 1-2-3.
+        assert_eq!(t.open_pages("MAPSEC_NAVEL_ROCK", |f| f == 10), vec![0, 1, 2]);
     }
 
     /// InitRegionMapType: the map opens on the Sevii page whose list holds the player's section, else on Kanto's.
@@ -360,6 +363,10 @@ mod tests {
         assert_eq!(fly_destination(&world, NONE, "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
         assert!(fly_destination(&world, NONE, "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
         assert!(fly_destination(&world, NONE, "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
+        // Standing on Navel Rock with no flag (the map opens on Sevii 4-5 alone): Kanto's towns are not on the map, so FLY there is refused (1028-1029).
+        let pallet = t.visited_flag["MAPSEC_PALLET_TOWN"];
+        assert_eq!(fly_destination(&world, "MAPSEC_NAVEL_ROCK", "MAPSEC_PALLET_TOWN", with([pallet])), Err(Refusal::NotVisited));
+        assert!(fly_destination(&world, NONE, "MAPSEC_PALLET_TOWN", with([pallet])).is_ok());
         let navel = t.hidden_until["MAPSEC_NAVEL_ROCK"];
         assert!(!t.visited_flag.contains_key("MAPSEC_NAVEL_ROCK") && !t.visited_flag.contains_key("MAPSEC_BIRTH_ISLAND"), "GetMapsecType gives both a ROUTE (the dungeon layer's types are not the map layer's)");
         assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel + 1])), NONE);
