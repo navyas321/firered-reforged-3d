@@ -21,43 +21,58 @@ impl Abilities {
     pub const ALL: Abilities = Abilities { surf: true, cut: true, rock_smash: true };
 }
 
-/// `collision` with the player's field moves on: SURF makes the water he faces no collision (a surfer also swims on from one water cell to the next), and CUT or
-/// ROCK SMASH make the tree or the rock on the cell he faces none; any other object, wall, ledge or edge stays what `collision` says.
-pub fn collision_with(world: &World, id: &str, p: Cell, elevation: u8, d: Cell, can: Abilities) -> Collision {
+/// `collision` with the player's field moves on, as FireRed's rules read them: SURF takes the water he faces (surfable water that is not the waterfall,
+/// `Map::water`) as no collision, whether it is walled by its own bits or stands at another elevation (the pond at elevation 1 under land at 3), and a surfer
+/// swims on from one water cell to the next; a surfer facing land of another elevation steps onto it (CanStopSurfing, field_player_avatar.c: the clash that
+/// stops a walker does not stop a surfer coming ashore, `Game::stop_surfing`); CUT or ROCK SMASH make the tree or the rock on the cell he faces none. Any other
+/// object, wall, ledge or edge stays what `collision` says.
+pub fn collision_with(world: &World, id: &str, p: Cell, elevation: u8, d: Cell, can: Abilities, surfing: bool) -> Collision {
     let base = collision(world, id, p, elevation, d);
     let Some((target, q)) = world.destination(id, p.offset(d)) else { return base };
     let m = world.map(&target);
     let here: Vec<_> = m.npcs.iter().filter(|n| n.claims(q)).collect();
-    match base {
-        Collision::Impassable if can.surf && m.water(q) && here.is_empty() => Collision::None,
-        Collision::Npc
-            if !here.is_empty() && here.iter().all(|n| (can.cut && n.script == "EventScript_CutTree") || (can.rock_smash && n.script == "EventScript_RockSmash")) =>
-        {
-            Collision::None
-        }
-        _ => base,
+    if can.surf && m.water(q) && here.is_empty() && matches!(base, Collision::Impassable | Collision::Elevation) {
+        return Collision::None;
     }
+    if surfing && !m.water(q) && here.is_empty() && base == Collision::Elevation {
+        return Collision::None;
+    }
+    if base == Collision::Npc
+        && !here.is_empty()
+        && here.iter().all(|n| (can.cut && n.script == "EventScript_CutTree") || (can.rock_smash && n.script == "EventScript_RockSmash"))
+    {
+        return Collision::None;
+    }
+    base
 }
 
 fn e_or(current: u8, cell: u8) -> u8 {
     if cell == 0 || cell == 15 { current } else { cell }
 }
 
-/// Where one press of `d` leaves the player who stands on `at` of map `id` at `elevation` (the map he is then on, his cell, his elevation), or None when it
-/// does not move him. A ledge is jumped: he lands two cells on when that cell has no collision.
-fn press(world: &World, id: &str, at: Cell, elevation: u8, d: Cell, can: Abilities) -> Option<(String, Cell, u8)> {
-    match collision_with(world, id, at, elevation, d, can) {
+/// Where the player stands: the map, his cell, his elevation, and whether he surfs.
+type Stand = (String, Cell, u8, bool);
+
+/// Where one press of `d` leaves the player (None when it does not move him). A ledge is jumped: he lands two cells on when that cell has no collision.
+fn press(world: &World, (id, at, elevation, surfing): &Stand, d: Cell, can: Abilities) -> Option<Stand> {
+    let arrive = |target: String, q: Cell| -> Stand {
+        let m = world.map(&target);
+        let on_water = can.surf && m.water(q) && !m.npcs.iter().any(|n| n.claims(q));
+        let e = e_or(*elevation, m.elevation(q));
+        (target, q, e, on_water)
+    };
+    match collision_with(world, id, *at, *elevation, d, can, *surfing) {
         Collision::None => {
             let (target, q) = world.destination(id, at.offset(d))?;
-            Some((target.clone(), q, e_or(elevation, world.map(&target).elevation(q))))
+            Some(arrive(target, q))
         }
         Collision::Ledge => {
             let (over, ledge) = world.destination(id, at.offset(d))?;
-            if collision_with(world, &over, ledge, elevation, d, can) != Collision::None {
+            if collision_with(world, &over, ledge, *elevation, d, can, false) != Collision::None {
                 return None;
             }
             let (target, q) = world.destination(&over, ledge.offset(d))?;
-            Some((target.clone(), q, e_or(elevation, world.map(&target).elevation(q))))
+            Some(arrive(target, q))
         }
         _ => None,
     }
@@ -65,24 +80,24 @@ fn press(world: &World, id: &str, at: Cell, elevation: u8, d: Cell, can: Abiliti
 
 /// Every (map, cell) the player can walk to from `from`; a warp cell is reached and not left (the way through it is the warp's own).
 pub fn reach(world: &World, from: (&str, Cell), can: Abilities) -> HashSet<(String, Cell)> {
-    let start_elevation = e_or(0, world.map(from.0).elevation(from.1));
-    let mut seen: HashSet<(String, Cell, u8)> = HashSet::new();
+    let start: Stand = (from.0.to_string(), from.1, e_or(0, world.map(from.0).elevation(from.1)), false);
+    let mut seen: HashSet<Stand> = HashSet::new();
     let mut queue = VecDeque::new();
-    seen.insert((from.0.to_string(), from.1, start_elevation));
-    queue.push_back((from.0.to_string(), from.1, start_elevation));
-    while let Some((id, p, e)) = queue.pop_front() {
-        if (id != from.0 || p != from.1) && world.map(&id).warps.iter().any(|w| w.at == p) {
+    seen.insert(start.clone());
+    queue.push_back(start);
+    while let Some(here) = queue.pop_front() {
+        if (here.0 != from.0 || here.1 != from.1) && world.map(&here.0).warps.iter().any(|w| w.at == here.1) {
             continue;
         }
         for d in DIRS {
-            if let Some(next) = press(world, &id, p, e, d, can) {
+            if let Some(next) = press(world, &here, d, can) {
                 if seen.insert(next.clone()) {
                     queue.push_back(next);
                 }
             }
         }
     }
-    seen.into_iter().map(|(id, p, _)| (id, p)).collect()
+    seen.into_iter().map(|(id, p, _, _)| (id, p)).collect()
 }
 
 /// From the Entrance map's own start, with SURF, CUT and ROCK SMASH, the player reaches Sevault Canyon's warp to Tanoby Key at (7, 17): the way in is open to
@@ -100,10 +115,11 @@ fn the_way_in_to_tanoby_key_is_open_from_the_canyons_entrance() {
     assert!(seen.contains(&(canyon.clone(), warp)), "the canyon's warp to Tanoby Key {warp:?} is not reached from the Entrance's start {start:?} ({} cells reached)", seen.len());
 }
 
-/// The rig changes nothing it does not name: with no field move it answers exactly what `collision` does at every cell and way of the three maps, and with the
-/// moves it differs only where the cell faced is water (SURF) or holds a tree or a rock (CUT, ROCK SMASH).
+/// The rig has an effect on the canyon and changes nothing it does not name: with no move it answers what `collision` does at every cell and way of the three
+/// maps; with the moves it differs only where the cell faced is water (SURF), holds a tree or a rock (CUT, ROCK SMASH), or a surfer comes ashore; and on the
+/// canyon the moves reach cells the walker cannot (the pond at elevation 1, walled off from the land at 3 by the elevation clash alone).
 #[test]
-fn the_rig_with_no_moves_is_collision_and_with_moves_differs_only_at_water_trees_and_rocks() {
+fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
     let world = world();
     for source in ["SevenIsland_SevaultCanyon_Entrance", "SevenIsland_SevaultCanyon", "SevenIsland_SevaultCanyon_TanobyKey"] {
         let id = id_of(&world, source);
@@ -113,18 +129,29 @@ fn the_rig_with_no_moves_is_collision_and_with_moves_differs_only_at_water_trees
                 let p = Cell(x, y);
                 for d in DIRS {
                     for e in [0u8, 3] {
-                        let plain = collision(&world, &id, p, e, d);
-                        assert_eq!(collision_with(&world, &id, p, e, d, Abilities::default()), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
-                        let with = collision_with(&world, &id, p, e, d, Abilities::ALL);
-                        if with != plain {
-                            let (target, q) = world.destination(&id, p.offset(d)).unwrap();
-                            let tm = world.map(&target);
-                            let tree_or_rock = tm.npcs.iter().any(|n| n.claims(q) && (n.script == "EventScript_CutTree" || n.script == "EventScript_RockSmash"));
-                            assert!(with == Collision::None && (tm.water(q) || tree_or_rock), "{source} {p:?} {d:?}: {plain:?} became {with:?} at {q:?} with no water, tree or rock");
+                        for surfing in [false, true] {
+                            let plain = collision(&world, &id, p, e, d);
+                            assert_eq!(collision_with(&world, &id, p, e, d, Abilities::default(), surfing), plain, "{source} {p:?} {d:?}: no moves must be `collision`");
+                            let with = collision_with(&world, &id, p, e, d, Abilities::ALL, surfing);
+                            if with != plain {
+                                let (target, q) = world.destination(&id, p.offset(d)).unwrap();
+                                let tm = world.map(&target);
+                                let tree_or_rock = tm.npcs.iter().any(|n| n.claims(q) && (n.script == "EventScript_CutTree" || n.script == "EventScript_RockSmash"));
+                                let ashore = surfing && plain == Collision::Elevation && !tm.water(q);
+                                assert!(with == Collision::None && (tm.water(q) || tree_or_rock || ashore), "{source} {p:?} {d:?}: {plain:?} became {with:?} at {q:?}");
+                            }
                         }
                     }
                 }
             }
         }
     }
+    let entrance = id_of(&world, "SevenIsland_SevaultCanyon_Entrance");
+    let canyon = id_of(&world, "SevenIsland_SevaultCanyon");
+    let start = world.map(&entrance).spawn;
+    let on_foot = reach(&world, (&entrance, start), Abilities::default());
+    let with_moves = reach(&world, (&entrance, start), Abilities::ALL);
+    assert!(on_foot.is_subset(&with_moves), "a player with the moves reaches everything a walker does");
+    let count = |set: &HashSet<(String, Cell)>| set.iter().filter(|(id, _)| *id == canyon).count();
+    assert!(count(&with_moves) > count(&on_foot), "SURF opens cells of the canyon the walker cannot reach ({} against {})", count(&with_moves), count(&on_foot));
 }
