@@ -181,6 +181,8 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The map was opened from the main menu while FLY is usable here (owner D-1056): choosing a place flies there.
+    pub(super) town_map_menu_fly: bool,
     /// The map asked for is the Town Map item's (the only one with a switch button), not a wall map.
     pub(super) town_map_item: bool,
     /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
@@ -511,6 +513,7 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            town_map_menu_fly: false,
             town_map_item: false,
             hall_of_fame: 0,
             hof_pc: false,
@@ -3454,6 +3457,12 @@ pub(super) fn step_events(
             if let Err(e) = moved {
                 session.error = format!("The roamer's move was not kept: {e}");
             }
+        }
+        // Owner D-1056 (Modern): the player who delivered OAK's PARCEL and leaves Route 1 without the Town Map is given it then, as DAISY's gift
+        // (FireRed's own script: one message), once: the map in the bag ends the debt (`State::daisy_gift_due`).
+        if previous.as_ref().is_some_and(|(map, _)| session.state.daisy_gift_on_leaving(&session.data, map, &cur_cell.0)) {
+            simulation.game.pending_script = Some((firered_native_prototype::core::DAISY_GIFT_SCRIPT.into(), String::new()));
+            simulation.game.script_locked = true;
         }
         if map_changed {
             field.encounters.reset_modifiers();
@@ -10848,7 +10857,7 @@ mod no_save_tests {
         fn to_exit(app: &mut App, pad: bool) {
             let at = {
                 let state = &app.world().resource::<Session>().state;
-                super::super::start_menu::menu_list(state).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
+                super::super::start_menu::menu_list(state, &app.world().resource::<Session>().data).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
             };
             // The menu opens where it was left (on EXIT after a first try): walk down until EXIT is highlighted.
             for _ in 0..30 {
