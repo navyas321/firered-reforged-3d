@@ -3632,8 +3632,8 @@ mod tests {
     }
 
     /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
-    /// its gate with `setmetatile`; applied to the gym's own map they leave every cell it names walkable (impassable 0) except the one barrier
-    /// cell the script itself marks impassable, and some cell each script opens is blocked as the map loads. A script that does not reach its end fails the test.
+    /// its gate with `setmetatile`; applied to the gym's own map each cell it names shows the script's metatile (impassable 0 except the one barrier
+    /// cell the script itself marks impassable), and some cell each script opens is blocked as the map loads. A script that does not reach its end fails the test.
     #[test]
     fn the_cinnabar_gym_quiz_scripts_open_their_gates_in_the_map() {
         use crate::field::{Data as FieldData, Host, Step, Vm};
@@ -3672,7 +3672,7 @@ mod tests {
     /// Cinnabar Gym's gates as FireRed opens them, through the gym's own scripts: a right answer (QuizNCorrect) and the tail a beaten quiz trainer's
     /// battle falls into (QuizNComplete: scripts.inc 237-243 and its five twins) each set the quiz's flag (flags.h 0x265, 0x267 to 0x26B) and run that
     /// door's setmetatile calls; an answer after the flag is set changes nothing (DoorAlreadyOpen); and the map's OnLoad opens the door of each set
-    /// flag, and all six once Blaine is beaten (FLAG_DEFEATED_BLAINE 0x4B6), leaving every cell those doors name walkable.
+    /// flag, and all six once Blaine is beaten (FLAG_DEFEATED_BLAINE 0x4B6), each cell those doors name showing the script's metatile.
     #[test]
     fn the_cinnabar_gym_gates_open_with_their_quiz_and_stay_open_on_reentry() {
         use crate::field::{Data as FieldData, Host, Step, Vm};
@@ -3691,8 +3691,8 @@ mod tests {
                     }
                     Step::Budget => {}
                     Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
-                    // (the script's talk and jingle: the lock, the face, the message and its wait, the sound and its wait; the redraw of the map the quiz's
-                    // Correct script ends with, `special DrawWholeMapView` by that name only; a warp, a choice or any other special is not one of them and
+                    // (the script's talk and jingle: the lock, the face, the message and its wait, the sound and its wait; the redraw of the map that QuizNComplete
+                    // (the tail of QuizNCorrect) holds, `special DrawWholeMapView` by that name only; a warp, a choice or any other special is not one of them and
                     // stops the test by name)
                     Step::Host(Host::Special { name, .. }) if name == "DrawWholeMapView" => {}
                     Step::Host(Host::Lock(_) | Host::Release(_) | Host::FacePlayer | Host::Message(_) | Host::CloseMessage | Host::WaitMessage | Host::WaitButton | Host::Sound(..) | Host::WaitSound(_)) => {}
@@ -3725,7 +3725,7 @@ mod tests {
         state.events.flag_set(BLAINE);
         let all: Vec<_> = doors.iter().flatten().copied().collect();
         assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), all, "Blaine beaten: all six open");
-        // In the map: every cell the six doors name is walkable after (but for the barrier cell a script itself marks impassable), and some were not before.
+        // In the map: every cell the six doors name shows the script's own metatile after (and its impassable bit as the script gives it), and some were shut before.
         let mut world = world();
         let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
         for (n, door) in doors.iter().enumerate() {
