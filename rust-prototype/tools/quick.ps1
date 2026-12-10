@@ -55,7 +55,7 @@ $labels = @(& (Join-Path $PSScriptRoot 'smokes.ps1') -ListLabels)
 $wanted = if ($all) { $labels } else { @($labels | Where-Object { $l = $_; @($names | Where-Object { $l -eq $_ -or $l.StartsWith("$_ ") }).Count }) }
 $skipped = @($wanted | Where-Object { $l = $_; @($map.release_only | Where-Object { $l -eq $_ -or $l.StartsWith("$_ ") }).Count })
 $wanted = @($wanted | Where-Object { $_ -notin $skipped })
-$code = @($changed | Where-Object { $_ -like 'rust-prototype/src/*' -or $_ -like 'rust-prototype/shaders/*' -or $_ -like 'rust-prototype/data/*' -or $_ -in 'rust-prototype/Cargo.toml', 'rust-prototype/Cargo.lock', 'rust-prototype/build.rs' }).Count -gt 0
+$code = @($changed | Where-Object { $_ -like 'rust-prototype/src/*' -or $_ -like 'rust-prototype/shaders/*' -or $_ -like 'rust-prototype/data/*' -or $_ -in 'rust-prototype/Cargo.toml', 'rust-prototype/Cargo.lock', 'rust-prototype/app/Cargo.toml', 'rust-prototype/build.rs' }).Count -gt 0
 $needBuild = $code -or $wanted.Count -gt 0
 
 Step "$($changed.Count) changed file(s) since $Base"
@@ -90,20 +90,20 @@ if ($needBuild) {
     try {
         if ($code) {
             # The game-free parts, as CI runs them (no renderer).
-            $out = Invoke-Native { cargo run -q --bin firered-core-check --no-default-features --locked }
+            $out = Invoke-Native { cargo run -q -p fr3d-core --bin firered-core-check --no-default-features --locked }
             if ($LASTEXITCODE) { $failed += 'core check'; $out | Select-Object -Last 20 }
-            $out = Invoke-Native { cargo test -q --lib --no-default-features --locked }
+            $out = Invoke-Native { cargo test -q -p fr3d-core --lib --no-default-features --locked }
             if ($LASTEXITCODE) { $failed += 'library tests'; $out | Select-Object -Last 40 }
             $out | Select-String -Pattern '^test result' | ForEach-Object { "         library: $_" }
             Step 'core check and library tests done'
         }
         # The game, then its unit tests (all of them, not only the ones CI picks).
-        $out = Invoke-Native { cargo build -q --locked --bin firered-native-prototype }
+        $out = Invoke-Native { cargo build -q --locked -p firered-native-prototype --bin firered-native-prototype }
         $out | Select-String -Pattern '^(warning|error)' | ForEach-Object { "         $_" }
         if ($LASTEXITCODE) { $failed += 'development build'; $out | Select-Object -Last 40 } else { $exe = Join-Path $target 'debug/firered-native-prototype.exe' }
         Step "development build $(if ($exe) { 'done' } else { 'FAILED' })"
         if ($code -and $exe) {
-            $out = Invoke-Native { cargo test -q --locked --bin firered-native-prototype }
+            $out = Invoke-Native { cargo test -q --locked -p firered-native-prototype --bin firered-native-prototype }
             if ($LASTEXITCODE) { $failed += 'game unit tests'; $out | Select-Object -Last 40 }
             $out | Select-String -Pattern '^test result' | ForEach-Object { "         game: $_" }
             Step 'game unit tests done'

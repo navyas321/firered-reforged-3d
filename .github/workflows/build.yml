@@ -238,9 +238,9 @@ jobs:
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           $failed = @()
           # Every check runs even after one fails, so one red run shows every error.
-          cargo check --all-targets --locked
+          cargo check -p fr3d-core -p firered-native-prototype --all-targets --locked
           if ($LASTEXITCODE) { $failed += 'the game, every target, with the renderer (the game and its tests)' }
-          cargo check --all-targets --no-default-features --locked
+          cargo check -p fr3d-core --all-targets --no-default-features --locked
           if ($LASTEXITCODE) { $failed += 'the game without the renderer (the core library and its tests, firered-core-check, tests/)' }
           Push-Location ../installer
           cargo check --all-targets --locked
@@ -497,7 +497,7 @@ jobs:
           # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
           $failed = $false
-          cargo clean --release -p firered-native-prototype
+          cargo clean --release -p firered-native-prototype -p fr3d-core
           if ($LASTEXITCODE) { $failed = $true }
           Push-Location ../installer
           cargo clean --release -p firered-setup
@@ -659,8 +659,8 @@ jobs:
         if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
-          else { cargo test --release --no-default-features --locked --test readme_facts }
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test -p fr3d-core --no-default-features --locked --test readme_facts }
+          else { cargo test -p fr3d-core --release --no-default-features --locked --test readme_facts }
           if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
 
       # The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): the closed-for-now list and its line stay deleted. A test
@@ -668,8 +668,8 @@ jobs:
       - name: No line of the game says closed for now
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test no_closed_for_now }
-          else { cargo test --release --no-default-features --locked --test no_closed_for_now }
+          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test -p fr3d-core --no-default-features --locked --test no_closed_for_now }
+          else { cargo test -p fr3d-core --release --no-default-features --locked --test no_closed_for_now }
           if ($LASTEXITCODE) { throw 'the closed-for-now list or its line is back (rust-prototype/tests/no_closed_for_now.rs)' }
 
       - name: Smoke runner never takes an old result for a new run
@@ -727,7 +727,7 @@ jobs:
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --features shader-check --bin firered-native-prototype shader_compile::
+          cargo test -p firered-native-prototype --release --locked --features shader-check --bin firered-native-prototype shader_compile::
           if ($LASTEXITCODE) { throw 'a shader of the game does not compile (rust-prototype/src/shader_compile.rs)' }
 
       - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
@@ -736,7 +736,7 @@ jobs:
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
+          cargo test -p firered-native-prototype --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
           if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
 
       - name: Test the game (quick profile; an everyday pull request)
@@ -765,9 +765,9 @@ jobs:
         if: ${{ steps.version.outputs.lean == 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --bin firered-native-prototype --no-run
+          cargo test -p firered-native-prototype --release --locked --bin firered-native-prototype --no-run
           if ($LASTEXITCODE) { throw 'the game''s release tests did not compile' }
-          cargo test --release --no-default-features --locked --test readme_facts --no-run
+          cargo test -p fr3d-core --release --no-default-features --locked --test readme_facts --no-run
           if ($LASTEXITCODE) { throw 'the README table test did not compile' }
           Push-Location ../installer
           cargo test --release --locked --no-run
@@ -781,7 +781,7 @@ jobs:
         run: |
           ./tools/build.ps1 -CI -TestsOnly -NoTests
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --no-default-features --locked --test readme_facts --no-run
+          cargo test -p fr3d-core --no-default-features --locked --test readme_facts --no-run
           if ($LASTEXITCODE) { throw 'the quick profile did not build' }
 
       - name: Package the setup exe (game + import tools)

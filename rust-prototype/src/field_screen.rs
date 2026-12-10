@@ -11776,7 +11776,7 @@ mod pc_back_out_tests {
             assert_eq!(hof(&app), (true, true, true), "{k:?} does not leave: A alone does");
         }
         // The line the screen shows is FireRed's own.
-        let strings = std::fs::read_to_string("reference/pokefirered/src/strings.c").expect("the decomp's strings.c");
+        let strings = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/src/strings.c")).expect("the decomp's strings.c");
         let line = strings.lines().find(|l| l.contains("gText_HOFCorrupted[]")).expect("gText_HOFCorrupted");
         let line = &line[line.find("_(\"").unwrap() + 3..line.rfind("\")").unwrap()];
         assert_eq!(super::super::hall_of_fame_screen::CORRUPTED_LINE, line.replace("\\n", "\n"));

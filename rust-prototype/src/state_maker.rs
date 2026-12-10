@@ -619,7 +619,7 @@ mod tests {
 
     /// FireRed's constants: every `#define NAME value` of the pinned decomp's headers, values worked out (names, `+`, `-`, parentheses).
     fn firered_constants() -> HashMap<String, i64> {
-        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("reference/pokefirered"));
+        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered"));
         let mut raw: HashMap<String, String> = HashMap::new();
         for file in ["opponents.h", "trainers.h", "flags.h", "vars.h"] {
             let path = root.join("include/constants").join(file);

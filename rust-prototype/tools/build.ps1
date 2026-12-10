@@ -15,27 +15,27 @@ try {
     if ($NoTests) {
         # No test runs. With -TestsOnly the test programs are compiled (the build cache the next pull request reads); without it the game is built below.
         if ($TestsOnly) {
-            cargo build --bin firered-core-check --no-default-features --locked
+            cargo build -p fr3d-core --bin firered-core-check --no-default-features --locked
             if ($LASTEXITCODE) { throw 'Core check build failed' }
-            cargo test --lib --no-default-features --locked --no-run
+            cargo test -p fr3d-core --lib --no-default-features --locked --no-run
             if ($LASTEXITCODE) { throw 'Gameplay checks did not compile' }
-            if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked --no-run }
-            else { cargo test --bin firered-native-prototype @feat --locked --no-run }
+            if ($Release) { cargo test -p firered-native-prototype --release --bin firered-native-prototype @feat --locked --no-run }
+            else { cargo test -p firered-native-prototype --bin firered-native-prototype @feat --locked --no-run }
             if ($LASTEXITCODE) { throw 'The game''s own tests did not compile' }
         }
     } else {
-    cargo run --bin firered-core-check --no-default-features --locked
+    cargo run -p fr3d-core --bin firered-core-check --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
-    cargo test --lib --no-default-features --locked
+    cargo test -p fr3d-core --lib --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
     # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
-    if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked }
-    else { cargo test --bin firered-native-prototype @feat --locked }
+    if ($Release) { cargo test -p firered-native-prototype --release --bin firered-native-prototype @feat --locked }
+    else { cargo test -p firered-native-prototype --bin firered-native-prototype @feat --locked }
     if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
     }
     if ($TestsOnly) { return }
-    if ($Release) { cargo build --release --locked; $profile='release' }
-    else { cargo build --locked; $profile='debug' }
+    if ($Release) { cargo build -p fr3d-core -p firered-native-prototype --release --locked; $profile='release' }
+    else { cargo build -p fr3d-core -p firered-native-prototype --locked; $profile='debug' }
     if ($LASTEXITCODE) { throw 'Build failed' }
     New-Item -ItemType Directory -Force output/data | Out-Null
     $packageExe = Join-Path $root 'output/FireRed Native 3D Prototype.exe'
@@ -64,7 +64,7 @@ try {
         # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
         $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
         # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-        $q = @{}; if (git -C $root status --porcelain -- src shaders build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
+        $q = @{}; if (git -C $root status --porcelain -- src shaders app build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
         & $run -Mode check -Exe $packageExe -NoResult @q | Out-Null
         & $run -Mode field-smoke -Exe $packageExe @q | Out-Null
         & $run -Mode scene-smoke -Exe $packageExe @q | Out-Null
