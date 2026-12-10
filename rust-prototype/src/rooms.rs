@@ -883,6 +883,9 @@ pub fn plan(map: &Map) -> Plan {
             // MB_CAVE cells are all fixtures) is open in one place and blocked in another (0x2a2: 123 open, 20 blocked). A cell the
             // table calls wall or void is wall mass only where FireRed blocks it; one it calls floor is wall mass where FireRed blocks it.
             || (matches!(name(c), Some("void" | "wall" | "floor")) && blocked(c))
+            // 0.19.0 (the Sevii harbours): a quay's pier is walkable, but FireRed blocks the cells of its rails and posts (One Island's
+            // harbour (6,4)): a pier cell it blocks is the rail's wall mass, as a blocked floor is.
+            || (name(c) == Some("pier") && blocked(c))
             || class(c) == Some(Class::Wall)
             || (name(c) == Some("doorway") && blocked(c))
             // RC-28: a mat's blocked half (the S.S. ANNE's 3F corridor has its red mat at the map's edge with the frame on the
@@ -2561,7 +2564,10 @@ mod tests {
                         assert!(on <= 0.5, "{} {:?}: open, covered {on}", m.source, c);
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
                     } else {
-                        assert!(!free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
+                        // A blocked cell of the sea (a harbour's water, FireRed blocks the walk and one surfs it) is water, which has no floor: only
+                        // a floor cell it draws open is the fault.
+                        let floor_free = p.floor.contains(&c) && on <= 0.5;
+                        assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
             }
