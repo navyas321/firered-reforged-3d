@@ -2480,7 +2480,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
-                            if stairs and not kind.endswith("down") and not kind.startswith("escalator") and bone not in mdl.flights:
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator") and bone not in mdl.flights:   # a flight of the room's own stair set is its way up by Let's Go's own design (the set's up flight rises 1.8 cells to the landing, not the 2.52 of STAIRS_REACH), so it is not asked to reach
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
@@ -2501,7 +2501,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             else:
                                 sq = squeeze(ext_m, q, cells)
                             if bone in mdl.flights and not sq[2]:
-                                continue  # D-1023: a flight is taken only where it fits the stairs cells (no scaling): the cells that none fits stay as they were
+                                continue  # D-1023: a flight is taken only where it fits the stairs cells within the importer's own bound (`squeeze`: each side at least a half; 0.59 and 0.71 on Silph's 2 x 4 cells); the cells none fits stay as they were
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
