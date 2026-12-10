@@ -258,6 +258,68 @@ mod boulder_tests {
             }
         }
     }
+
+    /// Seafoam Islands through the real path (#674 only proves a plan exists): for each hole of each floor the solver's pushes are made by the player,
+    /// each as the keys the game reads (`Game::tick`, STRENGTH on, the walk to the cell behind the boulder and the key into it: `Game::push_boulder`),
+    /// and at the end the boulder that the last push put on that hole is gone (every boulder was there before that push).
+    #[test]
+    fn every_seafoam_hole_is_plugged_by_walking_and_pushing_through_the_game() {
+        let world = world();
+        for floor in ["seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f"] {
+            let all = holes(Floor::new(&world, floor).map());
+            for h in &all {
+                let f = Floor::new(&world, floor).forbidding(all.iter().copied().filter(|o| o != h).collect());
+                let n = f.boulder_count();
+                let (from, plan) = f.plan_from_any_way_in(&world, &|_, boulders, _| boulders.len() < n).unwrap_or_else(|| panic!("{floor}: no plan for the hole at {h:?}"));
+                let mut real = Real::new(&f, &world, from);
+                assert_eq!(real.boulders(), n, "{floor}: the boulders of the floor");
+                // Only the hole at `h` is open: the last push is the one that puts a boulder on it, and until then every boulder is there.
+                let (last, before) = plan.split_last().unwrap_or_else(|| panic!("{floor}: the plan for the hole at {h:?} has no push"));
+                let sorted = |mut cells: Vec<Cell>| {
+                    cells.sort_by_key(|c| (c.1, c.0));
+                    cells
+                };
+                for (at, d) in before {
+                    // The boulders after the push are the boulders before it with the pushed one a cell on, and none has fallen.
+                    let mut expected = real.boulder_cells();
+                    let i = expected.iter().position(|c| c == at).unwrap_or_else(|| panic!("{floor}: no boulder at {at:?} before the push {d:?}"));
+                    expected[i] = at.offset(*d);
+                    let fell = real.push(*at, *d);
+                    assert_eq!(fell, None, "{floor}: a boulder fell before the last push (the hole at {h:?}), at the push {at:?} {d:?}");
+                    assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: the push {at:?} {d:?} moved the pushed boulder one cell and no other");
+                }
+                assert_eq!(last.0.offset(last.1), *h, "{floor}: the last push puts the boulder on the hole at {h:?}");
+                let mut expected = real.boulder_cells();
+                let i = expected.iter().position(|c| *c == last.0).unwrap_or_else(|| panic!("{floor}: no boulder at {:?} before the last push", last.0));
+                expected.remove(i);
+                let fell = real.push(last.0, last.1);
+                assert_eq!(fell, Some(*h), "{floor}: the boulder that went down the hole at {h:?} after {} pushes is the one pushed onto it", plan.len());
+                assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: every other boulder stays where it was");
+            }
+        }
+    }
+
+    /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley through the real path: for each exit of the floor the solver's pushes are made by the
+    /// player through `Game::tick` with STRENGTH on, and then he walks to the exit's cell by his own keys.
+    #[test]
+    fn every_exit_of_the_boulder_floors_is_walked_to_after_the_pushes_through_the_game() {
+        let world = world();
+        for floor in ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f", "mt_ember_summit", "ruin_valley"] {
+            let f = Floor::new(&world, floor);
+            let first = entrance(&world, floor, f.map().warps[0].at);
+            for w in f.map().warps.iter().skip(1) {
+                let (target, to) = (w.at, entrance(&world, floor, w.at));
+                let plan = f.plan(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == to)).unwrap_or_else(|| panic!("{floor}: no plan to {target:?}"));
+                let mut real = Real::new(&f, &world, first);
+                for (at, d) in &plan {
+                    real.push(*at, *d);
+                }
+                let keys = real.walk(&|g| g.map == floor && g.position == to).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way to the exit at {target:?}", plan.len()));
+                real.press_keys(&keys);
+                assert_eq!((real.game.map.as_str(), real.game.position), (floor, to), "{floor}: he walked to the exit at {target:?} (the cell {to:?})");
+            }
+        }
+    }
 }
 
 /// The Fuchsia Gym's unseen walls (data/layouts/FuchsiaCity_Gym/map.bin: the walls are collision bits in the map, drawn as floor): every cell of the gym is
