@@ -14,6 +14,10 @@ param(
 #   -> the new game's data check -> uninstall. Exit code 1 on any failed check.
 # Hidden and silent: every program is started without a window. ASCII only (PowerShell 5.1 reads cp1252).
 $ErrorActionPreference = 'Stop'
+# Each game reads the data its own Setup installed beside it, as a player's game does (lib.rs data_file). CI sets
+# FR3D_GAME_DATA to the data this build was made with, and a game reads that folder whenever it is set: the previous
+# release's game would then read this release's data, not its own (v0.20.0's check: the 0.19.4 game stopped on it, exit 1).
+Remove-Item Env:FR3D_GAME_DATA -ErrorAction SilentlyContinue
 # The machine lock (LG-19, rust-prototype/tools/pc-lock.ps1): an update test is one heavy job; it waits while another
 # session's smoke set, import or Setup test holds the slot (CI skips the lock). Taken before the mutex below, so a
 # second test waits instead of stopping.
@@ -59,6 +63,8 @@ function Get-Report([string]$Tag, [switch]$Now) {
     if ($Now) { $a += '--save-now' }
     $p = Start-Process -FilePath (Join-Path $dir 'FireRed Reforged 3D.exe') -ArgumentList $a -WorkingDirectory $dir -PassThru -Wait -WindowStyle Hidden -RedirectStandardError $err
     $panic = (Test-Path $err) -and (Select-String -Path $err -Pattern 'panicked' -Quiet)
+    # A game that ended badly says why on its error stream: shown here, so a failed check names its cause.
+    if (($p.ExitCode -ne 0 -or $panic) -and (Test-Path $err)) { Get-Content $err -Tail 15 | ForEach-Object { Write-Host "  $Tag stderr: $_" } }
     $json = $null
     if (Test-Path $out) { $json = Get-Content $out -Raw -Encoding UTF8 | ConvertFrom-Json }
     return [pscustomobject]@{ Code = $p.ExitCode; Panic = [bool]$panic; Json = $json }
