@@ -161,8 +161,7 @@ pub(super) fn drive(
     catalog: Res<super::models::Catalog>,
     boxes: Res<super::boxes_screen::BoxesScreen>,
     sound: Res<super::sound_device::SoundPlayer>,
-    (texts, window, people, menu, bag, mut vtime): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>, Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, ResMut<Time<Virtual>>),
-    loading: super::smoke_clock::Loading,
+    (texts, window, people, menu, bag, mut vtime, loading): (Query<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>, Query<&Window, With<bevy::window::PrimaryWindow>>, Query<&super::models::Character>, Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, ResMut<Time<Virtual>>, super::smoke_clock::Loading),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
