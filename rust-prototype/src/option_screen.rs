@@ -241,9 +241,26 @@ fn story() -> bool {
     STORY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8).
-pub(super) fn visible(row: &Row, story: bool) -> bool {
-    !(story && row.label == STORY_HIDES)
+/// MOVE FREELY is on (D-1053): set from the player's switch each frame OPTION runs (`controls`, `draw`).
+static FREE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn set_free(free: bool) {
+    FREE.store(free, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn free() -> bool {
+    FREE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The rows that are tile-by-tile choices, shown only while MOVE FREELY is OFF (owner D-1053). While it is on, DIAGONAL STEPS changes nothing
+/// (`main.rs` gives the game `allow_diagonal` only with the third-person camera, and free movement walks by `free::Controller`, never the grid
+/// step that reads it); the saved values are kept. (SMOOTH MOVEMENT is not hidden: with MOVE FREELY on and the camera off the mouse or stick the game still walks tile by tile, and the glide shows.)
+const FREE_HIDES: &str = "DIAGONAL STEPS";
+
+/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8), and not DIAGONAL STEPS
+/// while MOVE FREELY is on (`free`).
+pub(super) fn visible(row: &Row, story: bool, free: bool) -> bool {
+    !(story && row.label == STORY_HIDES) && !(free && row.label == FREE_HIDES)
 }
 
 pub(super) fn at(i: usize) -> &'static Row {
@@ -264,15 +281,15 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
 /// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
 /// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
-    step_in(i, d, story())
+    step_in(i, d, story(), free())
 }
-fn step_in(i: usize, d: i32, story: bool) -> usize {
+fn step_in(i: usize, d: i32, story: bool, free: bool) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
     let mut k = (i - first) as i32;
     for _ in 0..n {
         k = (k + d).rem_euclid(n);
-        if visible(&GROUPS[g].1[k as usize], story) {
+        if visible(&GROUPS[g].1[k as usize], story, free) {
             break;
         }
         if d == 0 {
@@ -324,13 +341,13 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
-    shown_in(i, on, special, pad_ui, pad, story())
+    shown_in(i, on, special, pad_ui, pad, story(), free())
 }
-fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool) -> Shown {
-    let i = step_in(i % count(), 0, story);
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool, free: bool) -> Shown {
+    let i = step_in(i % count(), 0, story, free);
     let (g, first) = group_of(i);
     // The group's rows the game shows (`visible`), the cursor counted among them.
-    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story, free)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
     let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
@@ -371,6 +388,7 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
 /// group, left, right, Space or Enter change the highlighted row (the settings handler in `input` reads
 /// the pick the same frame). Tab, Esc and the R reset stay with `input`.
 pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode>>, mut pad: ResMut<Pad>) {
+    set_free(p.free_move);
     if !p.menu {
         return;
     }
@@ -490,6 +508,7 @@ pub(super) fn draw(
         "SOUND VOLUME" => Some(p.sound_volume.to_string()),
         _ => special_value(label, p.battle_set, p.game_speed, p.roaming, rules),
     };
+    set_free(p.free_move);
     let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
@@ -556,17 +575,37 @@ mod tests {
     fn a_story_game_does_not_show_map_scenes() {
         let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
         let (g, first) = group_of(m);
-        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story, false).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
         assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
         assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
         let n = GROUPS[g].1.len();
         let mut i = first;
         for _ in 0..2 * n {
-            i = step_in(i, 1, true);
+            i = step_in(i, 1, true, false);
             assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
         }
-        assert_ne!(step_in(m, 0, true), m, "a cursor left on it moves off");
-        assert_eq!(step_in(m, 0, false), m);
+        assert_ne!(step_in(m, 0, true, false), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false, false), m);
+    }
+
+    /// D-1053: DIAGONAL STEPS (a tile-by-tile choice) is not shown while MOVE FREELY is on, the cursor steps over it, and it is shown again when
+    /// MOVE FREELY is off; SMOOTH MOVEMENT and every other CONTROLS row stay.
+    #[test]
+    fn diagonal_steps_is_not_shown_while_move_freely_is_on() {
+        let m = all().position(|r| r.label == FREE_HIDES).expect("DIAGONAL STEPS");
+        let (g, first) = group_of(m);
+        let labels = |free: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), false, free).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert!(labels(false).iter().any(|l| l == "DIAGONAL STEPS"));
+        assert_eq!(labels(false).len(), labels(true).len() + 1);
+        assert!(!labels(true).iter().any(|l| l == "DIAGONAL STEPS"), "{:?}", labels(true));
+        assert!(labels(true).iter().any(|l| l == "SMOOTH MOVEMENT") && labels(true).iter().any(|l| l == "MOVE FREELY"));
+        let mut i = first;
+        for _ in 0..2 * GROUPS[g].1.len() {
+            i = step_in(i, 1, false, true);
+            assert_ne!(i, m, "the cursor never stops on DIAGONAL STEPS while MOVE FREELY is on");
+        }
+        assert_ne!(step_in(m, 0, false, true), m);
+        assert_eq!(step_in(m, 0, false, false), m);
     }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
