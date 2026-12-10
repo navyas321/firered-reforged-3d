@@ -388,7 +388,7 @@ mod tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut names = std::collections::HashSet::new();
         let mut files = 0;
-        for entry in std::fs::read_dir("shots").expect("shots/ holds the looks' shots files") {
+        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots")).expect("shots/ holds the looks' shots files") {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
@@ -420,8 +420,8 @@ mod tests {
     /// (the best-looking is chosen; the hero photo three), unless it reuses a picture we already have.
     #[test]
     fn the_readme_slots_have_candidates() {
-        let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("tools/readme-slots.json").unwrap()).unwrap();
-        let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("shots/readme.json").unwrap()).unwrap();
+        let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/readme-slots.json")).unwrap()).unwrap();
+        let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots/readme.json")).unwrap()).unwrap();
         let slots = slots.as_array().unwrap();
         assert_eq!(slots.len(), 9, "the README holds the hero photo and a grid of eight");
         for slot in slots {

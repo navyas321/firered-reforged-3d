@@ -1455,6 +1455,78 @@ mod tests {
         eprintln!("{}", report.join("\n"));
     }
 
+    /// FireRed's wander never steps into a cell another object event stands on or came from, the player included (GetCollisionAtCoords 4820-4860 ->
+    /// DoesObjectCollideWithObjectAt 4899-4917: currentCoords or previousCoords equal to the cell). Pallet Town's wanderers, the player standing still
+    /// on every walkable cell within reach of each one's range, never share a cell with him in 4000 frames, nor start a step into his.
+    #[test]
+    fn pallet_wanderers_never_step_into_the_player_wherever_he_stands() {
+        let data = Data::source();
+        let base = World::load(&crate::game_data("world.json")).unwrap();
+        let objects = &data.maps["pallet"].objects;
+        let wanderers: Vec<&Object> = objects.iter().filter(|o| matches!(kind(o.movement), Kind::Wander { .. })).collect();
+        assert!(!wanderers.is_empty(), "Pallet Town has people who wander");
+        let mut tried = 0;
+        for w in &wanderers {
+            for dy in -3..=3 {
+                for dx in -3..=3 {
+                    let c = Cell(w.at.0 + dx, w.at.1 + dy);
+                    let map = base.map("pallet");
+                    if !map.in_bounds(c) || !map.terrain_walkable(c) || objects.iter().any(|o| o.at == c) {
+                        continue;
+                    }
+                    tried += 1;
+                    let mut world = base.clone();
+                    run_map(&mut world, &data, "pallet", c, 4000, |actors, game| {
+                        for a in &actors.actors {
+                            let cells: Vec<Cell> = std::iter::once(a.at).chain(a.also()).collect();
+                            assert!(!cells.contains(&game.position), "{}: on the player's cell {:?} (he stands there, it came from {:?})", a.object.local_id, game.position, w.at);
+                        }
+                        true
+                    });
+                }
+            }
+        }
+        assert!(tried > 20, "{tried} placements tried");
+    }
+
+    /// A run puts the player on a cell with Simulation::place, without a map reload. FireRed cannot do that to a person already stepping: a warp
+    /// reloads the map and every object event with it, so two never share a cell. Here the placement lands on the cell a wanderer has begun to step
+    /// into (`at` is its destination from the step's first frame, ShiftObjectEventCoords): the person is inside him, and stays there until its next
+    /// step. This pins what the people alone do (the cause of pallet-npc-walks-through-player: the run's placement, not a walk decision): nothing in
+    /// `Actors` moves a person off a cell the player is put on. The fix is in `Simulation::place` (main.rs): a placement onto the map he is on loads the
+    /// people afresh, as a warp does (field_screen.rs, `a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him`).
+    #[test]
+    fn a_player_placed_on_the_cell_a_wanderer_is_stepping_into_shares_it_until_its_next_step() {
+        let data = Data::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let scripts = Scripts::source();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let mut who = None;
+        for _ in 0..20_000 {
+            let around = Around { world: &world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            actors.sync_fixture(&mut world);
+            if let Some(i) = actors.actors.iter().position(|a| matches!(kind(a.object.movement), Kind::Wander { .. }) && a.also().is_some()) {
+                who = Some(i);
+                break;
+            }
+        }
+        let i = who.expect("a wanderer begins a step");
+        let (into, from) = (actors.actors[i].at, actors.actors[i].also().unwrap());
+        assert_ne!(into, from);
+        game.position = into;
+        let mut overlapped = false;
+        for _ in 0..40 {
+            let around = Around { world: &world, frozen: false, selected: 0 };
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            actors.sync_fixture(&mut world);
+            overlapped |= actors.actors[i].at == game.position;
+        }
+        assert!(overlapped, "the person ends its step on the cell the player was placed on: nothing moves it out");
+    }
+
     /// 0.19.0 (Seafoam, HandleBoulderFallThroughHole): a boulder at rest on a hole falls through and gives back the flag its template
     /// names (the boulder of the floor below is shown when it is cleared); one anywhere else, or still walking, stays.
     #[test]

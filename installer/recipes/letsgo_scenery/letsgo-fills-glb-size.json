@@ -1,0 +1,7 @@
+{
+  "id": "letsgo-fills-glb-size",
+  "areas": "all",
+  "changes": "The trees and rocks that fill blocked cells are written with only the parts of their models they draw: each place's fills file is far smaller (Viridian City's from 64 MB to 4 MB), so a place loads faster and costs less memory",
+  "gains": "smaller fills files and places that load faster",
+  "at": 52
+}

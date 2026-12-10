@@ -24,6 +24,9 @@ pub const FAST: u32 = 1;
 pub const SPEEDS: [(&str, Option<u32>); 4] = [("SLOW", Some(SLOW)), ("MID", Some(MID)), ("FAST", Some(FAST)), ("INSTANT", None)];
 /// OPTIONS_TEXT_SPEED_MID.
 pub const MID_SETTING: u8 = 1;
+/// The TEXT SPEED value INSTANT (the last of `SPEEDS`: the page at once).
+pub const INSTANT_SETTING: u8 = 3;
+const _: () = assert!(SPEEDS[INSTANT_SETTING as usize].1.is_none());
 
 /// GetTextSpeedSetting (new_menu_helpers.c 658-664): a saved value past the last is set back to MID.
 pub fn setting(saved: u8) -> u8 {
@@ -185,6 +188,16 @@ impl Typed {
         let letters = |c: &[char]| c.iter().filter(|c| **c != '\n').count();
         (letters(&self.page[..self.read]), letters(&self.page))
     }
+}
+
+/// The GBA cycles of `dt` seconds of the game's clock, as the printer counts them (`Typed::show`).
+pub fn cycles_of(dt: f32) -> u64 {
+    (f64::from(dt) * CYCLES_PER_SEC).round() as u64
+}
+
+/// The whole game frames in `cycles` GBA cycles.
+pub fn frames_in(cycles: u64) -> u64 {
+    cycles / CYCLES_PER_FRAME
 }
 
 /// Who is talking now: the person a script is speaking for (a local id, 0 for none), while the field's box is printing their page.

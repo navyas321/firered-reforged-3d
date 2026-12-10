@@ -25,7 +25,7 @@ switch ($Do) {
     'old-start' { Save $Result $Commit ($now - 3600000); exit 0 }
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
-    # BL-3081: the graphics device lost at start. A test run ends with exit code 3 and this line.
+    # BL-3081: the graphics device lost. A test run ends with exit code 3 and this line.
     'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3 }
     'lost-once' {
         $mark = Join-Path $Elsewhere 'lost-once.mark'
@@ -39,6 +39,13 @@ switch ($Do) {
     'alloc' { [Console]::Error.WriteLine('memory allocation of 1048576 bytes failed'); exit -1073740791 }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
+    # A game that starts slowly (a loaded PC): four seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
+    'slow-start' {
+        Start-Sleep -Seconds 4  # fg-wait-ok: the stand-in's own slow start
+        Set-Content -Encoding ascii (Join-Path (Split-Path $Result) 'story-progress.json') '{"beat":"x"}'
+        Start-Sleep -Seconds 1  # fg-wait-ok: the stand-in's own play
+        Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
+    }
 }
 exit 2
 '@ | Set-Content -Encoding ascii $stub
@@ -84,14 +91,14 @@ try {
             $passed = $false
             $why = $_.Exception.Message
         }
-        # BL-3081 (lead, 12-08): a device lost at start fails the run, named, and the run is never started again (the stub's mark of its
+        # BL-3081 (lead, 12-08): a device lost fails the run, named, and the run is never started again (the stub's mark of its
         # first start is still there: a second start would have taken it and passed).
         $want = $case -in 'pass', 'dirty-quick'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         if ($case -in 'lost-once', 'lost-early') {
             $mark = Join-Path $elsewhere 'lost-once.mark'
-            if ($why -notmatch 'device was lost at start \(BL-3081\)' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost start must fail, named, with no second start ($why)" }
+            if ($why -notmatch 'device was lost \(BL-3081' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost device must fail, named, with no second start ($why)" }
             if (Test-Path $mark) { Remove-Item $mark }
         }
         Write-Output ('{0,-12} {1}' -f $case, $said)
@@ -172,6 +179,24 @@ Remove-Item $mine -Force
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
     }
+    # The clock from the game's first life sign (-ClockFromFile): a game that starts slowly (four seconds before it writes its life sign, one second of
+    # play) passes a three-second clock counted from its first life sign, and is stopped by the same clock counted from its start.
+    foreach ($withSign in $true, $false) {
+        $progress = Join-Path $dir 'story-progress.json'
+        if (Test-Path $progress) { Remove-Item $progress }
+        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+        (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+        $slowArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'slow-start', '-Commit', $commit)
+        $more = @{}
+        if ($withSign) { $more.ClockFromFile = 'story-progress.json' }
+        $slowOk = $true
+        $slowWhy = ''
+        try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments $slowArgs -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 3 @more } catch { $slowOk = $false; $slowWhy = $_.Exception.Message }
+        $name = if ($withSign) { 'slow start, clock from its life sign' } else { 'slow start, clock from its start' }
+        Write-Output ('{0,-40} {1}' -f $name, $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" }))
+        if ($slowOk -ne $withSign) { $wrong += "${name}: the runner $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" })" }
+        if (-not $withSign -and $slowWhy -notmatch 'no end after 3 s') { $wrong += "${name}: the three-second clock from the start should have stopped it ($slowWhy)" }
+    }
     # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
     # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
     $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
@@ -205,4 +230,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start fails the run, named, and is never started again'
+Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost fails the run, named, and is never started again'

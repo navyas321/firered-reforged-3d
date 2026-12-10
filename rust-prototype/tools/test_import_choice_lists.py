@@ -12,6 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT / 'tools' / 'letsgo'))
+import game_data  # noqa: E402
 from choice_rows import active_lines, firered_deoxys_base, firered_text, split_row  # noqa: E402
 
 REF = ROOT / 'reference' / 'pokefirered'
@@ -72,7 +74,7 @@ class DeoxysStats(unittest.TestCase):
 class Imported(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.lists = json.loads((ROOT / 'data' / 'core.json').read_text(encoding='utf-8'))['choice_lists']
+        cls.lists = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['choice_lists']
         cls.sets = cls.lists['multichoice']
         cls.menus = cls.lists['list_menu']
 

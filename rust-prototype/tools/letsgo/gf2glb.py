@@ -12,6 +12,7 @@ import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
 import mips
+import scenery_kinds
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -701,29 +702,111 @@ def fence_units(pos, idx, margin=30.0):
     return list(out.values())
 
 
-def mix_corners(corner_ids, w, pos, nrm, colr, uv_ext, src_cols, col_ext):
-    """A vertex between the three corners `corner_ids` of a face, at the barycentric weights `w` (vermilion-canal-over-land-row14, a face the importer cuts):
-    its position, normal (unit), colour value, both picture coordinate tables (`uv_ext`, from `src_cols[k]`, else the first's, else zero) and vertex colour
-    (`col_ext`, from `src_cols[7]`, else white) are the corners' own, weighted. Appended to the lists; its index is returned."""
+def _poly_area(poly, xz):
+    """Twice the area (x, z) of a polygon given by barycentric weights over the three corners `xz`."""
+    pts = [(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    return abs(sum(pts[k][0] * pts[(k + 1) % len(pts)][1] - pts[(k + 1) % len(pts)][0] * pts[k][1] for k in range(len(pts))))
+
+
+def _keep_side(poly, xz, f):
+    """The part of the convex polygon `poly` (barycentric weights over the corners `xz`) where f(x, z) >= 0, by Sutherland-Hodgman."""
+    vals = [f(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    out = []
+    for k in range(len(poly)):
+        a, b, fa, fb = poly[k], poly[(k + 1) % len(poly)], vals[k], vals[(k + 1) % len(poly)]
+        if fa >= 0:
+            out.append(a)
+        if (fa >= 0) != (fb >= 0):
+            t = fa / (fa - fb)
+            out.append(tuple(a[q] + t * (b[q] - a[q]) for q in range(3)))
+    return out
+
+
+def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
+    """A new vertex between the three corners `tri` by the weights `ws` (or the corner itself when one weight is 1). A corner may itself be
+    a vertex added earlier (id >= n_old: its pictures and colour are in uv_ext / col_ext), the mesh's own vertices' are in src_cols."""
+    for q in range(3):
+        if ws[q] == 1.0:
+            return tri[q]
     i = len(pos)
-    pos.append(tuple(sum(w[k] * pos[corner_ids[k]][q] for k in range(3)) for q in range(3)))
-    nv = tuple(sum(w[k] * nrm[corner_ids[k]][q] for k in range(3)) for q in range(3))
-    ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+    pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
+    nv = tuple(sum(ws[q] * nrm[tri[q]][r] for q in range(3)) for r in range(3))
+    ln = math.sqrt(sum(x * x for x in nv))
+    if ln == 0.0:
+        raise ValueError(f"a vertex mixed from corners {tri} has no normal: the corners' normals cancel")
     nrm.append(tuple(x / ln for x in nv))
-    colr.append(sum(w[k] * colr[corner_ids[k]] for k in range(3)))
-    for k_ in uv_ext:
-        tab = src_cols[k_] or src_cols[3]
+    colr.append(sum(ws[q] * colr[tri[q]] for q in range(3)))
+    for k in uv_ext:
+        tab = src_cols[k] or src_cols[3]
         if tab:
-            uvs = [tab[v] for v in corner_ids]
-            uv_ext[k_].append(tuple(sum(w[k] * uvs[k][q] for k in range(3)) for q in range(2)))
+            uvs = [tab[v] if v < n_old else uv_ext[k][v - n_old] for v in tri]
+            uv_ext[k].append(tuple(sum(ws[q] * uvs[q][r] for q in range(3)) for r in range(2)))
         else:
-            uv_ext[k_].append((0.0, 0.0))
+            # the mesh has no such set of pictures: its slot holds None (nothing reads it; the set is not written), never a made-up (0, 0)
+            uv_ext[k].append(None)
     if src_cols[7]:
-        cs = [src_cols[7][v] for v in corner_ids]
-        col_ext.append(tuple(sum(w[k] * cs[k][q] for k in range(3)) / 255.0 for q in range(4)))
+        # (the stored colours of added vertices are already 0..1; the mesh's own are 0..255)
+        cs = [tuple(x / 255.0 for x in src_cols[7][v]) if v < n_old else col_ext[v - n_old] for v in tri]
+        col_ext.append(tuple(sum(ws[q] * cs[q][r] for q in range(3)) for r in range(4)))
     else:
+        # the mesh has no stored colours: the exporter's own base colour for such a mesh is white (`colours` below: white for every vertex when a light
+        # mask applies, none written otherwise), so an added vertex carries that same white
         col_ext.append((1.0, 1.0, 1.0, 1.0))
     return i
+
+
+def cut_piece_triangles(tri3, pos, squares, mix):
+    """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
+    (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
+    covers any area of comes back whole, as `[tri3]`."""
+    near = [sq for sq in squares if sq[0] < max(pos[v][0] for v in tri3) and sq[1] > min(pos[v][0] for v in tri3)
+            and sq[2] < max(pos[v][2] for v in tri3) and sq[3] > min(pos[v][2] for v in tri3)]
+    if not near:
+        return [tri3]
+    parts, changed = cut_outside_squares([(pos[v][0], pos[v][2]) for v in tri3], near)
+    if not changed:
+        return [tri3]
+    got = []
+    for part in parts:
+        ids = [mix(tri3, ws) for ws in part]
+        got.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+    return got
+
+
+def cut_outside_squares(xz, squares):
+    """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
+    `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
+    that only touches the triangle's edge or corner has an overlap of exactly no area and no tolerance decides anything. Convex pieces, each a
+    list of barycentric weight triples over the corners (a corner's weights are (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0); heights,
+    normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False, and the one piece the whole triangle, when no
+    square covers any area of it. Pieces of no area are dropped."""
+    from fractions import Fraction as F
+    xz = [(F(x), F(z)) for x, z in xz]
+    squares = [tuple(F(v) for v in sq) for sq in squares]
+    one, zero = F(1), F(0)
+    pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
+    changed = False
+    for x0, x1, z0, z1 in squares:
+        nxt = []
+        for poly in pieces:
+            inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
+            if len(inside) < 3 or _poly_area(inside, xz) == 0:
+                nxt.append(poly)
+                continue
+            changed = True
+            rest = poly
+            for out_f, in_f in ((lambda x, z: x0 - x, lambda x, z: x - x0), (lambda x, z: x - x1, lambda x, z: x1 - x),
+                                (lambda x, z: z0 - z, lambda x, z: z - z0), (lambda x, z: z - z1, lambda x, z: z1 - z)):
+                part = _keep_side(rest, xz, out_f)
+                if len(part) >= 3 and _poly_area(part, xz) > 0:
+                    nxt.append(part)
+                rest = _keep_side(rest, xz, in_f)
+                if len(rest) < 3:
+                    break
+        pieces = nxt
+    if not changed:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+    return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
 def cut_face_triangles(pieces, corner_ids, mix):
@@ -739,7 +822,7 @@ def cut_face_triangles(pieces, corner_ids, mix):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, cut=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, cut=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -972,17 +1055,55 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 e1, e2 = cut_at(a, b2), cut_at(a, c)
                 side = 1.0 if hi[lone] else 0.0
                 cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
+        # The opening of a ladder that left its place (open_cut, squares in model units): the model's ground is cut along that shape exactly, the
+        # corners of the pieces new vertices (position, normal, soil weight, pictures and colour taken between the three corners by the weights).
+        opened = {}
+        flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
+        if open_cut and cut_ground is not None:
+            def _mix(tri, ws):
+                return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
+            for pi, poly in enumerate(mesh['polys']):
+                mat_name = m['materials'][poly['material']]['name'] or ''
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    tri = (f[t], f[t + 1], f[t + 2])
+                    if tri[0] in gone:
+                        continue
+                    if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
+                        continue
+                    xz = [(pos[v][0], pos[v][2]) for v in tri]
+                    near = [sq for sq in open_cut if sq[0] < max(c[0] for c in xz) and sq[1] > min(c[0] for c in xz)
+                            and sq[2] < max(c[1] for c in xz) and sq[3] > min(c[1] for c in xz)]
+                    if not near:
+                        continue
+                    pieces, changed = cut_outside_squares(xz, near)
+                    if not changed:
+                        continue
+                    if (pi, t) in flagged or (pi, t) in cuts:
+                        # A face the import re-cuts (soil split: `cuts`, each piece with its side) or re-dresses (`flagged`: new ground vertices) is drawn by
+                        # its own branch below: the opening is cut out of each of ITS pieces, never out of the model's face it replaced.
+                        _cut_piece = lambda tri3: cut_piece_triangles(tri3, pos, open_cut, lambda tr, ws: _mix(tr, ws))
+                        if (pi, t) in cuts:
+                            cuts[(pi, t)] = [(piece, side) for (tri3, side) in cuts[(pi, t)] for piece in _cut_piece(tri3)]
+                        else:
+                            flag_cut[(pi, t)] = _cut_piece(flagged[(pi, t)][0])
+                        continue
+                    out_tris = []
+                    for piece in pieces:
+                        ids = [_mix(tri, ws) for ws in piece]
+                        out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+                    opened[(pi, t)] = out_tris
         # A face the importer cuts (`cut`): its pieces' vertices are made between the corners', as the ground cuts above are.
         face_cuts = {}
         if cut is not None:
-            def _mix(corner_ids, w):
-                return mix_corners(corner_ids, w, pos, nrm, colr, uv_ext, src_cols, col_ext)
+            def _mix_cut(corner_ids, w):
+                return mix_vertex(corner_ids, w, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
             for pi, poly in enumerate(mesh['polys']):
                 name = m['materials'][poly['material']]['name'] or ''
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):
                     a, b2, c = f[t], f[t + 1], f[t + 2]
-                    if a in gone or (pi, t) in flagged or (pi, t) in cuts:
+                    if a in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened:
                         continue
                     corners = ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2]))
                     if drop is not None and drop(name, ((corners[0][0] + corners[1][0] + corners[2][0]) / 3, (corners[0][1] + corners[1][1] + corners[2][1]) / 3,
@@ -991,7 +1112,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     pieces = cut(name, corners)
                     if pieces is None:
                         continue
-                    face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), _mix)
+                    face_cuts[(pi, t)] = cut_face_triangles(pieces, (a, b2, c), _mix_cut)
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
@@ -1045,6 +1166,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 if collapsed is not None and bent_all and collapsed(mat['name'] or '', (abs(nrm[a][1]) + abs(nrm[b2][1]) + abs(nrm[c][1])) / 3,
                                                                     pos[a], pos[b2], pos[c]):
                     continue
+                if (pi, t) in opened:
+                    for (oa, ob, oc) in opened[(pi, t)]:
+                        tn = (nrm[oa][1] + nrm[ob][1] + nrm[oc][1]) / 3
+                        s, uvt = choose(shader, mat, m, tn, (colr[oa] + colr[ob] + colr[oc]) / 3)
+                        if SMOOTH_GROUND and shader.startswith('FieldGroundShader'):
+                            s, uvt = choose(shader, mat, m, tn, 0.0)
+                            if max(colr[oa], colr[ob], colr[oc]) > 0.02:
+                                soil_layer.setdefault((poly['material'], choose(shader, mat, m, tn, 1.0)), []).extend((oa, ob, oc))
+                        prims.setdefault((poly['material'], s, uvt), []).extend((oa, ob, oc))
+                    continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
                 if (pi, t) in face_cuts:
                     s, uvt = choose(shader_t, mat_t, m, (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3, (colr[a] + colr[b2] + colr[c]) / 3)
@@ -1056,21 +1187,24 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         s, uvt = choose(shader_t, mat_t, m, 1.0, side)
                         prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
                     continue
+                drawn = [(a, b2, c)]
                 if (pi, t) in flagged:
                     (a, b2, c), near = flagged[(pi, t)]
+                    drawn = flag_cut.get((pi, t), [(a, b2, c)])
                     if near:
                         # S-16: the face turned into ground wears the ground's own material, soil or grass as the ground beside it
                         mi_t = near[0]
                         mat_t = m['materials'][mi_t]
                         shader_t = mat_t['shader'] or ''
-                tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
-                tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
-                s, uvt = choose(shader_t, mat_t, m, tn, tc)
-                if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
-                    s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
-                    if max(colr[a], colr[b2], colr[c]) > 0.02:
-                        soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
-                prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
+                for a, b2, c in drawn:
+                    tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
+                    tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
+                    s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                    if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
+                        s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
+                        if max(colr[a], colr[b2], colr[c]) > 0.02:
+                            soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
+                    prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
         pieces = []
@@ -1100,6 +1234,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             if building and ex:
                 ex['building'] = 1      # C41: the field shader thins a building only where it hides RED, and never past `cutaway::BUILDING_MOST`
+            if ex and scenery_kinds.is_foliage(mat['name']):
+                ex['foliage'] = 1       # D-862: leaves in front of the lens are cleared whole at any height (letsgo_material F_LEAVES)
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)
