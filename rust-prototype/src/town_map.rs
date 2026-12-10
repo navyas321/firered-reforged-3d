@@ -637,4 +637,53 @@ mod tests {
         assert_eq!(fly_destination(&world, NONE, &section, |f| f == t.unlock.sevii_123), Err(Refusal::NotVisited), "not visited");
         assert_eq!(fly_destination(&world, NONE, &section, |f| f == one), Err(Refusal::NotVisited), "the page is not open without its flag");
     }
+
+    /// Every FLY spot of each Sevii page: with the flags that open the page and the place's own flag (and the one that shows Navel Rock and Birth
+    /// Island), A on its cell of that page lands on its heal spot; and with a closed page's flags missing the same A is refused, the page cannot
+    /// be shown by the switch menu, and the cursor never sees its sections.
+    #[test]
+    fn fly_lands_on_each_spot_of_each_sevii_page_and_a_closed_page_cannot_be_reached() {
+        let (world, t) = real();
+        let (f123, f4567) = (t.unlock.sevii_123, t.unlock.sevii_4567);
+        let mut flown = 0;
+        for page in 1..t.pages.len() {
+            let opens: Vec<u16> = if page == 1 { vec![f123] } else { vec![f123, f4567] };
+            let spots: Vec<String> = t.pages[page].grid.iter().flatten().filter(|sec| t.fly.contains_key(sec.as_str())).cloned().collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+            assert!(!spots.is_empty(), "{} has a FLY spot", t.pages[page].id);
+            for section in spots {
+                let mut have = opens.clone();
+                have.push(t.visited_flag[&section]);
+                have.extend(t.hidden_until.get(&section).copied());
+                let flags = |f: u16| have.contains(&f);
+                // the player reaches it through the switch menu, on the cell of the section
+                let mut n = Nav::open(&t, NONE);
+                n.cursor = SWITCH_CELL;
+                assert_eq!(n.press_a(&t, flags), Pressed::Nothing, "{section}: the switch menu opens");
+                for _ in 0..page {
+                    n.menu_step(true);
+                }
+                n.menu_ok();
+                assert_eq!(n.page, page, "{section}");
+                n.cursor = t.cell_of_on(page, &section).unwrap();
+                assert_eq!(n.section(&t, flags), section, "{section}: the cursor sees it");
+                let heal = &world.respawns[usize::from(t.fly[&section]) - 1];
+                let to = fly_destination(&world, NONE, &section, flags).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+                assert_eq!((Some(to.map.as_str()), to.cell), (heal.fly_map.as_deref(), Cell(heal.fly_x, heal.fly_y)), "{section}: its heal spot");
+                // the same place with the page's flags missing
+                let closed = |f: u16| f == t.visited_flag[&section] || t.hidden_until.get(&section) == Some(&f);
+                assert_eq!(fly_destination(&world, NONE, &section, closed), Err(Refusal::NotVisited), "{section}: a closed page is not reached");
+                if page > 1 {
+                    let only_first = |f: u16| closed(f) || f == f123;
+                    assert_eq!(fly_destination(&world, NONE, &section, only_first), Err(Refusal::NotVisited), "{section}: the second flag opens Sevii 4-5 and 6-7");
+                }
+                flown += 1;
+            }
+        }
+        assert!(flown >= 7, "One to Seven Island at least: {flown}");
+        // The switch menu cannot show a closed page: without the flags no menu opens, with the first flag it ends at Sevii 1-2-3.
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = SWITCH_CELL;
+        assert_eq!((n.press_a(&t, |_| false), n.menu), (Pressed::Choose, None));
+        assert_eq!(t.open_pages("MAPSEC_PALLET_TOWN", |f| f == f123), vec![0, 1]);
+    }
 }
