@@ -1160,7 +1160,8 @@ for r,h in zip(respawns,heal):
 STAIRS_BEHAVIORS={0x6C,0x6D,0x6E,0x6F}
 ARROW_EXIT={0x62:(1,0),0x63:(-1,0),0x64:(0,-1),0x65:(0,1)}
 # A stairs warp (field_control_avatar.c IsDirectionalStairWarpMetatileBehavior) is walked onto from one side only: 0x6C/0x6E from the west, 0x6D/0x6F
-# from the east; a player stepping out of it goes away from the stairs, never along the column beside them (the cells the game gives the stairs' warp).
+# from the east; a player stepping out of it goes away from the stairs, and never stands in the warp's own column: the cells the game gives the
+# stairs' warp (LANE, rooms.rs: the flight's cells moved one step towards the entry) lie in that column, beside the warp.
 STAIRS_AWAY={0x6C:(-1,0),0x6E:(-1,0),0x6D:(1,0),0x6F:(1,0)}
 NEW_GAME_START={'PalletTown_PlayersHouse_2F':(6,6)}
 explicit_start={}
@@ -1190,7 +1191,8 @@ for m in maps:
             at=(first['x'],first['y']);order=[(0,1),(0,-1),(-1,0),(1,0)]
             if behavior_at(at) in ARROW_EXIT:
                 side=ARROW_EXIT[behavior_at(at)];order=[(-side[0],-side[1])]+[d for d in order if d!=(-side[0],-side[1])]
-            elif behavior_at(at) in STAIRS_AWAY:
+            lane_column=at[0] if behavior_at(at) in STAIRS_AWAY else None
+            if lane_column is not None:
                 away=STAIRS_AWAY[behavior_at(at)];order=[away]+[d for d in order if d!=away]
             seen={at};ring=[at]
             while ring and start is None:
@@ -1200,7 +1202,7 @@ for m in maps:
                         q=(c[0]+d[0],c[1]+d[1])
                         if q in seen or not (0<=q[0]<W and 0<=q[1]<H) or ((m['cells'][q[1]*W+q[0]]>>10)&3)!=0:continue
                         seen.add(q);nxt.append(q)
-                        if start is None and stands(q):start=q
+                        if start is None and stands(q) and q[0]!=lane_column:start=q
                 ring=nxt
             if start is not None:break
     elif m['connections']:
