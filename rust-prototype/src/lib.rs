@@ -594,8 +594,10 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
         }
+        // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
+        let arrivals = w.arrival_cells();
         for m in &mut w.maps {
-            rooms::complete_stair_warps(m);
+            rooms::complete_stair_warps(m, arrivals.get(&m.id));
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
