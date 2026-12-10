@@ -211,10 +211,12 @@ const BEATS: &[Beat] = &[
         acts: &[],
     },
     // MIGUEL fights where the fossils lie and lets the player take one first: the YES / NO is answered YES.
+    // The fossil is taken on its own floor: a leg that resumes in this beat from a state saved on another floor (BUG-74870235: K03 round 2 stood on
+    // mt_moon_1f with act Take, which looks only on the map the player is on) first walks to that floor (Go is done at once when the player is there).
     Beat {
         name: "A fossil from Mt. Moon",
         reached: |w| has_item(w.session, "ITEM_DOME_FOSSIL") || has_item(w.session, "ITEM_HELIX_FOSSIL"),
-        acts: &[Act::Answer(true), Act::Take("DomeFossil")],
+        acts: &[Act::Answer(true), Act::Go("mt_moon_b2f", None), Act::Take("DomeFossil")],
     },
     Beat { name: "Out of Mt. Moon onto Route 4", reached: |w| w.s.game.map == "route4", acts: &[Act::Go("cerulean", None)] },
     Beat { name: "Cerulean City", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
