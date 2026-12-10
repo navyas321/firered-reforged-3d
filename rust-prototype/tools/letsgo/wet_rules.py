@@ -21,6 +21,7 @@ import os
 import struct
 
 import area_rules
+import gf2glb
 import glb_merge
 import harbour_rules
 import scenery_kinds
@@ -77,9 +78,9 @@ def plan(fm, files, grid, res):
     if missing:
         raise ValueError("%s: the ground material(s) %s of the raised cells have no picture rate in the files" % (fm.get('id', '?'), missing))
     # W2: the FireRed water cells Let's Go's water does not cover in every sample. They are drawn with the map's own water material (the body
-    # of its sea: FieldWaterShader01, its textures and parameters from the file) at the level of the nearest sample of that water; a map that has
+    # of its sea: the water kind of the importer's own shader table, its textures and parameters from the file) at the level of the nearest sample of that water; a map that has
     # no such material gets no water here (named by the census).
-    body = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _shader(path, n) == 'FieldWaterShader01'}
+    body = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _kind(path, n) == gf2glb.KIND_WATER}
     sea = {}
     for (j, i), items in layers.items():
         for y, cls, name in items:
@@ -95,11 +96,11 @@ def plan(fm, files, grid, res):
     return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers)
 
 
-def _shader(path, name):
-    """The Let's Go shader a material of a file names (its `extras.lg.shader`), '' for none."""
+def _kind(path, name):
+    """The Let's Go kind a material of a file names (its `extras.lg.kind`, gf2glb's KIND_*: the importer's own class of its shader), None for none."""
     j = harbour_rules._read(path)[0]
     m = next((m for m in j['materials'] if m.get('name') == name), None)
-    return ((m or {}).get('extras', {}).get('lg') or {}).get('shader', '')
+    return ((m or {}).get('extras', {}).get('lg') or {}).get('kind')
 
 
 def write_water(path, cells, rates):

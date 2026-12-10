@@ -11,7 +11,7 @@ import gf2glb  # noqa: E402
 import harbour_rules as hr  # noqa: E402
 import wet_rules  # noqa: E402
 
-SHADER = dict(kind=5, shader='FieldWaterShader01', tex=[], cloud=-1)
+SHADER = dict(kind=5, shader='FieldOceanShader07', tex=[], cloud=-1)
 
 
 def fm_of(rows):
@@ -25,7 +25,7 @@ def ground_scene(folder, cells, grid):
 
 
 def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
-    """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water shader's extras."""
+    """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water kind's extras."""
     path = os.path.join(folder, 'water.glb')
     g = gf2glb.GLB()
     mi = g.material(material, None, False, True, color=(0.35, 0.5, 0.95, 1.0), extras=extras)
@@ -105,7 +105,7 @@ class Wet(unittest.TestCase):
         self.assertEqual([os.path.basename(e['path']) for e in scenes], ['ground.glb', 'water.glb', 't_water.glb'])
         j, _ = glb_merge.read(os.path.join(folder, 't_water.glb'))
         self.assertEqual(j['materials'][0]['name'], 'sea_com')
-        self.assertEqual(j['materials'][0]['extras']['lg']['shader'], 'FieldWaterShader01')
+        self.assertEqual(j['materials'][0]['extras']['lg']['shader'], 'FieldOceanShader07')
         self.assertEqual((j['accessors'][0]['min'], j['accessors'][0]['max']), ([1.5, -0.5, -0.5], [2.5, -0.5, 0.5]), "one quad on cell 2 at the water's level")
         self.assertEqual(len(hr.triangles_uv(files[0])), before - 2, "the two triangles of cell 2's ground are cut")
         self.assertEqual(json.load(open(os.path.join(folder, 't_height.json')))['ponds'], [], "the flat sheet is off the cell the water covers")
