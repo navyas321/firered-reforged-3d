@@ -128,6 +128,7 @@ mod slice_start;
 mod setup_marker;
 mod story_bot;
 mod smoke;
+mod smoke_clock;
 mod motion_probe;
 mod grass_smoke;
 mod roaming;
