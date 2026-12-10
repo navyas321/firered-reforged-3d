@@ -1221,7 +1221,7 @@ pub(super) fn drive(
                 }
             } else if let Some(open) = &battle.bag {
                 // D-1014: the BAG is up for a healing item, as a player uses it: to the ITEMS pocket, the dearest potion's row of the page,
-                // then the team screen asks who (the lead, the one row the cycle below reaches on a one-Pokemon team).
+                // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
                 let list = battle_screen::battle_items(&session, 0);
                 match story_heal::best_heal(&bag_heals(&session, &list)) {
@@ -1232,8 +1232,13 @@ pub(super) fn drive(
                         None => KeyCode::ArrowDown,
                     },
                 }
-            } else if battle.team.is_some() {
-                [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
+            } else if let Some(pick) = &battle.team {
+                let rows = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                match pick.item {
+                    // The chooser a BAG item opened ("Use on which POKEMON?"): the one the walker is healing, the Pokemon on the field, by its own row.
+                    Some(_) => rows[battle.party_slot],
+                    None => rows[(sm.frames / 20 % 6) as usize],
+                }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
                 if battle.battle.winner.is_none() && story_heal::lead_hurt(lead.hp, lead.stats[0]) && !bag_heals(&session, &battle_screen::battle_items(&session, 0)).is_empty() {
