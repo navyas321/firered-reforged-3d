@@ -623,6 +623,22 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($closedOld.closed_reason -match $shaB -and $closedOld.closed_reason -match $shaA) "a pass on the newer build closes the record filed on the older one and names both builds ($($closedOld.closed_reason))"
     Check ((Test-Path (Join-Path $openDir 'BUG-0ld00002.json')) -and (Test-Path (Join-Path $openDir 'BUG-0ld00003.json'))) 'a record the pass saw again, and one with no build, stay open'
     Check (Test-Path (Join-Path $openDir 'BUG-0ld00004.json')) 'a device-lost record filed on the older build stays open when the leg it was first seen on passes (a loss is not that leg''s)'
+    # D-1033: a leg's result belongs to the build it ran on. K01 was reached on the good build; the round's exe now carries shaB: -Only K01 plays it
+    # again from its own start on that build; the same build does not play it twice; a leg nobody names is not played by the new exe.
+    $legRow = { param($id) @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
+    $k1Old = & $legRow 'K01'
+    $k2Old = & $legRow 'K02'
+    $env:FR3D_TEST_COMMIT = $shaB
+    $env:FR3D_TEST_BEAT = 'Beat one'
+    $nb1 = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1New = & $legRow 'K01'
+    Check ("$($k1Old.commit)" -eq $goodStamp -and "$($k1New.commit)" -eq $shaB -and $k1New.state -eq 'reached' -and [int]$k1New.runs -eq [int]$k1Old.runs + 1) "a leg reached on another build and named by -Only plays again on the round's build (commit $($k1Old.commit) -> $($k1New.commit), runs $($k1Old.runs) -> $($k1New.runs), row $($k1New.state))"
+    $nb2 = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1Same = & $legRow 'K01'
+    Check ($nb2 -match 'nothing to play' -and [int]$k1Same.runs -eq [int]$k1New.runs) 'the same build never plays the leg again ("nothing to play", runs unchanged)'
+    $k2New = & $legRow 'K02'
+    Check ("$($k2New.commit)" -eq "$($k2Old.commit)" -and [int]$k2New.runs -eq [int]$k2Old.runs) 'a leg nobody named is not played again by the new build'
+    $env:FR3D_TEST_COMMIT = $goodStamp
     # A check whose game loses its graphics device files the device-lost record with that run's loss and memory lines, not a check record.
     $c01RecsBefore = @(Get-ChildItem $openDir -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'check-failed' -and $_.leg -eq 'C01' } | ForEach-Object { "$($_.id):$(@($_.seen).Count)" }) -join ','
     $env:FR3D_TEST_CHECK = 'lost'

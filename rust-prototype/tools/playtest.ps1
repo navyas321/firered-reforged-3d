@@ -1116,7 +1116,12 @@ function Select-Jobs($T, $Route, [int]$Places) {
             if ($jobs.Count + $(if ($probePlace) { 1 } else { 0 }) -ge $Places) { break }
             if ($r.kind -ne 'leg') { continue }
             if ($Only -and $Only -notcontains $r.id) { continue }
-            if ($r.state -notin 'not-run', 'partial') { continue }
+            if ($r.state -notin 'not-run', 'partial') {
+                # A leg's result belongs to the build it ran on (D-1033): a leg NAMED by -Only whose row holds a bug or reached result of ANOTHER build
+                # plays again from its own start on this build. The same build never replays; a leg nobody named is never played again by a new exe.
+                $again = $Only -and ($Only -contains $r.id) -and $r.state -in 'bug', 'reached' -and "$($r.commit)" -and "$($r.commit)" -ne $script:RoundStamp
+                if (-not $again) { continue }
+            }
             if ($jobs | Where-Object { $_.leg -eq $r.id }) { continue }
             $rr = $Route | Where-Object { $_.id -eq $r.id } | Select-Object -First 1
             if (-not $rr) { continue }
@@ -1637,6 +1642,7 @@ function Invoke-Round {
     $script:AssetsDir = if ($NoLegs -or -not $script:RoundExe) { "$Assets" } else { Get-AssetsDir }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
+    $script:RoundStamp = if ($script:RoundExe -and -not $NoLegs) { Get-BuildStamp "$($script:RoundExe)" } else { '' }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
     $peek = @(Select-Jobs (Read-Table) $route 2)
     if (-not $peek.Count) { Say 'round: nothing to play (no waiting proof, no leg with a start state that has not run)'; return }
