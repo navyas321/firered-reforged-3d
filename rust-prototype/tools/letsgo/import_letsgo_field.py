@@ -1829,8 +1829,11 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
                 open_cells.add((si // mres_, sj // mres_))
             moved_to[cell] = inside
             log(f'{mid}: G4 OPENING MOVED WITH ITS LADDER: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f}), {len(squares)} sample(s) of opening')
-        else:
-            ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+        elif run is not None:
+            # The ladder stands in its opening still: the opening stays the game's own fill, and it is the opening's own cells that stay drawn (the
+            # cells of its samples), not the nine round the warp cell; a ladder set in no opening keeps nothing (a crack of Let's Go's ground beside
+            # it is filled like any other: Seafoam B2F (33, 5), Cerulean Cave 1F (33, 1)).
+            ladder_cells |= {(si // mres_, sj // mres_) for si, sj in run}
         log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
     # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
     # The old place of each moved opening is floor again (plan_walk), so it is not an opening after the move: the runs are read without it, except

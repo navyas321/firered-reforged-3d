@@ -213,6 +213,26 @@ def test_the_importers_own_path_moves_a_ladder_with_its_opening_in_a_made_cave()
     assert ladder_cells == set()   # the ring round the old cells is not kept: the ladder left its opening and took it along
 
 
+def test_a_ladder_set_in_no_opening_keeps_nothing_drawn_and_one_in_its_opening_keeps_that_opening_in_a_made_cave():
+    # Seafoam B2F (33, 5), Cerulean Cave 1F (33, 1): a crack of the ground beside a ladder that stands in no opening is filled like any other.
+    md, lads = _made_cave([(9.0, 9.0)])   # the made cave's one opening is the tile (1, 1): this ladder is nowhere near it
+    warps = [((9, 9), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    keep, kept, open_cells, ladder_cells = set(), [], set(), set()
+    importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, keep, kept, open_cells, ladder_cells, {'checked': False})
+    assert ladder_cells == set() and open_cells == set()
+    assert kept[0]['opening_moved'] is False
+    # A ladder that stands in its opening and is not moved out of it keeps the opening's own cell: the tile (1, 1), not the nine round it.
+    md, lads = _made_cave([(1.0, 1.0)])
+    warps = [((1, 1), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    ladder_cells = set()
+    importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), ladder_cells, {'checked': False})
+    assert ladder_cells == {(1, 1)}
+
+
 def test_two_ladders_in_one_opening_stop_the_import_by_name_in_a_made_cave():
     md, lads = _made_cave([(1.0, 1.0), (1.0, 1.25)])
     warps = [((6, 5), 'made_cave_b1f'), ((8, 8), 'made_cave_b2f')]
