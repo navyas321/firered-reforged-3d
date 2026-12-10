@@ -2662,6 +2662,30 @@ mod tests {
         assert!(doors >= 30);
     }
 
+    /// D-1024 (`look-arrival-cell-player-on-counter-bloc`): the cell another map's warp puts the player on is plain floor: it is never a
+    /// stairs' `LANE` warp (`complete_stair_warps`) and never a stairs step (`stair_steps`), over every built room. A step that is a
+    /// FireRed warp of its own (not `LANE`) is the real way through and stays. The faults are listed by room and cell.
+    #[test]
+    fn a_cell_another_maps_warp_arrives_at_is_never_a_stairs_lane_or_step() {
+        let w = world();
+        let arrivals = w.arrival_cells();
+        let mut faults: Vec<String> = Vec::new();
+        for m in built_maps(&w) {
+            let Some(cells) = arrivals.get(&m.id) else { continue };
+            let steps = stair_steps(m, &plan(m));
+            for c in cells {
+                if m.warps.iter().any(|x| x.at == *c && x.source_index == LANE) {
+                    faults.push(format!("{} {:?}: a lane warp", m.source, c));
+                }
+                if steps.iter().any(|(s, _)| s == c) && !m.warps.iter().any(|x| x.at == *c && x.source_index != LANE) {
+                    faults.push(format!("{} {:?}: a stairs step that is no FireRed warp", m.source, c));
+                }
+            }
+        }
+        faults.sort();
+        assert!(faults.is_empty(), "{} cells: {faults:#?}", faults.len());
+    }
+
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
     /// A stair's model goes up or down by where its warp leads: over every stair warp of every built room the way drawn is compared with the
     /// way of the stair it arrives at (one up and one down, never two alike) and with FireRed's floor in the two map names (up when the other

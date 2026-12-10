@@ -611,6 +611,18 @@ impl World {
             .and_then(|r| r.map.clone().filter(|m| self.maps.iter().any(|x| &x.id == m)).map(|m| (m, Cell(r.x, r.y))));
         found.unwrap_or_else(|| ("home".into(), Cell(8, 5)))
     }
+    /// The cells other maps' warps put the player on, by the map they arrive in (`arrival_cell`: where the walk ends, not the warp's own
+    /// cell when the warp moves him off it), read from the maps' own FireRed warp records (a `LANE` warp leads where its neighbour does).
+    /// A warp to a map the world does not have is left out here: `validate` names it.
+    pub fn arrival_cells(&self) -> HashMap<String, HashSet<Cell>> {
+        let mut out: HashMap<String, HashSet<Cell>> = HashMap::new();
+        for w in self.maps.iter().flat_map(|m| m.warps.iter()).filter(|w| w.source_index != LANE) {
+            if self.maps.iter().any(|d| d.id == w.map) {
+                out.entry(w.map.clone()).or_default().insert(arrival_cell(self, &w.map, w.to).0);
+            }
+        }
+        out
+    }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
             .iter()
