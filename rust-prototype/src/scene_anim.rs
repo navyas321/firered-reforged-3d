@@ -101,8 +101,8 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
             if keys.windows(2).any(|w| w[1].0 < w[0].0) || keys.last().is_some_and(|k| k.0 >= frames) {
                 return Err(format!("{m} {name}: keys go back or past the clip's {frames} frames"));
             }
-            if kind == 2 && keys.len() != frames as usize {
-                return Err(format!("{m} {name}: {} values in a clip of {frames} frames", keys.len()));
+            if kind == 2 && (keys.len() != frames as usize || keys.iter().enumerate().any(|(i, k)| k.0 as usize != i)) {
+                return Err(format!("{m} {name}: {} values in a clip of {frames} frames, or a frame not at its place", keys.len()));
             }
             let entry = out.materials.entry(m.clone()).or_default();
             *(if axis == 'U' { &mut entry.u } else { &mut entry.v }) = Some(Track { kind, keys });
@@ -190,8 +190,15 @@ mod tests {
         assert_eq!(t.value(0.), 0.);
         assert_eq!(t.value(50.), 1.);
         assert_eq!(t.value(25.), 0.5);
-        assert!((t.value(74.5) - 1.5).abs() < 1e-6);
+        assert_eq!(t.value(74.5), 1.5);
         assert_eq!(t.value(99.), 2.);
+    }
+
+    #[test]
+    fn a_v_track_moves_the_second_axis_and_an_absent_axis_stays_at_zero() {
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"sea":{"tex01_V":{"kind":3,"keys":[[0,-3.0],[3,0.0]]}}}}"#).unwrap();
+        assert_eq!(d.offset("sea", 0.).unwrap(), Vec2::new(0., -3.));
+        assert_eq!(d.offset("sea", 0.25).unwrap(), Vec2::new(0., -2.));
     }
 
     #[test]
@@ -218,6 +225,6 @@ mod tests {
         assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":3,"keys":[[0,1.0],[10,2.0]]}}}}"#).unwrap_err(),
             "a Tex01_Translate_U: keys go back or past the clip's 10 frames");
         assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":2,"keys":[[0,1.0],[1,2.0]]}}}}"#).unwrap_err(),
-            "a Tex01_Translate_U: 2 values in a clip of 10 frames");
+            "a Tex01_Translate_U: 2 values in a clip of 10 frames, or a frame not at its place");
     }
 }

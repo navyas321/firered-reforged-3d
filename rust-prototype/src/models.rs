@@ -1321,7 +1321,11 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
             if let Some(anim) = r["scene"]["anim"]["path"].as_str() {
                 // The sidecar the import wrote beside the scene (assets/<anim path>): one that cannot be read or is off the layout is an error, not a still sea.
-                let file = path.ancestors().nth(3).unwrap_or(std::path::Path::new("assets")).join(anim);
+                let Some(assets) = path.ancestors().nth(3) else {
+                    error!("scene animation {map}: {} has no assets folder above it", path.display());
+                    continue;
+                };
+                let file = assets.join(anim);
                 match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
                     Ok(d) => {
                         for (m, t) in &d.unplayed {

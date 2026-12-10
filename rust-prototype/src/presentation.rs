@@ -3851,8 +3851,10 @@ fn spawn_scenery(
         // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
-            c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians())),
-                rooms.anims.get(&map.source).map(|d| super::scene_anim::SceneAnimRoot { data: d.clone(), start: None })));
+            let mut root = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            if let Some(d) = rooms.anims.get(&map.source) {
+                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: None });
+            }
             // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
             if let Some(rail) = rooms.rails.get(&map.source) {
                 for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
