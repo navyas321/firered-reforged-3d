@@ -536,7 +536,9 @@ def door_metatiles():
     out=dict(normal=[],sliding=[])
     for label,sound in re.findall(r'^\s*\{(METATILE_\w+),\s*DOOR_SOUND_(NORMAL|SLIDING),',read('src/field_door.c').decode('utf-8'),re.M):
         out[sound.lower()].append(labels_h[label])
-    assert out['normal'] and out['sliding'],'sDoorGraphics was not read'
+    rows=re.findall(r'^\s*\{METATILE_\w+,',read('src/field_door.c').decode('utf-8'),re.M)
+    if len(rows)!=len(out['normal'])+len(out['sliding']) or not rows:
+        raise ValueError(f"src/field_door.c: sDoorGraphics has {len(rows)} rows, {len(out['normal'])+len(out['sliding'])} of them read with a sound DOOR_SOUND_NORMAL or DOOR_SOUND_SLIDING")
     return {k:sorted(set(v)) for k,v in out.items()}
 DOOR_METATILES=door_metatiles()
 def tree_metatiles(primary,secondary):

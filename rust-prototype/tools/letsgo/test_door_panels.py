@@ -223,7 +223,7 @@ class FakeModels:
 
 def door_fm(normal=(), sliding=(), table=True, w=40, h=40):
     """A made room's world data: metatile 61 (0x3d, METATILE_General_Door) at each `normal` cell, 98 (0x62, the sliding single door) at each
-    `sliding` cell, metatile 1 elsewhere; `door_metatiles` as import_world.py writes it from field_door.c."""
+    `sliding` cell, metatile 1 elsewhere; `door_metatiles` a made table (not FireRed's: the real one is checked by the test below)."""
     cells = [1] * (w * h)
     for x, z in normal:
         cells[z * w + x] = 61 | (3 << 10)      # the other bits of a cell (its collision, its height) are not the metatile's
@@ -233,6 +233,21 @@ def door_fm(normal=(), sliding=(), table=True, w=40, h=40):
     if table:
         fm['door_metatiles'] = dict(normal=[61, 678], sliding=[98, 347])
     return fm
+
+
+def test_every_map_carries_firereds_door_table_exactly():
+    """FireRed's sDoorGraphics (src/field_door.c, 32 rows: 19 DOOR_SOUND_NORMAL, 13 DOOR_SOUND_SLIDING) as the importer wrote it into the game's
+    data (world.json, made from the decomp before this test runs): the exact metatile numbers of each sound, on every map."""
+    import json
+    import game_data
+    proto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(game_data.data_file('world.json', proto), encoding='utf-8') as f:
+        maps = json.load(f)['maps']
+    want = dict(normal=[61, 641, 644, 663, 664, 665, 666, 670, 674, 675, 684, 685, 687, 697, 703, 718, 737, 747, 780],
+                sliding=[98, 347, 653, 660, 662, 667, 683, 700, 707, 722, 734, 738, 854])
+    assert maps
+    for m in maps:
+        assert m['door_metatiles'] == want, m['id']
 
 
 def importer_door(i, fr, kind='house'):
