@@ -2605,7 +2605,7 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {

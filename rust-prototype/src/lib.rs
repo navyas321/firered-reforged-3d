@@ -990,6 +990,16 @@ pub struct DoorWarp {
     walked: bool,
 }
 
+/// Task_ExitDoor under way (field_fadetransition.c, door_anim::Exiting): the door he came out of, the cell south of it he walks to, and the
+/// sequence. He stands on the door's cell, hidden, until the door has opened.
+#[derive(Clone, Debug)]
+pub struct DoorExit {
+    pub map: String,
+    pub cell: Cell,
+    pub out: Cell,
+    pub exiting: door_anim::Exiting,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Collision {
     None,
@@ -1211,6 +1221,15 @@ pub struct Game {
     /// The door sequence under way, and whether the player is hidden by it (Task_DoorWarp case 2 hides him as the door closes).
     pub door_warp: Option<DoorWarp>,
     pub door_hidden: bool,
+    /// The door sequence of an arrival under way (a way out through a door that has a record in `door_cells`).
+    pub door_exit: Option<DoorExit>,
+    /// The sounds the door sequences asked for since the field last took them (PlaySE of Task_DoorWarp and Task_ExitDoor).
+    pub door_sounds: Vec<door_anim::DoorSound>,
+    /// The screen is dark while the new place is built: the arrival's door sequence does not count its frames then (FireRed's map is loaded
+    /// before the fade-in begins). The presentation sets it every frame from the darkness; an arrival through a door sets it until then.
+    pub screen_held: bool,
+    /// FieldFadeTransitionBackgroundEffectIsFinished: the screen is fully lit again. The presentation sets it every frame.
+    pub fade_done: bool,
     /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
     pub pushing: u8,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
@@ -1315,6 +1334,10 @@ impl Game {
             door_cells: HashMap::new(),
             door_warp: None,
             door_hidden: false,
+            door_exit: None,
+            door_sounds: Vec::new(),
+            screen_held: false,
+            fade_done: true,
             pushing: 0,
             turn_ticks: 0,
             continuous: false,
@@ -1363,6 +1386,11 @@ impl Game {
             self.door_frame(world);
             return;
         }
+        // Task_ExitDoor: he comes out of the door he arrived at.
+        if self.door_exit.is_some() {
+            self.exit_frame(world);
+            return;
+        }
         // A step under way takes the whole frame.
         if self.motion.is_some() {
             self.advance_motion(world);
@@ -1393,7 +1421,7 @@ impl Game {
             self.settle_elevation(world);
             // The warp of a door waits for the door (Task_DoorWarp case 4 begins it).
             if self.door_warp.is_none() {
-                self.arrive(world);
+                self.arrive_at(world, true);
             }
         }
     }
@@ -1401,7 +1429,11 @@ impl Game {
     fn door_frame(&mut self, world: &World) {
         let Some(mut dw) = self.door_warp.take() else { return };
         let still = dw.walked && self.motion.is_none();
-        match dw.entering.frame(still) {
+        let event = dw.entering.frame(still);
+        if let Some(door_anim::Event::Sound(sound)) = event {
+            self.door_sounds.push(sound);
+        }
+        match event {
             Some(door_anim::Event::Walk(door_anim::Way::North)) => {
                 // MOVEMENT_ACTION_WALK_NORMAL_UP: one step at the normal pace, whatever he rides.
                 self.motion = Some(Motion { from: self.position, to: dw.cell, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
@@ -1410,12 +1442,40 @@ impl Game {
             Some(door_anim::Event::Hide) => self.door_hidden = true,
             Some(door_anim::Event::FadeOutAndWarp) => {
                 self.door_hidden = false;
-                self.arrive(world);
+                self.arrive_at(world, true);
                 return;
             }
             _ => {}
         }
         self.door_warp = Some(dw);
+        if self.motion.is_some() {
+            self.advance_motion(world);
+        }
+    }
+    /// One frame of Task_ExitDoor: its events, then the movement of the frame. The frames wait while the screen is dark (`screen_held`).
+    fn exit_frame(&mut self, world: &World) {
+        let Some(mut de) = self.door_exit.take() else { return };
+        if self.screen_held {
+            self.door_exit = Some(de);
+            return;
+        }
+        let mut released = false;
+        for event in de.exiting.frame(self.fade_done, self.motion.is_none()) {
+            match event {
+                door_anim::Event::Sound(sound) => self.door_sounds.push(sound),
+                door_anim::Event::Hide => self.door_hidden = true,
+                door_anim::Event::Show => self.door_hidden = false,
+                // MOVEMENT_ACTION_WALK_NORMAL_DOWN: one step at the normal pace, whatever he rides.
+                door_anim::Event::Walk(_) => {
+                    self.motion = Some(Motion { from: de.cell, to: de.out, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
+                }
+                door_anim::Event::Release => released = true,
+                door_anim::Event::FadeOutAndWarp => {}
+            }
+        }
+        if !released {
+            self.door_exit = Some(de);
+        }
         if self.motion.is_some() {
             self.advance_motion(world);
         }
@@ -1600,6 +1660,11 @@ impl Game {
         step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
+        self.arrive_at(world, false);
+    }
+    /// A warp taken: `by_door` is a step of the grid that ended on the warp (or a door's sequence that ended): arriving on a door that has a
+    /// record keeps him on the door's cell for Task_ExitDoor; the free body and every other caller put him on the cell south of it as before.
+    fn arrive_at(&mut self, world: &World, by_door: bool) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
         if self.sky.is_some() {
             self.continuous = false;
@@ -1626,7 +1691,19 @@ impl Game {
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let (cell, facing) = if pad { (self.position, None) } else { arrival_cell(world, &self.map, self.position) };
-            self.position = cell;
+            let record = if by_door && cell != self.position {
+                self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == self.position)).map(|(_, sound)| *sound)
+            } else {
+                None
+            };
+            if let Some(sound) = record {
+                // He stays on the door's cell, hidden, until the door opens (Task_ExitDoor case 5 hides him as the task begins).
+                self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out: cell, exiting: door_anim::Exiting::new(sound) });
+                self.door_hidden = true;
+                self.screen_held = true;
+            } else {
+                self.position = cell;
+            }
             if let Some(d) = facing {
                 self.facing = d;
             }
@@ -2958,6 +3035,98 @@ mod tests {
             }
             assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), ("saffron_center", Cell(7, 7), true, false));
             assert_eq!(ticks > 60, opens, "the door's opening, his step, its closing and the fade take frames the plain step does not ({ticks})");
+        }
+    }
+    /// Row door-arrive-sounds-and-hidden-player, walking in: the door's sound plays as it opens (Task_DoorWarp case 0, PlaySE), the step into it
+    /// is not begun before that frame, and each sound is given to the field once.
+    #[test]
+    fn walking_into_a_door_plays_its_sound_as_it_opens() {
+        let w = world();
+        for (kind, sound) in [(door_anim::DoorSound::Normal, "normal"), (door_anim::DoorSound::Sliding, "sliding")] {
+            let mut g = Game::new(&w, "saffron");
+            g.position = Cell(24, 39);
+            g.elevation = w.map("saffron").elevation(g.position);
+            g.door_cells.entry("saffron".to_string()).or_default().push((Cell(24, 38), kind));
+            g.facing = NORTH;
+            g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+            assert!(g.door_warp.is_some() && g.door_sounds.is_empty(), "{sound}: the sequence begins, its first frame is the next");
+            g.tick(&w, Input::default());
+            assert_eq!(g.door_sounds, [kind], "{sound}: the door's sound on the first frame of the task");
+            assert_eq!(g.position, Cell(24, 39), "{sound}: he has not begun to walk: the door opens first");
+            assert!(g.motion.is_none(), "{sound}");
+            g.door_sounds.clear();
+            let mut ticks = 0;
+            while g.map == "saffron" && ticks < 600 {
+                g.tick(&w, Input::default());
+                ticks += 1;
+            }
+            assert!(g.door_sounds.is_empty(), "{sound}: the sound is made once");
+        }
+    }
+    /// Row door-arrive-sounds-and-hidden-player, walking out: arriving on a door that has a record keeps him, hidden, on the door's cell; the
+    /// frames of Task_ExitDoor (door_anim::Exiting) then run one by one: hidden at the first (case 5), the door's sound and the door opening
+    /// at the 25th count (case 6), shown and walking one step south when it has opened (frame 45), on the cell south of the door when the
+    /// step ends (16 frames), the door shut and the field his again at frame 79 (case 9). No frame counts while the screen is dark.
+    #[test]
+    fn arriving_through_a_door_hides_him_until_the_door_has_opened_and_walks_him_out() {
+        let w = world();
+        let (door, south) = (Cell(24, 38), Cell(24, 39));
+        for kind in [door_anim::DoorSound::Normal, door_anim::DoorSound::Sliding] {
+            let mut g = Game::new(&w, "saffron_center");
+            g.position = Cell(7, 7);
+            g.elevation = w.map("saffron_center").elevation(g.position);
+            g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
+            g.facing = SOUTH;
+            let mut ticks = 0;
+            while g.map == "saffron_center" && ticks < 100 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position, g.facing), ("saffron", door, SOUTH), "he stands on the door's cell, facing out");
+            assert!(g.door_hidden && g.door_exit.is_some() && g.screen_held, "hidden, the sequence begun, the screen dark");
+            // The screen is dark: nothing counts.
+            for _ in 0..40 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            }
+            assert_eq!((g.position, g.door_hidden, g.door_sounds.len(), g.motion.is_none()), (door, true, 0, true), "frames wait for the light");
+            g.screen_held = false;
+            for f in 0..=79u32 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                let amount = g.door_exit.as_ref().map(|x| x.exiting.door.open_amount());
+                match f {
+                    0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.len()), (true, door, Some(0.0), 0), "frame {f}"),
+                    25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "frame {f}: the door's sound"),
+                    26..=44 => assert_eq!((g.door_hidden, g.position), (true, door), "frame {f}: the door is opening, he is not shown"),
+                    45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "frame {f}: open, he is shown and walks"),
+                    46..=59 => assert!(g.motion.is_some() || g.position == south, "frame {f}"),
+                    60..=78 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some()), (south, true, true), "frame {f}: out, the door closing"),
+                    _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "frame {f}: the field is his"),
+                }
+                if f != 25 {
+                    assert_eq!(g.door_sounds.len(), usize::from(f > 25), "frame {f}: one sound, at the 25th");
+                }
+            }
+        }
+    }
+    /// A door that has no record for the cell he arrives on puts him on the cell south of it at once, as it always did (no hidden player, no
+    /// sequence): the arrival of the test above on a game with no records, and on a game whose records are for other cells.
+    #[test]
+    fn arriving_on_a_door_with_no_record_puts_him_outside_at_once() {
+        let w = world();
+        for records in [vec![], vec![("saffron", Cell(25, 38))], vec![("pallet", Cell(24, 38))]] {
+            let mut g = Game::new(&w, "saffron_center");
+            g.position = Cell(7, 7);
+            g.elevation = w.map("saffron_center").elevation(g.position);
+            for (map, cell) in records {
+                g.door_cells.entry(map.to_string()).or_default().push((cell, door_anim::DoorSound::Normal));
+            }
+            g.facing = SOUTH;
+            let mut ticks = 0;
+            while g.map == "saffron_center" && ticks < 100 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.door_exit.is_none(), g.door_sounds.len()), ("saffron", Cell(24, 39), false, true, 0));
         }
     }
     /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:

@@ -121,6 +121,18 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     }
 }
 
+/// What the game's door sequence of an arrival (`Game::door_exit`) is told of the screen each frame: its frames are not counted while the
+/// screen is dark for the new place (a way through begun, or its darkness full and held), and its last step waits for the screen to be lit
+/// (FieldFadeTransitionBackgroundEffectIsFinished).
+pub(super) fn tell_the_game(fade: Res<Fade>, mut s: ResMut<super::Simulation>) {
+    let held = s.went_through || (!fade.lifted() && fade.lift.is_none());
+    let done = fade.lifted() && !s.went_through;
+    if s.game.screen_held != held || s.game.fade_done != done {
+        s.game.screen_held = held;
+        s.game.fade_done = done;
+    }
+}
+
 /// No upload limit while a way through's darkness is full (`RenderAssetBytesPerFrame`, the soft limit of every mesh and picture a frame,
 /// main.rs `RENDER_ASSET_BYTES_PER_FRAME`): a long frame in the dark is not seen, and the meshes handed over in it are on the GPU before
 /// the light comes back (`MeshHandover::on_the_way`). Kept to that limit, a map's meshes took the 2 s hold to prepare (hms-stutter6, 12-09).

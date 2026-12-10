@@ -26,8 +26,10 @@ pub(super) fn posed(base: &Transform, record: &DoorRecord, amount: f32) -> Trans
 
 /// How far open the door at `cell` of `map` is now: the sequence under way is the one door of the map that is moving.
 fn amount(s: &Simulation, map: &str, cell: (i32, i32)) -> f32 {
-    match &s.game.door_warp {
-        Some(w) if s.game.map == map && w.cell == Cell(cell.0, cell.1) => w.entering.door.open_amount(),
+    let at = Cell(cell.0, cell.1);
+    match (&s.game.door_warp, &s.game.door_exit) {
+        (Some(w), _) if s.game.map == map && w.cell == at => w.entering.door.open_amount(),
+        (_, Some(x)) if x.map == map && x.cell == at => x.exiting.door.open_amount(),
         _ => 0.0,
     }
 }

@@ -750,6 +750,17 @@ impl Controller {
     ) {
         self.moving = false;
         self.pace = 0.;
+        // Task_ExitDoor (Game::exit_frame): he comes out of the door he arrived at, step by step as the grid does it.
+        if game.door_exit.is_some() {
+            let walking = game.motion.is_some();
+            game.tick(world, Input::default());
+            if !walking && game.motion.is_some() {
+                self.begin_motion();
+            }
+            self.follow_motion(game);
+            self.moving = game.motion.is_some();
+            return;
+        }
         // The spinner floor carries him on (Game::spin_step): the next spin step starts from where his body is.
         if game.motion.is_none() && !interact && game.spin_step(world) {
             self.jump_from = self.position;

@@ -550,6 +550,12 @@ impl Simulation {
         self.put(map, cell, None);
     }
     fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
+        // The door sequence of an arrival goes on when this is the placement of the arrival itself (the same cell of the same map: the
+        // field's move function seeing the way through); any other placement ends it, with him shown.
+        if self.game.door_exit.as_ref().is_some_and(|d| d.map != map || d.cell != cell) {
+            self.game.door_exit = None;
+            self.game.door_hidden = false;
+        }
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {
@@ -1777,6 +1783,7 @@ fn main() {
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
+        .add_systems(Update, fade::tell_the_game.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
