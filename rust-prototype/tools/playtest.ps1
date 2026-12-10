@@ -757,7 +757,7 @@ function Get-ShaderErrors($Dir) {
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $l = Get-Plain $lines[$i]
             $ahead = (@($lines[$i..([Math]::Min($i + 3, $lines.Count - 1))] | ForEach-Object { Get-Plain $_ }) -join ' ')
-            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)ERROR.*(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
+            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
                 $hits += (Get-Oneline $l 200)
             }
         }
