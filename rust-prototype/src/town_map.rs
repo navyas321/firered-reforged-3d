@@ -145,10 +145,6 @@ impl TownMap {
             _ => section,
         }
     }
-    /// Whether the cursor can be on `section` of an open page (the pages `open_pages` gives).
-    pub fn on_open_page(&self, section: &str, standing: &str, flag: impl Fn(u16) -> bool + Copy) -> bool {
-        self.open_pages(standing, flag).into_iter().any(|i| self.pages[i].grid.iter().flatten().any(|s| s == section))
-    }
     /// The section's name; empty for the sea.
     pub fn name(&self, section: &str) -> &str {
         self.names.get(section).map_or("", String::as_str)
@@ -219,9 +215,11 @@ pub fn section_of<'a>(world: &'a World, map: &str) -> Option<&'a str> {
 /// move: that is the caller's.
 pub fn fly_destination(world: &World, standing: &str, section: &str, flag: impl Fn(u16) -> bool + Copy) -> Result<Destination, Refusal> {
     let map = world.town_map.as_ref().ok_or(Refusal::NotVisited)?;
-    // The cursor is only ever on a section of an open page, and never on Navel Rock or Birth Island before the player has been there.
+    // The FLY map has no switch button (sRegionMapPermissions[REGIONMAP_TYPE_FLY], region_map.c 612): it shows the one page it opened on
+    // (InitRegionMapType 1047-1048), so the cursor is only ever on a section of the page the player stands on, and never on Navel Rock or
+    // Birth Island before the player has been there.
     let section = map.under_cursor(section, flag);
-    if !map.on_open_page(section, standing, flag) || map.kind(section, true, flag) != Kind::Visited {
+    if !map.pages[map.start_page(standing)].grid.iter().flatten().any(|s| s == section) || map.kind(section, true, flag) != Kind::Visited {
         return Err(Refusal::NotVisited);
     }
     let heal = *map.fly.get(section).ok_or(Refusal::NowhereToGo)?;
@@ -394,26 +392,28 @@ mod tests {
         assert_eq!(t.start_page("MAPSEC_TRAINER_TOWER"), 3);
     }
 
-    /// FLY to the islands: refused while their page is closed (the cursor cannot be on it), the island's own flag needed too; Navel Rock and
-    /// Birth Island are no section to the cursor until Navel Rock's exterior flag.
+    /// FLY stays on the page the player stands on (no switch button on the FLY map, region_map.c 612, InitRegionMapType 1047-1048): from Pallet Town
+    /// a Sevii island is never reached, whatever the flags; on an island, the islands of its own page, each once visited; Navel Rock and Birth
+    /// Island are no section to the cursor until Navel Rock's exterior flag.
     #[test]
-    fn fly_goes_to_an_island_only_on_an_open_page_where_it_was_visited() {
+    fn fly_goes_to_an_island_only_on_the_standing_page_where_it_was_visited() {
         let world = World::load(&crate::game_data("world.json")).unwrap();
         let t = world.town_map.as_ref().unwrap();
         let (f123, f4567) = (t.unlock.sevii_123, t.unlock.sevii_4567);
-        let one = t.visited_flag["MAPSEC_ONE_ISLAND"];
-        let four = t.visited_flag["MAPSEC_FOUR_ISLAND"];
-        let seven = t.visited_flag["MAPSEC_SEVEN_ISLAND"];
-        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([one])), Err(Refusal::NotVisited), "the page is closed without the flag");
-        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([f123])), Err(Refusal::NotVisited), "the page is open but the island was not visited");
-        let to = fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([f123, one])).unwrap();
-        assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_ONE_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()));
-        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
-        assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
-        assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
-        // Standing on Navel Rock with no flag (the map opens on Sevii 4-5 alone): Kanto's towns are not on the map, so FLY there is refused (1028-1029).
-        let pallet = t.visited_flag["MAPSEC_PALLET_TOWN"];
-        assert_eq!(fly_destination(&world, "MAPSEC_NAVEL_ROCK", "MAPSEC_PALLET_TOWN", with([pallet])), Err(Refusal::NotVisited));
+        let flag = |section: &str| t.visited_flag[section];
+        let (one, two, four, seven) = (flag("MAPSEC_ONE_ISLAND"), flag("MAPSEC_TWO_ISLAND"), flag("MAPSEC_FOUR_ISLAND"), flag("MAPSEC_SEVEN_ISLAND"));
+        // From Pallet Town (Kanto's page) no island is reached, with every flag there is.
+        for island in ["MAPSEC_ONE_ISLAND", "MAPSEC_FOUR_ISLAND", "MAPSEC_SEVEN_ISLAND"] {
+            assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", island, with([f123, f4567, one, four, seven])), Err(Refusal::NotVisited), "{island} from Kanto");
+        }
+        // On One Island (Sevii 1-2-3's page): Two Island once visited, whatever the Sevii flags say; not Kanto's towns, not another Sevii page.
+        assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_TWO_ISLAND", with([])), Err(Refusal::NotVisited), "Two Island was not visited");
+        let to = fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_TWO_ISLAND", with([two])).unwrap();
+        assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_TWO_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()));
+        let pallet = flag("MAPSEC_PALLET_TOWN");
+        assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_PALLET_TOWN", with([pallet, f123, f4567])), Err(Refusal::NotVisited));
+        assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", "MAPSEC_FOUR_ISLAND", with([four, f123, f4567])), Err(Refusal::NotVisited));
+        assert!(fly_destination(&world, "MAPSEC_FOUR_ISLAND", "MAPSEC_FOUR_ISLAND", with([four])).is_ok());
         assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_PALLET_TOWN", with([pallet])).is_ok());
         let navel = t.hidden_until["MAPSEC_NAVEL_ROCK"];
         assert!(!t.visited_flag.contains_key("MAPSEC_NAVEL_ROCK") && !t.visited_flag.contains_key("MAPSEC_BIRTH_ISLAND"), "GetMapsecType gives both a ROUTE (the dungeon layer's types are not the map layer's)");
