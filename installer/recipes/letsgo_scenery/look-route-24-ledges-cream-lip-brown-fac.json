@@ -1,0 +1,32 @@
+{
+  "id": "look-route-24-ledges-cream-lip-brown-fac",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "fuchsia",
+    "mt_moon_b2f",
+    "pewter",
+    "route1",
+    "route10",
+    "route14",
+    "route15",
+    "route17",
+    "route19",
+    "route2",
+    "route22",
+    "route24",
+    "route25",
+    "route3",
+    "route4",
+    "route5",
+    "route6",
+    "route7",
+    "route8",
+    "route9",
+    "saffron",
+    "viridian"
+  ],
+  "changes": "Ledges stand where FireRed has them on every map with Let's Go's scenery: Let's Go's own low cliff where its ground falls across the jump, FireRed's half-tile drop where it does not (Route 24 on Let's Go's own ground, its soil and blended grass)",
+  "gains": "ledges where FireRed has them, and Route 24 on Let's Go's own ground",
+  "at": 46
+}
