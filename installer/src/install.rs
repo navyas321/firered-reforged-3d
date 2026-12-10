@@ -1681,6 +1681,9 @@ mod tests {
         let ours_desk = desk.join(format!("{APP_NAME}.lnk"));
         let theirs = start.join(format!("{APP_NAME} Setup.lnk"));
         let icon = dir.join(ICON_FILE);
+        // A shortcut's target must exist for the link to be written: the game's exe, and the other copy's Setup.
+        std::fs::write(dir.join(GAME_EXE), b"x").unwrap();
+        std::fs::write(other.join(SETUP_EXE), b"x").unwrap();
         system::shortcut(&ours_start, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
         system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
         system::shortcut(&theirs, &other.join(SETUP_EXE), "", &other.join(ICON_FILE), "Setup").unwrap();
