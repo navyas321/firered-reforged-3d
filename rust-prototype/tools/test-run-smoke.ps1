@@ -244,6 +244,14 @@ Remove-Item $mine -Force
         (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n" -and
         (Get-Content -Raw (Join-Path $keptA 'crash-log.txt')) -ceq "crash entry of the first build`r`n" -and
         -not (Test-Path (Join-Path $keptA 'no-such-file.log'))
+    # A folder with a file in use stays (rmdir says so in words and exits 0): it is named in a warning with those words, and the run goes on.
+    $cDir = Join-Path $runsT 'cccccccccccc'
+    New-Item -ItemType Directory -Force $cDir | Out-Null
+    $held = [System.IO.File]::Open((Join-Path $cDir 'held.log'), 'Create', 'ReadWrite', 'None')
+    try { Remove-EarlierBuilds $runsT $buildB -WarningVariable warnC -WarningAction SilentlyContinue } finally { $held.Dispose() }
+    $keepOk = $keepOk -and (Test-Path $cDir) -and (Test-Path $bDir) -and ("$warnC" -like "*the run folder of an earlier build stays ($cDir)*being used by another process*")
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = $keepOk -and -not (Test-Path $cDir)
     # A second failure (another build, and a named run) lands beside the first, never over it.
     $keptB = Save-FailedRun @() $keepT $buildB '20261210-110000' 'shots'
     $keepOk = $keepOk -and (Test-Path (Join-Path $keptA 'smoke-errors.log')) -and (Split-Path $keptB -Leaf) -ceq "$buildB-20261210-110000-shots"

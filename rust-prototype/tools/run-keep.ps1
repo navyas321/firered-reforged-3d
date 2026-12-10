@@ -5,13 +5,14 @@
 # test-run-smoke.ps1. ASCII only.
 
 # Removes every folder of $Runs except the one of the build being run. A link inside one is removed as a link (rmdir does not go into the
-# folder it points to). A folder rmdir could not remove (still in use) stays for the next run and is named in a warning with rmdir's own
-# words; it never fails a run. A missing $Runs has nothing to remove.
-function Remove-EarlierBuilds([string]$Runs, [string]$Keep) {
+# folder it points to). A folder still there after rmdir (a file in use: rmdir says so and still exits 0) stays for the next run and is named in a
+# warning with rmdir's own words; it never fails a run. A missing $Runs has nothing to remove.
+function Remove-EarlierBuilds {
+    [CmdletBinding()] param([string]$Runs, [string]$Keep)
     if (-not (Test-Path -LiteralPath $Runs)) { return }
     foreach ($old in @(Get-ChildItem -LiteralPath $Runs -Directory | Where-Object { $_.Name -ne $Keep })) {
         $said = @(cmd /c "rmdir /s /q `"$($old.FullName)`" 2>&1")
-        if ($LASTEXITCODE -ne 0) { Write-Warning "the run folder of an earlier build stays ($($old.FullName)): $($said -join ' ')" }
+        if (Test-Path -LiteralPath $old.FullName) { Write-Warning "the run folder of an earlier build stays ($($old.FullName)): $($said -join ' ')" }
     }
     $global:LASTEXITCODE = 0   # the script's own exit code is not rmdir's: a folder that stayed is the warning above, not a failed run
 }
