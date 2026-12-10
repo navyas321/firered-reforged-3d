@@ -1517,9 +1517,16 @@ function Write-ReadList {
 # no time limit: it is bounded by the job, which ends when its game does. Returns $true for a life sign, $false for a job that ended without one.
 function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
     $life = Join-Path $Dir 'story-progress.json'
+    $script:LifeSignAt = $null
     while ($true) {
-        if ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) { return $true }
-        if ($Job.State -in 'Completed', 'Failed', 'Stopped') { return ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) }
+        # The write time compared is kept in $script:LifeSignAt, the one value the round's log line prints (no second read of the file).
+        $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+        if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+        if ($Job.State -in 'Completed', 'Failed', 'Stopped') {
+            $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+            if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+            return $false
+        }
         $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
     }
 }
@@ -1562,8 +1569,7 @@ function Invoke-Round {
                     # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
                     $prev = $started[$started.Count - 1]
                     $seen = Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since
-                    $lifeFile = Join-Path "$($prev.spec.dir)" 'story-progress.json'
-                    Say ("round: {0} {1}{2}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), $(if ($seen) { ", the file {0} written at {1:HH:mm:ss.fff}" -f $lifeFile, (Get-Item -LiteralPath $lifeFile).LastWriteTime } else { '' }), $j.run_id)
+                    Say ("round: {0} {1}{2}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), $(if ($seen) { ", the story-progress.json write time the gate compared: {0:HH:mm:ss.fff}" -f $script:LifeSignAt.ToLocalTime() } else { '' }), $j.run_id)
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
