@@ -7,8 +7,8 @@
 //! Comparing a note's rows with the table's gives the group's state.
 use std::path::{Path, PathBuf};
 
-/// The rows of every group, shared with the game (recipes.json beside this crate).
-pub const RECIPES_JSON: &str = include_str!("../recipes.json");
+/// The rows of every group, the same table the game embeds: the join of installer/recipes made by this crate's build.rs (D-1039), in no commit.
+pub const RECIPES_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/recipes.json"));
 
 /// One change to what a group's import makes. Its id is the board piece's id, so two branches never pick the
 /// same one; the rows that were recipe numbers are `<group>-<n>` and carry the number in `was`.
