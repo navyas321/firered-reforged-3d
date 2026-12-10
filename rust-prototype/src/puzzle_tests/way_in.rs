@@ -121,7 +121,7 @@ fn the_way_in_to_tanoby_key_is_open_from_the_canyons_entrance() {
 
 /// The rig has an effect on the canyon and changes nothing it does not name: with no move it answers what `collision` does at every cell and way of the three
 /// maps; with the moves it differs only where the cell faced is water (SURF, begun where `surf::facing` says Ask::Surf), holds a tree or a rock (CUT, ROCK SMASH), or a surfer comes ashore; and on the
-/// canyon the moves reach cells the walker cannot.
+/// canyon the moves reach no cell the walker cannot (482 against 482).
 #[test]
 fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
     let world = world();
@@ -165,5 +165,9 @@ fn the_rig_with_no_moves_is_collision_and_the_moves_open_only_what_they_name() {
     let with_moves = reach(&world, (&entrance, start), Abilities::ALL);
     assert!(on_foot.is_subset(&with_moves), "a player with the moves reaches everything a walker does");
     let count = |set: &HashSet<(String, Cell)>| set.iter().filter(|(id, _)| *id == canyon).count();
-    assert!(count(&with_moves) > count(&on_foot), "the moves open cells of the canyon the walker cannot reach ({} against {})", count(&with_moves), count(&on_foot));
+    // With the game's own rules (surf::facing, stop_surfing, the jump) the moves open nothing more on this data: the canyon's way in to Tanoby Key is open to a
+    // walker from the Entrance's start (the row's premise, that it needs SURF and CUT, does not hold).
+    assert_eq!((count(&with_moves), count(&on_foot)), (482, 482), "the cells of the canyon reached with and without the moves");
+    let key_warp = world.map(&canyon).warps.iter().find(|w| w.map == id_of(&world, "SevenIsland_SevaultCanyon_TanobyKey")).unwrap().at;
+    assert!(on_foot.contains(&(canyon.clone(), key_warp)), "a walker with no move reaches the canyon's warp to Tanoby Key {key_warp:?}");
 }
