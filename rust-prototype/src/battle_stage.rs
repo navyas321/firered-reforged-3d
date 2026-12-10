@@ -1530,9 +1530,13 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     table
 }
 
-/// The fastest the eye moves along `table`'s arc, in metres a second: one way out and back at 60 frames a second, on its own clock (BC-2).
+/// How long the arc's own clock is watched for BC-2, seconds: the minute the rule is stated over (the arc goes out and back as often as that holds,
+/// and each frame's time is worked out from the clock as the game does, so the frames of the later turns are the ones measured too).
+const EYE_WATCH_SECS: f32 = 60.;
+
+/// The fastest the eye moves along `table`'s arc, in metres a second, over `EYE_WATCH_SECS` at 60 frames a second, on its own clock (BC-2).
 fn arc_eye_speed(table: &ArcTable, layout: Layout, subjects: &[(Vec3, f32)]) -> f32 {
-    let frames = (2. * battle_camera::half_secs(table.far) * 60.).ceil() as usize;
+    let frames = (EYE_WATCH_SECS * 60.) as usize;
     let mut last: Option<Vec3> = None;
     let mut most = 0f32;
     for f in 0..=frames {
