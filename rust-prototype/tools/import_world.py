@@ -1159,6 +1159,9 @@ for r,h in zip(respawns,heal):
 # A map for which none exists stops the import by name; there is no fallback.
 STAIRS_BEHAVIORS={0x6C,0x6D,0x6E,0x6F}
 ARROW_EXIT={0x62:(1,0),0x63:(-1,0),0x64:(0,-1),0x65:(0,1)}
+# A stairs warp (field_control_avatar.c IsDirectionalStairWarpMetatileBehavior) is walked onto from one side only: 0x6C/0x6E from the west, 0x6D/0x6F
+# from the east; a player stepping out of it goes away from the stairs, never along the column beside them (the cells the game gives the stairs' warp).
+STAIRS_AWAY={0x6C:(-1,0),0x6E:(-1,0),0x6D:(1,0),0x6F:(1,0)}
 NEW_GAME_START={'PalletTown_PlayersHouse_2F':(6,6)}
 explicit_start={}
 spawn_failures=[]
@@ -1187,6 +1190,8 @@ for m in maps:
             at=(first['x'],first['y']);order=[(0,1),(0,-1),(-1,0),(1,0)]
             if behavior_at(at) in ARROW_EXIT:
                 side=ARROW_EXIT[behavior_at(at)];order=[(-side[0],-side[1])]+[d for d in order if d!=(-side[0],-side[1])]
+            elif behavior_at(at) in STAIRS_AWAY:
+                away=STAIRS_AWAY[behavior_at(at)];order=[away]+[d for d in order if d!=away]
             seen={at};ring=[at]
             while ring and start is None:
                 nxt=[]
