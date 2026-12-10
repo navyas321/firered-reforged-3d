@@ -1,0 +1,8 @@
+{
+  "id": "firered_music-14",
+  "was": 14,
+  "areas": "all",
+  "changes": "Sound effects that repeat in FireRed keep sounding until they stop (the beep that warns you when a Pokémon is low on HP)",
+  "gains": "sound effects that repeat (the low-HP beep)",
+  "at": 13
+}

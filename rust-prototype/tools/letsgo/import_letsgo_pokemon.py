@@ -11,7 +11,7 @@ then the totals. A kind that fails keeps its previous model, if any, and the gam
 """
 import hashlib, json, math, os, re, shutil, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, char2glb, anim_names, stride_speed, ride_rule, par
+import gfpak, char2glb, anim_names, stride_speed, ride_rule, par, game_data
 
 LAST_DEX = 151
 
@@ -133,7 +133,7 @@ def roam_speed(base_speed):
 
 
 def kinds(root):
-    core = json.load(open(os.path.join(root, 'data', 'core.json'), encoding='utf-8'))
+    core = json.load(open(game_data.data_file('core.json', root), encoding='utf-8'))
     names = {}
     for name, value in core['ids'].items():
         if name.startswith('SPECIES_'):
@@ -383,7 +383,7 @@ def main(romfs, only=None):
     # The kinds are made by every core but one (FR3D_IMPORT_WORKERS=1: by this one, in order). What each does to the manifest is applied
     # after, in the kinds' own order, so the list and each entry's keys come out as they did one after another: the manifest is the one a
     # single core makes.
-    results = par.run_ordered(make_kind, [(romfs, models, k) for k in todo], par.workers(len(todo), memory_each=1 << 30), finished=progress)
+    results = par.run_ordered(make_kind, [(romfs, models, k) for k in todo], finished=progress, memory=True)
     for made in results:
         apply_made(manifest, by_key, made)
         sizes += made['size']

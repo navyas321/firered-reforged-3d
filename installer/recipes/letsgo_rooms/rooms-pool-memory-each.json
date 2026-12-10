@@ -1,0 +1,7 @@
+{
+  "id": "rooms-pool-memory-each",
+  "areas": "all",
+  "changes": "Each room is made from the models and pictures read for it alone, so a room always gets the same furniture and pictures: before, the Safari Zone's office could take a different table depending on which rooms Setup had made before it in the same process",
+  "gains": "the same rooms on every PC",
+  "at": 25
+}

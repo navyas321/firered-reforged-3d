@@ -11,7 +11,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import scenery_kinds  # noqa: E402
+import game_data, scenery_kinds  # noqa: E402
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
@@ -88,7 +88,7 @@ def map_names():
     for start in ('MAPS = {', 'HARBOURS = {'):
         body = text[text.index(start):text.index('}\n', text.index(start))]
         names.update(re.findall(r"'(\w+)': dict\(", body))
-    world = os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
     if os.path.exists(world):
         names.update(m['id'] for m in json.load(open(world, encoding='utf-8'))['maps'])
     return names

@@ -32,6 +32,15 @@ use super::{
 static LINES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// Time spent in named parts of the start before the first frame (name, milliseconds), summed.
 static SPANS: Mutex<Vec<(&'static str, u128)>> = Mutex::new(Vec::new());
+/// Frames of the start that are over (counted in `Last`); the timed systems below look at it.
+static FRAME: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+/// The frames of the start whose systems and schedules are timed: the first three.
+const TIMED_FRAMES: u32 = 3;
+/// Systems timed in the first frames (frame number from 1, name, milliseconds): the ones that carry a `presentation::Slow` or
+/// `letsgo_material::Timed` guard, whatever they took.
+static TIMED: Mutex<Vec<(u32, &'static str, f32)>> = Mutex::new(Vec::new());
+/// When each schedule of the first frames was entered (frame number from 1, schedule, milliseconds since the start).
+static STAGES: Mutex<Vec<(u32, &'static str, u128)>> = Mutex::new(Vec::new());
 /// When each file was first asked for (path, milliseconds since the start): the slowest file is read from it.
 static ASKED: Mutex<Option<HashMap<String, u128>>> = Mutex::new(None);
 
@@ -44,6 +53,55 @@ pub fn note(text: impl AsRef<str>) {
     let line = format!("[start] {}", text.as_ref());
     eprintln!("{line}");
     lock(&LINES).push(line);
+}
+
+/// A guarded system ran for `ms` milliseconds: kept when it was in one of the first `TIMED_FRAMES` frames, for the start's log.
+pub fn system_time(name: &'static str, ms: f32) {
+    let frame = FRAME.load(std::sync::atomic::Ordering::Relaxed);
+    if frame < TIMED_FRAMES {
+        lock(&TIMED).push((frame + 1, name, ms));
+    }
+}
+
+/// A schedule of the main loop is entered (one system in it notes the time; the schedule is entered at or before it).
+fn enter(name: &'static str) {
+    let frame = FRAME.load(std::sync::atomic::Ordering::Relaxed);
+    if frame < TIMED_FRAMES {
+        lock(&STAGES).push((frame + 1, name, super::gpu_watch::since_start()));
+    }
+}
+
+/// Frames of the start that are over. While the cover is up the world is not built in the first one (`world_may_start`).
+#[derive(Resource, Default)]
+pub struct StartFrames(pub u32);
+
+fn end_frame(mut frames: ResMut<StartFrames>) {
+    frames.0 = frames.0.saturating_add(1);
+    FRAME.store(frames.0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the world may be built now: not in the first frame of a start behind the cover. That frame draws the cover and nothing
+/// else, so the window shows a picture before the long work begins; the world is built from the second frame (and at once where
+/// there is no cover: a test run or a capture).
+pub fn may_start(covered: bool, frames_over: u32) -> bool {
+    !covered || frames_over >= 1
+}
+
+/// `may_start` as a run condition of the systems that begin the world's build (`presentation::keep_scenes`, `presentation::rebuild`).
+pub fn world_may_start(gate: Option<Res<TitleGate>>, frames: Option<Res<StartFrames>>) -> bool {
+    may_start(gate.is_some_and(|g| g.held), frames.map_or(u32::MAX, |f| f.0))
+}
+
+/// The two lines of the start's log about the first frames: every timed system, slowest first, and when each schedule was entered.
+fn first_frame_lines(timed: &[(u32, &'static str, f32)], stages: &[(u32, &'static str, u128)]) -> Vec<String> {
+    let mut by_time = timed.to_vec();
+    by_time.sort_by(|a, b| b.2.total_cmp(&a.2));
+    let systems = if by_time.is_empty() { "none".to_string() } else { by_time.iter().map(|(f, n, ms)| format!("{n} {ms:.0} ms (frame {f})")).collect::<Vec<_>>().join(", ") };
+    let entered = if stages.is_empty() { "none".to_string() } else { stages.iter().map(|(f, n, at)| format!("{n} {at} (frame {f})")).collect::<Vec<_>>().join(", ") };
+    vec![
+        format!("systems timed in the first {TIMED_FRAMES} frames, slowest first: {systems}"),
+        format!("schedules entered in the first {TIMED_FRAMES} frames (ms since the start): {entered}"),
+    ]
 }
 
 /// Adds the time since `from` to the part called `name` (a Startup system's own time).
@@ -137,6 +195,12 @@ impl Plugin for TitleGatePlugin {
         if let Some(render) = app.get_sub_app_mut(bevy::render::RenderApp) {
             render.add_systems(ExtractSchedule, report_pipelines);
         }
+        app.init_resource::<StartFrames>()
+            .add_systems(First, || enter("First"))
+            .add_systems(PreUpdate, || enter("PreUpdate"))
+            .add_systems(Update, || enter("Update"))
+            .add_systems(PostUpdate, || enter("PostUpdate"))
+            .add_systems(Last, (|| enter("Last"), end_frame).chain());
         app.init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
         if self.0 {
             app.add_systems(Startup, cover.after(super::style_sheet::setup)).add_systems(Update, (update.after(super::presentation::rebuild), cover_motion.after(update)));
@@ -417,6 +481,9 @@ fn trace(
         let frames = log.frames;
         log.lift = Some((frames, snap, drawn));
         note(format!("title shown at {now} ms ({frames} frames; {} files and people not over, {} things drawn)", snap.pending(), drawn));
+        for line in first_frame_lines(&lock(&TIMED), &lock(&STAGES)) {
+            note(line);
+        }
     }
     if let Some((at, then, drawn_then)) = log.lift {
         if !idle.0 {
@@ -445,6 +512,51 @@ mod tests {
     fn with_reduced_motion_the_lift_is_a_cut() {
         assert!(cover_alpha(0.01, true) == 0., "gone on the first frame");
         assert!(cover_alpha(0.01, false) > 0.9 && cover_alpha(super::super::fade::LIFT, false) == 0., "else it fades out");
+    }
+
+    /// The first frame of a start behind the cover draws the cover and nothing else: the world's build (`keep_scenes`, `rebuild`)
+    /// starts from the second frame. Where there is no cover the first frame builds, as before.
+    #[test]
+    fn behind_the_cover_the_first_frame_builds_nothing_and_the_second_does() {
+        fn probe(mut ran: ResMut<Ran>, frames: Res<StartFrames>) {
+            ran.0.push(frames.0);
+        }
+        #[derive(Resource, Default)]
+        struct Ran(Vec<u32>);
+        for (gate, expect) in [(TitleGate::holding(), vec![1, 2]), (TitleGate::released(), vec![0, 1, 2])] {
+            let mut app = App::new();
+            app.add_plugins(MinimalPlugins)
+                .insert_resource(gate)
+                .init_resource::<StartFrames>()
+                .init_resource::<Ran>()
+                .add_systems(Update, probe.run_if(world_may_start))
+                .add_systems(Last, end_frame);
+            for _ in 0..3 {
+                app.update();
+            }
+            assert_eq!(app.world().resource::<Ran>().0, expect, "the frames (counted over) in which the build ran");
+        }
+        assert!(!may_start(true, 0) && may_start(true, 1) && may_start(false, 0));
+        assert!(world_may_start_without_gate_or_count(), "a rig with neither builds at once");
+    }
+
+    /// A rig with no gate and no frame count (most test rigs) is never held back.
+    fn world_may_start_without_gate_or_count() -> bool {
+        let mut app = App::new();
+        app.init_resource::<Flag>().add_systems(Update, (|mut f: ResMut<Flag>| f.0 += 1).run_if(world_may_start));
+        app.update();
+        app.world().resource::<Flag>().0 == 1
+    }
+    #[derive(Resource, Default)]
+    struct Flag(u32);
+
+    /// The log names every timed system of the first frames, slowest first, and the schedules' entry times.
+    #[test]
+    fn the_start_log_names_the_slowest_system_first() {
+        let lines = first_frame_lines(&[(1, "rebuild", 29000.), (1, "keep_scenes", 12.5), (2, "hold_textures", 400.)], &[(1, "First", 3825), (1, "Update", 9000)]);
+        assert_eq!(lines[0], format!("systems timed in the first {TIMED_FRAMES} frames, slowest first: rebuild 29000 ms (frame 1), hold_textures 400 ms (frame 2), keep_scenes 12 ms (frame 1)"));
+        assert!(lines[1].ends_with("First 3825 (frame 1), Update 9000 (frame 1)"));
+        assert!(first_frame_lines(&[], &[])[0].ends_with("none"));
     }
 
     #[test]

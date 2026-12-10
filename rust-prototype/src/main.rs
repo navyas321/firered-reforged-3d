@@ -130,6 +130,7 @@ mod slice_start;
 mod setup_marker;
 mod story_bot;
 mod smoke;
+mod smoke_clock;
 mod motion_probe;
 mod grass_smoke;
 mod roaming;
@@ -1744,7 +1745,7 @@ fn main() {
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
@@ -1774,7 +1775,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -1788,7 +1789,7 @@ fn main() {
                 field_screen::update,
                 roaming::update,
                 persistence::update,
-                presentation::rebuild,
+                presentation::rebuild.run_if(title_gate::world_may_start),
                 presentation::animate,
                 presentation::effects,
                 (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
@@ -2348,34 +2349,14 @@ fn input(
     s.game.allow_diagonal = p.third_person && p.diagonal;
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
-fn advance(
-    mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
-    time: Res<Time>,
-    replay: Res<smoke::Replay>,
-    battle: Res<battle_screen::Screen>,
-    scenery: Res<models::Scenery>,
-    up: Res<screens_up::ScreensUp>,
-) {
-    s.ticks = 0;
-    if up.0 || battle.active {
-        return;
-    }
-    let free_mode = p.free_move && p.third_person;
-    if free_mode != s.free_active && !s.game.busy() {
-        s.free = firered_native_prototype::free::Controller::new(&s.game);
-        s.free_active = free_mode;
-        s.free_prev = None;
-    }
-    s.accumulator += if replay.enabled {
-        1. / TICK_HZ
-    } else {
-        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
-    };
+/// Runs the game ticks the clock holds (`advance`). It stops after a tick on which a step ended, whatever time is left: the step's events
+/// belong to the frame that sees him on the cell, and the ticks still due are run by the next frame.
+fn run_ticks(s: &mut Simulation) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
         let before = s.game.map.clone();
+        let ended = s.game.step_ended_at;
         let controls = s.controls;
         let vector = s.free_vector;
         let active = s.free_active;
@@ -2417,7 +2398,45 @@ fn advance(
                 s.game.map
             );
         }
+        // A step ended on this tick: this frame ends here and the next tick waits for the next frame. The field's step events (the coord
+        // trigger, the encounter roll, the step counters; field_screen::update) look at the cell he stands on once a frame, and run only while
+        // no step is under way: a frame that went on into the tick that begins the next step (a held key does, on the very next tick) passed
+        // the cell without them. FireRed runs them on the tick a step ends (field_control_avatar.c 137-142).
+        if s.game.step_ended_at != ended {
+            break;
+        }
     }
+}
+
+fn advance(
+    mut s: ResMut<Simulation>,
+    p: Res<Preferences>,
+    time: Res<Time>,
+    replay: Res<smoke::Replay>,
+    battle: Res<battle_screen::Screen>,
+    scenery: Res<models::Scenery>,
+    up: Res<screens_up::ScreensUp>,
+) {
+    s.ticks = 0;
+    if up.0 || battle.active {
+        return;
+    }
+    let free_mode = p.free_move && p.third_person;
+    if free_mode != s.free_active && !s.game.busy() {
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.free_active = free_mode;
+        s.free_prev = None;
+    }
+    s.accumulator += if replay.enabled {
+        1. / TICK_HZ
+    } else {
+        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
+    };
+    run_ticks(&mut s);
+    // A frame that stopped at a step's end leaves its remaining ticks for the next one. Never more than one lagging frame could have added
+    // (the `min(0.25)` above, at the game's speed): where the ticks due in a frame outnumber a step's own (a 4-tick slope step at 4x speed on
+    // a slow screen), the game then runs slower than asked, and a backlog does not run in one frame when he stops.
+    s.accumulator = s.accumulator.min(0.25 * f64::from(p.game_speed));
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -2484,6 +2503,19 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::F34 => p.dense_particles,
         _ => false,
     }
+}
+/// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
+/// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
+/// what was already on screen.
+fn with_printed_page(printed: String, body: &str, said: usize, box_of_a_line: bool) -> String {
+    if box_of_a_line {
+        return printed;
+    }
+    let mut shown = printed;
+    if let Some(rest) = body.get(said..).filter(|r| !r.is_empty()) {
+        add_line(&mut shown, rest.trim_start_matches('\n'));
+    }
+    shown
 }
 /// One more line for the text box (no empty first line when the box holds only this one).
 fn add_line(body: &mut String, line: &str) {
@@ -2610,7 +2642,7 @@ fn hud(
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
             let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
-            if box_of_a_line { printed } else { body }
+            with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
             printer.clear();
@@ -3084,4 +3116,101 @@ mod play_tests {
 /// and the extra friendship when it grows fond there).
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
+}
+
+/// A frame that holds two game ticks must still end on the tick a step ended (`run_ticks`): the field's step events look at the cell he stands on
+/// once a frame and only while no step is under way, so a frame that ran on into the next step's first tick passed the cell without them.
+#[cfg(test)]
+mod tick_frame_tests {
+    use super::*;
+    use firered_native_prototype::{collision, Collision, Motion, EAST};
+
+    /// Route 1 with the player on the last tick of a step east onto `to` (three open cells in a row), a key held east, and `ticks` ticks of time due.
+    fn route_1_ending_a_step(ticks: f64, left: u8) -> (Simulation, Cell) {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let from = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Cell(x, y)))
+            .find(|c| {
+                let (b, e) = (c.offset(EAST), c.offset(EAST).offset(EAST));
+                [*c, b, e].iter().all(|p| m.walkable(*p) && m.behavior(*p) == m.behavior(*c))
+                    && collision(&world, "route1", *c, 0, EAST) == Collision::None
+                    && collision(&world, "route1", b, 0, EAST) == Collision::None
+            })
+            .expect("three open cells in a row on Route 1");
+        let to = from.offset(EAST);
+        let mut game = Game::new(&world, "route1");
+        game.position = from;
+        game.facing = EAST;
+        game.motion = Some(Motion { from, to, target_map: "route1".into(), ticks: 16 - left, duration: 16, jump: false });
+        let s = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0., 0.],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: false,
+            ticks: 0,
+            accumulator: ticks / TICK_HZ,
+            controls: Input { direction: Some(EAST), run: false, interact: false },
+            moving: false,
+            dirty: false,
+        };
+        (s, to)
+    }
+
+    #[test]
+    fn a_frame_of_two_ticks_ends_on_the_tick_a_step_ended() {
+        // The step ends on the first of the frame's two ticks.
+        let (mut s, to) = route_1_ending_a_step(2.5, 1);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert!(s.game.motion.is_none() && s.game.position == to, "the frame ends with him standing on the cell the step ended on: the step events see it");
+        assert_eq!(s.game.ticks, ticks_before + 1, "the second tick was not run in this frame");
+        assert!(s.accumulator >= 1. / TICK_HZ, "the tick still due is kept for the next frame");
+        // The next frame runs it, and the held key begins the next step on it: no tick is lost.
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2);
+        assert!(s.game.motion.is_some(), "the held key begins the next step on the next frame's tick");
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_a_step_runs_all_its_ticks() {
+        let (mut s, _) = route_1_ending_a_step(2.5, 6);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2, "no step ended: both ticks run in the frame");
+        assert!(s.accumulator < 1. / TICK_HZ);
+    }
+}
+
+#[cfg(test)]
+mod with_printed_page_tests {
+    use super::with_printed_page;
+
+    /// A hint or notice in the box: the page part is what the printer has printed, the hint lines come whole after it.
+    #[test]
+    fn a_hint_comes_whole_after_the_printed_part_of_the_page() {
+        let page = "Hello there!\nHow are you?";
+        let body = format!("{page}\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        let said = page.len();
+        let shown = with_printed_page("Hello th".to_string(), &body, said, false);
+        assert_eq!(shown, "Hello th\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        assert!(!shown.contains("How are you?"), "the rest of the page is not shown before it is printed");
+        // Printed whole: the page, then the lines.
+        assert_eq!(with_printed_page(page.to_string(), &body, said, false), body);
+        // Nothing printed yet: the lines alone.
+        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+    }
+
+    /// A box of one FireRed line and nothing else is the printer's text alone; a box with no page shows its lines as they are.
+    #[test]
+    fn a_box_of_a_line_is_the_printed_text_alone() {
+        assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
+        assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
 }
