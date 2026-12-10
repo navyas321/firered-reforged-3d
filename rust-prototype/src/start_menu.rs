@@ -718,14 +718,14 @@ pub(super) fn place(s: &Simulation) -> String {
     s.world.maps.iter().find(|m| m.id == s.game.map).map_or_else(|| s.game.map.to_uppercase(), |m| m.name.to_uppercase())
 }
 
-/// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
-#[allow(clippy::too_many_arguments)]
 /// The picture of party member `m`, on the card of row `i`: by the Pokemon's kind, as the party screen does. After a swap the set still holds its
 /// pictures in the old slot order (`portraits_for_team` draws nothing again for a reorder), so the row's slot says nothing of its picture.
 pub(super) fn card_portrait(portraits: &portraits::Portraits, server: &AssetServer, data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon, i: usize) -> parts::Portrait {
     portraits.picture_of(server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) })
 }
 
+/// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
     mut c: Commands,
     mut menu: ResMut<StartMenu>,

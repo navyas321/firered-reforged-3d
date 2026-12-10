@@ -980,6 +980,7 @@ mod tests {
         let mut p = Portraits { images: vec![ha.clone(), hb.clone()], blank: vec![false; 2], slots: vec![0, 1], keys, fallback, team: 2, kept, done: true, ..default() };
         // After the swap the slot order is b, a: each card asks by its own kind and gets its own 3D picture.
         let server_free = |p: &Portraits, i: usize, key: &str| p.picture_by_kind(i, key).expect("kept");
+        assert_ne!(p.picture(0), server_free(&p, 0, "b"), "the slot's own picture is the old order's: a card asking by slot shows the other kind");
         assert_eq!(server_free(&p, 0, "b"), Portrait::Model(hb.clone()));
         assert_eq!(server_free(&p, 1, "a"), Portrait::Model(ha.clone()));
         // While the set is drawn again (not done), no slot's card is the 2D picture.
