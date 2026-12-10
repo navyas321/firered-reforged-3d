@@ -470,7 +470,7 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
-    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
+    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds and the box shows the whole line.
     still_beat: Option<usize>,
     /// The beat whose condition holds on a lit screen and whose still is not taken yet: `drive` (PreUpdate) says it, `take_still` (after the
     /// box's own update) takes it once the box shows the whole line, so the check reads the state the picture is of.
@@ -1096,7 +1096,7 @@ pub(super) fn drive(
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through), and after a battle's return has lifted its black (stills7-brock-badge-dark:
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
-    // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
+    // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
@@ -1980,6 +1980,12 @@ fn space_press_due(frame: u32, talking: bool, town_map_allows: bool, still_now: 
     frame % 14 == 0 && talking && town_map_allows && !still_now
 }
 
+/// A still is due only for the frame whose beat check said so: this runs before `drive` every frame, so a frame `drive` leaves early (files
+/// loading, the naming screen, the lab picture) asks for no picture, and `take_still` finds nothing due on it.
+pub(super) fn forget_due_still(mut sm: ResMut<StorySmoke>) {
+    sm.still_due = None;
+}
+
 /// The still of the beat `drive` said is due, on the frame the box shows a whole line (this runs after the box's update, so the printer is the
 /// one the picture shows). A line or page still printing waits for a later frame; a page printed and waiting for its key is whole.
 pub(super) fn take_still(
@@ -2354,6 +2360,22 @@ mod tests {
         assert_eq!(pending.iter(app.world()).count(), 1, "one picture is queued");
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A frame the walker leaves early (`drive` returns before it asks) asks for no picture: the due still of the frame before is forgotten
+    /// by `forget_due_still`, which main.rs runs before `drive`, so `take_still` has nothing due on it.
+    #[test]
+    fn a_frame_drive_leaves_early_has_no_due_still() {
+        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
+        sm.still_due = Some(3);
+        let mut app = App::new();
+        app.insert_resource(sm).add_systems(Update, forget_due_still);
+        app.update();
+        assert_eq!(app.world().resource::<StorySmoke>().still_due, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// story-stills-taken-mid-print: a beat's picture waits while the box is still printing the line (K02.1 story-01 showed "A"), and is taken
