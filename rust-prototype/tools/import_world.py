@@ -1495,7 +1495,7 @@ def sevii_sections(index):
     return re.findall(r'MAPSEC_\w+',body.group(1))
 pages=[dict(id=pid,grid=page_grid(file),**(dict(sections=sevii_sections(idx)) if idx else {})) for pid,file,idx in PAGES]
 grid=pages[0]['grid']
-visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):])}
+visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):region_c.index('static u8 GetDungeonMapsecType(u8 mapsec)')])}
 heal_ids=[h['id'] for h in heal]
 fly_to={m.group(1):heal_ids.index(m.group(2))+1 for m in re.finditer(r'\[(MAPSEC_\w+)\s*-\s*KANTO_MAPSEC_START\]\s*=\s*\{MAP\(\w+\),\s*(HEAL_LOCATION_\w+)\}',region_c) if m.group(2)!='HEAL_LOCATION_NONE'}
 used={x for pg in pages for row in pg['grid'] for x in row if x!='MAPSEC_NONE'}

@@ -351,7 +351,8 @@ mod tests {
         assert_eq!(fly_destination(&world, "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
         assert!(fly_destination(&world, "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
         assert!(fly_destination(&world, "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
-        let navel = t.visited_flag["MAPSEC_NAVEL_ROCK"];
+        let navel = t.hidden_until["MAPSEC_NAVEL_ROCK"];
+        assert!(!t.visited_flag.contains_key("MAPSEC_NAVEL_ROCK") && !t.visited_flag.contains_key("MAPSEC_BIRTH_ISLAND"), "GetMapsecType gives both a ROUTE (the dungeon layer's types are not the map layer's)");
         assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel + 1])), NONE);
         assert_eq!(t.under_cursor("MAPSEC_BIRTH_ISLAND", with([])), NONE);
         assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel])), "MAPSEC_NAVEL_ROCK");
