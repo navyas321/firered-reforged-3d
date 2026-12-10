@@ -46,6 +46,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
@@ -144,6 +145,7 @@ MAPS = {
 UPCOMING = {}
 
 
+@step_clock.startup('world()')
 def world():
     return register_areas.world()
 
@@ -161,6 +163,7 @@ def ladder_warps(fm, maps, rows):
 FILL_KINDS = ('tree', 'sign', 'fence')      # the kinds of thing area_rules.fill takes from another model (and 'rock', from its boulders)
 
 
+@step_clock.startup('plan()')
 def plan():
     """{map id: [table rows]} in the table's order (the design's)."""
     out = {}
@@ -1168,6 +1171,7 @@ class Models:
         self.work = work
         self.cache = {}
 
+    @step_clock.startup('texture export')
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
         if not os.path.isdir(d):
@@ -1241,6 +1245,7 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
+@step_clock.startup('candidates')
 def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
@@ -1763,6 +1768,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     FireRed's (SV-3), worn in the donor's picture of each cell's class (`sevii_ground`), and the donor stands in for a model of its
     own where one is asked for: its doors are the first buildings of the map's entries (SV-6), its area's things fill the blocked
     cells (SV-5) and its area's sea covers the water cells (SV-8, laid where it covers them all: `sevii_sea`)."""
+    clock = step_clock.StepClock()      # the seconds of each step in the log (step_clock.STEPS)
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
@@ -1841,6 +1847,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         firered = True
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
+    clock.mark('models')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
     bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
@@ -1912,6 +1919,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
+    clock.mark('heights')
     def in_reshaped(x, z):
         if reshaped is None:
             return False
@@ -1967,6 +1975,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     kept_trees, things_by_model, rocks_by_model, kept_models = [], [], [], []
     culled_total = 0
     rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
+    clock.mark('entries')
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -2151,6 +2160,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
     jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
+    clock.mark('buildings')
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -2501,6 +2511,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))
+    clock.mark('scenes')
     made[mid] = heights
     # How much of each cell the area's models cover, as the game draws them (after every move).
     node_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])))]
@@ -2536,6 +2547,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R1: the pool is this map's own models (above), then what the files of its neighbours before it in the table say they
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
+    clock.mark('cover')
     write_kept(out, mid, kept_models)
     near = {}
     for src in fill_sources(mid, maps):
@@ -2558,11 +2570,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         got = [(n, area_things(models, table_rows[n])) for n in names]
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
         return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
+    clock.mark('fill_pool')
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area)
     heights['fill_from'] = fill_sources(mid, maps)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
+    clock.mark('fill')
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
     # written once), the last of its scenes.
@@ -2622,6 +2636,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     elif os.path.exists(fills_path):
         os.remove(fills_path)
+    clock.mark('fill_meshes')
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
     # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
@@ -2645,6 +2660,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['bare'] = len(bare)
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    clock.mark('census')
     if mid in SHIPS:
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
@@ -2677,6 +2693,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     log(f'{mid}: done; {culled_total} thing(s) taken off walkable cells; {len(report["standins"])} building(s) stood on '
         f'entries without a door; {sum(1 for f in heights["fill"] if f["source"] is None)} blocking cell(s) with no thing '
         f'of their kind to fill them')
+    clock.finish()
+    log(clock.line(mid))      # the step seconds of this map and its clock times (step_clock.py)
     return entry
 
 
@@ -3277,6 +3295,7 @@ def main(romfs, out, work, only=None, log=print):
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
+    log(step_clock.startup_line())      # what this process spent on its own start-up (a call inside a step is also in that step's seconds)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, made_here(order + sevii_made(maps), want), log=log)
 
