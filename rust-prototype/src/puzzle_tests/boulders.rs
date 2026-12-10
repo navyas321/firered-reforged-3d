@@ -113,10 +113,13 @@ impl Floor {
     fn reach_clearing(&self, boulders: &[Cell], cleared: &mut Vec<Cell>, from: Cell, elevation: u8) -> HashSet<(Cell, u8)> {
         loop {
             let reach = self.reach(&self.walls(boulders, cleared), from, elevation);
+            let m = self.map();
+            // He does not stand on a warp he has reached (it takes him away: `reach` does not go on from one), so he clears nothing from it.
+            let stands = |c: &Cell| *c == from || !(m.behavior(*c) == MB_FALL_WARP || m.warps.iter().any(|w| w.at == *c));
             let more: Vec<Cell> = self
                 .breakable
                 .iter()
-                .filter(|(b, be)| !cleared.contains(b) && reach.iter().any(|(c, ce)| DIRS.iter().any(|d| c.offset(*d) == *b) && (*ce == 0 || *be == 0 || ce == be)))
+                .filter(|(b, be)| !cleared.contains(b) && reach.iter().any(|(c, ce)| stands(c) && DIRS.iter().any(|d| c.offset(*d) == *b) && (*ce == 0 || *be == 0 || ce == be)))
                 .map(|b| b.0)
                 .collect();
             if more.is_empty() {
