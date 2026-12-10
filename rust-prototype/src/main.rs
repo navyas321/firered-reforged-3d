@@ -2347,9 +2347,13 @@ fn input(
     s.game.allow_diagonal = p.third_person && p.diagonal;
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
-/// Runs the game ticks the clock holds (`advance`). It stops after a tick on which a step ended, whatever time is left: the step's events
-/// belong to the frame that sees him on the cell, and the ticks still due are run by the next frame.
-fn run_ticks(s: &mut Simulation) {
+/// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
+/// (FireRed runs the step's events on the tick it ends: field_control_avatar.c 137-142: the coord trigger, the encounter roll, the step
+/// counters, on the cell he stands on). It returns true when it started something that takes the frame (a script, a dialogue, a battle, or
+/// an error): the frame's ticks stop there, and the ticks still due wait for the next frame. A frame that ran on into the tick that begins
+/// the next step (a held key does, on the very next tick) therefore passes no cell without its events, and nothing else stops a frame: the
+/// ticks due in a frame all run, whatever the game's speed.
+fn run_ticks<S: std::ops::DerefMut<Target = Simulation>>(s: &mut S, mut step_events: impl FnMut(&mut S) -> bool) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
@@ -2361,7 +2365,7 @@ fn run_ticks(s: &mut Simulation) {
         s.free_prev = Some([s.free.position[0], s.free.position[1], s.free.height]);
         let Simulation {
             game, world, free, ..
-        } = &mut *s;
+        } = &mut **s;
         if active {
             free.tick(game, world, vector, controls.run, controls.interact);
         } else {
@@ -2396,11 +2400,9 @@ fn run_ticks(s: &mut Simulation) {
                 s.game.map
             );
         }
-        // A step ended on this tick: this frame ends here and the next tick waits for the next frame. The field's step events (the coord
-        // trigger, the encounter roll, the step counters; field_screen::update) look at the cell he stands on once a frame, and run only while
-        // no step is under way: a frame that went on into the tick that begins the next step (a held key does, on the very next tick) passed
-        // the cell without them. FireRed runs them on the tick a step ends (field_control_avatar.c 137-142).
-        if s.game.step_ended_at != ended {
+        // A step ended on this tick: its events run now, on the cell he stands on, before the next tick. Where they started something, this
+        // frame's ticks stop (the rest wait for the next frame).
+        if s.game.step_ended_at != ended && step_events(s) {
             break;
         }
     }
@@ -2411,9 +2413,16 @@ fn advance(
     p: Res<Preferences>,
     time: Res<Time>,
     replay: Res<smoke::Replay>,
-    battle: Res<battle_screen::Screen>,
+    mut battle: ResMut<battle_screen::Screen>,
     scenery: Res<models::Scenery>,
     up: Res<screens_up::ScreensUp>,
+    (mut field, mut session, roamers, mut sound, field_replay): (
+        ResMut<field_screen::Field>,
+        ResMut<persistence::Session>,
+        Res<roaming::Roamers>,
+        ResMut<sound_device::SoundPlayer>,
+        Res<field_screen::Replay>,
+    ),
 ) {
     s.ticks = 0;
     if up.0 || battle.active {
@@ -2430,11 +2439,17 @@ fn advance(
     } else {
         time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
     };
-    run_ticks(&mut s);
-    // A frame that stopped at a step's end leaves its remaining ticks for the next one. Never more than one lagging frame could have added
-    // (the `min(0.25)` above, at the game's speed): where the ticks due in a frame outnumber a step's own (a 4-tick slope step at 4x speed on
-    // a slow screen), the game then runs slower than asked, and a backlog does not run in one frame when he stops.
-    s.accumulator = s.accumulator.min(0.25 * f64::from(p.game_speed));
+    // The step's events run in the loop, on the tick a step ended: one owner for a step the loop ran. `started` (a script started earlier
+    // in this frame) is the loop's own flag: the stop rule ends the frame's ticks on the call that started something, so it is false here
+    // by construction. What still reaches `field_screen::update`'s own call, which keeps its `last_step_cell` guard (a cell is handled
+    // once, by whichever sees it first): a step the loop did not run (free movement, where the player moves by `free.tick` and no step
+    // ends: the cell changes), a placement (a warp, a door, a load: the cell is new on the frame `update` sees it), and a frame whose
+    // ticks stopped on a started script (its events end with the script).
+    let mut started = false;
+    run_ticks(&mut s, |s| {
+        started = field_screen::step_events(&mut field, s, &mut session, &p, &field_replay, &mut battle, &roamers, &mut sound, started);
+        started
+    });
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -3131,8 +3146,9 @@ fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
 }
 
-/// A frame that holds two game ticks must still end on the tick a step ended (`run_ticks`): the field's step events look at the cell he stands on
-/// once a frame and only while no step is under way, so a frame that ran on into the next step's first tick passed the cell without them.
+/// A frame that holds two game ticks runs the events of a step on the tick the step ended (`run_ticks`'s hook, before the next tick moves the
+/// player): the field's step events look at the cell he stands on once a frame and only while no step is under way, so a frame that ran on
+/// into the next step's first tick would pass the cell without them. The frame's ticks stop where an event started something.
 #[cfg(test)]
 mod tick_frame_tests {
     use super::*;
@@ -3176,27 +3192,61 @@ mod tick_frame_tests {
         (s, to)
     }
 
+    /// What the step-events hook saw: where he stood and how many ticks the game had run, when it was called.
+    #[derive(Debug, PartialEq)]
+    struct Call {
+        at: Cell,
+        ticks: u64,
+        step_ended_at: u64,
+        moving: bool,
+    }
+
+    /// Runs one frame of `ticks` ticks of time (a half tick over) that ends a step on its first tick, the hook answering `stops` each time.
+    fn frame(ticks: f64, left: u8, stops: bool) -> (Box<Simulation>, Cell, Vec<Call>, u64) {
+        let (s, to) = route_1_ending_a_step(ticks + 0.5, left);
+        let mut s = Box::new(s);
+        let before = s.game.ticks;
+        let mut calls = Vec::new();
+        run_ticks(&mut s, |s| {
+            calls.push(Call { at: s.game.position, ticks: s.game.ticks, step_ended_at: s.game.step_ended_at, moving: s.game.motion.is_some() });
+            stops
+        });
+        let ran = s.game.ticks - before;
+        (s, to, calls, ran)
+    }
+
+    /// The hook (a recorder: the real `step_events` is not run here) is called once, on the tick the step ended, with no step under way, at the
+    /// game's own speed (1 tick a frame: only one tick is due, so this shows the call is made, and once) and at 4x (4 ticks a frame: the frame
+    /// runs on into the next step's ticks, the held key begins it on the very next tick, and every tick due runs). The line stopped the frame
+    /// on the step's end and ran one tick a frame, so only the 4x case separates the two loops.
     #[test]
-    fn a_frame_of_two_ticks_ends_on_the_tick_a_step_ended() {
-        // The step ends on the first of the frame's two ticks.
-        let (mut s, to) = route_1_ending_a_step(2.5, 1);
-        let ticks_before = s.game.ticks;
-        run_ticks(&mut s);
-        assert!(s.game.motion.is_none() && s.game.position == to, "the frame ends with him standing on the cell the step ended on: the step events see it");
-        assert_eq!(s.game.ticks, ticks_before + 1, "the second tick was not run in this frame");
-        assert!(s.accumulator >= 1. / TICK_HZ, "the tick still due is kept for the next frame");
-        // The next frame runs it, and the held key begins the next step on it: no tick is lost.
-        run_ticks(&mut s);
-        assert_eq!(s.game.ticks, ticks_before + 2);
-        assert!(s.game.motion.is_some(), "the held key begins the next step on the next frame's tick");
+    fn a_steps_events_are_called_once_on_the_tick_it_ended_and_every_tick_due_runs_at_4x() {
+        for speed in [1u64, 4] {
+            let (s, to, calls, ran) = frame(speed as f64, 1, false);
+            assert_eq!(calls.len(), 1, "{speed}x: the step's events run once");
+            let c = &calls[0];
+            assert_eq!((c.at, c.moving), (to, false), "{speed}x: on the cell the step ended on, with no step under way");
+            assert_eq!(c.ticks, c.step_ended_at, "{speed}x: on the tick the step ended, before the next tick");
+            assert_eq!(ran, speed, "{speed}x: every tick due ran");
+            if speed > 1 {
+                assert!(s.game.motion.is_some(), "{speed}x: the held key began the next step after the events");
+            }
+        }
+    }
+
+    /// Where the events started something (a script, a dialogue, a battle) the frame's ticks stop there and the rest wait for the next frame.
+    #[test]
+    fn a_step_that_started_something_stops_the_frames_ticks() {
+        let (s, to, calls, ran) = frame(4., 1, true);
+        assert_eq!(calls.len(), 1);
+        assert_eq!((ran, s.game.position, s.game.motion.is_none()), (1, to, true), "the frame ended on the step's own tick");
+        assert!(s.accumulator >= 1. / TICK_HZ, "the ticks still due are kept for the next frame");
     }
 
     #[test]
     fn a_frame_in_the_middle_of_a_step_runs_all_its_ticks() {
-        let (mut s, _) = route_1_ending_a_step(2.5, 6);
-        let ticks_before = s.game.ticks;
-        run_ticks(&mut s);
-        assert_eq!(s.game.ticks, ticks_before + 2, "no step ended: both ticks run in the frame");
+        let (s, _, calls, ran) = frame(2., 6, false);
+        assert_eq!((ran, calls.len()), (2, 0), "no step ended: both ticks run in the frame and no step event runs");
         assert!(s.accumulator < 1. / TICK_HZ);
     }
 }
@@ -3262,7 +3312,7 @@ mod item_pc_question_tests {
         let p = page(2);
         let a = amount_text(2);
         let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
-        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}02".to_string()));
+        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}002".to_string()));
         let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
         assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
     }
@@ -3270,7 +3320,7 @@ mod item_pc_question_tests {
     #[test]
     #[should_panic(expected = "does not end with its amount")]
     fn a_quantity_page_without_its_amount_stops() {
-        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}02"));
+        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}002"));
     }
 
     /// The game prints the question at once (speed 0): every press shows it whole and unchanged, whatever the amount is.

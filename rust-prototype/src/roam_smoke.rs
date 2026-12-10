@@ -245,6 +245,8 @@ pub(super) struct RoamSmoke {
     mode: Mode,
     stage: Stage,
     frame: u32,
+    /// The frames in which nothing was loading: `frame` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     stage_frames: u32,
     seconds: f32,
     first_seen: Option<f32>,
@@ -396,11 +398,16 @@ pub(super) fn drive(
     mut fishing: ResMut<super::fishing_scene::FishingScene>,
     (bag, menu, team): (Res<super::bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::team_screen::Team>),
     mut commands: Commands,
+    loading: super::smoke_clock::Loading,
 ) {
     if sm.result.is_none() || sm.done.is_some() || matches!(sm.mode, Mode::Stills | Mode::ScriptWalk | Mode::Talk) {
         return;
     }
-    sm.frame += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frame = sm.clock.counted;
     sm.stage_frames += 1;
     for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Escape, KeyCode::Space, KeyCode::ArrowUp, KeyCode::ArrowDown] {
         keys.release(k);
