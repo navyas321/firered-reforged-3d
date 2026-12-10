@@ -2367,7 +2367,7 @@ pub(super) fn clear_strip(
     pieces: Query<(Entity, &Transform, &Visibility), With<super::presentation::Sway>>,
     meshes: Query<(Entity, &GlobalTransform, &bevy::camera::primitives::Aabb, &Visibility, Option<&MeshMaterial3d<StandardMaterial>>), With<Mesh3d>>,
     art: Res<super::presentation::Art>,
-    (drawn, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<&ChildOf>),
+    (drawn, people, parents): (Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>, Query<(), With<super::models::Character>>, Query<&ChildOf>),
     (mut hidden, mut done): (Local<Vec<Entity>>, Local<bool>),
 ) {
     if !(screen.active && battle_strip::world_battle()) {
@@ -2447,22 +2447,32 @@ pub(super) fn clear_strip(
         if !(in_zone || across) {
             continue;
         }
-        // A part of the game's own drawing: itself or a parent carries the marker.
-        let mut at = e;
-        let mut mine = drawn.contains(at);
-        for _ in 0..12 {
-            if mine {
-                break;
-            }
-            let Ok(parent) = parents.get(at) else { break };
-            at = parent.parent();
-            mine = drawn.contains(at);
-        }
-        if mine {
+        if scene_part(e, &drawn, &people, &parents) {
             c.entity(e).insert(Visibility::Hidden);
             hidden.push(e);
         }
     }
+}
+/// Whether a mesh is a part of the game's own scenery (itself or a parent carries the drawing's marker) and no part of a person or a Pokemon (a
+/// `Character` above it). A person is hidden or shown whole, by his root, never part by part: a part-by-part rule that hid his body and left his
+/// shoes (they stand lower than FLAT_GROUND, so they read as flat ground) showed a pair of shoes standing alone in the Oak's Lab battle.
+fn scene_part(
+    mesh: Entity,
+    drawn: &Query<(), Or<(With<super::presentation::Geometry>, With<super::presentation::LetsGoScene>)>>,
+    people: &Query<(), With<super::models::Character>>,
+    parents: &Query<&ChildOf>,
+) -> bool {
+    let mut at = mesh;
+    let mut mine = false;
+    for _ in 0..=12 {
+        if people.contains(at) {
+            return false;
+        }
+        mine |= drawn.contains(at);
+        let Ok(parent) = parents.get(at) else { break };
+        at = parent.parent();
+    }
+    mine
 }
 /// What lies lower than this above the strip's ground is flat ground, not something standing in the lens, in metres.
 const FLAT_GROUND: f32 = 0.15;
@@ -2593,6 +2603,33 @@ pub(super) fn hud_style(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// A battle on the world hides the game's own scenery that stands in the lens, but never a part of a person (row
+    /// battle-shoes-of-hidden-people-oak-lab: in the Oak's Lab battle the aides' bodies went and their shoes, under FLAT_GROUND, stayed, a pair of
+    /// shoes standing alone). A person is the game's drawing (his root carries `Geometry`, as `presentation` makes it) and a `Character`: each
+    /// of his parts, the shoes and the body alike, is left to his root; a wall's part is the scenery's, and a mesh no drawing owns is nobody's.
+    #[test]
+    fn the_strip_never_hides_a_part_of_a_person_shoes_or_body() {
+        use super::super::models::{Character, Role};
+        use super::super::presentation::Geometry;
+        let mut world = World::new();
+        let person = world.spawn((Character::new("tr0086_00_nresearcher", Role::Npc(1)), Geometry)).id();
+        let node = world.spawn((Name::new("letsgo_char"), ChildOf(person))).id();
+        let shoes = world.spawn((Name::new("tr0086_00_shoesSkin.body"), Mesh3d(Handle::default()), ChildOf(node))).id();
+        let body = world.spawn((Name::new("tr0086_00_bodySkin.skin"), Mesh3d(Handle::default()), ChildOf(node))).id();
+        let wall = world.spawn(Geometry).id();
+        let wall_part = world.spawn((Name::new("wall"), Mesh3d(Handle::default()), ChildOf(wall))).id();
+        let bare = world.spawn((Name::new("bare"), Mesh3d(Handle::default()))).id();
+        let asked = world
+            .run_system_once(
+                move |drawn: Query<(), Or<(With<Geometry>, With<super::super::presentation::LetsGoScene>)>>, people: Query<(), With<Character>>, parents: Query<&ChildOf>| {
+                    [shoes, body, person, wall_part, bare].map(|e| scene_part(e, &drawn, &people, &parents))
+                },
+            )
+            .expect("the system runs");
+        assert_eq!(asked, [false, false, false, true, false], "shoes, body and root of a person are not scene parts; a wall's part is; a bare mesh is not");
+    }
 
     /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over
     /// the 20/60 s absorb, and a Let's Go clip of the beat's own length, each at its first and last moment.
