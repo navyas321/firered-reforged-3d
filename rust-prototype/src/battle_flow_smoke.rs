@@ -1815,7 +1815,7 @@ pub(super) fn drive(
                     Case::Intimidate => has("INTIMIDATE cuts") && has(" fainted!"),
                     Case::Contact => has("POISON POINT poisoned") && has(" fainted!"),
                     // C07: the scene's line, both pictures and the win after it.
-                    Case::Mega => has("BEEDRILL has Mega Evolved into MEGA BEEDRILL!") && ["mega-offer", "mega-evolved"].iter().all(|n| sm.shots.iter().any(|s| s == n)) && has(" fainted!"),
+                    Case::Mega => has("BEEDRILL has Mega Evolved into MEGA BEEDRILL!") && ["mega-offer", "mega-evolved"].iter().all(|n| sm.shots.iter().any(|s| s == n)) && has("Wild PIDGEY fainted!"),
                     // Every line of the winning turn was played, after the first turn's.
                     Case::TwoTurns => has("EXP. Points!") && !sm.last_log.is_empty() && sm.lines.ends_with(&sm.last_log) && sm.lines.len() > sm.last_log.len() + 2,
                     Case::Catch => has("Gotcha!") && has("data was") && has("was added to your team.") && sm.mark_seen == Some(false) && sm.dex_pages == 1,

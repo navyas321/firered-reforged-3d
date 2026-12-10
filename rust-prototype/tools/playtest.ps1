@@ -328,7 +328,7 @@ function Invoke-Init {
         # stale): it goes back to not-run, keeping its start state, so the next -Round plays it again against the proofs as they are now.
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
             $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
-            if ($now.Count -ne 1) { continue }
+            if ($now.Count -ne 1) { throw "init: leg $($r.id) is reached in the table but the route holds it $($now.Count) times (it must be once)" }
             try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
             catch {
                 # Its proofs cannot be compared, so it is not known to be reached against the route as it is now: played again, the reason its note.
