@@ -47,7 +47,8 @@
         ],
         "vars": [],
         "items": [
-          {"item": "ITEM_TM39", "quantity": 1}
+          {"item": "ITEM_TM39", "quantity": 1},
+          {"item": "ITEM_POTION", "quantity": 5}
         ],
         "place": {"map": "pewter_gym"},
         "team": {"leader": "TRAINER_LEADER_BROCK"},
@@ -77,8 +78,7 @@
         ],
         "vars": [],
         "items": [
-          {"item": "ITEM_DOME_FOSSIL", "quantity": 1},
-          {"item": "ITEM_POTION", "quantity": 5}
+          {"item": "ITEM_DOME_FOSSIL", "quantity": 1}
         ],
         "place": {"map": "cerulean"},
         "healed_at": "route4_center"
