@@ -241,14 +241,19 @@ Remove-Item $mine -Force
     New-Item -ItemType Directory -Force $bDir | Out-Null
     Remove-EarlierBuilds $runsT $buildB
     $keepOk = (Split-Path $keptA -Leaf) -eq "$buildA-20261210-100559" -and -not (Test-Path $aDir) -and (Test-Path $bDir) -and
-        (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -match 'first build' -and (Test-Path (Join-Path $keptA 'crash-log.txt')) -and
+        (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')).Trim() -eq 'the graphics device was lost: first build' -and
+        (Get-Content -Raw (Join-Path $keptA 'crash-log.txt')).Trim() -eq 'crash entry of the first build' -and
         -not (Test-Path (Join-Path $keptA 'no-such-file.log'))
     # A second failure (another build, and a named run) lands beside the first, never over it.
     $keptB = Save-FailedRun @() $keepT $buildB '20261210-110000' 'shots'
     $keepOk = $keepOk -and (Test-Path (Join-Path $keptA 'smoke-errors.log')) -and (Split-Path $keptB -Leaf) -eq "$buildB-20261210-110000-shots"
+    # The same build, stamp and name twice never overwrites: the second copy is an error, and the first one's files are as they were.
+    $again = ''
+    try { [void](Save-FailedRun @() $keepT $buildA '20261210-100559' '') } catch { $again = "$($_.Exception.Message)" }
+    $keepOk = $keepOk -and $again -match 'already exists' -and (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')).Trim() -eq 'the graphics device was lost: first build'
     # run-smoke.ps1 itself copies a failed run there and says so in its error, and leaves the removal to the helper.
     $runnerText = Get-Content -Raw $runner
-    $wired = $runnerText -match 'Save-FailedRun @\(' -and $runnerText -match 'kept: \*\.failed-\$stamp\.\* in \$dir\$keptAlso' -and $runnerText -match 'Remove-EarlierBuilds \$runs \$buildName'
+    $wired = $runnerText -match 'Save-FailedRun @\(' -and $runnerText -match 'kept: \*\.failed-\$stamp\.\* in \$dir\$keptAlso' -and $runnerText -match 'could NOT be copied to runs-failed' -and $runnerText -match 'Remove-EarlierBuilds \$runs \$buildName'
     Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired" }))
     if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
     if (-not $wired) { $wrong += 'run-smoke.ps1 does not copy a failed run to runs-failed and name it in its error' }
