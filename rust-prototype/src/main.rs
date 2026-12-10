@@ -1507,7 +1507,9 @@ fn main() {
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
+        // A LOAD GAME / CONTINUE runs inside `input` (it sets the map and marks the world dirty): the scenes of that map are asked for after it, the same frame,
+        // so `rebuild` finds them (a rebuild with none drew the map without its trees and gate houses: look-viridian-forest-drawn-without-trees).
+        .add_systems(Update, presentation::keep_scenes.after(input).before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
@@ -3108,5 +3110,17 @@ mod message_identity_tests {
         assert!(printer.progress().0 >= before, "the same message count goes on");
         printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
         assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
+    }
+}
+
+#[cfg(test)]
+mod scene_order_tests {
+    /// look-viridian-forest-drawn-without-trees: the schedule main() builds asks for a map's scenes after `input` (which runs a LOAD GAME and sets the
+    /// map) and before `rebuild`; the order is read from the source that builds it.
+    #[test]
+    fn keep_scenes_runs_after_input_and_before_rebuild() {
+        let src = include_str!("main.rs");
+        let line = src.lines().find(|l| l.contains(".add_systems(Update, presentation::keep_scenes")).expect("main() adds keep_scenes to the schedule");
+        assert!(line.contains("keep_scenes.after(input).before(presentation::rebuild)"), "keep_scenes must follow input and precede rebuild: {line}");
     }
 }
