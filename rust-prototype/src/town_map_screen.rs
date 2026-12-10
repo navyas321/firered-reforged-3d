@@ -257,7 +257,10 @@ pub(super) fn draw(
     let under = screen.nav.section(map, |f| session.state.events.flag_get(f));
     let nav = screen.nav.clone();
     let kind = kinds.get(cy as usize).and_then(|r| r.get(cx as usize)).copied().unwrap_or(Kind::None);
+    // The top bar's words by the button under the cursor (Task_RegionMap 1243-1262: AButtonSwitch, AButtonCancel).
     let line = match (map.name(under), kind) {
+        _ if (cx, cy) == town_map::CANCEL_CELL => "CANCEL: A to close the map".to_string(),
+        _ if (cx, cy) == town_map::SWITCH_CELL && map.has_switch(|f| session.state.events.flag_get(f)) => "SWITCH: A to change the map".to_string(),
         ("", _) => String::new(),
         (name, Kind::Visited) if fly => format!("{name}: A to FLY here"),
         (name, Kind::NotVisited) => format!("{name}: not visited yet"),
