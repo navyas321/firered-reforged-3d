@@ -15,7 +15,7 @@ pub const CANCELLED: &str = "Cancelled.";
 /// What a part says when its files were already added by this version of Setup: nothing was made.
 pub const ALREADY_ADDED: &str = "Already added from these files. Nothing new to add.";
 /// The FireRed import's scripts in the order they run (recipes.json names each group's).
-pub const FIRERED_STAGES: [&str; 3] = ["import_battle_art.py", "import_music.py", "import_sound.py"];
+pub const FIRERED_STAGES: [&str; 4] = ["import_battle_art.py", "import_music.py", "import_sound.py", "import_item_icons.py"];
 /// Room the unpacked Let's Go game needs besides the two program files copied out of the NSPs.
 const LETSGO_UNPACKED: u64 = 6 << 30;
 
@@ -26,6 +26,35 @@ pub struct LetsGo {
     pub keys: Keys,
 }
 
+/// Pokémon Brilliant Diamond (0.20.0, the importer switched on): the game, its update and the same keys file as Let's Go. Its import
+/// (tools/letsgo/bdsp_import.py, which opens the files with the hactool Setup ships, bdsp_romfs.py) adds the models of the Pokémon beyond
+/// the first 151 into the game's models folder beside Let's Go's.
+#[derive(Clone, Debug)]
+pub struct Bdsp {
+    pub game: Nsp,
+    pub update: Option<Nsp>,
+    pub keys: Keys,
+}
+
+impl Bdsp {
+    /// The three files as one import: the game is Brilliant Diamond's own game file, the update (when given) its update.
+    pub fn checked(game: Nsp, update: Option<Nsp>, keys: Keys) -> Result<Self, String> {
+        use crate::files::Game;
+        if game.game != Game::BrilliantDiamond {
+            return Err(format!("That file is {}, not Pokémon Brilliant Diamond.", game.game.name()));
+        }
+        if game.update {
+            return Err("The Brilliant Diamond file you chose is an update. Choose the game itself in \"Game\" and the update in \"Update\".".into());
+        }
+        if let Some(u) = &update {
+            if u.game != Game::BrilliantDiamond || !u.update {
+                return Err("The Brilliant Diamond update file you chose is not Brilliant Diamond's update.".into());
+            }
+        }
+        Ok(Self { game, update, keys })
+    }
+}
+
 /// The sources whose whole import the player asked for once more: a file chosen in the window ("Choose a file only
 /// to add it again"), or `--again` in a window-less run. A source not named here makes only the groups that are not
 /// current for its files (notes::to_make, D-424): handing Setup the same files again makes nothing.
@@ -33,6 +62,7 @@ pub struct LetsGo {
 pub struct Again {
     pub firered: bool,
     pub letsgo: bool,
+    pub bdsp: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -40,8 +70,14 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
+    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
+    /// touches the player's own entry.
+    pub register: bool,
+    /// The key it is written to when `register` is true: always `Registry::real()` outside tests.
+    pub registry: system::Registry,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
+    pub bdsp: Option<Bdsp>,
     pub again: Again,
     pub fullscreen: Option<bool>,
     pub source: Source,
@@ -96,6 +132,9 @@ impl Plan {
         }
         if let Some(lg) = &self.letsgo {
             parts.push(format!("Models and scenery from {}", lg.game.game.name()));
+        }
+        if self.bdsp.is_some() {
+            parts.push("Models of the Pokémon beyond the first 151 from Pokémon Brilliant Diamond".into());
         }
         parts.push("Shortcuts".into());
         parts
@@ -309,8 +348,17 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .filter_map(|p| crate::notes::fingerprint(p).ok())
         .collect();
     let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
+    // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, so they are made again whenever those are.
+    let bd_sources: Vec<_> = plan
+        .bdsp
+        .iter()
+        .flat_map(|bd| std::iter::once(&bd.game.path).chain(bd.update.as_ref().map(|u| &u.path)))
+        .filter_map(|p| crate::notes::fingerprint(p).ok())
+        .collect();
+    let lg_pokemon = lg_groups.iter().any(|g| g.group == "letsgo_pokemon");
+    let bd_groups = plan.bdsp.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Brilliant Diamond", &bd_sources, plan.again.bdsp || lg_pokemon)).unwrap_or_default();
     let names = |groups: &[crate::notes::Recipe]| groups.iter().map(|g| g.group.as_str()).collect::<Vec<_>>().join(", ");
-    let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty();
+    let needs_tools = !rom_groups.is_empty() || !lg_groups.is_empty() || !bd_groups.is_empty();
     let tools = if needs_tools { prepare_tools(plan, &work, &mut cx) } else { Ok(()) };
 
     if let Some(rom) = &plan.rom {
@@ -358,6 +406,21 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         finish_part(&mut cx, index, result.map(|_| ()), &ok);
         index += 1;
     }
+    if let Some(bd) = &plan.bdsp {
+        cx.part(index, State::Running, "");
+        let nothing = bd_groups.is_empty();
+        cx.mark(&if nothing { "Brilliant Diamond: already made from these files by this version; nothing to make".to_string() } else { format!("Brilliant Diamond: making {}", names(&bd_groups)) });
+        let result = if nothing { Ok(()) } else { tools.clone().and_then(|_| import_bdsp(bd, &plan.dir, &work, &mut cx)) };
+        if result.is_ok() {
+            let made: Vec<_> = bd_groups.iter().map(|g| crate::notes::note(&g.group, bd_sources.clone(), "")).collect();
+            if let Err(e) = crate::notes::write(&plan.dir, &made) {
+                cx.log(&format!("import note not written: {e}"));
+            }
+        }
+        cx.mark("Brilliant Diamond: ended");
+        finish_part(&mut cx, index, result, if nothing { ALREADY_ADDED } else { "The Pokémon beyond the first 151 are ready." });
+        index += 1;
+    }
     if needs_tools {
         cx.activity("Cleaning up", None);
         let _ = std::fs::remove_dir_all(&work);
@@ -391,7 +454,7 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
 /// Large temporary files go where there is room: the temp folder, else next to the install.
 fn work_dir(plan: &Plan) -> PathBuf {
     let temp = std::env::temp_dir().join(format!("{APP_NAME} setup"));
-    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space);
+    let need = plan.letsgo.as_ref().map_or(1 << 30, letsgo_space).max(plan.bdsp.as_ref().map_or(0, bdsp_space));
     if system::free_space(&temp).is_some_and(|free| free >= need) {
         temp
     } else {
@@ -427,6 +490,53 @@ impl Drop for WorkGuard {
 /// Where a work folder placed next to the install is noted while it exists.
 fn work_note() -> PathBuf {
     std::env::temp_dir().join("fr3d-setup-work.txt")
+}
+
+/// Room the unpacked Brilliant Diamond game needs: the two program files as hactool writes their RomFS, and the models (about 0.4 GB).
+pub fn bdsp_space(bd: &Bdsp) -> u64 {
+    bd.game.program.size + bd.update.as_ref().map_or(0, |u| u.program.size) + (1 << 30)
+}
+
+/// Brilliant Diamond's import: bdsp_import.py opens the player's files with Setup's hactool into the work folder (bdsp_romfs.py, which
+/// takes the title keys from the files' own tickets) and writes the models of kinds 152 to 386 into the game's models folder, its
+/// manifest merged with Let's Go's (bdsp_stages.merge_manifest). A kind that cannot be read is listed and fails the step, named.
+fn import_bdsp(bd: &Bdsp, dir: &Path, work: &Path, cx: &mut Ctx) -> Result<(), String> {
+    let need = bdsp_space(bd);
+    if system::free_space(work).is_some_and(|free| free < need) {
+        return Err(format!(
+            "There isn't enough free disk space. Unpacking Brilliant Diamond needs about {} GB while it unpacks; free up some space and try again.",
+            need.div_ceil(1 << 30)
+        ));
+    }
+    let bdwork = work.join("bdsp");
+    std::fs::create_dir_all(&bdwork).map_err(|e| e.to_string())?;
+    cx.activity("Unpacking Brilliant Diamond and building its Pokémon (a quarter of an hour or more)", Some(0.0));
+    let mut cmd = python_cmd(work, "tools/letsgo/bdsp_import.py");
+    let mut arg = |name: &str, path: &Path| {
+        let mut a = std::ffi::OsString::from(format!("--{name}="));
+        a.push(path);
+        cmd.arg(a);
+    };
+    arg("nsp", &bd.game.path);
+    if let Some(u) = &bd.update {
+        arg("update-nsp", &u.path);
+    }
+    arg("keys", &bd.keys.path);
+    arg("work", &bdwork);
+    arg("hactool", &work.join("importer/hactool/hactool.exe"));
+    cmd.arg(dir.join("assets"));
+    // "bdsp: <n> of <m> models written ..." ends the run; each kind's look prints nothing on its own, so the bar follows the lines printed.
+    let result = run_tool_with(&mut cmd, cx, true, |cx, seen: &str| {
+        if seen.contains("bdsp: PokemonInfo row fields") {
+            cx.fraction(0.5);
+        }
+    });
+    let _ = std::fs::remove_dir_all(&bdwork);
+    match result {
+        Err(e) if e == CANCELLED => Err(CANCELLED.into()),
+        Err(e) => Err(format!("Setup couldn't add the Pokémon from Brilliant Diamond: {e}")),
+        Ok(_) => Ok(()),
+    }
 }
 
 pub fn letsgo_space(lg: &LetsGo) -> u64 {
@@ -779,6 +889,7 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
         let says = |script: &str| match script {
             "import_battle_art.py" => ("Reading battle sprites from your FireRed game", "Setup couldn't read the battle sprites from your FireRed file."),
             "import_music.py" => ("Recording the music from your FireRed game", "Setup couldn't record the music from your FireRed file."),
+            "import_item_icons.py" => ("Reading the item pictures from your FireRed game", "Setup couldn't read the item pictures from your FireRed file."),
             // W-3 (Z1, C1): FireRed's sound effects and fanfares, rendered, and its 388 cries, unpacked, into the
             // music folder's `sound` folder, so the one copy below carries them.
             _ => ("Recording the sounds and cries from your FireRed game", "Setup couldn't record the sounds from your FireRed file."),
@@ -794,6 +905,9 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
         let made = |group: &str| groups.iter().any(|g| g.group == group);
         if made("firered_battle") {
             replace_dir(&assets.join("battle"), &dir.join("assets/battle"))?;
+        }
+        if made("firered_items") {
+            replace_dir(&assets.join("items"), &dir.join("assets/items"))?;
         }
         if made("firered_music") {
             replace_dir(&assets.join("music"), &dir.join("assets/music"))?;
@@ -975,6 +1089,10 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         if made("letsgo_effects") {
             replace_dir(&assets.join("letsgo_effects"), &dir.join("assets/letsgo_effects"))?;
         }
+        // The item pictures (D-592): their own folder, read from the RomFS alone (with the view the game draws the balls in).
+        if made("letsgo_items") {
+            replace_dir(&assets.join("letsgo_items"), &dir.join("assets/letsgo_items"))?;
+        }
         Ok(())
     })();
     let _ = std::fs::remove_dir_all(&lgdir);
@@ -1040,7 +1158,7 @@ fn pokemon_progress(output: &str) -> Option<(usize, usize)> {
 }
 
 /// The Let's Go import's stages in import_all.py's order: the Pokémon, then the move effects (its own folder).
-const STAGES: [(&str, &str); 8] = [
+const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_field.py", "scenery"),
     ("import_letsgo_kit.py", "trees, fences and props"),
     ("import_letsgo_rooms.py", "rooms"),
@@ -1049,10 +1167,11 @@ const STAGES: [(&str, &str); 8] = [
     ("import_letsgo_trainers.py", "people"),
     ("import_letsgo_pokemon.py", "Pokémon"),
     ("import_letsgo_effects.py", "move effects"),
+    ("import_letsgo_items.py", "item pictures"),
 ];
 
 /// The scripts alone, in that order (recipes.json names each group's).
-pub const LETSGO_SCRIPTS: [&str; 8] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0];
+pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";
 
@@ -1110,8 +1229,12 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
-    system::register_uninstall(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
-    cx.log("shortcuts and uninstall entry added");
+    if plan.register {
+        plan.registry.register(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+        cx.log("shortcuts and uninstall entry added");
+    } else {
+        cx.log("shortcuts added; no uninstall entry (--no-register)");
+    }
     Ok(())
 }
 
@@ -1361,7 +1484,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, rom: None, letsgo: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -1373,6 +1496,45 @@ mod tests {
         assert!(s.parts[0].message.starts_with("Setup stopped unexpectedly."), "{}", s.parts[0].message);
         assert!(s.parts[1..].iter().all(|p| p.state == State::Failed && p.message.starts_with("Skipped")));
         assert!(!std::env::temp_dir().join("fr3d-setup-test").join("panic-test").join(system::UPDATING).exists(), "BL-3107: no marker after a panic");
+    }
+
+    /// Deletes the throwaway key when the test ends, pass or fail.
+    struct TestKey(system::Registry);
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            self.0.delete();
+        }
+    }
+
+    /// `--no-register`: Setup's own last step (`finish_install`) writes the Add/Remove Programs entry only when the plan registers.
+    /// The key is a throwaway one of this test (`Registry::for_test`, under Software\FR3DSetupTest-), never the player's Uninstall key.
+    #[test]
+    fn a_run_with_no_register_writes_no_uninstall_entry_and_one_without_the_flag_writes_it() {
+        use std::io::Write;
+        let guard = crate::testdir::TestDir::new("register");
+        let dir = guard.path().join("game");
+        std::fs::create_dir_all(&dir).unwrap();
+        let zip_path = guard.path().join("payload.zip");
+        {
+            let mut w = zip::ZipWriter::new(File::create(&zip_path).unwrap());
+            for (name, text) in [("version.txt", "9.9.9"), ("made.txt", "1234")] {
+                w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+                w.write_all(text.as_bytes()).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
+        assert!(!key.0.exists(), "the throwaway key starts absent");
+        let source = Source::locate(Some(zip_path)).unwrap();
+        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let st: Shared = Default::default();
+        let cancel = AtomicBool::new(false);
+        let repaint = || {};
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        finish_install(&plan(false), &mut cx).unwrap();
+        assert!(!key.0.exists(), "--no-register: nothing is written");
+        finish_install(&plan(true), &mut cx).unwrap();
+        assert!(key.0.exists(), "without the flag the entry is written");
     }
 
     #[test]

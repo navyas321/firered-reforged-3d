@@ -124,6 +124,7 @@ struct FadeData {
     c: vec4<f32>, // a battle on the world: xyz the camera's place on the ground, w the strip's half width
     d: vec4<f32>, // xyz the foe's person's place, w 1 while the battle's strip clears the encounter grass
     e: vec4<f32>, // x how far everything is faded toward red (SWEET SCENT: BeginNormalPaletteFade), 0 to 1
+    shade: vec4<f32>, // the field weather's shade (field_weather.c ApplyGammaShift): x taken off by the normal gamma table (the world), y by the alt table (object events)
 }
 @group(#{MATERIAL_BIND_GROUP}) @binding(115) var<storage, read> fade_data: FadeData;
 
@@ -158,6 +159,8 @@ const F_BUILDING: u32 = 1048576u;
 const F_SCENT_KEEP: u32 = 2097152u;
 // A person's or Pokemon's material drawn with a plain material (letsgo_material.rs F_SCENT_OBJECT): SWEET SCENT reddens it as an object.
 const F_SCENT_OBJECT: u32 = 4194304u;
+// Leaves (letsgo_material.rs F_LEAVES, D-862): a tree, hedge or potted plant, cleared whole in front of the lens at any height.
+const F_LEAVES: u32 = 8388608u;
 // The same bit marks exactly the Pokemon materials (letsgo_material::keeps_painted_darks: kind CHAR, a shader starting "Poke"):
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
@@ -195,6 +198,12 @@ fn srgb_encode(c: vec3<f32>) -> vec3<f32> {
     let lo = c * 12.92;
     let hi = 1.055 * pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.4)) - 0.055;
     return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+fn srgb_decode(d: vec3<f32>) -> vec3<f32> {
+    let lo = d / 12.92;
+    let hi = pow((max(d, vec3<f32>(0.0)) + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4));
+    return select(hi, lo, d <= vec3<f32>(0.04045));
 }
 
 // How far round the light table a surface is (0 facing the sun, 1 facing away; the sun's shadow
@@ -325,11 +334,6 @@ fn foliage_shading(in: VertexOutput, pbr_input: PbrInput) -> vec3<f32> {
 
 // An eye (BL-3222) keeps its painted darks: the rim adds the same light to a near-black pupil as to a bright iris,
 // so an eye material has none (and no specular, set where the material is made).
-// The sRGB transfer back, exactly (IEC 61966-2-1): encoded to linear (srgb_encode, above, is the way there).
-fn srgb_decode(c: vec3<f32>) -> vec3<f32> {
-    return select(pow((c + vec3<f32>(0.055)) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
-}
-
 fn eye_rim(flags: u32) -> f32 {
     return select(1.0, 0.0, (flags & F_EYE) != 0u);
 }
@@ -464,7 +468,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         var amount = fade_data.a.w * above * near * between * most;
         // Scenery level with or above the camera that stands in it or right in front of it (a bush drawn over the lens, the camera inside a crown) is cleared whole,
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
-        if (in.world_position.y > eye.y - 0.5 && !building) {
+        // D-862 (#828): leaves (F_LEAVES) are cleared so at any height: a hedge row or plant below the eye still fills the lens as the camera nears it.
+        let leaves = (lg.flags & F_LEAVES) != 0u;
+        if ((in.world_position.y > eye.y - 0.5 || leaves) && !building) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }
@@ -559,6 +565,13 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         out.color = vec4<f32>(srgb_decode(blended), out.color.a);
     }
     out.color = main_pass_post_lighting_processing(pbr_input, out.color);
+    // The weather's shade is a gamma shift of the palette (field_weather.c 442-475), so it is done per material, last, on the colour as the display
+    // shows it (no more than full: a palette colour is never past it): an object event's palette (a person or a Pokemon, KIND_CHAR) takes the alt
+    // table, which leaves the first three steps alone; everything else the map's palettes make takes the normal one.
+    let shade = 1.0 - select(fade_data.shade.x, fade_data.shade.y, lg.kind == KIND_CHAR);
+    if (shade < 1.0) {
+        out.color = vec4<f32>(srgb_decode(min(srgb_encode(out.color.rgb), vec3<f32>(1.0)) * shade), out.color.a);
+    }
 #endif
     return out;
 }

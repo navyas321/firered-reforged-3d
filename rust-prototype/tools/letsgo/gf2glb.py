@@ -5,12 +5,14 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import array
 import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
 import mips
+import scenery_kinds
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -37,8 +39,13 @@ def read_file(path):
     return _FILES[path]
 
 
+_FITTED = {}
+
+
 def load_model(mdl_path):
     """gfbmdl.load of a model file, once per content (a model is converted again for every building and fill it gives)."""
+    if mdl_path in _FITTED:      # R17: a model fitted to a lane map is kept here under its own file's name
+        return _FITTED[mdl_path]
     d = open(mdl_path, 'rb').read()
     key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
@@ -78,7 +85,37 @@ def decode_vertices(mesh):
         if a['type'] not in cols:
             cols[a['type']] = [r[at:end] for r in rows]
         at = end
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        cols[0] = mesh['_pos']
     return n, cols
+
+def decode_column(mesh, kind):
+    """(n, cols[kind] of decode_vertices(mesh)): the same tuples of the attribute `kind`, read alone. The other attributes of each
+    vertex are skipped in the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every
+    vertex at once. ValueError when the mesh has no such attribute."""
+    attrs = mesh['attrs']
+    stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
+    data = mesh['data']
+    n = len(data) // stride
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        return n, mesh['_pos']
+    fmt, found = '<', False
+    for a in attrs:
+        ch, size = FS[a['fmt']]
+        if a['type'] == kind and not found:
+            fmt += ch * a['count']
+            found = True
+        else:
+            fmt += 'x' * (size * a['count'])
+    if not found:
+        raise ValueError('the mesh has no attribute of type %d' % kind)
+    return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
+
+
+def decode_positions(mesh):
+    """(n, cols[0] of decode_vertices(mesh)): the positions read alone (decode_column)."""
+    return decode_column(mesh, 0)
+
 
 def tex_name(m, mat, sampler):
     for s, i in mat['maps']:
@@ -87,29 +124,60 @@ def tex_name(m, mat, sampler):
     return None
 
 class GLB:
+    """A .glb being made. Its binary chunk is kept as the list of its pieces (each view's bytes and the zero bytes that pad the next
+    view to 4), never joined into one buffer: a piece is held once, as it was given or packed, and save writes the pieces one after
+    another into the file (a big scene's buffer was held three times over: grown in place, then copied twice into the file's bytes)."""
     def __init__(self):
-        self.bin = bytearray()
+        self.pieces, self.size = [], 0
         self.j = dict(asset=dict(version='2.0', generator='FireRedRemaster gf2glb'), scene=0, scenes=[dict(nodes=[])],
                       nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[dict(wrapS=10497, wrapT=10497, magFilter=9729, minFilter=9987)],
                       accessors=[], bufferViews=[], buffers=[])
         self.img_index, self.mat_index = {}, {}
+    def _pad(self):
+        if self.size % 4:
+            k = 4 - self.size % 4
+            self.pieces.append(bytes(k))
+            self.size += k
     def view(self, b, target=None):
-        while len(self.bin) % 4: self.bin.append(0)
-        v = dict(buffer=0, byteOffset=len(self.bin), byteLength=len(b))
+        """A buffer view of `b` (any object with the buffer interface: bytes, an array). `b` is held as it is, so it is never changed
+        after: a bytearray is copied once."""
+        self._pad()
+        if isinstance(b, bytearray):
+            b = bytes(b)
+        n = memoryview(b).nbytes
+        v = dict(buffer=0, byteOffset=self.size, byteLength=n)
         if target: v['target'] = target
-        self.bin += b
+        self.pieces.append(b)
+        self.size += n
         self.j['bufferViews'].append(v)
         return len(self.j['bufferViews']) - 1
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
+        """An accessor of `vals` (a list of numbers, or of tuples of `kind`'s width), packed straight into a typed array: 4 bytes
+        a value, with no list of the values or tuple of call arguments made on the way (struct.pack(*flat) held both)."""
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
-        ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
-        a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
-                 componentType=comp, count=len(vals), type=kind)
+        packed = array.array({5126: 'f', 5125: 'I'}[comp])
+        assert packed.itemsize == 4
+        packed.extend(itertools.chain.from_iterable(vals) if width > 1 else vals)
+        if comp == 5126 and not all(map(math.isfinite, packed)):
+            # array('f') stores a value past float32's range as inf, and an inf or nan as it is, without a word; struct.pack('<f'), which
+            # this replaced, raised OverflowError for the first. Every value written must be a finite float32 (glTF 2.0, 3.6.2): the
+            # first that is not is named, with what it was before packing.
+            src = itertools.chain.from_iterable(vals) if width > 1 else vals
+            for i, (p, v) in enumerate(zip(packed, src)):
+                if not math.isfinite(p):
+                    raise OverflowError('value %d of a %s accessor (%r) is not a finite float32' % (i, kind, v))
+        if sys.byteorder != 'little':
+            packed.byteswap()             # glTF is little-endian
+        a = dict(bufferView=self.view(packed, target), componentType=comp, count=len(vals), type=kind)
         if minmax:
-            rows = vals if width > 1 else [(v,) for v in vals]
-            a['min'] = [min(c) for c in zip(*rows)] if rows else []
-            a['max'] = [max(c) for c in zip(*rows)] if rows else []
+            # each column's smallest and largest of the values as given (not of their 4-byte copies), in their order
+            if not len(vals):
+                a['min'], a['max'] = [], []
+            elif width > 1:
+                a['min'] = [min(v[c] for v in vals) for c in range(width)]
+                a['max'] = [max(v[c] for v in vals) for c in range(width)]
+            else:
+                a['min'], a['max'] = [min(vals)], [max(vals)]
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
@@ -199,13 +267,17 @@ class GLB:
     def save(self, path):
         self.keep_used_textures()
         mips.clamp_ramps(self.j)
-        while len(self.bin) % 4: self.bin.append(0)
-        self.j['buffers'] = [dict(byteLength=len(self.bin))]
+        self._pad()
+        self.j['buffers'] = [dict(byteLength=self.size)]
         js = json.dumps(self.j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
-        out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
-        out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + self.size))
+            f.write(struct.pack('<II', len(js), 0x4E4F534A))
+            f.write(js)
+            f.write(struct.pack('<II', self.size, 0x004E4942))
+            for piece in self.pieces:
+                f.write(piece)
 
 # D-505 (Route 3's pale dirt patches): the ground's grass and soil pictures are blended by the soil weight at each vertex, as Let's Go's
 # terrain does, not picked one per face (S-24's cut line left whole faces of the paler grass picture inside a dirt path). The grass picture
@@ -964,6 +1036,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             if building and ex:
                 ex['building'] = 1      # C41: the field shader thins a building only where it hides RED, and never past `cutaway::BUILDING_MOST`
+            if ex and scenery_kinds.is_foliage(mat['name']):
+                ex['foliage'] = 1       # D-862: leaves in front of the lens are cleared whole at any height (letsgo_material F_LEAVES)
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)

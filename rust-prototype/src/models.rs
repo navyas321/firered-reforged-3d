@@ -224,7 +224,7 @@ pub(super) fn species_key(data: &firered_native_prototype::core::Data, species: 
 /// FV-10: the model key of a kind's form: the kind's key and `_alola` for an Alolan form (`forms::Row::key`).
 pub(super) fn species_form_key(data: &firered_native_prototype::core::Data, species: u16, form: u8) -> String {
     let key = species_key(data, species);
-    if form == firered_native_prototype::forms::ALOLAN { format!("{key}_alola") } else { key }
+    if form == firered_native_prototype::forms::ALOLAN { format!("{key}{}", firered_native_prototype::forms::ALOLAN_SUFFIX) } else { key }
 }
 /// SH-3: the key of the model that draws a Pokemon of the kind-or-form key `key`, wearing the kind's shiny colours when `shiny` and the
 /// catalog holds the shiny model (an install made before `letsgo_pokemon` recipe 12 holds none: the kind's own is drawn).
@@ -262,7 +262,7 @@ impl Catalog {
     /// `deoxys_attack`; a shiny model that was not made: `pikachu_shiny`) its kind's, so it is drawn as the kind until its own model is there.
     fn entry(&self, key: &str) -> Option<&Model> {
         self.0.get(key).or_else(|| {
-            let kind = key.strip_suffix("_alola").or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
+            let kind = key.strip_suffix(firered_native_prototype::forms::ALOLAN_SUFFIX).or_else(|| key.strip_suffix(SHINY)).or_else(|| firered_native_prototype::fr_forms::base_key(key))?;
             self.entry(kind)
         })
     }
@@ -751,6 +751,9 @@ pub(super) struct Heights {
     pub neighbour: std::collections::HashSet<(i32, i32)>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
     pub buildings: Vec<[f32; 4]>,
+    /// D-862 (#828): the roof of each building above (same order): the highest point of its triangles, in the height grid's frame (add the
+    /// scene's level, `Scenery::building_top`). The camera's boom takes the building as solid up to it.
+    pub tops: Vec<f32>,
     /// SF-6: the blocking cells the area's models leave bare that the import fills with the area's own Let's Go
     /// things (drawn in the map's last scene, `<map>_fills.glb`). None for an older import (the kit fills them).
     pub fills: Option<Vec<(i32, i32)>>,
@@ -774,7 +777,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1116,6 +1119,12 @@ impl Scenery {
     pub fn scene_level(&self, map: &str) -> f32 {
         self.bases.get(map).copied().unwrap_or(0.)
     }
+    /// D-862 (#828): the roof of building `i` of `map` (its number in `Heights::buildings`) as the game draws it over the map-local point
+    /// (x, z): the import's roof height, in the model's frame, on the level its scene stands at and moved as the scene is (C32).
+    pub fn building_top(&self, map: &str, i: usize, x: f32, z: f32) -> f32 {
+        let h = &self.heights[map];
+        self.scene_level(map) + h.tops[i] + h.moved_at(x, z)
+    }
     /// Where a Let's Go scene of `map` stands, given where the map's origin is: lifted by its level and turned by its ramp (about the map's
     /// centre) so the model's ground is the height grid's ground.
     pub fn scene_transform(&self, map: &str, origin: Vec3) -> Transform {
@@ -1163,6 +1172,8 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
+    /// stills10-cerulean-gym-no-pool: the room's own water picture and its repeat in cells (Misty's pool), laid on FireRed's water cells (RC-27).
+    pub water: Option<(Handle<StandardMaterial>, f32)>,
     /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the kind
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
@@ -1327,6 +1338,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             }), cells))
         };
         let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
+        let water = surface("water");
         // A piece below the squeeze bound (RC-19) is left out, not drawn scaled whole: the room is still built (`RoomArt::missing` names it) and its cells show blocks. A released room keeps its own.
         let released = firered_native_prototype::rooms::rooms().rooms.iter().any(|x| x.map == *map && x.released);
         let pieces = r["pieces"]
@@ -1398,7 +1410,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, fill });
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill });
     }
     out
 }
@@ -1649,19 +1661,36 @@ pub(super) struct SceneResidency {
     pub handles: HashMap<String, Vec<Handle<Scene>>>,
     /// The maps drawn.
     pub now: Vec<String>,
+    /// Maps held but not drawn: inside a building, the outdoor maps drawn when it was entered (held-map-set-door-lift), so that going
+    /// back out reads nothing and the fade lifts as soon as the place is built. A building's room is small next to them; the peak is
+    /// the outdoor set's either way.
+    pub kept: Vec<String>,
     /// The map the held scenes were last chosen for (set by `presentation::keep_scenes`).
     pub for_map: String,
 }
 impl SceneResidency {
-    /// Holds exactly the `now` maps' scenes (those that have any) and lets go of the rest. A map already held is not asked for again.
-    pub fn keep(&mut self, now: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
-        self.handles.retain(|id, _| now.contains(id));
+    /// Holds exactly the `now` maps' scenes (those that have any) and those of the `also` maps already held, and lets go of the rest. A map
+    /// already held is not asked for again; an `also` map not held is not asked for.
+    pub fn keep(&mut self, now: &[String], also: &[String], paths: &HashMap<String, Vec<String>>, load: &dyn Fn(&str) -> Handle<Scene>) {
+        self.handles.retain(|id, _| now.contains(id) || also.contains(id));
         self.now = now.to_vec();
+        self.kept = also.iter().filter(|id| !now.contains(id) && self.handles.contains_key(*id)).cloned().collect();
         for id in now {
             if let (false, Some(files)) = (self.handles.contains_key(id), paths.get(id)) {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
             }
         }
+    }
+    /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
+    pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .now
+            .iter()
+            .filter_map(|id| self.handles.get(id).map(|hs| (id, hs)))
+            .flat_map(|(id, hs)| hs.iter().filter(|h| failed(h)).map(move |h| format!("{id}: {}", h.path().map_or_else(|| format!("{:?}", h.id()), |p| p.to_string()))))
+            .collect();
+        out.sort();
+        out
     }
     /// How many of the drawn maps still have a scene loading (the fade waits for them after a way through): all of
     /// them when the held scenes are not yet chosen for `map`.
@@ -1929,9 +1958,19 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                 .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
                     .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
                 .collect();
-            let buildings = h["buildings"].as_array().into_iter().flatten()
-                .filter_map(|b| Some([b[0].as_f64()? as f32, b[1].as_f64()? as f32, b[2].as_f64()? as f32, b[3].as_f64()? as f32]))
+            let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
+                .map(|b| {
+                    let v = |i: usize| b[i].as_f64().map(|v| v as f32);
+                    match (v(0), v(1), v(2), v(3), v(4)) {
+                        (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
+                        // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
+                        // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
+                        _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
+                    }
+                })
                 .collect();
+            let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
+            let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
             if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
                 let n = grid.len();
                 let cells = num("width") * num("height");
@@ -1945,6 +1984,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
                     water,
                     neighbour,
                     buildings,
+                    tops,
                     fills,
                     grass_missing,
                     ponds,
@@ -2164,6 +2204,10 @@ pub(super) fn mount_in(models: &HashMap<String, Model>, dex: u16, water: bool) -
 /// forms, or one whose forms were not imported, draws the kind as it always has). Before the catalog is made every key is held.
 pub(super) fn drawn_key(wanted: &str, kind: &str) -> String {
     let Some(held) = HELD_KEYS.get() else { return wanted.to_owned() };
+    drawn_key_in(held, wanted, kind)
+}
+/// `drawn_key` against the catalog's held keys.
+pub(super) fn drawn_key_in(held: &std::collections::HashSet<String>, wanted: &str, kind: &str) -> String {
     if held.contains(wanted) {
         return wanted.to_owned();
     }
@@ -2440,7 +2484,7 @@ pub(super) fn update(
     shift: Res<presentation::WorldShift>,
     scenery: Res<Scenery>,
     stages: Res<battle_stage::Stages>,
-    (roamers, mut director, team, close, replay, lift, follow, held): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>),
+    (roamers, mut director, team, close, replay, lift, follow, held, printer): (Res<roaming::Roamers>, ResMut<super::battle_director::Director>, Res<super::team_screen::Team>, Res<presentation::CameraClose>, Res<smoke::Replay>, Res<super::escape_scene::PlayerLift>, Res<super::follow_field::Follow>, Query<(), With<presentation::AheadPerson>>, Res<super::field_hud::BoxPrinter>),
     mut cue: Local<BattleCue>,
 ) {
     let stage = battle_stage::enabled(&p, &stages);
@@ -2461,9 +2505,9 @@ pub(super) fn update(
     let still = p.menu || team.open;
     // The game's own seconds for each of the clock's: the game speed setting, and a scripted replay's one tick per frame.
     let game_speed = if replay.enabled { 1. / (firered_native_prototype::TICK_HZ as f32 * time.delta_secs().max(0.001)) } else { f32::from(p.game_speed) };
-    // The person a script is speaking for, while the page they say is printing (talk.rs).
-    let speaking = s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).map(|page| (field.spoken_to(), page.as_str()));
-    let talking = cue.talk.advance(time.delta_secs() * game_speed, speaking, firered_native_prototype::talk::MID);
+    // The person a script is speaking for, while the field's box prints the page they say (field_hud::BoxPrinter, run by the hud; this
+    // reads the box as the last frame drew it).
+    let talking = firered_native_prototype::talk::talking(s.game.dialogue.as_ref().map(|_| field.spoken_to()), printer.printing());
     for mut camera in &mut cameras {
         camera.is_active = battle.active && p.pokemon_models && !p.menu && !stage;
     }
@@ -2611,7 +2655,9 @@ pub(super) fn update(
                 transform.rotation = transform.rotation.slerp(goal, 1. - (-12. * time.delta_secs()).exp());
                 // SZ-3: larger or smaller by its height scalar (average: exactly X57's size).
                 let shown = roamers.shown(id);
-                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)));
+                // ... at its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's, made at their size).
+                let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                transform.scale = Vec3::splat((r.scale() * shown).max(0.001) * firered_native_prototype::size::factor(roamers.size_of(id)) * own);
                 p.pokemon_models && shown >= 0.02
             }
             Role::Follower => {
@@ -2729,13 +2775,15 @@ pub(super) fn update(
                     let width = if directed { (1. - director.player.squeezed[i]).max(0.02) } else { 1. };
                     // SZ-3: its height scalar's factor (average: 1), the wild foe's as the spawner made it.
                     let size = firered_native_prototype::size::factor(battle.battle.mons[i].size);
-                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
+                    // and its model's own drawn size (a Brilliant Diamond model's `scale`, BD-23; 1 for Let's Go's).
+                    let own = catalog.0.get(&root.key).map_or(1., |m| m.scale);
+                    transform.scale = Vec3::splat(grow(&mut root, time.elapsed_secs()) * (1. - inside).max(0.001) * gone.max(0.001) * size * own) * Vec3::new(width, 1., 1.) * Vec3::from(pose.scale) * Vec3::from(answer.scale);
                 } else {
                     // Flat panel previews: a small planted idle sway.
                     let phase = if p.character_animation && !p.menu { time.elapsed_secs() } else { 0. };
                     transform.translation = preview_origin(i);
                     transform.rotation = Quat::from_rotation_y(-0.25 + (phase * 1.8).sin() * 0.025);
-                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.);
+                    transform.scale = Vec3::new(1., 1. + (phase * 2.).sin() * 0.006, 1.) * catalog.0.get(&root.key).map_or(1., |m| m.scale);
                 }
                 battle.active && p.pokemon_models && !(directed && director.player.gone[i] && !root.acting) && !(directed && director.player.mon_pose[i].visible < 0.5)
             }
@@ -2939,6 +2987,17 @@ pub(super) fn update(
             }
             continue;
         }
+        // Off the mount: the usual clip is played again even when it is the one that was current before he got on (the bicycle row,
+        // 12-08 v0.18.6 install copy: RED stayed crouched on foot, the riding motion still playing, because Idle "had not changed").
+        // The riding motion is stopped here, not left to the transition: AnimationTransitions::play fades out only an old clip that is not
+        // paused (bevy_animation 0.17.3 transition.rs:78-100), and a world standing still (a menu, a line) pauses every clip, so a ride
+        // clip paused when he got off would play on under Idle forever.
+        let got_off = playback.riding.take().is_some();
+        if got_off {
+            for (_, node) in &playback.named {
+                player.stop(*node);
+            }
+        }
         // An attack clip that has played to its end hands back to the idle.
         let over = || player.animation(playback.clips[playback.current]).is_some_and(|a| a.is_finished());
         if root.acting && matches!(playback.current, 3..=6) && root.motion == playback.current && over() {
@@ -2953,7 +3012,7 @@ pub(super) fn update(
         let want = if root.motion == TALK && playback.clips[TALK] == playback.clips[0] { 0 } else { root.motion };
         let resting = root.asleep && want == 0 && matches!(root.role, Role::Battle(_));
         let want = if resting { sleep_motion(|m| playback.clips[m] != playback.clips[0]) } else { want };
-        if want != playback.current {
+        if want != playback.current || got_off {
             // From standing into a walk over about 0.12 s, back to standing over about 0.15 s (BL-3183); the walk starts at
             // a moment a foot has just been planted.
             let field_clips = playback.current < 3 && want < 3;
@@ -3067,30 +3126,138 @@ pub(super) fn ride_mount(
         c.entity(e).insert(Transform::from_translation(at.translation - Vec3::Y * lift).with_rotation(at.rotation).with_scale(Vec3::splat(r.scale)));
     }
 }
-/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds and how
-/// many the camera may see, where it stands, how far the farthest of its meshes is from that, and where RED stands (None: no mount root).
+/// What the ridden mount's draw stands at, read from the world: whether its scene is ready and did not fail, how many meshes it holds, how
+/// many may be seen (visibility) and how many some view saw last frame (`ViewVisibility`, after culling; set by ANY view, a light's shadow
+/// view included, so not proof of a draw: the owner's 0.17.3 ride and the
+/// 12-08 v0.18.6 install copy drew no bicycle while every mesh was "visible"), where it stands, how far the farthest of its meshes is from
+/// that, and where RED stands (None: no mount root).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct MountDraw {
     pub ready: bool,
     pub failed: bool,
     pub meshes: usize,
     pub seen: usize,
+    pub viewed: usize,
     pub root: Vec3,
     pub far: f32,
     pub player: Option<Vec3>,
 }
-pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
+pub(super) fn mount_draw(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: &Query<&Children>, meshes: &Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>) -> Option<MountDraw> {
     let (entity, root, visibility, at) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount))?;
-    let (mut all, mut seen, mut far) = (0, 0, 0f32);
+    let (mut all, mut seen, mut viewed, mut far) = (0, 0, 0, 0f32);
     for child in children.iter_descendants(entity) {
-        if let Ok((inherited, place)) = meshes.get(child) {
+        if let Ok((inherited, view, place)) = meshes.get(child) {
             all += 1;
             seen += usize::from(inherited.get() && *visibility != Visibility::Hidden);
+            viewed += usize::from(view.get());
             far = far.max(place.translation().distance(at.translation()));
         }
     }
     let player = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Player)).map(|(_, _, _, g)| g.translation());
-    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, root: at.translation(), far, player })
+    Some(MountDraw { ready: root.ready, failed: root.failed, meshes: all, seen, viewed, root: at.translation(), far, player })
+}
+/// The riding motions the player's model plays now, read from its AnimationPlayer (what is drawn, not what the Character asks for): none
+/// may play once he is off (the bicycle row, 12-08: on foot RED stayed crouched in the bicycle's riding motion). An error, named, unless
+/// exactly one AnimationPlayer plays the player's model and that model has riding motions: with none to read, "none playing" proves nothing.
+pub(super) fn player_ride_clips(roots: &Query<(Entity, &Character, &Visibility, &GlobalTransform)>, players: &Query<(&AnimationPlayer, &Playback)>) -> Result<Vec<String>, String> {
+    let mine: Vec<_> = players.iter().filter(|(_, pb)| roots.get(pb.owner).is_ok_and(|(_, r, _, _)| matches!(r.role, Role::Player))).collect();
+    let [(player, pb)] = mine[..] else { return Err(format!("{} animation players play the player's model, not one", mine.len())) };
+    if pb.named.is_empty() {
+        return Err("the player's model has no riding motions (no clip called Ride...) to read".to_string());
+    }
+    Ok(pb.named.iter().filter(|(_, node)| player.is_playing_animation(*node)).map(|(n, _)| n.clone()).collect())
+}
+/// A ride smoke's look at the ridden mount (FR3D_RIDE_SMOKE set): every two seconds of real time while a mount stands, one `[mount]` line for
+/// its root and one for each of its meshes: whether the mesh asset is loaded, may be seen, was seen by some view last frame, its box, and its
+/// material with its base texture (loaded, size, mips, pixels in memory). The bicycle row (12-08): on the v0.18.6 install copy every mesh
+/// was "visible" and none was drawn; these lines say which part of the draw is missing.
+pub(super) fn mount_report(
+    roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>,
+    children: Query<&Children>,
+    parts: Query<(&Mesh3d, &InheritedVisibility, &ViewVisibility, Option<&bevy::camera::primitives::Aabb>, Option<&MeshMaterial3d<super::letsgo_material::FieldMaterial>>, Option<&MeshMaterial3d<StandardMaterial>>, &GlobalTransform)>,
+    (meshes, field, standard, images): (Res<Assets<Mesh>>, Res<Assets<super::letsgo_material::FieldMaterial>>, Res<Assets<StandardMaterial>>, Res<Assets<Image>>),
+    cameras: Query<(Entity, &Camera, &bevy::camera::visibility::VisibleEntities, Option<&RenderLayers>)>,
+    time: Res<Time<Real>>,
+    mut next: Local<f32>,
+) {
+    if std::env::var_os("FR3D_RIDE_SMOKE").is_none() || time.elapsed_secs() < *next {
+        return;
+    }
+    let Some((entity, root, visibility, at)) = roots.iter().find(|(_, r, _, _)| matches!(r.role, Role::Mount)) else { return };
+    *next = time.elapsed_secs() + 2.;
+    eprintln!("[mount] t {:.1} {} ready {} failed {} visibility {:?} at {:?} scale {:?}", time.elapsed_secs(), root.key, root.ready, root.failed, visibility, at.translation(), at.scale());
+    let texture = |h: Option<&Handle<Image>>| match h {
+        None => "no texture".to_string(),
+        Some(h) => match images.get(h) {
+            None => "image not loaded".to_string(),
+            Some(i) => format!("{}x{} mips {} pixels {}", i.width(), i.height(), i.texture_descriptor.mip_level_count, if i.data.is_some() { "in memory" } else { "not in memory" }),
+        },
+    };
+    for child in children.iter_descendants(entity) {
+        let Ok((mesh, inherited, view, aabb, fm, sm, g)) = parts.get(child) else { continue };
+        let material = match (fm, sm) {
+            (Some(m), _) => field.get(&m.0).map_or("field material not loaded".to_string(), |f| format!("field material, base texture {}", texture(f.base.base_color_texture.as_ref()))),
+            (None, Some(m)) => standard.get(&m.0).map_or("standard material not loaded".to_string(), |f| format!("standard material, base texture {}", texture(f.base_color_texture.as_ref()))),
+            (None, None) => "no material".to_string(),
+        };
+        eprintln!("[mount]   mesh {} visible {} viewed {} box {:?} at {:?} | {}", if meshes.get(&mesh.0).is_some() { "loaded" } else { "not loaded" }, inherited.get(), view.get(), aabb.map(|a| (a.center, a.half_extents)), g.translation(), material);
+    }
+    // Which camera saw them (`ViewVisibility` is set by ANY view: the 12-08 train run said "viewed 6" while its stills showed no bicycle):
+    // each camera's own list of what it will draw (`VisibleEntities`, every class), with its order, whether it is on and what it draws into.
+    let parts_of: Vec<Entity> = children.iter_descendants(entity).filter(|e| parts.get(*e).is_ok()).collect();
+    for (camera_entity, camera, visible, layers) in &cameras {
+        let seen = visible.entities.values().flatten().filter(|e| parts_of.contains(e)).count();
+        let target = match &camera.target {
+            RenderTarget::Window(_) => "window",
+            RenderTarget::Image(_) => "image",
+            _ => "other",
+        };
+        eprintln!("[mount]   camera {camera_entity} order {} active {} into {target} layers {:?}: {seen} of {} mount meshes in its list", camera.order, camera.is_active, layers.map(|l| l.iter().collect::<Vec<_>>()), parts_of.len());
+    }
+}
+
+/// The ride smoke's report of the mount from the render world, once in 2 seconds (FR3D_RIDE_SMOKE runs only): for each of the mount's meshes,
+/// whether the render world holds its instance (`RenderMeshInstances`), its vertex buffer (`MeshAllocator`), its material instance and the
+/// prepared material, and how many views' draw lists (`RenderVisibleEntities`) hold it. The main world's report says what a camera saw; this
+/// says where between that and the draw the bicycle of the 12-08 train run was lost (no colour and no shadow while "viewed").
+pub(super) fn mount_render_report(
+    mut main: ResMut<bevy::render::MainWorld>,
+    instances: Res<bevy::pbr::RenderMeshInstances>,
+    allocator: Res<bevy::render::mesh::allocator::MeshAllocator>,
+    material_instances: Res<bevy::pbr::RenderMaterialInstances>,
+    prepared: Res<bevy::render::erased_render_asset::ErasedRenderAssets<bevy::pbr::PreparedMaterial>>,
+    views: Query<&bevy::render::view::RenderVisibleEntities>,
+    mut next: Local<f32>,
+) {
+    let now = main.resource::<Time<Real>>().elapsed_secs();
+    if now < *next {
+        return;
+    }
+    let mut roots = main.query::<(Entity, &Character)>();
+    let Some(root) = roots.iter(&main).find(|(_, r)| matches!(r.role, Role::Mount)).map(|(e, _)| e) else { return };
+    *next = now + 2.;
+    let mut children = main.query::<&Children>();
+    let mut meshes = main.query::<&Mesh3d>();
+    let world: &bevy::ecs::world::World = &main;
+    let parts: Vec<(Entity, AssetId<Mesh>)> = {
+        let (children, meshes) = (children.query(world), meshes.query(world));
+        children.iter_descendants(root).filter_map(|e| meshes.get(e).ok().map(|m| (e, m.0.id()))).collect()
+    };
+    let lists: Vec<Vec<Entity>> = views.iter().map(|v| v.entities.values().flatten().map(|(_, m)| m.id()).collect()).collect();
+    for (e, mesh) in parts {
+        let main_entity = bevy::render::sync_world::MainEntity::from(e);
+        let material = material_instances.instances.get(&main_entity).map(|m| m.asset_id);
+        eprintln!(
+            "[mount-render] t {now:.1} {e}: instance {} (its mesh {}), vertices {}, material instance {}, prepared {}, in {} of {} views' lists",
+            instances.mesh_asset_id(main_entity).is_some(),
+            instances.mesh_asset_id(main_entity).map_or("none", |m| if m == mesh { "the same" } else { "another" }),
+            allocator.mesh_vertex_slice(&mesh).is_some(),
+            material.is_some(),
+            material.is_some_and(|m| prepared.get(m).is_some()),
+            lists.iter().filter(|l| l.contains(&e)).count(),
+            lists.len(),
+        );
+    }
 }
 /// The follower's model (follower.rs): spawned for the Pokemon the player chose when its model is installed, and gone when another
 /// one is chosen or none. Where it stands and whether it is drawn is `update`'s (the `Role::Follower` arm).
@@ -3153,7 +3320,7 @@ pub(super) fn follower_ball(
     use super::battle_stage::{ball_key, BALL_CLIP_NAMES, BALL_RADIUS, BALL_SCALE};
     use firered_native_prototype::follower::{BALL_IN_SECS, BALL_OUT_SECS};
     let drawn = follow.drawn.filter(|_| p.pokemon_models);
-    let key = drawn.map(|d| ball_key(d.item)).filter(|k| catalog.has(k));
+    let key = drawn.map(|d| ball_key(d.item, |k| catalog.has(k))).filter(|k| catalog.has(k));
     // The ball of the Pokemon's own kind is brought in hidden while it follows, so its clips are in when the first one plays.
     for (e, ball, _, _) in &balls {
         if Some(ball.key) != key {
@@ -3267,6 +3434,11 @@ impl Character {
     pub(super) fn person_pending(&self) -> bool {
         matches!(self.role, Role::Npc(_)) && self.load() == Load::Pending
     }
+    /// A person, the follower or the Pokemon the player rides (a mount, or the one he surfs on) whose model is still loading: a still of
+    /// the place waits for it (world_shots::people_loading). A model that cannot load is marked failed (`watch_loads`), so nothing waits for it.
+    pub(super) fn pictured_pending(&self) -> bool {
+        matches!(self.role, Role::Npc(_) | Role::Follower | Role::Mount) && self.load() == Load::Pending
+    }
     /// The side of the battle this model stands for (0 the player's Pokemon, 1 the foe's), None for any other role.
     pub(super) fn battle_side(&self) -> Option<usize> {
         match self.role {
@@ -3327,8 +3499,6 @@ pub(super) fn hands(
 #[derive(Default)]
 pub(super) struct BattleCue {
     serial: u32,
-    /// Whose line is printing (talk.rs).
-    talk: firered_native_prototype::talk::Talk,
 }
 /// The attack motions the made models hold, by name: only the two class clips so far (clips 3 and 6). The re-made models
 /// will hold the others by name (ML-16) and they are found here without a change anywhere else.
@@ -3656,7 +3826,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -3716,6 +3886,37 @@ mod tests {
         let frames: Vec<f32> = (0..=48).map(|f| bow_clip_frame(f as f32)).collect();
         assert!(frames.windows(2).all(|w| w[1] >= w[0]), "the clip is only ever played forward");
     }
+    /// held-map-set-door-lift: inside a building the outdoor maps held when it was entered stay held, not drawn and not waited for; going
+    /// back out reads none of them again; a map never held is not asked for as `also`.
+    #[test]
+    fn the_outdoor_maps_stay_held_inside_a_building_and_going_out_reads_nothing() {
+        use super::SceneResidency;
+        use bevy::prelude::{Handle, Scene};
+        use std::cell::Cell;
+        let paths: std::collections::HashMap<String, Vec<String>> = [("viridian", 2), ("route1", 1), ("route2", 1), ("center", 1), ("pewter", 1)]
+            .into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let asked = Cell::new(0);
+        let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let mut held = SceneResidency::default();
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 4);
+        // Into the Pokemon Center: the room is drawn, the outdoor set is kept (pewter, never held, is not asked for).
+        held.keep(&ids(&["center"]), &ids(&["viridian", "route1", "route2", "pewter"]), &paths, &load);
+        assert_eq!(held.now, ids(&["center"]));
+        assert_eq!(held.kept, ids(&["viridian", "route1", "route2"]));
+        assert_eq!(asked.get(), 5, "only the room's scene was asked for");
+        let mut all: Vec<&String> = held.handles.keys().collect();
+        all.sort();
+        assert_eq!(all, ["center", "route1", "route2", "viridian"]);
+        held.for_map = "center".into();
+        assert_eq!(held.pending("center", &|_: &Handle<Scene>| false), 1, "only the drawn room is waited for");
+        // Back out: the outdoor set is drawn again and nothing is read; the room is let go.
+        held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
+        assert_eq!(asked.get(), 5, "going back out reads nothing");
+        assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
+    }
+
     /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
     /// is not loaded again, a map without scenery is never asked for, and the fade waits for a drawn map still loading.
     #[test]
@@ -3729,16 +3930,16 @@ mod tests {
         let load = |_: &str| { asked.set(asked.get() + 1); Handle::default() };
         let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let mut held = SceneResidency::default();
-        held.keep(&ids(&["a", "b", "x"]), &paths, &load);
+        held.keep(&ids(&["a", "b", "x"]), &[], &paths, &load);
         assert_eq!((held.handles.len(), asked.get()), (2, 3), "a and b are loaded; x has no scenery");
-        held.keep(&ids(&["b", "c"]), &paths, &load);
+        held.keep(&ids(&["b", "c"]), &[], &paths, &load);
         let mut now: Vec<&String> = held.handles.keys().collect();
         now.sort();
         assert_eq!(now, ["b", "c"], "a is let go, c is loaded");
         assert_eq!(asked.get(), 6, "b stays loaded: only c's 3 scenes were asked for");
-        held.keep(&[], &paths, &load);
+        held.keep(&[], &[], &paths, &load);
         assert!(held.handles.is_empty(), "nothing wanted, nothing held");
-        held.keep(&ids(&["a"]), &paths, &load);
+        held.keep(&ids(&["a"]), &[], &paths, &load);
         let done = Cell::new(false);
         let loaded = |_: &Handle<Scene>| done.get();
         held.for_map = "a".into();
@@ -3771,7 +3972,7 @@ mod tests {
     fn the_darkness_waits_for_the_meshes_handed_over_until_they_are_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
         use super::MeshHandover;
-        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back };
+        let at = |extracts, busy, held_back| GpuUploads { render_side: true, extracts, busy, held_back, ..Default::default() };
         assert!(!MeshHandover::default().on_the_way(&at(5, false, 0)), "nothing handed over: nothing to wait for");
         assert!(MeshHandover::default().on_the_way(&at(5, false, 2)), "a drawn map's mesh still held back");
         let given = MeshHandover { waiting: Vec::new(), given_at: Some(10) };
@@ -3851,11 +4052,11 @@ mod tests {
             (0..5).map(|_| app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(bevy::ecs::world::World::new()))).collect(),
         );
         let load = |_: &str| made.borrow_mut().pop().expect("one scene made for each file");
-        held.keep(&ids(&["a", "b"]), &paths, &load);
+        held.keep(&ids(&["a", "b"]), &[], &paths, &load);
         assert!(made.borrow().is_empty(), "every file of a and b was asked for");
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 5, "a's 2 scenes and b's 3 are held");
-        held.keep(&ids(&["b"]), &paths, &load);
+        held.keep(&ids(&["b"]), &[], &paths, &load);
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
         assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
@@ -4730,15 +4931,20 @@ mod mount_draw_tests {
         let read = |world: &mut bevy::ecs::world::World| {
             world
                 .run_system_once(
-                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &GlobalTransform), With<Mesh3d>>| {
+                    |roots: Query<(Entity, &Character, &Visibility, &GlobalTransform)>, children: Query<&Children>, meshes: Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>| {
                         mount_draw(&roots, &children, &meshes)
                     },
                 )
                 .unwrap()
         };
         let counts = |d: Option<MountDraw>| d.map(|d| (d.ready, d.failed, d.meshes, d.seen));
+        let viewed = |d: Option<MountDraw>| d.map(|d| d.viewed);
         assert_eq!(counts(read(&mut world)), Some((true, false, 0, 0)), "a mount with no mesh is nothing to see");
-        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let mesh = world.spawn((Mesh3d(Handle::default()), InheritedVisibility::VISIBLE, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(1., 0.5, 1.), ChildOf(root))).id();
+        let d = read(&mut world).unwrap();
+        assert_eq!((d.meshes, d.seen, d.viewed), (1, 1, 0), "a visible mesh no view saw (culled by every view) is not viewed");
+        world.entity_mut(mesh).get_mut::<ViewVisibility>().unwrap().set();
+        assert_eq!(viewed(read(&mut world)), Some(1), "a mesh a camera saw is viewed");
         let d = read(&mut world).unwrap();
         assert_eq!((d.meshes, d.seen), (1, 1), "a visible mesh under the mount is drawn");
         assert!(d.far < 1. && d.root == Vec3::new(1., 0., 1.) && d.player.is_none(), "its meshes stand at the mount: {d:?}");

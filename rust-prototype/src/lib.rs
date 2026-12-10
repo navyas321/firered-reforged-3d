@@ -27,11 +27,18 @@ pub mod swim;
 pub mod escape;
 pub mod photo;
 pub mod town_map;
+pub mod pokedex_area;
+pub mod pokedex_area_tables;
 pub mod legend;
 pub mod mew_truck;
 pub mod lift;
 pub mod seagallop;
 pub mod easy_chat;
+pub mod easy_chat_flow;
+pub mod braille;
+pub mod easy_chat_gfx;
+pub mod joypad;
+pub mod palette_fade;
 pub mod link_answers;
 pub mod tower_sets;
 pub mod trainer_tower;
@@ -87,6 +94,7 @@ pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
 pub mod held_items;
+pub mod item_picture;
 pub mod intro;
 pub mod item_use;
 pub mod itemfinder;
@@ -136,6 +144,7 @@ pub mod room_needs;
 pub mod rooms;
 pub mod reach;
 pub mod diploma;
+pub mod weather;
 pub mod card_stars;
 pub mod safari;
 #[cfg(test)]
@@ -462,6 +471,9 @@ pub struct Map {
     /// (BattleSetup_GetTerrainId). Empty for an import from before 0.8.0.
     #[serde(default)]
     pub map_type: String,
+    /// FireRed's map header weather (WEATHER_NONE, SUNNY, SHADE, FOG_HORIZONTAL...): weather.rs reads it. Empty in an import from before it.
+    #[serde(default)]
+    pub weather: String,
     pub allow_running: bool,
     /// FireRed's `allow_escaping` (the map header's allowEscaping bit: "Escape Rope and Dig"): the ESCAPE ROPE and DIG work
     /// here. Read from each map's own data by the import; an import from before it has false everywhere.
@@ -512,6 +524,15 @@ pub struct Map {
     /// (tools/import_world.py tree_metatiles). None for an import made before it did.
     #[serde(default)]
     pub tree_metatiles: Option<Vec<u16>>,
+    /// The metatile numbers of this map that draw a round bush or a hedge (tools/import_world.py kind_metatiles 'bush'): a blocked cell of
+    /// one nothing shows draws the kit's bush on its own cell, full size (`world_fill::Filler::RoundBush`, D-716). Required: world.json is made
+    /// with the game (make_data), so a file without the kinds is a broken build, never read as "no kinds".
+    pub bush_metatiles: Vec<u16>,
+    /// The metatile numbers of this map that draw a post or a railing (kind_metatiles 'fence'): the place's fence (D-716). Required.
+    pub fence_metatiles: Vec<u16>,
+    /// The metatile numbers of this map that draw a wall, window or roof panel, a pillar or a rock face (kind_metatiles 'stone'): FireRed's
+    /// own block, so a blocked cell of one nothing shows draws the kit's stone, at any size (D-716). Required.
+    pub stone_metatiles: Vec<u16>,
     /// The layouts this map's own scripts switch to (see [`AltLayout`]); none for most maps and for an import from before them.
     #[serde(default)]
     pub alt_layouts: Vec<AltLayout>,
@@ -671,6 +692,15 @@ pub const MB_STRENGTH_BUTTON: u16 = 0x20;
 /// MB_WATERFALL: surfable, but never fished (CanFish refuses it first).
 pub const MB_WATERFALL: u16 = 0x13;
 
+/// SV-7: the secondary tilesets drawn under the open sky, whatever the map type (tools/letsgo/stand_in.py SKY_TILESETS).
+pub const OPEN_SKY_TILESETS: [&str; 5] = [
+    "secondary/sevii_islands_123",
+    "secondary/sevii_islands_45",
+    "secondary/sevii_islands_67",
+    "secondary/berry_forest",
+    "secondary/viridian_forest",
+];
+
 impl Map {
     /// IsMapTypeOutdoors (overworld.c 1228): a route, a town, a city, the sea route and underwater. An import with no map
     /// types reads its indoor flag.
@@ -679,6 +709,13 @@ impl Map {
             return !self.indoor;
         }
         matches!(self.map_type.as_str(), "MAP_TYPE_ROUTE" | "MAP_TYPE_TOWN" | "MAP_TYPE_UNDERWATER" | "MAP_TYPE_CITY" | "MAP_TYPE_OCEAN_ROUTE")
+    }
+    /// SV-7: closed over, with no sky and the light of a room or a cave: a room (FireRed's indoor mark), or a place under the
+    /// ground (MAP_TYPE_UNDERGROUND) on a tileset that is not drawn under the open sky. The sky goes by the tileset, not the map
+    /// type: Mt. Ember's summit is UNDERGROUND on the islands' outdoor tileset and stands under the sky.
+    pub fn closed_over(&self) -> bool {
+        self.indoor
+            || (self.map_type == "MAP_TYPE_UNDERGROUND" && !self.tilesets.get(1).is_some_and(|t| OPEN_SKY_TILESETS.contains(&t.as_str())))
     }
     /// Inside a building: a room a doorway leads into (an indoor map, a secret base). A cave and the open air are not (FP-6: only a
     /// doorway keeps a tall Pokemon out).
@@ -904,6 +941,7 @@ impl Map {
             allow_escaping: false,
             allow_cycling: false,
             requires_flash: false,
+            weather: String::new(),
             region_section: String::new(),
             music: 0,
             props: vec![],
@@ -916,6 +954,9 @@ impl Map {
             border: vec![],
             tilesets: vec![],
             tree_metatiles: None,
+            bush_metatiles: Vec::new(),
+            fence_metatiles: Vec::new(),
+            stone_metatiles: Vec::new(),
             alt_layouts: vec![],
             on_layout: None,
             first_layout: None,
@@ -1107,6 +1148,8 @@ pub struct Game {
     pub flags: HashSet<String>,
     pub inventory: HashMap<String, u16>,
     pub ticks: u64,
+    /// The tick on which the last step ended (he stood on its cell): what a pace is read from.
+    pub step_ended_at: u64,
     pub last_collision: Collision,
     /// The Pokemon the player rides (FireRed's bike avatar state, riding.rs): set by the BICYCLE or RIDE, cleared by the same use
     /// again or by a warp into a map that does not allow cycling; it moves at the mount's speed.
@@ -1216,6 +1259,7 @@ impl Game {
             flags: HashSet::new(),
             inventory: HashMap::new(),
             ticks: 0,
+            step_ended_at: 0,
             last_collision: Collision::None,
             mount: None,
             surf: None,
@@ -1235,6 +1279,11 @@ impl Game {
     }
     pub fn busy(&self) -> bool {
         self.motion.is_some() || self.turn_ticks > 0 || self.pushing > 0 || self.script_locked || self.sky.as_ref().is_some_and(flight::Sky::moving)
+    }
+    /// He is in continuous movement (CheckMovementInputNotOnBike): a new direction now moves him at once instead of turning him in place.
+    /// It ends on the first tick that reads no direction (`tick`).
+    pub fn continuous(&self) -> bool {
+        self.continuous
     }
     /// Where the player's body is, for the people who must not step into it: the free controller's position while it
     /// stands in `position`'s cell, else the cell's centre.
@@ -1263,17 +1312,39 @@ impl Game {
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
         }
-        if let Some(m) = &mut self.motion {
-            m.ticks += 1;
-            if m.ticks >= m.duration {
-                let m = self.motion.take().unwrap();
-                self.map = m.target_map;
-                self.position = m.to;
-                self.update_elevation(world);
-                self.arrive(world);
-            }
+        // A step under way takes the whole frame.
+        if self.motion.is_some() {
+            self.advance_motion(world);
             return;
         }
+        self.control(world, input);
+        // A step begun this frame also takes its first frame of movement now (event_object_movement.c 5649-5653: every
+        // MovementAction_*_Step0 inits the step and returns its Step1, which moves the sprite, in the same frame). So a step of
+        // `duration` frames ends on its duration-th frame counting the frame of the key, and the next starts on the frame after:
+        // a tile takes exactly `duration` frames (16 on foot, 6 on the bike), and the frame between, where the step has ended and
+        // the next has not begun, is the one FireRed's ProcessPlayerFieldInput runs the step's events on (field_control_avatar.c
+        // 137-142: tookStep at T_TILE_CENTER, before the player's movement that frame; overworld.c 1401-1405).
+        if self.motion.is_some() {
+            self.advance_motion(world);
+        }
+    }
+    /// One frame of the step under way: on its last, he stands on its cell.
+    pub(crate) fn advance_motion(&mut self, world: &World) {
+        let Some(m) = &mut self.motion else {
+            return;
+        };
+        m.ticks += 1;
+        if m.ticks >= m.duration {
+            let m = self.motion.take().unwrap();
+            self.map = m.target_map;
+            self.position = m.to;
+            self.step_ended_at = self.ticks;
+            self.update_elevation(world);
+            self.arrive(world);
+        }
+    }
+    /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
+    fn control(&mut self, world: &World, input: Input) {
         if self.turn_ticks > 0 {
             self.turn_ticks -= 1;
             return;
@@ -1289,7 +1360,7 @@ impl Game {
         }
         if input.interact {
             // FL-11: nothing on the ground happens to a high flyer: no one is talked to from the air.
-            if self.sky.is_none() {
+            if self.sky.is_none() || self.dialogue.is_some() {
                 self.interact(world);
             }
             return;
@@ -1762,6 +1833,25 @@ mod tests {
         }
         assert!(flagged > 100, "{flagged}");
     }
+    /// SV-7: the sky goes by the tileset: under the ground on a cave's tileset is closed over, on the islands' outdoor one it is
+    /// not (Mt. Ember's summit), a room always is, and the open air never is.
+    #[test]
+    fn under_the_ground_on_an_outdoor_tileset_has_sky() {
+        let mut m = Map::test_grid(1, 1, |_| false);
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        m.tilesets = vec!["primary/general".into(), "secondary/cave".into()];
+        assert!(m.closed_over());
+        m.tilesets[1] = "secondary/sevii_islands_123".into();
+        assert!(!m.closed_over());
+        m.indoor = true;
+        assert!(m.closed_over());
+        m.indoor = false;
+        m.tilesets[1] = "secondary/cave".into();
+        for kind in ["MAP_TYPE_TOWN", "MAP_TYPE_CITY", "MAP_TYPE_ROUTE", "MAP_TYPE_OCEAN_ROUTE"] {
+            m.map_type = kind.into();
+            assert!(!m.closed_over(), "{kind}");
+        }
+    }
     /// BattleSetup_GetTerrainId (design BATTLE-B0 section 1): the tile first (tall grass, sand or shallow water),
     /// then the map's type (a cave is CAVE whatever its floor, its water POND; indoor is BUILDING), then deep water
     /// WATER, other surfable water POND, a mountain top MOUNTAIN, else PLAIN. An import without map types reads
@@ -1907,6 +1997,93 @@ mod tests {
         assert!(problems.is_empty(), "{} arrivals with no way off them:
 {}", problems.len(), problems.join("
 "));
+    }
+
+    /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
+    /// whiteout places), and the player put on any heal spot takes a real step off it (the world's own tick, not only the collision rule).
+    /// The landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
+    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the Kanto page
+    /// (region_map_layout_kanto.h), so the Sevii Islands' heal spots are stepped off here but not flown to.
+    #[test]
+    fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
+        let w = world();
+        let spots: Vec<&Respawn> = w.respawns.iter().filter(|r| r.fly_map.is_some()).collect();
+        // The decomp's table (the cells are the importer's input, so any difference is the importer's). A checkout without it is a failure,
+        // not a pass: the count and the cells are read from it.
+        let table = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/heal_locations.json");
+        let text = std::fs::read_to_string(table).unwrap_or_else(|e| panic!("the decomp's heal locations ({table}) must be there to be checked against: {e}"));
+        let heals = serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        let heals = heals["heal_locations"].as_array().unwrap();
+        assert_eq!(heals.len(), w.respawns.len(), "one respawn per heal location");
+        // Every heal location of the decomp is a FLY destination here: the list's own count, not a floor.
+        assert_eq!(spots.len(), heals.len(), "{} FLY spots for {} heal locations", spots.len(), heals.len());
+        for (h, r) in heals.iter().zip(&w.respawns) {
+            let at = (h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32);
+            assert_eq!((r.fly_x, r.fly_y), at, "{}", h["id"]);
+        }
+        let mut stuck = Vec::new();
+        let fly = &w.town_map.as_ref().expect("the FLY map").fly;
+        let mut sections: Vec<(&String, &u16)> = fly.iter().collect();
+        sections.sort();
+        assert!(!sections.is_empty(), "the FLY map has no section to fly to");
+        // The decomp's own FLY table (region_map.c sMapFlyDestinations: a section, its map and its heal location), read from the source: each
+        // section FLY can go to lands on the cell of the heal location that row names, on the map the decomp's heal location names (the
+        // map's own decomp folder says its MAP_ id). Not the game's respawn table, which fly_destination itself reads.
+        let rm = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/region_map.c")).expect("the decomp's region_map.c");
+        let rows: std::collections::HashMap<String, String> = rm
+            .lines()
+            .filter_map(|l| {
+                let l = l.trim();
+                let section = l.strip_prefix('[')?.split_whitespace().next()?.to_string();
+                let heal = l.rsplit_once("HEAL_LOCATION_")?.1.trim_end_matches(['}', ',', ' ']).to_string();
+                Some((section, format!("HEAL_LOCATION_{heal}")))
+            })
+            .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
+            .collect();
+        // And the other way: every section of the Kanto page (region_map_layout_kanto.h) whose row names a heal location is on the game's
+        // FLY map (the Sevii rows are on their own pages, row fly-sevii-pages).
+        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/region_map/region_map_layout_kanto.h")).expect("the decomp's Kanto page");
+        let mut on_page: Vec<&String> = rows.keys().filter(|k| page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == k.as_str())).collect();
+        on_page.sort();
+        let mut flown: Vec<&String> = fly.keys().collect();
+        flown.sort();
+        assert_eq!(flown, on_page, "the game's FLY sections are the Kanto page's sections with a heal location");
+        let decomp_id = |map: &str| {
+            let source = &w.map(map).source;
+            let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
+        };
+        for (section, _) in sections {
+            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
+            let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
+            let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
+            assert_eq!((decomp_id(&dest.map), dest.cell), want, "FLY to {section} lands on {heal_id}");
+        }
+        for r in &spots {
+            let map = r.fly_map.clone().expect("a FLY spot");
+            let at = Cell(r.fly_x, r.fly_y);
+            let moved = [NORTH, SOUTH, WEST, EAST].iter().any(|d| {
+                let mut g = Game::new(&w, &map);
+                g.position = at;
+                // The game's own steps: he turns in place first (turn_ticks counts down), then the very next tick either starts the step or the
+                // game refuses it; no count of ticks is chosen here.
+                loop {
+                    let ready = g.facing == *d && g.turn_ticks == 0;
+                    g.tick(&w, Input { direction: Some(*d), ..Default::default() });
+                    if g.map != map || g.position != at || g.motion.is_some() {
+                        break true;
+                    }
+                    if ready {
+                        break false;
+                    }
+                }
+            });
+            if !moved {
+                stuck.push(format!("{map} {at:?}"));
+            }
+        }
+        assert!(stuck.is_empty(), "FLY spots he cannot step off: {stuck:?}");
     }
 
     /// The connections census as a function of the world (W10): the borders it looked at, the ones the game cannot cross though FireRed can, and the
@@ -2882,7 +3059,8 @@ mod tests {
         assert!(!w.maps.iter().any(|m| m.source == "SevenIsland_UnusedHouse"), "the unused house is left out");
         // The harbours are the same room (LAYOUT_ISLAND_HARBOR); the Trainer Tower's lobby leads to its first floor, its outside and its lift.
         assert_eq!(w.map("four_island_harbor").tiles, w.map("seven_island_harbor").tiles);
-        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().map(|x| x.map.as_str()).collect();
+        // FireRed's own warps (a built room's stairs add `LANE` warps across their width, BL-3256: the lobby is built since rooms-sevii-by-rule).
+        let lobby: Vec<&str> = w.map("trainer_tower_lobby").warps.iter().filter(|x| x.source_index != LANE).map(|x| x.map.as_str()).collect();
         assert_eq!(lobby, ["trainer_tower_1f", "seven_island_trainer_tower", "trainer_tower_elevator"]);
         assert_eq!(w.map("trainer_tower_elevator").dynamic_warps, vec![Cell(2, 5)]);
     }

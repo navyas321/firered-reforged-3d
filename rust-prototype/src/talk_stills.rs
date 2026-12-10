@@ -20,8 +20,8 @@ const GIVE_UP_S: f32 = 120.;
 /// Seconds of the person's walk after which an attempt that has not led to a talk is made again.
 const ATTEMPT_S: f32 = 2.;
 const MAP: &str = "pallet";
-/// The pictures, in order: the label and when each is taken, as seconds after the line opened, or as a share of the
-/// time its page takes to print, or after it closed.
+/// The pictures, in order: the label and when each is taken, as seconds after the line opened, as a share of the page's letters on the
+/// box while FireRed's printer prints it (talk.rs, the field's box), as seconds after the printer is done, or after it closed.
 const LABELS: [&str; 8] = ["before", "turn", "print-1", "print-2", "wait-1", "wait-2", "release-1", "release-2"];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -50,7 +50,9 @@ pub(super) struct TalkStills {
     t_press: f32,
     t_open: f32,
     t_close: f32,
-    page_secs: f32,
+    /// The field's box was seen printing this page, and when its printer was done.
+    seen_printing: bool,
+    t_printed: Option<f32>,
     last_flip: f32,
     /// The picture asked for, and how many are taken.
     want: Option<&'static str>,
@@ -101,6 +103,7 @@ pub(super) fn drive(
     mut field: ResMut<field_screen::Field>,
     time: Res<Time>,
     mut exit: MessageWriter<AppExit>,
+    printer: Res<super::field_hud::BoxPrinter>,
 ) {
     if !ts.enabled() || ts.done {
         return;
@@ -196,8 +199,9 @@ pub(super) fn drive(
             if ts.frame % 30 == 0 {
                 eprintln!("[talk-stills] pressed {:.2} s ago: pending {} locked {} vm {} dialogue {}", now - ts.t_press, s.game.pending_script.is_some(), s.game.script_locked, field.active(), s.game.dialogue.is_some());
             }
-            if let Some((_, pages, i)) = &s.game.dialogue {
-                ts.page_secs = firered_native_prototype::talk::printing_secs(&pages[*i], firered_native_prototype::talk::MID);
+            if s.game.dialogue.is_some() {
+                ts.seen_printing = false;
+                ts.t_printed = None;
                 ts.t_open = now;
                 ts.stage = Stage::Open;
             } else if now - ts.t_press > 1.5 && !s.game.script_locked && field.actors.map == MAP {
@@ -210,11 +214,34 @@ pub(super) fn drive(
             }
         }
         Stage::Open => {
-            let p = ts.page_secs;
-            let since = now - ts.t_open;
-            let due = [0.05, 0.3 * p, 0.8 * p, p + 0.5, p + 1.3];
-            if ts.want.is_none() && (1..=5).contains(&ts.taken) && since >= due[ts.taken - 1] {
+            // The box as the hud's printer last drew it (this runs before the hud in the frame).
+            let printing = printer.printing();
+            let (on_box, letters) = printer.progress();
+            ts.seen_printing |= printing;
+            // Printed: seen printing and no longer, or the whole page on the box at once (INSTANT).
+            let whole = letters > 0 && on_box == letters;
+            if (ts.seen_printing || whole) && !printing && ts.t_printed.is_none() {
+                ts.t_printed = Some(now);
+            }
+            // The turn a moment after the line opens; the line printing at three tenths and eight tenths of its letters; the line waiting
+            // half a second and 1.3 s after the printer is done.
+            let due = match ts.taken {
+                1 => now - ts.t_open >= 0.05,
+                2 => printing && on_box * 10 >= letters * 3,
+                3 => printing && on_box * 10 >= letters * 8,
+                4 => ts.t_printed.is_some_and(|t| now - t >= 0.5),
+                5 => ts.t_printed.is_some_and(|t| now - t >= 1.3),
+                _ => false,
+            };
+            if ts.want.is_none() && due {
                 ts.want = Some(LABELS[ts.taken]);
+            }
+            // A printing picture the printer finished before: the page was never seen printing there (TEXT SPEED INSTANT prints it at once).
+            if ts.want.is_none() && (2..=3).contains(&ts.taken) && ts.t_printed.is_some() {
+                let note = format!("{}: the page was printed before its picture (TEXT SPEED {})", LABELS[ts.taken], firered_native_prototype::talk::speed_label(firered_native_prototype::talk::speed()));
+                ts.notes.push(note);
+                finish(&mut ts, &mut exit);
+                return;
             }
             // After the last waiting picture the page is turned until the box closes.
             if ts.taken > 5 && now - ts.last_flip > 0.6 {
@@ -282,6 +309,7 @@ pub(super) fn capture(
     s: Res<Simulation>,
     field: Res<field_screen::Field>,
     time: Res<Time>,
+    printer: Res<super::field_hud::BoxPrinter>,
 ) {
     if !ts.enabled() || ts.done {
         return;
@@ -309,6 +337,8 @@ pub(super) fn capture(
         "x": p.x, "y": p.y, "window": [size.x, size.y],
         "stepping": field.actors.stepping(who), "facing_off_deg": off,
         "dialogue": s.game.dialogue.is_some(),
+        "printing": printer.printing(), "box_letters": printer.progress(),
+        "text_speed": firered_native_prototype::talk::speed_label(firered_native_prototype::talk::speed()),
     }));
     ts.taken += 1;
     ts.want = None;

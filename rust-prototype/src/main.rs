@@ -10,6 +10,7 @@ macro_rules! eprintln {
     }};
 }
 mod bag_draw;
+mod item_balls;
 mod boxes_screen;
 mod ride_field;
 mod field_fx_draw;
@@ -63,6 +64,8 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod braille_window;
+mod weather_screen;
 mod field_hud;
 mod field_screen;
 mod legend_look;
@@ -168,6 +171,7 @@ mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
 mod trainer_card;
+mod easy_chat_draw;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -181,11 +185,12 @@ mod own_smoke;
 mod exhibit_smoke;
 mod smoke_report;
 mod flat_check;
+mod sky_band;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
+    render::view::screenshot::Screenshot,
     winit::{UpdateMode, WinitSettings},
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
@@ -757,6 +762,14 @@ fn main() {
     let choice_smoke = args.iter().any(|a| a == "--choice-smoke");
     // Bill's scene in the Sea Cottage, see bill_smoke.
     let bill_smoke = args.iter().any(|a| a == "--bill-smoke");
+    // `--promo <folder>`, the bill smoke's take (bill_smoke::promo_dir): asked for wrongly, the run stops here, named.
+    let promo = match bill_smoke::promo_dir(&args) {
+        Ok(dir) => dir,
+        Err(e) => {
+            eprintln!("--promo: {e}");
+            std::process::exit(1)
+        }
+    };
     // The Center's PC, see pc_smoke.
     let pc_smoke = args.iter().any(|a| a == "--pc-smoke");
     // The launcher's own run (BL-3014 T2d), with saves in a fresh folder of its own.
@@ -939,6 +952,12 @@ fn main() {
     // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_scenery(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
+    // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::stale_items(&asset_root) {
             persistence.notice = Some((line, 10.));
         }
     }
@@ -1297,6 +1316,7 @@ fn main() {
         .init_resource::<presentation::BorderTrees>()
         .init_resource::<presentation::TerrainAhead>()
         .init_resource::<presentation::SceneAhead>()
+        .init_resource::<presentation::BorderAhead>()
         .init_resource::<presentation::Gust>()
         .init_resource::<presentation::CameraClose>()
         .insert_resource(WinitSettings {
@@ -1315,8 +1335,15 @@ fn main() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "FireRed Reforged 3D".into(),
-                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540).
-                        resolution: if std::env::args().any(|a| a == "--narrow") { (960, 540) } else { (1280, 720) }.into(),
+                        // `--narrow` (hidden runs): the smallest window the pictures of the bar are taken at (960x540); `--promo` (bill_smoke's
+                        // take for the showcase reel): PROMO_SIZE in pixels whatever the desktop's scaling (its scale factor held at 1).
+                        resolution: if std::env::args().any(|a| a == "--narrow") {
+                            (960, 540).into()
+                        } else if promo.is_some() {
+                            bevy::window::WindowResolution::new(bill_smoke::PROMO_SIZE.0, bill_smoke::PROMO_SIZE.1).with_scale_factor_override(1.)
+                        } else {
+                            (1280, 720).into()
+                        },
                         mode: start_mode,
                         // `--no-vsync` (hidden): frames not held to the display's refresh, so a frame-time
                         // measurement sees the real cost (the look sheet's `--crowd`).
@@ -1398,7 +1425,7 @@ fn main() {
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
-        .add_systems(Update, gpu_watch::force)
+        .add_systems(Update, (gpu_watch::force, gpu_watch::memory_minute))
         .add_systems(PostUpdate, gpu_watch::no_indirect_drawing.run_if({
             let on = args.iter().any(|a| a == gpu_watch::NO_INDIRECT);
             move || on
@@ -1430,7 +1457,8 @@ fn main() {
         .init_resource::<battle_start::StartFx>()
         // After DefaultPlugins, so its finish comes after theirs (BL-3117).
         .add_plugins(CpuPreprocessingEverywhere(!gpu_preprocessing))
-        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke))
+        // The battle looks smoke names what the render world did beside a slow frame (stutter_smoke::machine_beside).
+        .add_plugins(stutter_smoke::RenderMarks(stutter_smoke || battle_looks))
         // A map's Let's Go scenes load a few at a time after a crossing, and their meshes and textures each cost the frame they are put on
         // the GPU in whole (PrepareAssets: 100 ms and more in one frame): given at most this much a frame, they wait a few frames instead.
         .insert_resource(bevy::render::render_asset::RenderAssetBytesPerFrame::new(RENDER_ASSET_BYTES_PER_FRAME))
@@ -1452,6 +1480,7 @@ fn main() {
         .init_resource::<team_screen::Team>()
         .init_resource::<start_menu::StartMenu>()
         .init_resource::<screens_up::ScreensUp>()
+        .init_resource::<field_hud::BoxPrinter>()
         .add_systems(PreUpdate, screens_up::sample.after(gamepad::translate))
         .add_systems(Update, screens_up::shut_for_battle.before(roaming::update).before(models::update))
         .init_resource::<pokemon_screen::PokemonScreen>()
@@ -1476,6 +1505,7 @@ fn main() {
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
@@ -1496,6 +1526,7 @@ fn main() {
         // 1674-1717), never before them by the scheduler's chance.
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
@@ -1508,7 +1539,16 @@ fn main() {
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
         .insert_resource(motion_probe::MotionProbe::new(
             probe.clone(),
-            args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
+            motion_probe::clock_fps(
+                args.iter().position(|a| a == "--fps").map(|i| {
+                    let v = args.get(i + 1).unwrap_or_else(|| panic!("--fps needs a number of frames a second after it"));
+                    let fps = v.parse::<f64>().unwrap_or_else(|e| panic!("--fps {v}: not a number of frames a second ({e})"));
+                    // 0, a negative number, NaN or infinity is no frame rate: stop with its name, never run on the real clock unsaid.
+                    assert!(fps.is_finite() && fps > 0., "--fps {v}: a number of frames a second is finite and above 0");
+                    fps
+                }),
+                team_smoke,
+            ),
         ))
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
@@ -1555,6 +1595,11 @@ fn main() {
         .init_resource::<daynight_scene::Walking>()
         .init_resource::<daynight_scene::Indoors>()
         .init_resource::<daynight_scene::LightDim>()
+        // The field's weather on the picture (weather_screen.rs): the shade of the forests, the Mansion and Navel Rock's summit, and the fog of the Pokemon Tower and the Lost Cave.
+        .init_resource::<weather_screen::Weather>()
+        .add_plugins(bevy::ui_render::prelude::UiMaterialPlugin::<weather_screen::WeatherMaterial>::default())
+        .add_systems(Startup, weather_screen::setup)
+        .add_systems(Update, (weather_screen::step, weather_screen::shade_plain, weather_screen::fog_layer).chain().after(field_screen::update).after(field_screen::sweet_tint_plain))
         .insert_resource(daynight_scene::HourPin::from_args(&args))
         .add_systems(
             Update,
@@ -1594,6 +1639,8 @@ fn main() {
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
         .init_resource::<portraits::Portraits>()
+        .init_resource::<item_balls::ItemPictures>()
+        .add_systems(Update, (item_balls::set_up, item_balls::draw_while_shown))
         .init_resource::<portraits::BoxPortraits>()
         .add_systems(Update, (portraits::update, portraits::box_feed, portraits::box_update))
         .add_systems(PreUpdate, style_sheet::drive.after(gamepad::translate))
@@ -1609,12 +1656,13 @@ fn main() {
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
-        .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
+        .add_systems(PreUpdate, (team_smoke::drive, team_smoke::hold_scene).chain().after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
         .add_systems(PreUpdate, ride_smoke::drive.after(gamepad::translate))
         .add_systems(Last, (ride_smoke::shot_log, ride_smoke::growth_log))
+        .add_systems(Last, models::mount_report)
         .insert_resource(stutter_smoke::StutterSmoke::new(stutter_smoke, base.join("stutter-smoke-result.json")))
         .add_systems(PreUpdate, stutter_smoke::drive.after(gamepad::translate))
         .add_systems(PostUpdate, (stutter_smoke::count_roots, stutter_smoke::mark_post).chain().before(bevy::transform::TransformSystems::Propagate))
@@ -1629,7 +1677,7 @@ fn main() {
         .add_systems(PreUpdate, slot_smoke::drive.after(gamepad::translate))
         .insert_resource(choice_smoke::ChoiceSmoke::new(choice_smoke, base.join("choice-smoke-result.json")))
         .add_systems(PreUpdate, choice_smoke::drive.after(gamepad::translate))
-        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json")))
+        .insert_resource(bill_smoke::BillSmoke::new(bill_smoke, base.join("bill-smoke-result.json"), promo.clone()))
         .add_systems(PreUpdate, bill_smoke::drive.after(gamepad::translate))
         .insert_resource(pc_smoke::PcSmoke::new(pc_smoke, base.join("pc-smoke-result.json")))
         .add_systems(PreUpdate, pc_smoke::drive.after(gamepad::translate))
@@ -1653,6 +1701,8 @@ fn main() {
         .init_resource::<fade::Fade>()
         .init_resource::<battle_blur::Blur>()
 
+        .init_resource::<easy_chat_draw::EasyChatDraw>()
+        .add_systems(Update, easy_chat_draw::draw)
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -1692,13 +1742,17 @@ fn main() {
         .add_systems(PreUpdate, report::controls.after(gamepad::translate).after(launcher_smoke::drive))
         .add_systems(Update, model_probe::run.after(models::cache))
         .add_systems(Update, (display::apply, speed_badge))
-        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild))
+        .add_systems(Update, presentation::keep_scenes.before(presentation::rebuild).run_if(title_gate::world_may_start))
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead.after(presentation::rebuild))
-        .add_systems(Update, presentation::build_ahead_scenery.after(presentation::rebuild))
+        // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
+        // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
+        // all three see it dirty and return: that frame does only the crossing, and the ahead work for the new map starts on the next one.
+        .add_systems(Update, presentation::build_ahead.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_scenery.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
+        .add_systems(Update, presentation::build_ahead_border.after(persistence::update).before(stutter_smoke::mark_rebuild_start))
         .add_systems(Update, presentation::hide_ahead_pieces.after(presentation::build_ahead_scenery))
         .add_systems(Update, presentation::release_pieces.after(presentation::rebuild))
         .add_systems(Last, fade::drawn)
@@ -1711,12 +1765,14 @@ fn main() {
         .add_systems(PostUpdate, letsgo_material::arrived_with_chain.after(bevy::asset::AssetEventSystems))
         .add_systems(Update, scenery_fit::fit.after(presentation::rebuild))
         .init_resource::<cpu_copies::MeshBounds>()
+        .insert_resource(sky_band::SkyBand::new(qa && !stutter_smoke))
+        .add_systems(PostUpdate, sky_band::note.after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).before(cpu_copies::release))
         .add_systems(PostUpdate, (cpu_copies::release, cpu_copies::restore).chain().after(bevy::camera::visibility::VisibilitySystems::CalculateBounds).after(bevy::asset::AssetEventSystems))
         .init_resource::<letsgo_material::MipWork>()
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
-        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
+        .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
             (
@@ -1730,10 +1786,10 @@ fn main() {
                 field_screen::update,
                 roaming::update,
                 persistence::update,
-                presentation::rebuild,
+                presentation::rebuild.run_if(title_gate::world_may_start),
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -1769,7 +1825,7 @@ fn input(
     pad: Res<gamepad::Pad>,
     director: Res<battle_director::Director>,
     (team, mut menu, bag, card, town_map, dex, evo, boxes, mut report_screen, hall_of_fame): (Res<team_screen::Team>, ResMut<start_menu::StartMenu>, Res<bag_screen::BagScreen>, Res<trainer_card::TrainerCard>, Res<town_map_screen::TownMapScreen>, Res<pokedex_screen::PokedexScreen>, Res<evolution_screen::Evolution>, Res<boxes_screen::BoxesScreen>, ResMut<report::ReportScreen>, Res<hall_of_fame_screen::HallOfFameScreen>),
-    (mut title_screen, mut welcome, fame, picker): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>),
+    (mut title_screen, mut welcome, fame, picker, printer): (ResMut<launcher::Launcher>, ResMut<welcome_screen::WelcomeScreen>, Res<fame_screen::FameScreen>, Res<ride_field::SelectPicker>, Res<field_hud::BoxPrinter>),
 ) {
     // The launcher's choice (BL-3014 T2): a save to play, a new game, or quit. Done here, where the world is.
     if let Some(launcher::Act::Title { save }) = title_screen.pending {
@@ -1846,8 +1902,8 @@ fn input(
         return;
     }
     // The POKéMON screen, the Bag or the start menu is open, or changed this frame: it had the keys, and
-    // the world stands still (D-40, BL-2977, BL-2979).
-    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() {
+    // the world stands still (D-40, BL-2977, BL-2979). The Easy Chat screen too: Tab is its START (OK), so no settings panel opens over it.
+    if team.blocks_field() || menu.blocks_field() || bag.blocks_field() || card.blocks_field() || town_map.blocks_field() || dex.blocks_field() || evo.blocks_field() || boxes.blocks_field() || fame.blocks_field() || report_screen.blocks_field() || hall_of_fame.blocks_field() || picker.blocks_field() || field.easy_chat_open() {
         s.controls = Input::default();
         s.free_vector = [0., 0.];
         return;
@@ -2108,6 +2164,12 @@ fn input(
             r.battle_scenes = Some(firered_native_prototype::big_moments::Scenes::from_index(r.battle_scenes()).next().index());
             session.state.rules = Some(r);
         }
+        // TEXT SPEED: SLOW, MID, FAST, INSTANT, SLOW.
+        if pick == Some(KeyCode::IntlRo) {
+            let mut r = session.state.rules();
+            r.text_speed = Some((r.text_speed() + 1) % 4);
+            session.state.rules = Some(r);
+        }
         // BATTLE CAMERA (BC-24): DYNAMIC or STATIC.
         if pick == Some(KeyCode::NonConvert) {
             let mut r = session.state.rules();
@@ -2263,7 +2325,8 @@ fn input(
             p.pitch = 0.42;
         }
     }
-    if keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) {
+    // text.c: A while a line prints only speeds the printing up; the page turns on a press once the line is all on the box.
+    if (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter)) && !printer.printing() {
         s.controls.interact = true;
     }
     let held = |a, b| i32::from(keys.pressed(a) || keys.pressed(b));
@@ -2283,34 +2346,14 @@ fn input(
     s.game.allow_diagonal = p.third_person && p.diagonal;
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
-fn advance(
-    mut s: ResMut<Simulation>,
-    p: Res<Preferences>,
-    time: Res<Time>,
-    replay: Res<smoke::Replay>,
-    battle: Res<battle_screen::Screen>,
-    scenery: Res<models::Scenery>,
-    up: Res<screens_up::ScreensUp>,
-) {
-    s.ticks = 0;
-    if up.0 || battle.active {
-        return;
-    }
-    let free_mode = p.free_move && p.third_person;
-    if free_mode != s.free_active && !s.game.busy() {
-        s.free = firered_native_prototype::free::Controller::new(&s.game);
-        s.free_active = free_mode;
-        s.free_prev = None;
-    }
-    s.accumulator += if replay.enabled {
-        1. / TICK_HZ
-    } else {
-        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
-    };
+/// Runs the game ticks the clock holds (`advance`). It stops after a tick on which a step ended, whatever time is left: the step's events
+/// belong to the frame that sees him on the cell, and the ticks still due are run by the next frame.
+fn run_ticks(s: &mut Simulation) {
     while s.accumulator >= 1. / TICK_HZ {
         s.accumulator -= 1. / TICK_HZ;
         s.ticks += 1;
         let before = s.game.map.clone();
+        let ended = s.game.step_ended_at;
         let controls = s.controls;
         let vector = s.free_vector;
         let active = s.free_active;
@@ -2352,7 +2395,45 @@ fn advance(
                 s.game.map
             );
         }
+        // A step ended on this tick: this frame ends here and the next tick waits for the next frame. The field's step events (the coord
+        // trigger, the encounter roll, the step counters; field_screen::update) look at the cell he stands on once a frame, and run only while
+        // no step is under way: a frame that went on into the tick that begins the next step (a held key does, on the very next tick) passed
+        // the cell without them. FireRed runs them on the tick a step ends (field_control_avatar.c 137-142).
+        if s.game.step_ended_at != ended {
+            break;
+        }
     }
+}
+
+fn advance(
+    mut s: ResMut<Simulation>,
+    p: Res<Preferences>,
+    time: Res<Time>,
+    replay: Res<smoke::Replay>,
+    battle: Res<battle_screen::Screen>,
+    scenery: Res<models::Scenery>,
+    up: Res<screens_up::ScreensUp>,
+) {
+    s.ticks = 0;
+    if up.0 || battle.active {
+        return;
+    }
+    let free_mode = p.free_move && p.third_person;
+    if free_mode != s.free_active && !s.game.busy() {
+        s.free = firered_native_prototype::free::Controller::new(&s.game);
+        s.free_active = free_mode;
+        s.free_prev = None;
+    }
+    s.accumulator += if replay.enabled {
+        1. / TICK_HZ
+    } else {
+        time.delta_secs_f64().min(0.25) * f64::from(p.game_speed)
+    };
+    run_ticks(&mut s);
+    // A frame that stopped at a step's end leaves its remaining ticks for the next one. Never more than one lagging frame could have added
+    // (the `min(0.25)` above, at the game's speed): where the ticks due in a frame outnumber a step's own (a 4-tick slope step at 4x speed on
+    // a slow screen), the game then runs slower than asked, and a backlog does not run in one frame when he stops.
+    s.accumulator = s.accumulator.min(0.25 * f64::from(p.game_speed));
     // The game advances in 59.7 Hz ticks, but the screen refreshes at 60-240 Hz. Drawing the last
     // tick's position showed the player standing still for 1-3 frames and then jumping, against a
     // camera that eases every frame: seen as doubled edges (BL-2867). Draw between the last two
@@ -2420,6 +2501,19 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
+/// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
+/// what was already on screen.
+fn with_printed_page(printed: String, body: &str, said: usize, box_of_a_line: bool) -> String {
+    if box_of_a_line {
+        return printed;
+    }
+    let mut shown = printed;
+    if let Some(rest) = body.get(said..).filter(|r| !r.is_empty()) {
+        add_line(&mut shown, rest.trim_start_matches('\n'));
+    }
+    shown
+}
 /// One more line for the text box (no empty first line when the box holds only this one).
 fn add_line(body: &mut String, line: &str) {
     if !body.is_empty() {
@@ -2451,6 +2545,7 @@ fn hud(
         Query<&mut Text, (With<SpeakerText>, Without<Hud>)>,
         Query<&mut Node, (With<TextPanel>, Without<SpeakerChip>)>,
     ),
+    (time, keys, replay, mut printer): (Res<Time>, Res<ButtonInput<KeyCode>>, Res<smoke::Replay>, ResMut<field_hud::BoxPrinter>),
 ) {
     // The text box shows only while there is something to read (D-102); the field's place, keys and hint
     // are field_hud's. The start menu and the POKéMON screen cover it (BL-2977, BL-2978).
@@ -2494,6 +2589,10 @@ fn hud(
     if let Some((_, rest)) = &split {
         body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
     }
+    // A braille sign's page is drawn from FireRed's own braille font by braille_window, not as text.
+    if s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).is_some_and(|page| firered_native_prototype::braille::cells_of(page).is_some()) {
+        body.clear();
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2527,6 +2626,26 @@ fn hud(
     } else if font.font_size != 19. || font.font != Handle::default() {
         **font = TextFont { font_size: 19., ..default() };
     }
+    // TEXT SPEED: FireRed's printer (talk.rs Typed) prints the dialogue's page a letter at a time, game frame by game frame on the
+    // field's own clock (`advance`: the game speed, or a replay's one frame an update). One script text is one message with one printer
+    // across its pages; a new text (other pages, or the box shown again) is a new printer. A hint or notice in the box widens it and
+    // shows it whole while the page's printer goes on.
+    let speed = session.state.rules().text_speed();
+    firered_native_prototype::talk::set_speed(speed);
+    let body = match s.game.dialogue.as_ref().filter(|_| !p.menu) {
+        Some((_, pages, i)) => {
+            // text.c JOY_HELD / JOY_NEW (A_BUTTON | B_BUTTON): B speeds the printer up as A does (a pad's B is Space in the dialogue: gamepad.rs).
+            let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
+            let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
+            let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
+            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
+            with_printed_page(printed, &body, said, box_of_a_line)
+        }
+        None => {
+            printer.clear();
+            body
+        }
+    };
     if text.0 != body {
         text.0 = body;
     }
@@ -2908,7 +3027,6 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.clone()))
             .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.
@@ -2995,4 +3113,101 @@ mod play_tests {
 /// and the extra friendship when it grows fond there).
 fn keep_region_section(s: Res<Simulation>) {
     firered_native_prototype::core::set_region_section(firered_native_prototype::town_map::section_of(&s.world, &s.game.map));
+}
+
+/// A frame that holds two game ticks must still end on the tick a step ended (`run_ticks`): the field's step events look at the cell he stands on
+/// once a frame and only while no step is under way, so a frame that ran on into the next step's first tick passed the cell without them.
+#[cfg(test)]
+mod tick_frame_tests {
+    use super::*;
+    use firered_native_prototype::{collision, Collision, Motion, EAST};
+
+    /// Route 1 with the player on the last tick of a step east onto `to` (three open cells in a row), a key held east, and `ticks` ticks of time due.
+    fn route_1_ending_a_step(ticks: f64, left: u8) -> (Simulation, Cell) {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route1");
+        let (w, h) = (m.width() as i32, m.height() as i32);
+        let from = (0..h)
+            .flat_map(|y| (0..w).map(move |x| Cell(x, y)))
+            .find(|c| {
+                let (b, e) = (c.offset(EAST), c.offset(EAST).offset(EAST));
+                [*c, b, e].iter().all(|p| m.walkable(*p) && m.behavior(*p) == m.behavior(*c))
+                    && collision(&world, "route1", *c, 0, EAST) == Collision::None
+                    && collision(&world, "route1", b, 0, EAST) == Collision::None
+            })
+            .expect("three open cells in a row on Route 1");
+        let to = from.offset(EAST);
+        let mut game = Game::new(&world, "route1");
+        game.position = from;
+        game.facing = EAST;
+        game.motion = Some(Motion { from, to, target_map: "route1".into(), ticks: 16 - left, duration: 16, jump: false });
+        let s = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0., 0.],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: false,
+            ticks: 0,
+            accumulator: ticks / TICK_HZ,
+            controls: Input { direction: Some(EAST), run: false, interact: false },
+            moving: false,
+            dirty: false,
+        };
+        (s, to)
+    }
+
+    #[test]
+    fn a_frame_of_two_ticks_ends_on_the_tick_a_step_ended() {
+        // The step ends on the first of the frame's two ticks.
+        let (mut s, to) = route_1_ending_a_step(2.5, 1);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert!(s.game.motion.is_none() && s.game.position == to, "the frame ends with him standing on the cell the step ended on: the step events see it");
+        assert_eq!(s.game.ticks, ticks_before + 1, "the second tick was not run in this frame");
+        assert!(s.accumulator >= 1. / TICK_HZ, "the tick still due is kept for the next frame");
+        // The next frame runs it, and the held key begins the next step on it: no tick is lost.
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2);
+        assert!(s.game.motion.is_some(), "the held key begins the next step on the next frame's tick");
+    }
+
+    #[test]
+    fn a_frame_in_the_middle_of_a_step_runs_all_its_ticks() {
+        let (mut s, _) = route_1_ending_a_step(2.5, 6);
+        let ticks_before = s.game.ticks;
+        run_ticks(&mut s);
+        assert_eq!(s.game.ticks, ticks_before + 2, "no step ended: both ticks run in the frame");
+        assert!(s.accumulator < 1. / TICK_HZ);
+    }
+}
+
+#[cfg(test)]
+mod with_printed_page_tests {
+    use super::with_printed_page;
+
+    /// A hint or notice in the box: the page part is what the printer has printed, the hint lines come whole after it.
+    #[test]
+    fn a_hint_comes_whole_after_the_printed_part_of_the_page() {
+        let page = "Hello there!\nHow are you?";
+        let body = format!("{page}\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        let said = page.len();
+        let shown = with_printed_page("Hello th".to_string(), &body, said, false);
+        assert_eq!(shown, "Hello th\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+        assert!(!shown.contains("How are you?"), "the rest of the page is not shown before it is printed");
+        // Printed whole: the page, then the lines.
+        assert_eq!(with_printed_page(page.to_string(), &body, said, false), body);
+        // Nothing printed yet: the lines alone.
+        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.\nSaved.");
+    }
+
+    /// A box of one FireRed line and nothing else is the printer's text alone; a box with no page shows its lines as they are.
+    #[test]
+    fn a_box_of_a_line_is_the_printed_text_alone() {
+        assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
+        assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
 }

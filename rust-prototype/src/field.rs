@@ -356,6 +356,10 @@ pub enum Host {
     Release(bool),
     FacePlayer,
     Message(u32),
+    /// `braillemessage`: the text at the address in the braille window.
+    BrailleMessage(u32),
+    /// `getbraillestringwidth`: the width of the text at the address, written to VAR_0x8004.
+    BrailleWidth(u32),
     CloseMessage,
     WaitMessage,
     WaitButton,
@@ -1132,12 +1136,20 @@ impl Vm {
                     map,
                 }));
             }
-            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 1100-1120): the field's weather. The game has no field weather (none is drawn on
-            // any map), so the kind it is told is read and left: the Navel Rock summit's HO-OH scene clears the summit's shade with it.
+            // ScrCmd_setweather and ScrCmd_doweather (scrcmd.c 685-703): the field's weather. The kind it is told is kept (weather.rs): the
+            // Navel Rock summit's HO-OH scene clears the summit's shade with it. `setweather` only says which weather (SetSavedWeather); `doweather`
+            // puts it into force (SetNextWeather(GetSavedWeather())), and the light follows from there.
             "setweather" => {
-                let _kind = self.half(data)?;
+                // SetSavedWeather's TranslateWeatherNum (weather.rs `translate`): a weather this game does not draw is the script's error.
+                let kind = self.value(data, state)?;
+                crate::weather::translate(kind).map_err(|e| format!("setweather: {e}"))?;
+                state.weather_next = Some(kind);
             }
-            "doweather" => {}
+            "doweather" => {
+                if state.weather_next.is_some() {
+                    state.weather = state.weather_next;
+                }
+            }
             "setworldmapflag" => {
                 let id = self.half(data)?;
                 state.events.flag_set(id);
@@ -1815,15 +1827,18 @@ impl Vm {
                 let address = if address == 0 { self.locals[0] } else { address };
                 return Ok(Some(Host::Message(address)));
             }
-            // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
-            // built: the text is read and not drawn, and VAR_0x8004 is set to 0. No script reads that width: the one wait that would
-            // (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now (own_words::CLOSED_FOR_NOW).
+            // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame, the text in the braille font; the script then waits for its button
+            // (`waitbuttonpress`, or EventScript_BrailleCursorWaitButton) as it was written to. A null pointer reads the script's own text (`data[0]`).
             "braillemessage" => {
-                let _text = self.word(data)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleMessage(address)));
             }
+            // ScrCmd_getbraillestringwidth (scrcmd.c 1570-1578): VAR_0x8004 is the width of the text in the braille font.
             "getbraillestringwidth" => {
-                let _text = self.word(data)?;
-                Self::write(state, 0x8004, 0)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleWidth(address)));
             }
             // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,
             // so the script goes on, as FireRed's does with none.
@@ -2073,6 +2088,27 @@ pub(crate) mod tests {
 {}", trace.join("
 "));
         }
+    }
+
+    /// `setweather` only says which weather (SetSavedWeather); the field's weather changes with `doweather` (DoCurrentWeather), not before.
+    #[test]
+    fn setweather_waits_for_doweather() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 42, 1234);
+        let mut vm = Vm::start(&field, "NavelRock_Summit_EventScript_HoOh").unwrap();
+        let (mut saved_unapplied, mut applied) = (false, false);
+        for _ in 0..4096 {
+            match vm.run(&field, &core, &mut state, 1) {
+                Ok(Step::End) => break,
+                Ok(_) => {}
+                Err(e) => panic!("{e}"),
+            }
+            saved_unapplied |= state.weather_next == Some(0) && state.weather.is_none();
+            applied |= state.weather == Some(0);
+        }
+        assert!(saved_unapplied, "setweather 0 alone changes nothing");
+        assert!(applied, "doweather puts it into force");
     }
 
     #[test]
@@ -3767,14 +3803,9 @@ mod rest_tests {
     }
 
     #[test]
-    fn braillemessage_reads_its_text_and_getbraillestringwidth_writes_a_width() {
-        ended("braillemessage", &word(0x1234));
-        let core = crate::core::Data::source();
-        let mut state = State::new(&core, 42, 1234);
-        state.events.var_set(0x8004, 9).unwrap();
-        let (step, _, state, _) = run_with("getbraillestringwidth", &word(0x1234), &[], state);
-        assert!(matches!(step, Ok(Step::End)));
-        assert_eq!(state.events.var_get(0x8004), Ok(0));
+    fn braillemessage_and_getbraillestringwidth_ask_for_the_text_at_their_address() {
+        assert!(matches!(host(run_one("braillemessage", &word(0x1234), &[]).0), Host::BrailleMessage(0x1234)));
+        assert!(matches!(host(run_one("getbraillestringwidth", &word(0x1234), &[]).0), Host::BrailleWidth(0x1234)));
     }
 
     #[test]

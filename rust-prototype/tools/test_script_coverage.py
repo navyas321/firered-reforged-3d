@@ -28,6 +28,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 REF = ROOT / 'reference' / 'pokefirered'
 FIRST_PART = re.compile(r'^(PalletTown|Route1|ViridianCity|Route22|Route2|ViridianForest|PewterCity|Route3|MtMoon|Route4|CeruleanCity|Route24|Route25)(_|$)')
 # The stretch to the THUNDERBADGE (0.13.0, T-2): the decompilation's maps of Route 5 (with the Day Care and the south gate), the
@@ -87,19 +89,11 @@ ENGINE_LABELS = ('EventScript_HiddenItemScript', 'EventScript_PC', 'EventScript_
                  # man outside, the woman inside, and the hatch script the step counter starts (field_control_avatar.c 664-675).
                  'FourIsland_EventScript_DaycareMan', 'FourIsland_PokemonDayCare_EventScript_DaycareWoman', 'EventScript_EggHatch')
 
-# CLOSED FOR NOW: the things FireRed has that the game does not build, each with the decision that left it out. Every name here is on
-# own_words::CLOSED_FOR_NOW (a script that reaches it ends on the one closed line, "Sorry, this is closed for now."), and is in the census
-# only while some script of some map reaches it. Commands and specials by their FireRed names; a movement action as `movement:` and its name
-# in asm/macros/movement.inc. Nothing else is allowed to be missing: this is not a list of things to build, it is the decisions.
-CLOSED_FOR_NOW_GROUPS = {
-    'the Easy Chat screen (piece easy-chat-screen, PR #668: the screen and the message are built together; that PR takes these two off both lists)': {
-        'ShowEasyChatScreen': "Common_ShowEasyChatScreen (event_scripts.s 1071-1073), called by the Mystery Event Club woman (mystery_event_club.inc 103) and the questionnaire (questionnaire.inc 7): FireRed's word-picking screen is not drawn yet",
-        'ShowEasyChatMessage': "MysteryEventClub_EventScript_Woman (mystery_event_club.inc 47, 94): the profile the player made on the Easy Chat screen, which is not built yet",
-    },
-    'the braille signs (piece braille-signs: the braille window, its measured width and the text cursor at its end are built together)': {
-        'BrailleCursorToggle': "EventScript_BrailleCursorWaitButton (a braille sign's cursor): FireRed's cursor stands at the end of the measured braille text in the sign's window, neither of which is drawn yet (STUBS: braillemessage, getbraillestringwidth)",
-    },
-}
+# CLOSED FOR NOW: the things FireRed has that the game does not build, each with the decision that left it out, grouped by it; a script that
+# reaches one would end on the closed line. Commands and specials by their FireRed names; a movement action as `movement:` and its name in
+# asm/macros/movement.inc. Nothing is closed since the braille signs were built (piece braille-signs): the list, and own_words' closed line
+# with it, are gone; any name a script reaches that the runner lacks fails.
+CLOSED_FOR_NOW_GROUPS = {}
 CLOSED_FOR_NOW = {name: f'{group}: {why}' for group, names in CLOSED_FOR_NOW_GROUPS.items() for name, why in names.items()}
 
 # Names the runner HAS but answers with a stand-in that is not FireRed's behaviour (facts 2.2). Each is a stub while its test
@@ -107,10 +101,6 @@ CLOSED_FOR_NOW = {name: f'{group}: {why}' for group, names in CLOSED_FOR_NOW_GRO
 STUB_GROUPS = {
     'DIVE (the field moves)': {
         'dofieldeffect FLDEFF_USE_DIVE': 'no dive scene',
-    },
-    'the braille signs (piece braille-signs)': {
-        'braillemessage': "the sign's braille window is not drawn: the text is read and the script goes on",
-        'getbraillestringwidth': "the braille text is not measured: VAR_0x8004 is set to 0, and the one script that reads it (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now",
     },
     'the slot machines': {
         'dofieldeffect FLDEFF_SMILEY_FACE_ICON': "the smiley icon over RED's head before a slot machine plays (CeladonCity_GameCorner): not drawn, the machine plays all the same",
@@ -129,8 +119,6 @@ NOOP_ON_PURPOSE = {
     'LoadPlayerBag': "FireRed copies the save block's bag to the live one before a link; this game keeps one bag, saved as a whole, so there is nothing to copy (and no link starts)",
     'CloseLink': "no link is ever opened in this game (no link play), so there is none to close; the Cable Club's scripts reach it only after a try that found no partner, as FireRed's do",
     # Navel Rock's summit and Birth Island
-    'setweather': 'WEATHER: no field weather exists in the game (no rain, fog, shade or sandstorm is drawn on any map), so the summit of Navel Rock has HO-OH clear a shade that is not drawn; add the arm when field weather is built',
-    'doweather': 'WEATHER: no field weather exists in the game (see setweather)',
     'SetDeoxysTrianglePalette': "the triangle's colours are read from VAR_DEOXYS_INTERACTION_NUM every frame by legend_look.rs (legend::PALETTE), so loading them has nothing left to do",
     'LoadPlayerParty': "FireRed puts the saved team back after a link or the Seven Island house's battle (see SavePlayerParty): this game keeps one team, saved as a whole",
     'ReducePlayerPartyToThree': "e-Reader trainers are closed (no e-Reader): reached only after ValidateEReaderTrainer found a trainer stored, which never happens, so the visiting-trainer battle is never started",
@@ -328,8 +316,8 @@ def decoder_actions():
 def game_events():
     """source map name -> the script labels the game's own imported data gives its objects, signs, triggers and hidden items
     (data/world.json, with data/actors.json's objects and triggers), and whether the map is in the game."""
-    world = json.loads((ROOT / 'data/world.json').read_text(encoding='utf-8'))['maps']
-    actors = json.loads((ROOT / 'data/actors.json').read_text(encoding='utf-8'))['maps']
+    world = json.loads(Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))['maps']
+    actors = json.loads(Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))['maps']
     out = {}
     for m in world:
         scripts = {e.get('script') for group in ('npcs', 'signs', 'coords') for e in m.get(group, [])}
@@ -478,7 +466,7 @@ def coverage(pattern_list=(ALL_MAPS,)):
     patterns that are not in the game), starts, gaps (commands, specials, movement), uses (stand-ins reached: dofieldeffect),
     reached (every command and special reached), seen, labels, missing (events naming a label the archive lacks), engine
     (the engine's labels not in the archive)."""
-    archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
     code, labels = archive['bytes'], archive['labels']
 
     def u(at, n):
@@ -521,7 +509,7 @@ def reach_table(c):
     `dofieldeffect FLDEFF_X`, so a stand-in effect shows as one): (name, status, the maps that reach it). Each map is walked on
     its own (the walk of `coverage` follows each script once, so it credits a shared script to the first map only); the engine's own
     scripts are the map `(the engine)`."""
-    archive = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+    archive = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
     by_map = {}
     for start in c['starts']:
         by_map.setdefault(start[0], []).append(start)
@@ -552,7 +540,7 @@ def print_table(rows):
 class Coverage(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if not (ROOT / 'data/field.json').exists() or not (ROOT / 'data/world.json').exists() or not REF.exists():
+        if not Path(game_data.data_file('field.json', ROOT)).exists() or not Path(game_data.data_file('world.json', ROOT)).exists() or not REF.exists():
             # Where CI is set the data and the decomposition must be there: a skipped check is a check nobody runs.
             if os.environ.get('CI'):
                 raise AssertionError('CI: data/field.json, data/world.json or reference/pokefirered is missing, so the script coverage cannot be checked')
@@ -570,11 +558,10 @@ class Coverage(unittest.TestCase):
         self.assertEqual(self.c['missing'], [], 'an event names a script label the archive does not have')
         self.assertEqual(self.c['engine_missing'], [], "a script the engine starts is not in the archive: import it")
         new = {k: sorted(v)[:3] for k, v in self.gaps.items() if k not in CLOSED_FOR_NOW}
-        self.assertEqual(new, {}, 'commands, specials or movement actions a script of some map reaches that the runner lacks: build them, or (a decision) close them in CLOSED_FOR_NOW_GROUPS')
-        # What is closed answers with the closed-for-now line (src/own_words.rs CLOSED_FOR_NOW), and that list is exactly this one.
+        self.assertEqual(new, {}, 'commands, specials or movement actions a script of some map reaches that the runner lacks: build them')
+        # The closed-for-now list is gone from the game (src/own_words.rs) with the last closed thing.
         words = (ROOT / 'src/own_words.rs').read_text(encoding='utf-8')
-        listed = set(re.findall(r'"(\w+)",', words[words.index('pub const CLOSED_FOR_NOW:'):words.index('pub fn closed_line')]))
-        self.assertEqual(sorted(listed), sorted(CLOSED_FOR_NOW), 'own_words::CLOSED_FOR_NOW and CLOSED_FOR_NOW_GROUPS name the same things')
+        self.assertNotIn('CLOSED_FOR_NOW', words, 'own_words keeps no closed-for-now list')
         gone = sorted(k for k in CLOSED_FOR_NOW if k not in self.gaps)
         self.assertEqual(gone, [], 'closed, but no script reaches it any more or the runner builds it: take it off the list')
 

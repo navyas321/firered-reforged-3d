@@ -161,6 +161,31 @@ mod boulder_tests {
         }
     }
 
+    /// Tanoby Key (data/maps/SevenIsland_SevaultCanyon_TanobyKey: seven boulders, seven floor switches in the room): every boulder can be pushed onto its own switch.
+    /// Searching all seven boulders at once is far beyond the solver's limit, so the room is solved by the rule `plug_switches_one_at_a_time` states: one
+    /// boulder at a time to a switch, the others walls, a boulder on a switch not moved again. The test starts at the room's door; the canyon's own way in
+    /// (SURF and CUT) is not something `collision` models, so it is not part of this run.
+    #[test]
+    fn the_seven_boulders_of_tanoby_key_can_each_be_pushed_onto_a_switch() {
+        let world = world();
+        let f = Floor::new(&world, "tanoby_key");
+        let mut switches = buttons(f.map());
+        assert_eq!((f.boulder_count(), switches.len()), (7, 7), "seven boulders, seven switches");
+        let first = entrance(&world, "tanoby_key", f.map().warps[0].at);
+        let plan = f.plug_switches_one_at_a_time(first).expect("an order of pushes that puts every boulder on a switch");
+        assert_eq!(plan.len(), 7);
+        let mut boulders: Vec<usize> = plan.iter().map(|p| p.0).collect();
+        boulders.sort();
+        assert_eq!(boulders, (0..7).collect::<Vec<_>>(), "each boulder once");
+        let mut taken: Vec<Cell> = plan.iter().map(|p| p.1).collect();
+        taken.sort_by_key(|c| (c.0, c.1));
+        switches.sort_by_key(|c| (c.0, c.1));
+        assert_eq!(taken, switches, "each switch once");
+        assert!(plan.iter().all(|p| p.2 > 0), "every boulder had to be pushed: none starts on a switch");
+        // The solution found (the first by the search order: boulders in the table's order, switches by column then row) is 32 pushes, and ends with all seven switches pressed.
+        assert_eq!(plan.iter().map(|p| p.2).sum::<usize>(), 32, "the pushes of the solution found");
+    }
+
     /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley (data/maps/MtEmber_*, SixIsland_RuinValley; Sevault Canyon's way on is over water, SURF's, not the boulders): with the
     /// boulders pushed as the rules allow, every warp of the floor can be walked to from the first way in, so no boulder shuts a way for good.
     #[test]

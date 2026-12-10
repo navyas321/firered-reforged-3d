@@ -49,6 +49,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 /// A person's or Pokemon's piece worn in a plain material while SWEET SCENT is on: the shader reddens it with the object palettes' value
 /// (`FadeParams::e.y`), as it does every KIND_CHAR material.
 const F_SCENT_OBJECT: u32 = 4194304;
+/// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
+const F_LEAVES: u32 = 8388608;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -175,9 +177,14 @@ pub(super) struct FadeParams {
     /// SWEET SCENT's red, 0 to 1: x the world's (the background palettes), y the people's and Pokemon's (the object palettes, a frame later);
     /// written by `field_screen::sweet_tint`, kept by `fade`.
     pub(super) e: Vec4,
+    /// The field's weather shade (field_weather.c ApplyGammaShift 442-475), written by `weather_screen::step`, not by `fade`: x how much the
+    /// normal gamma table takes off a colour (the world's palettes: ground, buildings, trees), y how much the alt table does (the object events'
+    /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
+    /// zeroed buffer is no shade.
+    pub(super) shade: Vec4,
 }
 
-/// The buffer's bytes (a fixed 80: five vectors), the same layout the shader reads.
+/// The buffer's bytes (a fixed 96: six vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -198,7 +205,7 @@ impl FromWorld for FadeBuffer {
     }
 }
 
-/// The fade's line as the main world last wrote it (`fade` is the only writer): `clear_near_eye` reads it for the pieces drawn with a
+/// The fade's line as the main world last wrote it (`fade` writes a to d, `weather_screen::step` the shade): `clear_near_eye` reads it for the pieces drawn with a
 /// standard material, and a copy is extracted to the render world, where `upload_fade` writes it into the shared GPU buffer in place.
 #[derive(Resource, Clone, Copy, Default, bevy::render::extract_resource::ExtractResource)]
 pub(super) struct FadeLine(pub FadeParams);
@@ -280,6 +287,11 @@ impl MaterialExtension for LgExt {
 #[derive(Component)]
 pub(super) struct LgSeen;
 
+/// A Let's Go mesh with no scene file above it: its pictures have nowhere to be read from, so `swap` can never take it (logged once as an
+/// error; a smoke run names it and stops, gpu_uploads::loading).
+#[derive(Component)]
+pub(super) struct LgUnswappable;
+
 /// Images that must clamp (light ramps / toon tables) and the ones already given mips.
 #[derive(Resource, Default)]
 pub(super) struct LgImages {
@@ -309,6 +321,7 @@ impl Timed {
 impl Drop for Timed {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        super::title_gate::system_time(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
@@ -601,7 +614,7 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
 
 pub(super) fn swap(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<LgSeen>>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     standard: Res<Assets<StandardMaterial>>,
@@ -655,7 +668,12 @@ pub(super) fn swap(
                 Err(_) => break,
             }
         }
-        let (Some(path), Some(base)) = (path, standard.get(&material.0)) else { continue };
+        let Some(path) = path else {
+            error!("Let's Go mesh {entity}: no scene file above it, so its material can never be swapped");
+            c.entity(entity).insert(LgUnswappable);
+            continue;
+        };
+        let Some(base) = standard.get(&material.0) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
         // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it.
@@ -697,6 +715,7 @@ pub(super) fn swap(
         if shader.starts_with("FieldTreeShader") || shader.starts_with("FieldEncGrassShader") { flags |= F_FOLIAGE; }
         if shader.starts_with("FieldEncGrassShader") { flags |= F_GRASS; }
         if lg["building"].as_u64() == Some(1) { flags |= F_BUILDING; }
+        if lg["foliage"].as_u64() == Some(1) { flags |= F_LEAVES; }
         if kind == KIND_TREE && !uses_ramp(lg["tex1"].as_str()) {
             // S-6: the importer says what a tree's second picture is: a ramp the light is looked up in, or another
             // colour picture, which is no ramp (read as one it drew the conifers grey-white). A file that does not say
@@ -713,6 +732,20 @@ pub(super) fn swap(
         }
         if blend5 {
             std.alpha_mode = AlphaMode::Blend;
+        }
+        match lg_blend(lg) {
+            Ok(None) => {}
+            Ok(Some((mode, colour_added_whole))) => {
+                std.alpha_mode = mode;
+                if colour_added_whole {
+                    std.base_color.set_alpha(0.);
+                }
+            }
+            Err(e) => {
+                error!("{path}: {e}: the mesh is not drawn");
+                c.entity(entity).insert((LgSeen, Visibility::Hidden));
+                continue;
+            }
         }
         // Use the importer's cutout threshold as the material's own Mask cutoff, so
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
@@ -773,6 +806,22 @@ fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     }
 }
 
+/// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
+/// the material's own blend state (tools/letsgo/bdsp_eyes.py BLEND_STATES). `add` is Unity's (SrcAlpha, One): AlphaMode::Add, colour times
+/// alpha added. `add_one` is (One, One), the colour added whole: AlphaMode::Premultiplied with the material's alpha 0 (the `true`), so the
+/// colour is added and nothing behind is dimmed. No key: the glTF alpha mode as written. Any other value is an error, named.
+fn lg_blend(lg: &serde_json::Value) -> Result<Option<(AlphaMode, bool)>, String> {
+    match &lg["blend"] {
+        serde_json::Value::Null => Ok(None),
+        serde_json::Value::String(s) => match s.as_str() {
+            "add" => Ok(Some((AlphaMode::Add, false))),
+            "add_one" => Ok(Some((AlphaMode::Premultiplied, true))),
+            other => Err(format!("extras.lg.blend {other:?} is not a blend the importer writes")),
+        },
+        other => Err(format!("extras.lg.blend {other} is not a blend name")),
+    }
+}
+
 /// Whether a tree is lit from its second picture as a colour ramp: yes unless the importer says that picture is another
 /// colour picture (`tex1` is "picture"); a file that says nothing keeps its old drawing (the ramp).
 fn uses_ramp(tex1: Option<&str>) -> bool {
@@ -830,7 +879,8 @@ pub(super) fn fade(
     } else {
         (Vec4::ZERO, Vec4::ZERO)
     };
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e };
+    // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
         return;
     }
@@ -840,7 +890,8 @@ pub(super) fn fade(
 }
 
 /// A plain piece's standard material in the field material's own shader (kind 0, no flags: the same PBR lighting as it had), so it reads
-/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`).
+/// the shared fade buffer as every world material does (SWEET SCENT's red, `FadeParams::e`; the weather's shade, `FadeParams::shade`:
+/// `weather_screen::shade_plain`).
 pub(super) fn plain(base: &StandardMaterial, fade: &FadeBuffer, object: bool) -> FieldMaterial {
     let flags = if object { F_SCENT_OBJECT } else { 0 };
     FieldMaterial {
@@ -986,6 +1037,26 @@ pub(super) fn arrived_with_chain(
     }
 }
 
+/// A picture `images` is to build a chain for: an 8-bit colour picture of one level and one layer, its pixels in memory, at least 4 by 4.
+fn to_mip(image: &Image) -> bool {
+    let fmt = image.texture_descriptor.format;
+    let ok_fmt = matches!(fmt, TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm);
+    let size = image.texture_descriptor.size;
+    let usage_ok = !image.texture_descriptor.usage.contains(bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT);
+    ok_fmt && usage_ok && image.texture_descriptor.mip_level_count == 1 && size.depth_or_array_layers == 1 && image.data.is_some() && size.width >= 4 && size.height >= 4
+}
+
+/// A picture taken out of the main world is gone with what was done, and what waits, for it: a chain being built from the old pixels
+/// is let go (its task is dropped), so a fresh copy of the same id (its file read again, maybe with its chain) is never given them.
+fn forget_removed(id: AssetId<Image>, lg_images: &mut LgImages, queued: &mut std::collections::VecDeque<AssetId<Image>>, jobs: &mut Vec<MipJob>) {
+    lg_images.done.remove(&id);
+    lg_images.clamped.remove(&id);
+    lg_images.gpu.remove(&id);
+    lg_images.from_file.remove(&id);
+    queued.retain(|q| *q != id);
+    jobs.retain(|j| j.id != id);
+}
+
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture that comes without its chain (one the game loads by its own path);
 /// clamp for light ramps. Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(
@@ -1020,22 +1091,32 @@ pub(super) fn images(
             lg_images.gpu.insert(id);
         }
     }
-    let ids: Vec<AssetId<Image>> = events.read().filter_map(|e| match e {
-        AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => Some(*id),
-        _ => None,
-    }).collect();
+    let mut ids: Vec<AssetId<Image>> = Vec::new();
+    for e in events.read() {
+        match e {
+            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => ids.push(*id),
+            // A picture the render world took out of the main world (its extraction, `Assets::remove`) is gone with what was done for it:
+            // if its file is read again the fresh copy arrives as an `Added` of the same id, and when it has one level (a .glb written
+            // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
+            // (A copy that comes with its chain is `arrived_with_chain`'s, which has no done check.)
+            AssetEvent::Removed { id } => {
+                // A fresh copy with its chain already in the main world (`arrived_with_chain` ran in PostUpdate, a frame ahead of this
+                // event) keeps what it set.
+                if images.get(*id).is_some_and(|i| i.texture_descriptor.mip_level_count > 1) {
+                    continue;
+                }
+                forget_removed(*id, &mut lg_images, &mut queued, &mut jobs);
+            }
+            _ => {}
+        }
+    }
     for id in ids {
         // Only file / glTF textures (never font atlases or render targets).
         if lg_images.done.contains(&id) || queued.contains(&id) || jobs.iter().any(|j| j.id == id) || server.get_path(id).is_none() {
             continue;
         }
         let Some(image) = images.get(id) else { continue };
-        let fmt = image.texture_descriptor.format;
-        let ok_fmt = matches!(fmt, TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm);
-        let size = image.texture_descriptor.size;
-        let usage_ok = !image.texture_descriptor.usage.contains(bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT);
-        if !ok_fmt || !usage_ok || image.texture_descriptor.mip_level_count != 1 || size.depth_or_array_layers != 1
-            || image.data.is_none() || size.width < 4 || size.height < 4 {
+        if !to_mip(image) {
             continue;
         }
         queued.push_back(id);
@@ -1048,6 +1129,10 @@ pub(super) fn images(
         let Some(id) = queued.remove(first) else { break };
         let clamp = lg_images.clamp.contains(&id);
         let Some(image) = images.get_mut_untracked(id) else { continue };
+        // Not what it was when it was queued (taken out and read again, now with its chain): not this entry's to mip.
+        if !to_mip(image) {
+            continue;
+        }
         let (w, h) = (image.texture_descriptor.size.width as usize, image.texture_descriptor.size.height as usize);
         let Some(data) = image.data.take() else { continue };
         let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { build_mips(data, w, h) });
@@ -1268,7 +1353,7 @@ pub(super) fn sky(
     // (FireRed's own map type: a cave is under the ground whether or not it is drawn from Let's Go's scenery.)
     let map = s.world.map(&s.game.map);
     // S8: a room drawn as one whole Let's Go scene (the S.S. ANNE's deck) is open air: sky and daylight, not the black of a room.
-    let indoor = (map.indoor || map.map_type == "MAP_TYPE_UNDERGROUND") && !rooms.scenes.contains_key(&map.source);
+    let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
         let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
@@ -1301,6 +1386,23 @@ pub(super) fn sky(
 #[cfg(test)]
 mod tests {
     use super::{CharShading, is_eye_material, keeps_painted_darks, uses_ramp, KIND_CHAR, KIND_TREE};
+
+    /// Every blend the Brilliant Diamond importer can write (its BLENDS tuple, read from tools/letsgo/bdsp_eyes.py) builds its own alpha mode, and a
+    /// name it does not write is an error, never a silent plain blend.
+    #[test]
+    fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
+        use bevy::prelude::AlphaMode;
+        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
+        let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
+        assert_eq!(names, ["add", "add_one"]);
+        let built: Vec<_> = names.iter().map(|n| super::lg_blend(&serde_json::json!({ "blend": n })).unwrap().unwrap()).collect();
+        assert_eq!(built, [(AlphaMode::Add, false), (AlphaMode::Premultiplied, true)]);
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "premultiplied" })).is_err(), "no battle material is premultiplied");
+        assert_eq!(super::lg_blend(&serde_json::json!({ "kind": 8 })), Ok(None));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": "multiply" })).unwrap_err().contains("\"multiply\""));
+        assert!(super::lg_blend(&serde_json::json!({ "blend": 2 })).is_err());
+    }
 
     /// S-12: the fade runs every frame the camera or RED moves; it must never write a field material (a changed material
     /// asset is prepared again by the renderer, 10 ms a frame on Route 4: measured 15.33 ms against 5.12 ms). Its one write
@@ -1427,6 +1529,8 @@ mod tests {
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
             app.update();
         };
+        // The weather's shade (written by weather_screen::step) is not the fade's to change: it survives the fade's frame.
+        app.world_mut().resource_mut::<super::FadeLine>().0.shade = Vec4::new(0.1875, 0., 0., 0.);
         frame(&mut app);
         // What the shader reads: the bytes `upload_fade` writes (a = eye and strength, b = head and radius), a fixed length.
         let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
@@ -1435,6 +1539,7 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 96), "the shade the weather wrote stays, in the sixth vector of 96 bytes");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
             let line = head - eye;
@@ -1642,27 +1747,50 @@ pub(super) fn clear_near_eye(
 #[cfg(test)]
 mod chain_tests {
     use super::*;
-    use bevy::asset::{AssetEventSystems, AssetPlugin, LoadState, RenderAssetUsages};
-    use bevy::gltf::{Gltf, GltfLoader};
+    use bevy::asset::io::Reader;
+    use bevy::asset::{AssetEventSystems, AssetLoader, AssetPlugin, LoadContext, LoadState, RenderAssetUsages};
+    use bevy::gltf::{Gltf, GltfError, GltfLoader, GltfLoaderSettings};
+    use std::sync::{Arc, Mutex};
 
     /// Every picture event the app sent, as the render world's extraction reads them.
     #[derive(Resource, Default)]
     struct Sent(Vec<AssetEvent<Image>>);
+    /// Whether `images` runs (a test that must see a picture as its file wrote it, before any chain is built, starts it itself).
+    #[derive(Resource)]
+    struct ImagesOn(bool);
     fn record(mut events: MessageReader<AssetEvent<Image>>, mut sent: ResMut<Sent>) {
         sent.0.extend(events.read().cloned());
     }
 
-    /// The file's two pictures, taken as the game's `hold_textures` takes a file's (PreUpdate, after Bevy hands over the loaded assets and
-    /// before it removes the ones let go; `take_texture`, so no request reads the file again), each in the frame it lands: no material
-    /// holds a ramp, so its handle from the read is let go that frame, and Bevy may hand a file's pictures over in different frames (CI
-    /// saw the two not there together), so each is taken on its own.
-    #[derive(Resource, Default)]
-    struct Held([Option<Handle<Image>>; 2]);
-    fn hold(server: Res<AssetServer>, mut held: ResMut<Held>) {
-        for (i, slot) in held.0.iter_mut().enumerate() {
-            if slot.is_none() {
-                *slot = take_texture(&server, "tree.glb", i);
+    /// The file's two pictures (leaf, ramp), each held from inside the read that makes it.
+    type Kept = Arc<Mutex<[Option<Handle<Image>>; 2]>>;
+
+    /// Bevy's own glTF reader, which also takes a handle of each of the file's two pictures before its read ends
+    /// (`LoadContext::get_label_handle`: the handle the read made for that label, so the same picture, no second read). No material holds
+    /// a ramp, and a handle taken once the picture has landed can be too late: bevy_asset 0.17.3 drops the read's own handle of a labelled
+    /// asset just after sending its `Loaded` (server/mod.rs:818-823), and when that drop is handled before the event (`track_assets` in the
+    /// frame the event missed `handle_internal_asset_events`) the picture is removed (server/info.rs:672-720) and its event thrown away
+    /// (info.rs:387-389): CI run 48324019825, attempt 1. A handle taken inside the read is held before that drop, whatever the frames.
+    struct KeepingGltfLoader {
+        gltf: GltfLoader,
+        kept: Kept,
+    }
+    impl AssetLoader for KeepingGltfLoader {
+        type Asset = Gltf;
+        type Settings = GltfLoaderSettings;
+        type Error = GltfError;
+        async fn load(&self, reader: &mut dyn Reader, settings: &GltfLoaderSettings, load_context: &mut LoadContext<'_>) -> Result<Gltf, GltfError> {
+            let gltf = self.gltf.load(reader, settings, load_context).await?;
+            let mut taken: [Option<Handle<Image>>; 2] = [None, None];
+            for (i, slot) in taken.iter_mut().enumerate() {
+                let label = GltfAssetLabel::Texture(i).to_string();
+                *slot = load_context.has_labeled_asset(label.clone()).then(|| load_context.get_label_handle::<Image>(label));
             }
+            *self.kept.lock().expect("the test's own lock is never poisoned") = taken;
+            Ok(gltf)
+        }
+        fn extensions(&self) -> &[&str] {
+            &["glb"]
         }
     }
 
@@ -1672,10 +1800,12 @@ mod chain_tests {
     /// picture file is committed, the push guard keeps every .glb out). `how` is test_mips.py's mode: `--write` as the importers
     /// write now, `--write-old` as they wrote before this row (PNG pictures, no chain, no clamp in the file). The file is asked for
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
-    /// server/mod.rs:750-763), and the test looks in the frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a
-    /// file that is loaded) and the leaf and the ramp.
-    fn tree_app(how: &str) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
-        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}", std::process::id(), how.trim_start_matches('-')));
+    /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
+    /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
+    fn tree_app(how: &str, images_on: bool) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
+        // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
+        let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
+        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", std::process::id(), how.trim_start_matches('-'), who));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
         let made = std::process::Command::new("python")
@@ -1685,6 +1815,7 @@ mod chain_tests {
             .output()
             .expect("python runs the importer's writer");
         assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));
+        let kept = Kept::default();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
             .init_asset::<Image>()
@@ -1696,19 +1827,21 @@ mod chain_tests {
             .init_asset::<Mesh>()
             .init_asset::<StandardMaterial>()
             .init_asset::<Scene>()
-            .register_asset_loader(GltfLoader {
-                supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
-                custom_vertex_attributes: default(),
-                // The game's: ImagePlugin::default_nearest (main.rs).
-                default_sampler: std::sync::Arc::new(std::sync::Mutex::new(ImageSamplerDescriptor::nearest())),
-                default_use_model_forward_direction: false,
+            .register_asset_loader(KeepingGltfLoader {
+                gltf: GltfLoader {
+                    supported_compressed_formats: bevy::image::CompressedImageFormats::NONE,
+                    custom_vertex_attributes: default(),
+                    // The game's: ImagePlugin::default_nearest (main.rs).
+                    default_sampler: Arc::new(Mutex::new(ImageSamplerDescriptor::nearest())),
+                    default_use_model_forward_direction: false,
+                },
+                kept: kept.clone(),
             })
             .init_resource::<LgImages>()
             .init_resource::<MipWork>()
             .init_resource::<Sent>()
-            .init_resource::<Held>()
-            .add_systems(PreUpdate, hold.after(bevy::asset::handle_internal_asset_events).before(bevy::asset::AssetTrackingSystems))
-            .add_systems(Update, images)
+            .insert_resource(ImagesOn(images_on))
+            .add_systems(Update, images.run_if(|on: Res<ImagesOn>| on.0))
             .add_systems(PostUpdate, arrived_with_chain.after(AssetEventSystems))
             .add_systems(Last, record);
         let server = app.world().resource::<AssetServer>().clone();
@@ -1718,8 +1851,10 @@ mod chain_tests {
             app.update();
         }
         assert!(matches!(server.load_state(&file), LoadState::Loaded), "the file loads: {:?}", server.load_state(&file));
-        // Its pictures as the game holds them (`Held`: asking by label once the read's own handle is let go reads the whole file again).
-        let [leaf, ramp] = app.world().resource::<Held>().0.clone().map(|h| h.expect("each picture was taken in the frame it landed"));
+        // Its pictures, held from inside its one read (both are pictures of the file: the read made a handle for each label).
+        let [leaf, ramp] = kept.lock().expect("the test's own lock is never poisoned").clone();
+        let leaf = leaf.expect("the read made the file's picture 0, the leaf");
+        let ramp = ramp.expect("the read made the file's picture 1, the ramp");
         assert!(matches!(server.load_state(&leaf), LoadState::Loaded), "the leaf loads: {:?}", server.load_state(&leaf));
         assert!(matches!(server.load_state(&ramp), LoadState::Loaded), "the ramp loads: {:?}", server.load_state(&ramp));
         (app, dir, file, leaf, ramp)
@@ -1735,7 +1870,7 @@ mod chain_tests {
     /// clamped, by the end of the frame it arrives.
     #[test]
     fn a_picture_that_comes_with_its_chain_is_the_render_worlds_alone_the_frame_it_arrives() {
-        let (mut app, dir, file, leaf, ramp) = tree_app("--write");
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write", true);
         {
             let images = app.world().resource::<Assets<Image>>();
             let picture = images.get(&leaf).expect("the leaf is in the main world until the render world takes it");
@@ -1801,14 +1936,112 @@ mod chain_tests {
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 
+    /// A picture waiting in the queue when its `Removed` arrives, whose fresh copy comes with its chain, is not mipped: the queue and the
+    /// builders forget the id, and what is started from a stale entry is checked against the picture that is there now.
+    #[test]
+    fn a_queued_picture_taken_out_and_read_again_with_its_chain_is_not_mipped_twice() {
+        let id: AssetId<Image> = AssetId::Uuid { uuid: bevy::asset::uuid::Uuid::from_u128(0x867) };
+        let other: AssetId<Image> = AssetId::Uuid { uuid: bevy::asset::uuid::Uuid::from_u128(0x868) };
+        let mut lg = LgImages::default();
+        let mut queued: std::collections::VecDeque<AssetId<Image>> = [other, id].into();
+        let mut jobs: Vec<MipJob> = Vec::new();
+        lg.done.insert(id);
+        lg.from_file.insert(id);
+        forget_removed(id, &mut lg, &mut queued, &mut jobs);
+        assert_eq!(queued.iter().copied().collect::<Vec<_>>(), vec![other], "the removed picture no longer waits");
+        assert!(!lg.done.contains(&id) && !lg.from_file.contains(&id));
+        // The fresh copy with its chain (what a file written with #793's recipe gives), under the same id, is not a picture to mip.
+        let mut fresh = Image::new_fill(
+            bevy::render::render_resource::Extent3d { width: 8, height: 8, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            &[1, 2, 3, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        assert!(to_mip(&fresh), "a one-level picture is to be mipped");
+        fresh.texture_descriptor.mip_level_count = 4;
+        assert!(!to_mip(&fresh), "a picture that has its chain is not");
+    }
+
+    /// Row find-old-glb-reread-stays-in-main-world: a .glb written before its pictures carried their chains, whose pictures were mipped by
+    /// `images` and made GPU-only (and so taken out of the main world by the render world's extraction), is read again (a reload, Bevy's
+    /// double read, `hold_textures`' second read): the fresh copy has one level again and the same id. It is mipped, clamped (the ramp,
+    /// registered) and made GPU-only again, not left in the main world at full size because `done` still held the id.
+    #[test]
+    fn an_old_picture_read_again_after_its_extraction_is_mipped_and_made_gpu_only_again() {
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write-old", true);
+        {
+            // The ramp is held by a material (seen) and clamps, as `register` says for a field material's texture.
+            let mut lg = app.world_mut().resource_mut::<LgImages>();
+            lg.seen.insert(leaf.id());
+            lg.seen.insert(ramp.id());
+            lg.clamp.insert(ramp.id());
+        }
+        let ids = [leaf.id(), ramp.id()];
+        let settled = |app: &App| {
+            let lg = app.world().resource::<LgImages>();
+            ids.iter().all(|id| lg.done.contains(id) && lg.gpu.contains(id))
+        };
+        for _ in 0..600 {
+            if settled(&app) { break; }
+            app.update();
+        }
+        assert!(settled(&app), "the first read's pictures were mipped and made GPU-only");
+        // The render world's extraction takes the GPU-only copies out of the main world (Assets::remove): a Removed each.
+        {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            assert!(images.remove(&leaf).is_some() && images.remove(&ramp).is_some(), "the first copies were in the main world to take");
+        }
+        app.update();
+        app.update();
+        {
+            let lg = app.world().resource::<LgImages>();
+            assert!(ids.iter().all(|id| !lg.done.contains(id) && !lg.gpu.contains(id) && !lg.clamped.contains(id)), "what was done for a picture is forgotten with it");
+        }
+        // The file read again: each fresh copy is a one-level Added of the same id.
+        let server = app.world().resource::<AssetServer>().clone();
+        app.world_mut().resource_mut::<Sent>().0.clear();
+        server.reload("tree.glb");
+        let arrived = |app: &App, id: AssetId<Image>| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id: i } if *i == id));
+        for _ in 0..600 {
+            if arrived(&app, leaf.id()) && arrived(&app, ramp.id()) { break; }
+            app.update();
+        }
+        assert!(arrived(&app, leaf.id()) && arrived(&app, ramp.id()), "both pictures arrived again: {:?}", server.load_state(&file));
+        for _ in 0..600 {
+            if settled(&app) { break; }
+            app.update();
+        }
+        assert!(settled(&app), "the second read's pictures were mipped and made GPU-only again");
+        let images = app.world().resource::<Assets<Image>>();
+        for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
+            let again = images.get(h).expect("the fresh copy is in the main world until the render world takes it");
+            assert!(again.texture_descriptor.mip_level_count > 1, "the second read's {name} has its chain");
+            assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "the second read's {name} is the render world's alone, not left in the main world");
+        }
+        let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+        assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the second read's ramp is clamped");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
     /// A .glb written before this row (PNG pictures, one level, no clamp in the file) still goes through `images`: its chains are built on
     /// the CPU and given back (a `Modified`, which `arrived_with_chain` leaves alone: the chain did not come in the file), so a picture
     /// no material holds yet keeps both worlds' usage, and a light ramp a material takes after its chain came back is clamped then, and
     /// only then made GPU-only.
     #[test]
     fn a_picture_written_before_its_chain_is_mipped_by_images_and_clamped_when_registered_late() {
-        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old");
+        // `images` does not run while the file loads: it builds chains on the task pool, and a fast pool would give one back before the
+        // assertion below (CI run 48430726079: six levels). The test starts it after the assertion, handing it the events of the file's
+        // two pictures the app already sent (a system that starts late would have lost them), so the order is the test's own.
+        let (mut app, dir, _file, leaf, ramp) = tree_app("--write-old", false);
         assert_eq!(app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf arrived").texture_descriptor.mip_level_count, 1);
+        let arrived: Vec<AssetEvent<Image>> = app.world().resource::<Sent>().0.iter()
+            .filter(|e| matches!(e, AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } if *id == leaf.id() || *id == ramp.id())).cloned().collect();
+        assert!(!arrived.is_empty(), "the file's pictures were announced");
+        for e in arrived {
+            app.world_mut().write_message(e);
+        }
+        app.world_mut().resource_mut::<ImagesOn>().0 = true;
         // The chains are built on the task pool and given back by `images`: this ends once both are given back, or stops by name the
         // first frame `images` holds no work while one is not back.
         let back = |app: &App| {

@@ -164,7 +164,7 @@ def test_a_model_that_draws_two_maps_takes_the_root_of_the_map_made():
     assert not ra.carry(dict(model='road024_00', map='route24'), placed, maps)        # another model: its own root (chain, then settle)
     # the committed table agrees: every model that draws two maps has one place, in whichever map it is read
     table = ra.json.load(open(ra.TABLE, encoding='utf-8'))['models']
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = ra.world_path()
     if os.path.exists(world):
         real = ra.world()
         by = {}
@@ -274,3 +274,16 @@ def test_ce10_a_bridge_piece_is_never_cut_at_a_seam_between_two_models():
     import area_rules
     assert area_rules.seam_cuts('tree', True) and not area_rules.seam_cuts('tree', False)
     assert not area_rules.seam_cuts('bridge', True)          # the deck and its rails run on past the seam to the other model's pieces
+
+
+def test_cm1_a_cave_mouth_leaves_the_rock_round_its_door_to_the_fills():
+    # receipts 12-06 #6 (Cerulean Cave): FireRed draws the mouth at (1,12) in rock; the stand-in's box takes no blocked cell out of the fills
+    import world_fit
+    wall = lambda x0, x1, z0, z1: [('n', 'bldg_wall01', ((x0, 0.0, z0), (x1, 1.0, z0), (x1, 0.0, z1))),
+                                   ('n', 'bldg_wall01', ((x0, 0.0, z0), (x0, 1.0, z1), (x1, 0.0, z1)))]
+    house, mouth = dict(path='letsgo/m_0.glb', building=True), dict(path='letsgo/m_1.glb', building=True, mouth=True)
+    scenes = [(house, wall(5.6, 7.4, 0.6, 2.4)), (mouth, wall(-0.4, 2.4, 0.6, 2.4))]
+    fm = fm_of(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX'])
+    assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4, 1.0)]          # the box's fifth number is its roof height (D-862): the walls' top
+    cells = world_fit.building_cells(fm, world_fit.body_boxes(scenes))
+    assert cells == {(6, 1), (6, 2), (7, 1), (7, 2)}          # the house's cells only: none of the mouth's

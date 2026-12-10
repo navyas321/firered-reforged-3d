@@ -8,8 +8,9 @@
 //! - `look`: the compass direction the camera looks in, in degrees: 0 north, 90 east, 180 south, 270 west;
 //! - `pitch`: radians above the horizon (the game's own is 0.42; the player can reach 0.05 to 1.2);
 //! - `boom`: optional, the camera's distance from the player in tiles (the game's own is 4.6);
-//! - `wait`: optional, seconds before the picture of a shot on the same map as the one before (people walking:
-//!   pictures about a second apart, 0.9.0 C-3); otherwise the camera's settling time.
+//! - `wait`: optional, content: the moment of the picture, seconds after the shot is placed (people walking: pictures about a second apart,
+//!   0.9.0 C-3). No shot waits a time for its place: a picture is asked for only once the place's scenery is drawn (the game's
+//!   own signal, `scenery_loaded`), and taken once the render side has it on the GPU (#730, `flat_check::PendingShot`).
 //!
 //! - `window`: optional, true takes the whole window (the field's HUD and the darkness of a dark map, darkness.rs, which are
 //!   not part of the scene's own picture) instead of the scene's picture;
@@ -17,6 +18,9 @@
 //! - `flags`: optional, a list of flag numbers set before the shot (a story state a picture needs: the National POKeDEX, a switch pressed).
 //! - `follower`: optional, a kind's name (PIKACHU): it is the party's lead and the Pokemon that follows, and stands beside the player on the
 //!   side the camera's right is, as the game's own follower does after a walk (the party is that one Pokemon);
+//! - `surf`: optional, a kind's name (LAPRAS): the party is that one Pokemon and the player rides it on the water at the shot's place, as a
+//!   player who comes into a map standing on surfable water is surfing (overworld.c GetAdjustedInitialTransitionFlags, surf.rs `keep`); the
+//!   place must be surfable water;
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -32,12 +36,8 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
 use std::path::PathBuf;
 
-/// Seconds before the first picture (the area models and every texture load), and before each next one (a new
-/// map: its pieces are made and drawn; the same map: the camera settles).
-pub(super) const FIRST: f32 = 14.;
-pub(super) const NEW_MAP: f32 = 5.;
-const SAME_MAP: f32 = 1.6;
-const AFTER: f32 = 0.6;
+/// Exit code of a run whose place has a scene file that can never load (`SceneryLoaded::failed`): named, never waited for.
+const SCENE_FAILED: i32 = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Shot {
@@ -59,12 +59,17 @@ pub(super) struct Shot {
     pub flags: Vec<u16>,
     /// The kind that follows the player in this picture (`SPECIES_` name without the prefix).
     pub follower: Option<String>,
+    /// The kind the player rides on the water in this picture (`SPECIES_` name without the prefix).
+    pub surf: Option<String>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
 #[derive(Resource, Default)]
 pub(super) struct ViewOverride {
     pub boom: Option<f32>,
+    /// A script turned the camera (ride_smoke's tour views): the camera goes there at once, with no easing, and clears this on that frame
+    /// (presentation.rs). Once it is clear the camera is at rest where it was sent: a picture may be asked for.
+    pub cut: bool,
     /// A picture of a room taken close (a hidden run's own, service_smoke.rs): the point the fixed camera looks at and how
     /// many cells high its view is, in place of the whole room.
     pub frame: Option<(Vec3, f32)>,
@@ -81,8 +86,11 @@ pub(super) struct WorldShots {
     taken: bool,
     /// Ways through the fade had seen when the shot was placed.
     fades: u32,
-    first: bool,
+    /// Every picture is taken and the run's end is asked for.
+    done: bool,
     probe: bool,
+    /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
+    failed: bool,
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -109,6 +117,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 lit: s["lit"].as_bool(),
                 ship: s["ship"].as_bool().unwrap_or(false),
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
             })
         })
@@ -131,7 +140,7 @@ impl WorldShots {
             Vec::new()
         });
         let _ = std::fs::create_dir_all(&dir);
-        Self { dir: Some(dir), shots, first: true, probe: args.iter().any(|a| a == "--sky-probe"), ..default() }
+        Self { dir: Some(dir), shots, probe: args.iter().any(|a| a == "--sky-probe"), ..default() }
     }
     pub fn active(&self) -> bool {
         self.dir.is_some()
@@ -182,6 +191,42 @@ pub(super) fn with_follower(
     Ok(())
 }
 
+/// The people, the follower and the ridden Pokemon in the picture whose models are still loading (`Character::pictured_pending`): indoors
+/// every one, outdoors those within the fade's `VIEW_CELLS` of the player, as the arrival fade counts the people it waits for (fade.rs
+/// `people_waiting`). The ridden one stands at the player, so it is always in view (a `surf` shot's LAPRAS).
+pub(super) fn people_loading<'a>(people: impl Iterator<Item = (&'a super::models::Character, Vec3)>, s: &Simulation) -> usize {
+    let indoors = s.world.map(&s.game.map).indoor;
+    people.filter(|(c, at)| c.pictured_pending() && (indoors || at.xz().distance(s.displayed.xz()) <= super::fade::VIEW_CELLS)).count()
+}
+
+/// A shot's `surf`: `kind` is the party's one Pokemon and the player rides it on the water he stands on (surf.rs: a player standing on surfable
+/// water is surfing, on the party Pokemon that carries him). An error, and nothing changed, when the place is not surfable water.
+pub(super) fn on_water(
+    session: &mut super::persistence::Session,
+    kind: &str,
+    game: &mut firered_native_prototype::Game,
+    world: &firered_native_prototype::World,
+) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    use firered_native_prototype::field_move::Doer;
+    use firered_native_prototype::surf::Surfer;
+    let here = world.map(&game.map);
+    if !firered_native_prototype::surfable_behavior(here.behavior(game.position)) {
+        return Err(format!("{} {:?} is not water to surf on", game.map, game.position));
+    }
+    let super::persistence::Session { data, state, .. } = session;
+    let species = *data.ids.get(&format!("SPECIES_{kind}")).ok_or(format!("no kind {kind}"))?;
+    if state.party.len() != 1 || state.party[0].species != species {
+        let mon = Pokemon::create(data, &mut state.rng, species, 40, 31, None, OtId::Player, state.trainer_id)?;
+        state.party.clear();
+        state.party.push(mon);
+    }
+    game.elevation = here.elevation(game.position);
+    game.mount = None;
+    game.surf = Surfer::of(Doer::Team(0), &state.party);
+    Ok(())
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -196,17 +241,22 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     mut clear: ResMut<ClearColor>,
     fade: Res<super::fade::Fade>,
+    loaded: Res<super::scenery_loaded::SceneryLoaded>,
+    people: Query<(&super::models::Character, &GlobalTransform)>,
 ) {
     let w = &mut *w;
     let Some(dir) = w.dir.clone() else { return };
+    if w.failed {
+        return;
+    }
     if w.probe {
         clear.0 = PROBE;
         p.effects = false;
     }
     let Some(shot) = w.shots.get(w.index).cloned() else {
-        if w.since >= 0. {
+        if !w.done {
             println!("world shots: {} pictures in {}", w.shots.len(), dir.display());
-            w.since = -1.;
+            w.done = true;
             // A flat picture among them is a failed capture (flat_check): the exit code says so.
             exit.write(super::flat_check::exit_code());
         }
@@ -235,15 +285,33 @@ pub(super) fn drive(
         }
         w.fades = fade.count;
         s.free.position = [x, z];
+        // No slide from where the last shot stood (main.rs draws between two ticks of a short move): he stands at the shot's place.
+        s.free_prev = None;
+        // The camera goes to the shot's view at once, with no easing (presentation.rs takes the cut on the next camera update); the picture
+        // waits until it has (below). A move of three tiles or less, or a turn on the spot, would otherwise ease in under the picture.
+        view.cut = true;
         s.game.position = Cell(x.round() as i32, z.round() as i32);
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
         // The player faces the way the camera looks, as when walking away from it.
         s.free.yaw = p.angle + std::f32::consts::PI;
         view.boom = shot.boom;
+        // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
             if let Err(e) = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, [x, z], shot.look) {
-                println!("world shots: {}: {e}", shot.name);
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
+            }
+        }
+        if let Some(kind) = &shot.surf {
+            let Simulation { game, world, .. } = &mut *s;
+            if let Err(e) = on_water(&mut session, kind, game, world) {
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
             }
         }
         match shot.lit {
@@ -251,8 +319,7 @@ pub(super) fn drive(
             Some(false) => firered_native_prototype::flash::reset(&mut session.state),
             None => {}
         }
-        w.wait = if w.first { FIRST } else if new_map { NEW_MAP } else { shot.wait.unwrap_or(SAME_MAP) };
-        w.first = false;
+        w.wait = shot.wait.unwrap_or(0.);
         w.placed = true;
         w.taken = false;
         w.since = 0.;
@@ -266,18 +333,34 @@ pub(super) fn drive(
         // when a place's first frames had it start again at the player.
         let _ = with_follower(&mut session, kind, &mut follow.trail, &s.game.map, s.free.position, shot.look);
     }
-    // A shot entered through a warp is taken at the first frame after its fade has lifted (and not before the fade began).
-    let ready = if shot.through { fade.count > w.fades && fade.alpha() == 0. && fade.lifted() } else { w.since >= w.wait };
+    // A scene file of the place that failed to load never arrives: the run ends and names it (no wait for a time to pass).
+    if loaded.map == s.game.map && !loaded.failed.is_empty() {
+        eprintln!("world shots: {}: the scenery of {} can never be drawn: {}", shot.name, s.game.map, loaded.failed.join(", "));
+        w.done = true;
+        w.index = w.shots.len();
+        exit.write(AppExit::from_code(SCENE_FAILED as u8));
+        return;
+    }
+    // The picture is asked for once the place's scenery is drawn (every scene file of the drawn maps loaded with what it needs,
+    // made, fitted and shown: SceneResidency's pending is 0 and more, `scenery_loaded::track`). A shot entered through a warp
+    // waits for the same signal and also for its fade to have lifted: the fade lifts on its own hold, whether the scenes are in
+    // or not, so it never stands for them. `flat_check` then takes the picture once the render side has uploaded everything
+    // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
+    // (0.9.0 C-3), counted from when the shot is placed.
+    let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
+    // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
+    // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
+    let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
+    let file = dir.join(format!("{}.png", shot.name));
     if !w.taken && ready {
-        let file = dir.join(format!("{}.png", shot.name));
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
             crate::flat_check::shoot_image(&mut c, target.0.clone(), file);
         }
         w.taken = true;
-        w.since = 0.;
-    } else if w.taken && w.since >= AFTER {
+    } else if w.taken && super::flat_check::captured(&file) {
+        // The next place only once this picture is captured and saved (its file written): the camera never moves under it.
         w.index += 1;
         w.placed = false;
     }
@@ -298,7 +381,8 @@ mod tests {
     }
 
     /// The shots files of the looks (`shots/*.json`, the stills of a design as data): each goes through the game's own parser, names a map the
-    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another.
+    /// game has and a cell inside it, faces a compass direction, says in words what must be seen, and shares no picture name with another;
+    /// a shot that rides on the water stands where the game lets him surf.
     #[test]
     fn the_shots_files_of_the_looks_are_data_the_game_takes() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -321,6 +405,12 @@ mod tests {
                 assert!(map.in_bounds(Cell(shot.x.round() as i32, shot.z.round() as i32)), "{at}: ({}, {}) is outside {}", shot.x, shot.z, shot.map);
                 assert!([0., 90., 180., 270.].contains(&shot.look), "{at}: the facing is not a compass direction");
                 assert!(r["must"].as_str().is_some_and(|m| m.trim().len() > 10), "{at}: it does not say what must be seen");
+                // A ride on the water is taken where the game lets him surf (on_water refuses any other place and ends the run).
+                if shot.surf.is_some() {
+                    let (m, x, z) = resolve(&world, &shot.map, shot.x, shot.z);
+                    let cell = Cell(x.round() as i32, z.round() as i32);
+                    assert!(firered_native_prototype::surfable_behavior(world.map(&m).behavior(cell)), "{at}: {m} {cell:?} is not water to surf on");
+                }
             }
         }
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
@@ -376,6 +466,149 @@ mod tests {
         with_follower(&mut session, "PIKACHU", &mut trail, "cerulean", head, 0.).unwrap();
         assert_eq!(session.state.party.len(), 1);
         assert!(!trail.moving(), "it stands, it does not walk on the spot");
+    }
+
+    /// Through the real shot path (`drive`, `flat_check::shoot_image`, its `PendingShot` and `release_shots`, the capture observers): no
+    /// picture is asked for while the place's scenery is not drawn, however much time passes (no time stands in for the game's signal), nor
+    /// on the signal of another map, nor while the camera has not taken the cut to the shot's view; it is asked for the frame both hold; and
+    /// the camera moves to the next place only once that picture is captured and saved. The next shot is entered through a warp into
+    /// another map: it also waits for that warp's fade. (The test has no camera system: the step `presentation::animate` does each frame,
+    /// taking the cut, is done by hand where the test says so.)
+    #[test]
+    fn a_shot_is_asked_for_only_once_its_scenery_is_drawn_and_the_next_waits_for_its_picture() {
+        use super::super::scenery_loaded::SceneryLoaded;
+        use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let dir = std::env::temp_dir().join(format!("fr3d-shot-drawn-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
+        let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
+            {"name": "b", "map": "route1", "x": 12, "z": 20, "look": 90, "pitch": 0.42, "through": true}]"#).unwrap();
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Default::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(Preferences::load(Default::default()))
+        .insert_resource(WorldShots { dir: Some(dir.clone()), shots, ..default() })
+        .init_resource::<ViewOverride>()
+        .init_resource::<super::super::follow_field::Follow>()
+        .insert_resource(display::SceneTarget(Handle::default()))
+        .init_resource::<Time<Real>>()
+        .init_resource::<ClearColor>()
+        .init_resource::<super::super::fade::Fade>()
+        .init_resource::<SceneryLoaded>()
+        .add_message::<AppExit>()
+        .add_systems(PreUpdate, drive)
+        .add_systems(Last, super::super::flat_check::release_shots);
+        let second = |app: &mut App| {
+            app.world_mut().resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_secs(1));
+            app.update();
+        };
+        let stills = |app: &mut App| app.world_mut().query::<&Screenshot>().iter(app.world()).count();
+        let position = |app: &App| app.world().resource::<Simulation>().free.position;
+        // What presentation::animate does on its next frame: it takes the cut (std::mem::take) and stands the camera at the shot's view.
+        let take_cut = |app: &mut App| std::mem::take(&mut app.world_mut().resource_mut::<ViewOverride>().cut);
+        second(&mut app);
+        assert_eq!(position(&app), [12., 8.], "the first shot is placed");
+        assert!(app.world().resource::<ViewOverride>().cut, "the camera is sent to the shot's view at once (a cut, no easing)");
+        // The scenery drawn but the camera not yet at the view (its cut not taken): no picture.
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        for _ in 0..3 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), 0, "the scenery is drawn but the camera has not taken its cut: no picture");
+        assert!(take_cut(&mut app));
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded::default();
+        for _ in 0..120 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), 0, "two minutes pass and the scenery is not drawn: no picture is asked for");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), 0, "the scenery of another map is drawn, not this one's: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), 1, "asked for the frame its scenery is drawn (the camera at the view), and taken with nothing left to upload");
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!((stills(&mut app), position(&app)), (1, [12., 8.]), "the camera stays until the picture is captured");
+        let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).unwrap();
+        let (w, h) = (64u32, 64u32);
+        let pixels: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, 128, 255]).collect();
+        let image = Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            pixels,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image });
+        assert!(dir.join("a.png").exists(), "the capture observers wrote the picture");
+        second(&mut app);
+        second(&mut app);
+        assert_eq!(position(&app), [12., 20.], "captured and saved: the next shot is placed");
+        {
+            let s = app.world().resource::<Simulation>();
+            assert_eq!(s.game.map, "route1", "the warp took him into the next shot's map (Simulation::place)");
+            assert!(s.went_through, "entered through a warp: the fade runs");
+        }
+        assert!(take_cut(&mut app), "the next shot's cut, taken");
+        // The next shot is entered through a warp: neither its fade having lifted nor its scenery being drawn alone asks for it.
+        let taken = stills(&mut app);
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), taken, "the scenery is drawn but the warp's fade has not run: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: false, ..default() };
+        app.world_mut().resource_mut::<super::super::fade::Fade>().count += 1;
+        for _ in 0..10 {
+            second(&mut app);
+        }
+        assert_eq!(stills(&mut app), taken, "the fade has lifted but the scenery is not drawn: no picture");
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
+        second(&mut app);
+        assert_eq!(stills(&mut app), taken + 1, "the fade has lifted and the scenery is drawn: asked for");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A shot with `surf` puts the player on the water on the party's one Pokemon of that kind; on land it is refused and nothing changes.
+    #[test]
+    fn a_shot_with_surf_has_the_player_ride_that_pokemon_on_the_water() {
+        let shots = parse(r#"[{"name": "s", "map": "route19", "x": 12, "z": 20, "look": 0, "pitch": 0.3, "surf": "lapras"}]"#).unwrap();
+        assert_eq!(shots[0].surf.as_deref(), Some("LAPRAS"));
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "route19");
+        let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", std::process::id()));
+        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        // Route 19's first rows are Fuchsia's beach (land); row 20 is open sea.
+        game.position = Cell(10, 1);
+        assert!(on_water(&mut session, "LAPRAS", &mut game, &world).is_err(), "land is no water to surf on");
+        assert!(game.surf.is_none());
+        game.position = Cell(12, 20);
+        on_water(&mut session, "LAPRAS", &mut game, &world).unwrap();
+        let party = &session.state.party;
+        assert_eq!(party.len(), 1);
+        assert_eq!(session.data.species_id_name(party[0].species), "LAPRAS");
+        let surf = game.surf.expect("he rides on the water");
+        assert_eq!((surf.species, surf.slot), (party[0].species, 0));
+        assert!(surf.still(party), "the game keeps him on it: the Pokemon in that slot is the one he rides");
     }
 
     #[test]

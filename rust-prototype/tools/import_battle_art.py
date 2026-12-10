@@ -4,6 +4,8 @@ them; and the town map."""
 import hashlib, json, os, struct, sys, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 try:
     import numpy as np
 except ImportError:   # the pictures are then made pixel by pixel, as before (the files are the same)
@@ -41,13 +43,13 @@ def pixel_rows(tiles,colors,place,shift):
 if np is not None:
     PICTURE_BYTE,PICTURE_SHIFT=pixel_tables(64,64,lambda x,y:((y//8)*8+x//8)*32+(y%8)*4+(x%8)//2)
     ICON_BYTE,ICON_SHIFT=pixel_tables(32,64,lambda x,y:((y%32//8)*4+x//8+(y//32)*16)*32+(y%8)*4+(x%8)//2)
-def picture(rom,out,name,species,table,ptr,palptr):
-    """One 64 by 64 picture (4 bits a pixel, its own 16 colours, colour 0 clear) as a PNG file in the folder; its record."""
+def picture(rom,out,name,species,table,ptr,palptr,frame=0,palette=0):
+    """One 64 by 64 picture (4 bits a pixel, its own 16 colours, colour 0 clear) as a PNG file in the folder; its record. `frame` is the
+    picture's place in its sheet (2048 bytes each) and `palette` its 16 colours' place in the palette block (32 bytes each): a kind
+    with forms keeps them in a row (CASTFORM's four looks, DEOXYS's two Formes: `forms_art`); every other kind's are the first."""
     tiles=lz(rom,ptr);pal=lz(rom,palptr)
-    # A palette block is one or more whole 16-colour palettes: a kind with forms keeps one for each (CASTFORM's four, normal first:
-    # gBattleStruct->castformPalette[0] is what a battle loads first), so the first 16 colours are the picture's.
-    assert len(tiles)>=2048 and len(pal)>=32 and len(pal)%32==0
-    pal=pal[:32]
+    assert len(tiles)>=2048*(frame+1) and len(pal)>=32*(palette+1) and len(pal)%32==0,(name,len(tiles),len(pal))
+    tiles=tiles[2048*frame:2048*(frame+1)];pal=pal[32*palette:32*(palette+1)]
     values=struct.unpack('<16H',pal)
     colors=[tuple(((v>>s)&31)*255//31 for s in [0,5,10])+(255 if i else 0,) for i,v in enumerate(values)]
     pixels=pixel_rows(tiles,colors,PICTURE_BYTE,PICTURE_SHIFT) if np is not None else bytearray()
@@ -118,6 +120,40 @@ def species_art(rom,symbols,out,kinds,first_ten=True):
             attempt(key+suffix+'_shiny',lambda:picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr))
         attempt(key+'_icon',lambda:mon_icon(rom,out,key+'_icon',species,symbols))
     return records
+# FireRed's own forms (src/fr_forms.rs), each drawn as FireRed draws it, under the key the game asks for (fr_forms: unown::key,
+# castform::Look::key, deoxys::KEY), with the same five files as a kind (front, back, shiny front, shiny back; icons below):
+#   UNOWN's letters B to Z, ! and ?: species numbers 413 to 439 (SPECIES_UNOWN_B = NUM_SPECIES + 1 to SPECIES_UNOWN_QMARK = NUM_SPECIES + 27,
+#     include/constants/species.h 425-451), each with its own pictures, palettes and party icon in the same tables (LoadSpecialPokePic,
+#     decompress.c 85-97; gMonIconTable, pokemon_icon.c 442-468). The letter A is UNOWN's own (`unown`).
+#   CASTFORM's sunny, rainy and snowy looks: its picture sheets are the four looks' pictures in a row (normal, sunny, rainy, snowy:
+#     graphics_file_rules.mk 29-39) and its palette blocks the four looks' palettes in the same order (40-44); a battle shows look n with
+#     frame n (StartSpriteAnim(..., gBattleMonForms), battle_controller_opponent.c 1078; battle_anim_effects_3.c 2264) and palette n
+#     (castformPalette[gBattleMonForms], battle_gfx_sfx_util.c 354-359). Its party icon is the kind's (one icon, CASTFORM's).
+#   DEOXYS's ATTACK Forme: its sheets hold the Normal Forme, then the ATTACK Forme, and FireRed draws the second (DuplicateDeoxysTiles copies
+#     it over the first, decompress.c 108-112). The plain `deoxys` files keep the first, the Normal Forme. Its party icon is the kind's.
+# (the letter's key word, its SPECIES_UNOWN_ constant's end)
+UNOWN_LETTERS=[(chr(c),chr(c).upper()) for c in range(ord('b'),ord('z')+1)]+[('exclamation','EMARK'),('question','QMARK')]
+CASTFORM_LOOKS=('sunny','rainy','snowy')
+def forms_of(ids):
+    """FireRed's forms as (key, species number, frame, palette, icon species or None), from core.json's `ids`: UNOWN's 27 letters, CASTFORM's
+    three looks, DEOXYS's ATTACK Forme."""
+    out=[(f'unown_{word}',ids[f'SPECIES_UNOWN_{end}'],0,0,ids[f'SPECIES_UNOWN_{end}']) for word,end in UNOWN_LETTERS]
+    out+=[(f'castform_{look}',ids['SPECIES_CASTFORM'],i,i,None) for i,look in enumerate(CASTFORM_LOOKS,1)]
+    out.append(('deoxys_attack',ids['SPECIES_DEOXYS'],1,0,None))
+    return out
+def forms_art(rom,symbols,out,forms):
+    """The pictures of `forms` (forms_of's rows) as files in `out`, and the letters' icons; their records."""
+    records=[]
+    def pointer(table,species,stride):return struct.unpack_from('<I',rom,symbols[table]+stride*species)[0]-0x08000000
+    for key,species,frame,palette,icon in forms:
+        palptr,shinyptr=pointer('gMonPaletteTable',species,8),pointer('gMonShinyPaletteTable',species,8)
+        for suffix,table in (('_front','gMonFrontPicTable'),('','gMonBackPicTable')):
+            ptr=pointer(table,species,8)
+            records.append(picture(rom,out,key+suffix,species,table,ptr,palptr,frame,palette))
+            records.append(picture(rom,out,key+suffix+'_shiny',species,table,ptr,shinyptr,frame,palette))
+        if icon is not None:
+            records.append(mon_icon(rom,out,key+'_icon',icon,symbols))
+    return records
 def species_chunk(job):
     """One process's share of the kinds (species_art over `kinds`, the first ten left to the caller): the file is read here."""
     rom_path,symbols,out,kinds=job
@@ -125,16 +161,23 @@ def species_chunk(job):
 def species_art_pooled(rom_path,rom,symbols,out,kinds):
     """species_art made by every core but one (FR3D_IMPORT_WORKERS=1: by this one): the kinds in shares, each kind's files its own, the records
     joined in the kinds' own order, so the files and the records are those of one core."""
-    sys.path.insert(0,str(Path(__file__).resolve().parent/'letsgo'))
-    try:import par
-    finally:sys.path.remove(str(Path(__file__).resolve().parent/'letsgo'))
-    n=par.workers(len(kinds))
-    records=species_art(rom,symbols,out,[],first_ten=True)
-    if n<=1:return records+species_art(rom,symbols,out,kinds,first_ten=False)
-    step=max(1,-(-len(kinds)//(n*4)))
-    shares=[(str(rom_path),symbols,str(out),kinds[i:i+step]) for i in range(0,len(kinds),step)]
-    for part in par.run_ordered(species_chunk,shares,n):records.extend(part)
-    return records
+    # par lives in tools/letsgo, and its folder stays on sys.path while the pool runs: a worker process starts with this process's sys.path
+    # and imports par by name to unpickle its work. Run by a system Python (12-09, #775's rule-19 run on 3.10), the folder taken off before
+    # the pool started left every worker dead at start ("No module named 'par'") and this import waiting at no CPU. (Setup's embedded
+    # Python lists the folder in its ._pth, make_payload.py, so Setup's stage was not hit by this.)
+    letsgo=str(Path(__file__).resolve().parent/'letsgo')
+    sys.path.insert(0,letsgo)
+    try:
+        import par
+        n=par.workers(len(kinds))
+        records=species_art(rom,symbols,out,[],first_ten=True)
+        if n<=1:return records+species_art(rom,symbols,out,kinds,first_ten=False)
+        step=max(1,-(-len(kinds)//(n*4)))
+        shares=[(str(rom_path),symbols,str(out),kinds[i:i+step]) for i in range(0,len(kinds),step)]
+        for part in par.run_ordered(species_chunk,shares,n):records.extend(part)
+        return records
+    finally:
+        sys.path.remove(letsgo)
 def icon_png(tiles,palette):
     """A 32 by 64 PNG of an icon sheet: two frames of 32 by 32 (4 by 4 tiles in a sprite's order, 4 bits a pixel, colour 0 clear), the first on top."""
     assert len(tiles)>=0x400 and len(palette)==16
@@ -269,6 +312,107 @@ def town_map_symbols(path):
         if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
+# ---- weather fog (field_weather_effects.c FogHorizontal_*, field_weather.c) ----------------------------------------------------------
+# FOG_HORIZONTAL's picture: one 64 by 64 sprite sheet (gWeatherFogHorizontalTiles, 0x800 bytes of 4 bit tiles in 1D order, left pixel in the
+# low nibble, not compressed) in the weather palette (gDefaultWeatherSpritePalette, colour 0 clear). The picture is FireRed's own colours, opaque
+# where the sheet has a colour and clear where it has none; the screen blends it (BLDALPHA, weather_screen.rs) over the 5 by 4 lattice of the 20 sprites.
+FOG_FILE='weather_fog_horizontal.png'
+FOG_SYMBOLS=('gWeatherFogHorizontalTiles','gDefaultWeatherSpritePalette')
+def weather_fog_art(rom,symbols,out):
+    """The fog's picture as a PNG file in `out`: `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
+    where={}
+    for name in FOG_SYMBOLS:
+        found=symbols.get(name,())
+        assert len(found)==1,f'the symbol map has {len(found)} of {name}, not one'
+        where[name]=found[0]
+    palette=struct.unpack_from('<16H',rom,where['gDefaultWeatherSpritePalette'])
+    data=rom[where['gWeatherFogHorizontalTiles']:where['gWeatherFogHorizontalTiles']+0x800]
+    assert len(data)==0x800
+    def colour(v):
+        return tuple(((v>>sh)&31)*255//31 for sh in (0,5,10))
+    raw=bytearray()
+    for y in range(64):
+        raw.append(0)
+        for x in range(64):
+            tile=(y//8)*8+x//8
+            byte=data[tile*32+(y%8)*4+(x%8)//2]
+            v=(byte>>4) if (x%8)&1 else byte&15
+            raw.extend(colour(palette[v])+(255,) if v else (0,0,0,0))
+    def ch(kind,body):return struct.pack('>I',len(body))+kind+body+struct.pack('>I',zlib.crc32(kind+body))
+    png=b'\x89PNG\r\n\x1a\n'+ch(b'IHDR',struct.pack('>2I5B',64,64,8,6,0,0,0))+ch(b'IDAT',zlib.compress(bytes(raw)))+ch(b'IEND',b'')
+    out.mkdir(parents=True,exist_ok=True)
+    (out/FOG_FILE).write_bytes(png)
+    return dict(source='the horizontal fog as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in FOG_SYMBOLS},sha256=hashlib.sha256(png).hexdigest())
+# ---- weather fog end ---------------------------------------------------------------------------------------------------------------
+
+# ---- area map begin
+# ---- the POKeDEX's area map (pokedex_screen.c DexScreen_DrawMonAreaPage, pokedex_area_markers.c) ---------------------------------------------------
+# The area screen draws Kanto's map (12 by 9 tiles) and the seven islands' (4 by 3, or 4 by 4 tiles) as windows over BG2, and marks where a kind lives
+# with markers: sprites of the object window (the shapes of sMarkerTiles' 37 tiles) through which BG1, one red tile (tile 15 of the Pokedex's own
+# tiles, one colour of the file's palette), shows, blended 12/16 over 8/16 of the map. All of it is the player's own file's: the maps' tiles (4 bits a pixel, LZ77) with
+# the Pokedex palette (sKantoDexPalette, palette 0), the 37 marker tiles (the sMarkerTiles that CreatePokedexAreaMarkers loads), and the 88 by 16 ellipse behind
+# "AREA UNKNOWN" (sBlitTiles_WideEllipse, not compressed). Pictures are PNG; the markers' sheet is one column of 37 tiles, a clear pixel where the shape
+# has none.
+AREA_MAPS=(('kanto','sTilemap_AreaMap_Kanto',12,9),('island_1','sTilemap_AreaMap_OneIsland',4,3),('island_2','sTilemap_AreaMap_TwoIsland',4,3),
+    ('island_3','sTilemap_AreaMap_ThreeIsland',4,3),('island_4','sTilemap_AreaMap_FourIsland',4,4),('island_5','sTilemap_AreaMap_FiveIsland',4,4),
+    ('island_6','sTilemap_AreaMap_SixIsland',4,4),('island_7','sTilemap_AreaMap_SevenIsland',4,4))
+AREA_FILES=tuple(f'pokedex_area_{n}.png' for n,*_ in AREA_MAPS)+('pokedex_area_markers.png','pokedex_area_unknown.png','pokedex_area_colours.png')
+AREA_MARKER_TILES=37
+AREA_RED_TILE=15   # the BG1 tile the markers show through (CreatePokedexAreaMarkers fills BG1 with tile 15 of sKantoDexTiles): one colour, read from it
+def pokedex_area_art(rom,symbols,out):
+    """The area screen's pictures as PNG files in `out`; `symbols` maps a symbol name to every address (ROM offset) it has. Returns the record."""
+    def one(name):
+        assert len(symbols.get(name,()))==1,f'the symbol map has not exactly one {name}'
+        return symbols[name][0]
+    palette=[list(struct.unpack_from('<16H',rom,one('sKantoDexPalette')))][0]
+    def colour(v,alpha=255):return bytes([((v>>sh)&31)*255//31 for sh in (0,5,10)]+[alpha])
+    def tiles(data):
+        sheet=[]
+        for t in range(len(data)//32):
+            px=[]
+            for byte in data[t*32:t*32+32]:px.extend((byte&15,byte>>4))
+            sheet.append(px)
+        return sheet
+    def png(width,height,rows):
+        raw=bytearray()
+        for row in rows:raw.append(0);raw.extend(row)
+        return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>2I5B',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(bytes(raw)))+chunk(b'IEND',b'')
+    def window(sheet,wide,high,key=False):
+        """The tiles of a window in the order its tilemap puts them (row by row), as rows of RGBA bytes; colour 0 is the palette's own first colour, or clear
+        when `key` (a blit with colour key 0 leaves those pixels as they were)."""
+        assert len(sheet)==wide*high,f'{len(sheet)} tiles for {wide} by {high}'
+        return [b''.join(colour(palette[sheet[(y//8)*wide+x//8][(y%8)*8+x%8]],0 if key and sheet[(y//8)*wide+x//8][(y%8)*8+x%8]==0 else 255) for x in range(wide*8)) for y in range(high*8)]
+    pictures={}
+    for name,symbol,wide,high in AREA_MAPS:
+        pictures[f'pokedex_area_{name}.png']=png(wide*8,high*8,window(tiles(lz(rom,one(symbol))),wide,high))
+    # The marker tiles: the sMarkerTiles CreatePokedexAreaMarkers loads is the one its own literal pool points at.
+    pool=one('CreatePokedexAreaMarkers')
+    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+0x1C4,2)}
+    found=[a for a in symbols.get('sMarkerTiles',()) if a in words]
+    assert len(found)==1,'sMarkerTiles is not in the literal pool of CreatePokedexAreaMarkers'
+    marks=tiles(lz(rom,found[0]));assert len(marks)==AREA_MARKER_TILES,f'{len(marks)} marker tiles'
+    pictures['pokedex_area_markers.png']=png(8,8*AREA_MARKER_TILES,[b''.join(bytes([255,255,255,255 if marks[t][y*8+x] else 0]) for x in range(8)) for t in range(AREA_MARKER_TILES) for y in range(8)])
+    # "AREA UNKNOWN"'s ellipse (BlitBitmapRectToWindow: window.c 321-334 passes colour key 0, so its colour 0 pixels are not blitted): 88 by 16 pixels, 11 by 2 tiles.
+    ellipse=tiles(rom[one('sBlitTiles_WideEllipse'):one('sBlitTiles_WideEllipse')+0x2C0])
+    pictures['pokedex_area_unknown.png']=png(88,16,window(ellipse,11,2,True))
+    # The two colours the screen needs besides the pictures: the red of the BG1 tile the markers show through (tile 15, one colour), and what a marker past a
+    # map window's edge is blended over: BG3, which DexScreen_DrawMonAreaPage fills with tile 1 everywhere (pokedex_screen.c 928) and frames at tile
+    # rows 2 to 17 with tile 1 inside (3000-3019: interior rows 3 to 16, the bottom edge row 17 is tile 5 flipped vertically), from sKantoDexTiles
+    # under BG palette 0 (sKantoDexPalette, 927). A marker reaches only the interior (ROUTE_25's top rows) and the bottom edge's first two rows
+    # (the Tanoby chambers'), so the layer under it is tile 1 and tile 5's last two rows: read from the file, and asserted to be one colour.
+    bg=tiles(lz(rom,one('sKantoDexTiles')))
+    reds={bg[AREA_RED_TILE][i] for i in range(64)}
+    assert len(reds)==1,f'BG1 tile {AREA_RED_TILE}, the one the markers show through, is not one colour: {sorted(reds)}'
+    red=reds.pop()
+    under={bg[1][i] for i in range(64)}|{bg[5][y*8+x] for y in (6,7) for x in range(8)}
+    assert len(under)==1,f'the layer under the markers is not one colour: {sorted(under)}'
+    pictures['pokedex_area_colours.png']=png(2,1,[colour(palette[red])+colour(palette[(back:=under.pop())])])
+    assert tuple(pictures)==AREA_FILES
+    out.mkdir(parents=True,exist_ok=True)
+    for name,data in pictures.items():(out/name).write_bytes(data)
+    return dict(source='the POKeDEX area map as FireRed draws it',red=[c for c in colour(palette[red])[:3]],backdrop=[c for c in colour(palette[back])[:3]],
+        files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
+# ---- area map end ------------------------------------------------------------------------------------------------------------------------------
 
 # ---- The Game Corner's slot machines (FireRed's slot machine source and its graphics/slot_machine/firered) ------------------------------------------
 # The machine's pictures are `static const` data of that source, so the symbol map names them (several statics share a name:
@@ -347,7 +491,10 @@ def main():
     out=ROOT/'assets/battle';out.mkdir(parents=True,exist_ok=True)
     records=[]
     # BL-3026 and 0.21.0 (PIC-152-386, ICON-1-386): every kind's front and back picture in its normal and shiny colours, and its party icon.
-    records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids'])))
+    ids=json.loads(Path(game_data.data_file('core.json',ROOT)).read_text(encoding='utf-8'))['ids']
+    records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(ids)))
+    # battle-152-plus-pictures-census: FireRed's own forms (UNOWN's letters, CASTFORM's looks, DEOXYS's ATTACK Forme), each under its key.
+    records.extend(forms_art(rom,symbols,out,forms_of(ids)))
     # Recipe 4: FireRed's own picture of the Pokemon Tower's unidentified GHOST (the ghost case of the opponent's picture load,
     # DecompressGhostFrontPic): a 64 by 64 picture and its palette, each one compressed block of the file, named by its symbol.
     records.append(picture(rom,out,'ghost_front',0,'gGhostFrontPic',symbols['gGhostFrontPic'],symbols['gGhostPalette']))
@@ -399,7 +546,9 @@ def main():
     slot_path=out/'slot_machine.json';slot_path.write_text(json.dumps(slot,separators=(',',':'))+'\n')
     # BL-3157: every record comes from the player's own file, so the record is untracked (no tracked provenance file).
     town_map=town_map_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
-    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,
+    area_map=pokedex_area_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    fog=weather_fog_art(rom,town_map_symbols(ROOT/'data/symbols'/SYMBOLS),out)
+    (ROOT/'data/rom-check-battle-art.json').write_text(json.dumps(dict(rom_sha1=hashlib.sha1(rom).hexdigest(),sprites=records,mails=mails,town_map=town_map,pokedex_area=area_map,weather_fog=fog,
         slot_machine=dict(symbols=slot['symbols'],output_sha256=hashlib.sha256(slot_path.read_bytes()).hexdigest())),indent=2)+'\n')
     print(f'Extracted {len(records)} original battle pictures, {len(mails)} mail cards, the slot machine pictures and the town map; transparent native UI art.')
 

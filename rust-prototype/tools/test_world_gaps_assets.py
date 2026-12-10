@@ -24,22 +24,25 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+import game_data  # noqa: E402
 import world_gaps_report as r  # noqa: E402
 
 
 def report(assets):
     out = os.path.join(assets, '..', 'world-gaps-test.json')
     md = os.path.join(assets, '..', 'world-gaps-test.md')
-    r.main(['--world', os.path.join(ROOT, 'data', 'world.json'), '--assets', assets, '--out', md, '--json', out])
+    r.main(['--world', game_data.data_file('world.json', ROOT), '--assets', assets, '--out', md, '--json', out])
     return json.load(open(out, encoding='utf-8'))
 
 
 def counts(m):
     # D-260: an invisible wall is a blocked cell with a side one meets it from that nothing drawn covers (wall_faces.py): none on any map.
-    return dict(invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
+    # No invisible walls: a blocked cell nothing drawn covers (report section (a)) is a gap on every map; the known list is empty.
+    return dict(blocked_not_drawn=len(m['blocked_not_drawn']), invisible_walls=len({tuple(f['tile']) for f in m['faces']}), open_looks_blocked=len(m['open_looks_blocked']),
                 doors_not_known=sum(1 for d in m['doors'] if not isinstance(d['door'], list)),
                 ledges_without_lip=sum(1 for x in m['ledges'] if not x['lip']),
-                ledges_without_drop=sum(1 for x in m['ledges'] if x['drop'] < 0.45),
+                ledges_without_drop=sum(1 for x in m['ledges'] if not x['stepped']),
                 # The census (design VERMILION-harbour-fix): A walkable under water, D water drawn as land, E water under two seas, F walkable with
                 # no Let's Go ground. Cells per class; a count that grows fails.
                 **{f'census_{c}': sum(g['cells'] for g in m.get('census', {}).get(c, [])) for c in 'ADEF'})
@@ -76,7 +79,7 @@ def check(rep, known, scenery, assets):
     for i, m in rep['maps'].items():
         for f in m['filled']:
             x, z = f.get('at', f['tile'])
-            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0
+            reach = f.get('reach', r.BUSH_REACH) * f.get('size', 1.0) if f['kind'] == 'bush' else 0.0   # a round_bush stands on its own cell, full size: M1 gives way to it (lead, 12-08)
             for b in m['buildings']:
                 if r.box_gap(x, z, b) < reach - 1e-3 or (b[0] <= x <= b[1] and b[2] <= z <= b[3]):
                     bad.append(f"{i}: a {f['kind']} filler of {f['tile']} at {[x, z]} reaches into a building ({b})")
@@ -85,7 +88,7 @@ def check(rep, known, scenery, assets):
     for i, e in scenery.items():
         h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
         m = rep['maps'][i]
-        world = json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))
+        world = json.load(open(game_data.data_file('world.json', ROOT), encoding='utf-8'))
         fm = next(x for x in world['maps'] if x['id'] == i)
         sys.path.insert(0, os.path.join(HERE, 'letsgo'))
         import world_fit
@@ -106,7 +109,7 @@ def check(rep, known, scenery, assets):
 
 def main(argv):
     assets = os.path.abspath(argv[1] if len(argv) > 1 else os.path.join(ROOT, 'output', 'assets'))
-    if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(os.path.join(ROOT, 'data', 'world.json')):
+    if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(game_data.data_file('world.json', ROOT)):
         print('skipped: no imported world here (needs your own game files)')
         return 0
     sys.path.insert(0, os.path.join(HERE, 'letsgo'))

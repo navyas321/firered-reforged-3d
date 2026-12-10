@@ -25,6 +25,8 @@ class Models:
     def aparts(self, rec):
         return self.parts
 
+    boxes = aparts      # (Models.boxes: building_of and building_area read the boxes of the parts)
+
 
 def two_touching_buildings(map_a, map_b):
     """A house (x 0..6) and a Center (x 6..12) whose walls touch at x 6: each with its own door part."""

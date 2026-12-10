@@ -2,15 +2,19 @@
 counted here straight from the pinned map.json and scripts.inc files, not from the importer's own report.
 Run from rust-prototype after the importers: python -I tools/test_world_objects.py"""
 import json
+import os
 import pathlib
 import re
+import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data  # noqa: E402
 MAPS = ROOT / 'reference/pokefirered/data/maps'
-world = json.loads((ROOT / 'data/world.json').read_text(encoding='utf-8'))
-actors = json.loads((ROOT / 'data/actors.json').read_text(encoding='utf-8'))
-core = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))
-report = json.loads((ROOT / 'data/world-report.json').read_text(encoding='utf-8'))
+world = json.loads(pathlib.Path(game_data.data_file('world.json', ROOT)).read_text(encoding='utf-8'))
+actors = json.loads(pathlib.Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))
+core = json.loads(pathlib.Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))
+report = json.loads(pathlib.Path(game_data.data_file('world-report.json', ROOT)).read_text(encoding='utf-8'))
 original = {m['id']: json.loads((MAPS / m['source'] / 'map.json').read_text(encoding='utf-8')) for m in world['maps']}
 by_const = {json.loads(p.read_text(encoding='utf-8'))['id']: p.parent.name for p in MAPS.glob('*/map.json')}
 imported = {m['source']: m for m in world['maps']}
