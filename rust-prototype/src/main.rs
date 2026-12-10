@@ -52,6 +52,8 @@ mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+#[cfg(all(test, feature = "shader-check"))]
+mod shader_compile;
 mod evolution_screen;
 mod trade_cable;
 mod trade_cable_screen;
@@ -531,7 +533,22 @@ impl Simulation {
     /// set only the tile left free movement on the old map, where every step was blocked), and the
     /// screen cuts to the new place instead of sliding there. Every way to another place goes through
     /// here (BL-2935): doors and stairs, scripted warps, whiteout, I'm stuck and loading a save.
+    ///
+    /// A placement onto the map the player is already on counts as a map load, as a warp onto the same map does (FireRed's LoadMapFromWarp
+    /// reloads the map and every object event with it, so a person never stands on, or steps into, the player's cell): `Game::warps` goes up, and
+    /// the field loads the map's people afresh. One rule for every caller, a run's placement included.
     pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
+        if self.game.map == map {
+            self.game.warps = self.game.warps.wrapping_add(1);
+        }
+        self.put(map, cell, facing);
+    }
+    /// A landing from the sky (flight's fall, FL-13): the map is already drawn under him and he comes down on it, so this is movement and not a
+    /// warp. The map's people keep their cells and no entry script runs: the same placement as `place`, without the warp count.
+    pub(crate) fn land(&mut self, map: &str, cell: Cell) {
+        self.put(map, cell, None);
+    }
+    fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {
@@ -952,7 +969,7 @@ fn main() {
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
         }
@@ -960,13 +977,13 @@ fn main() {
     // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_scenery(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_items(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     let pos = cell_position(game.position);
@@ -1840,8 +1857,9 @@ fn input(
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
         if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         }
         let world = s.world.clone();
         title_screen.open_on(session.folder(), &world);
@@ -1854,7 +1872,7 @@ fn input(
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
-            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), crate::persistence::NOTE_FRAMES)),
         }
     }
     if let Some(act) = title_screen.pending.take() {
@@ -1973,7 +1991,7 @@ fn input(
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
-            Err(line) => session.notice = Some((line, 4.)),
+            Err(line) => session.notice = Some((line, crate::persistence::NOTE_FRAMES)),
         }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
@@ -1996,8 +2014,9 @@ fn input(
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;
@@ -2675,7 +2694,7 @@ fn hud(
             // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
             // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
             let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
-            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
+            let mut printed = printer.print_message(field.messages, &keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
             printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
@@ -2944,7 +2963,7 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {
@@ -3339,5 +3358,30 @@ mod item_pc_question_tests {
             let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
             assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
         }
+    }
+}
+
+/// TEXT SPEED: the same pages shown twice in a row are two messages when the field counted two (a repeated message, the same item PC line
+/// twice): the second is printed again from its first letter, not passed on as the first's finished page.
+#[cfg(test)]
+mod message_identity_tests {
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_same_pages_under_a_new_message_count_are_printed_again() {
+        let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        let mut fresh = crate::field_hud::BoxPrinter::default();
+        fresh.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let first_frame = fresh.progress().0;
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for _ in 0..30 {
+            printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        let before = printer.progress().0;
+        assert!(before > first_frame, "the first message has printed on past its first frame: {before} letters");
+        printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 >= before, "the same message count goes on");
+        printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
     }
 }
