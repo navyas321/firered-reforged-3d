@@ -729,6 +729,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
+    server: Res<AssetServer>,
 ) {
     let menu = &mut *menu;
     if !menu.open {
@@ -773,7 +774,8 @@ pub(super) fn draw(
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-            portrait: Some(portraits.picture(i)),
+            // By the Pokemon's kind, as the party screen does: after a swap the set still holds the slots in the old order (portraits_for_team).
+            portrait: Some(portraits.picture_of(&server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(&session.data, m) })),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         }))

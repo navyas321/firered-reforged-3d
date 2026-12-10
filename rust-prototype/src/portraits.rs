@@ -378,10 +378,16 @@ impl Portraits {
     /// letter): a screen that shows a party the set has not been drawn for yet (the boxes' Summary lends the party) never shows
     /// another kind's picture on a card.
     pub fn picture_of(&self, server: &AssetServer, i: usize, key: &str) -> Portrait {
+        self.picture_by_kind(i, key).unwrap_or_else(|| fallback(server, key))
+    }
+
+    /// `picture_of` without the fallback: None where the card needs the kind's FireRed picture or letter (no model of the kind was ever finished
+    /// and the set's slot `i` holds another kind).
+    fn picture_by_kind(&self, i: usize, key: &str) -> Option<Portrait> {
         match self.picture(i) {
-            p @ Portrait::Model(_) if self.keys.get(i).is_some_and(|k| k == key) => p,
+            p @ Portrait::Model(_) if self.keys.get(i).is_some_and(|k| k == key) => Some(p),
             // The party was reordered or is being drawn again: the picture is the kind's, found by the kind.
-            _ => self.kept_of(key).unwrap_or_else(|| if self.keys.get(i).is_some_and(|k| k == key) { self.picture(i) } else { fallback(server, key) }),
+            _ => self.kept_of(key).or_else(|| self.keys.get(i).is_some_and(|k| k == key).then(|| self.picture(i))),
         }
     }
 
@@ -973,10 +979,7 @@ mod tests {
         let kept = [("a".to_string(), ha.clone()), ("b".to_string(), hb.clone())].into_iter().collect();
         let mut p = Portraits { images: vec![ha.clone(), hb.clone()], blank: vec![false; 2], slots: vec![0, 1], keys, fallback, team: 2, kept, done: true, ..default() };
         // After the swap the slot order is b, a: each card asks by its own kind and gets its own 3D picture.
-        let server_free = |p: &Portraits, i: usize, key: &str| match p.picture(i) {
-            m @ Portrait::Model(_) if p.keys.get(i).is_some_and(|k| k == key) => m,
-            _ => p.kept_of(key).expect("kept"),
-        };
+        let server_free = |p: &Portraits, i: usize, key: &str| p.picture_by_kind(i, key).expect("kept");
         assert_eq!(server_free(&p, 0, "b"), Portrait::Model(hb.clone()));
         assert_eq!(server_free(&p, 1, "a"), Portrait::Model(ha.clone()));
         // While the set is drawn again (not done), no slot's card is the 2D picture.
