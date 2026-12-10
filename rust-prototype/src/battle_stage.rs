@@ -1696,7 +1696,8 @@ pub(super) fn camera(
         (battle_camera::holds_at_home(&args), battle_camera::pinned(&args))
     });
     // BATTLE CAMERA STATIC (BC-24): no arc, no paths; the camera stands at home as it did before the arc.
-    let holds = holds || !director.player.battle_camera;
+    // Test-only probe (FR3D_SHOE_DETECTOR): a hidden run holds the camera at home (BC-7); the probe plays it as a player's game does.
+    let holds = (holds && std::env::var_os("FR3D_SHOE_DETECTOR").is_none()) || !director.player.battle_camera;
     let people_n = if layout.pair { 3 } else { 2 };
     let people: Vec<Body> = (0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))).collect();
     let (win_w, win_h) = window_size();
