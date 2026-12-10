@@ -57,12 +57,13 @@ pub(super) fn never_made(assets: &Path) -> Option<String> {
 
 /// The same against any table's text.
 fn never_made_of(recipes: &str, assets: &Path) -> Option<String> {
-    let table: serde_json::Value = serde_json::from_str(recipes).ok()?;
+    let table: serde_json::Value = serde_json::from_str(recipes).expect("installer/recipes.json (embedded in the game) is not valid JSON");
     let mut gains: Vec<String> = Vec::new();
     let mut groups = 0;
-    for r in table["recipes"].as_array()?.iter().filter(|r| r["from"] == "FireRed") {
-        let (Some(folder), Some(rows)) = (r["folder"].as_str(), r["rows"].as_array()) else { continue };
-        let folder = assets.join(folder.strip_prefix("assets/").unwrap_or(folder));
+    for r in table["recipes"].as_array().expect("installer/recipes.json has no \"recipes\" list").iter().filter(|r| r["from"] == "FireRed") {
+        let folder = r["folder"].as_str().unwrap_or_else(|| panic!("recipes.json: FireRed group {} has no folder", r["group"]));
+        let rows = r["rows"].as_array().unwrap_or_else(|| panic!("recipes.json: FireRed group {} has no rows", r["group"]));
+        let folder = assets.join(folder.strip_prefix("assets/").unwrap_or_else(|| panic!("recipes.json: folder {folder} of a FireRed group is not under assets/")));
         // Anything in the folder (a note, a file) means the group was made: whatever is wrong with it is not "never made".
         if std::fs::read_dir(&folder).is_ok_and(|mut d| d.next().is_some()) {
             return None;
@@ -78,7 +79,7 @@ fn never_made_of(recipes: &str, assets: &Path) -> Option<String> {
         return None;
     }
     let joined = match gains.as_slice() {
-        [] => return None,
+        [] => panic!("recipes.json: the FireRed groups have no row that gains anything"),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
@@ -119,7 +120,7 @@ fn still_missing_of(recipes: &str, assets: &Path) -> Option<String> {
         }
     }
     let joined = match gains.as_slice() {
-        [] => return None,
+        [] => panic!("recipes.json: the FireRed groups have no row that gains anything"),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     };
@@ -224,6 +225,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(never_made_of(r#"{"recipes":[]}"#, &dir), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The joining, against a small table written out: gains in the table's order, once each, the last after "and".
+    #[test]
+    fn the_never_made_line_joins_gains_once_each() {
+        let dir = std::env::temp_dir().join(format!("fr3d-never-made-join-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let table = r#"{"recipes":[
+            {"group":"g1","from":"FireRed","folder":"assets/one","rows":[{"gains":"a"},{"gains":"b"},{"id":"no gain"}]},
+            {"group":"g2","from":"FireRed","folder":"assets/two","rows":[{"gains":"a"},{"gains":"c"}]},
+            {"group":"g3","from":"Let's Go","folder":"assets/three","rows":[{"gains":"z"}]}]}"#;
+        assert_eq!(
+            never_made_of(table, &dir).as_deref(),
+            Some("This install never made a, b and c from your own FireRed files, so the game has none of them: open FireRed Reforged 3D Setup from the Start menu.")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
