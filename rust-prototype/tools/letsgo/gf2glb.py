@@ -12,6 +12,7 @@ import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
 import mips
+import scenery_kinds
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -1035,6 +1036,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             if building and ex:
                 ex['building'] = 1      # C41: the field shader thins a building only where it hides RED, and never past `cutaway::BUILDING_MOST`
+            if ex and scenery_kinds.is_foliage(mat['name']):
+                ex['foliage'] = 1       # D-862: leaves in front of the lens are cleared whole at any height (letsgo_material F_LEAVES)
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)

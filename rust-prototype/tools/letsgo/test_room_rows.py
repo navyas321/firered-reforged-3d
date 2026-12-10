@@ -1,5 +1,5 @@
 """Maps batch 3: rooms.json's generated rows are what make_room_rows.py writes, and the rules do what room_rules.json says.
-usage: python test_room_rows.py   (or pytest). The world.json test is skipped without data/world.json (or FIRERED_WORLD_JSON)."""
+usage: python test_room_rows.py   (or pytest). The world.json test is skipped without data/world.json (or under FR3D_GAME_DATA)."""
 import json
 import os
 import sys
