@@ -19,11 +19,36 @@ use std::collections::HashMap;
 /// MAPSEC_NONE: nothing on the map there.
 pub const NONE: &str = "MAPSEC_NONE";
 
-/// The Kanto map as the import wrote it.
+/// One page of the town map: Kanto's, or one of the three Sevii pages (region_map_layout_*.h).
 #[derive(Clone, Debug, Default, Deserialize)]
-pub struct TownMap {
+pub struct Page {
+    /// "kanto", "sevii123", "sevii45", "sevii67".
+    pub id: String,
     /// LAYER_MAP, row by row: the section of each of the 22 by 15 cells.
     pub grid: Vec<Vec<String>>,
+    /// A Sevii page's own list of sections (region_map.c sSeviiMapsecs): a player standing in one is on this page when the map opens.
+    #[serde(default)]
+    pub sections: Vec<String>,
+}
+
+/// The flags that open the Sevii pages.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct Unlock {
+    /// FLAG_SYS_SEVII_MAP_123: the switch button, and the Sevii 1-2-3 page.
+    pub sevii_123: u16,
+    /// FLAG_SYS_SEVII_MAP_4567: the other two Sevii pages.
+    pub sevii_4567: u16,
+}
+
+/// The town map as the import wrote it: its pages, the Kanto page first.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct TownMap {
+    /// Kanto, Sevii 1-2-3, Sevii 4-5, Sevii 6-7, in the order of region_map.c's REGIONMAP_ constants.
+    pub pages: Vec<Page>,
+    pub unlock: Unlock,
+    /// Navel Rock and Birth Island are no section to the cursor until this flag (GetMapsecUnderCursor, region_map.c 2932).
+    #[serde(default)]
+    pub hidden_until: HashMap<String, u16>,
     /// The words of each section (region_map_sections.json "name").
     pub names: HashMap<String, String>,
     /// The flag that makes a section VISITED (GetMapsecType).
@@ -51,18 +76,59 @@ pub enum Refusal {
 }
 
 impl TownMap {
+    /// The Kanto page's grid (the first page): what a map without the Sevii pages is.
+    pub fn grid(&self) -> &[Vec<String>] {
+        self.pages.first().map_or(&[], |p| p.grid.as_slice())
+    }
     pub fn width(&self) -> i32 {
-        self.grid.first().map_or(0, |r| r.len() as i32)
+        self.grid().first().map_or(0, |r| r.len() as i32)
     }
     pub fn height(&self) -> i32 {
-        self.grid.len() as i32
+        self.grid().len() as i32
     }
-    /// The section of a cell; `MAPSEC_NONE` outside the map.
+    /// The section of a cell of the Kanto page; `MAPSEC_NONE` outside the map.
     pub fn section(&self, x: i32, y: i32) -> &str {
+        self.section_on(0, x, y)
+    }
+    /// The section of a cell of a page; `MAPSEC_NONE` outside the page.
+    pub fn section_on(&self, page: usize, x: i32, y: i32) -> &str {
         if x < 0 || y < 0 {
             return NONE;
         }
-        self.grid.get(y as usize).and_then(|r| r.get(x as usize)).map_or(NONE, String::as_str)
+        self.pages.get(page).and_then(|p| p.grid.get(y as usize)).and_then(|r| r.get(x as usize)).map_or(NONE, String::as_str)
+    }
+    /// InitRegionMapType (region_map.c 1007-1050): the page the map opens on is the Sevii page whose list holds the section the player
+    /// stands in, else Kanto's.
+    pub fn start_page(&self, section: &str) -> usize {
+        self.pages.iter().position(|p| p.sections.iter().any(|s| s == section)).unwrap_or(0)
+    }
+    /// The pages the player can show: only Kanto's without FLAG_SYS_SEVII_MAP_123 (no switch button, InitRegionMapType 1028); with it Kanto
+    /// and Sevii 1-2-3; with FLAG_SYS_SEVII_MAP_4567 all four (InitSwitchMapMenu 1556-1559: maxSelection 3, 1 or 0).
+    pub fn open_pages(&self, flag: impl Fn(u16) -> bool) -> Vec<usize> {
+        let last = if !flag(self.unlock.sevii_123) {
+            0
+        } else if flag(self.unlock.sevii_4567) {
+            3
+        } else {
+            1
+        };
+        (0..self.pages.len().min(last + 1)).collect()
+    }
+    /// Whether the switch button is on the map (MAPPERM_HAS_SWITCH_BUTTON, off without FLAG_SYS_SEVII_MAP_123).
+    pub fn has_switch(&self, flag: impl Fn(u16) -> bool) -> bool {
+        flag(self.unlock.sevii_123)
+    }
+    /// GetMapsecUnderCursor (region_map.c 2932): Navel Rock and Birth Island are no section to the cursor until the player has been to
+    /// Navel Rock's exterior.
+    pub fn under_cursor<'a>(&'a self, section: &'a str, flag: impl Fn(u16) -> bool) -> &'a str {
+        match self.hidden_until.get(section) {
+            Some(f) if !flag(*f) => NONE,
+            _ => section,
+        }
+    }
+    /// Whether the cursor can be on `section` of an open page (the pages `open_pages` gives).
+    pub fn on_open_page(&self, section: &str, flag: impl Fn(u16) -> bool + Copy) -> bool {
+        self.open_pages(flag).into_iter().any(|i| self.pages[i].grid.iter().flatten().any(|s| s == section))
     }
     /// The section's name; empty for the sea.
     pub fn name(&self, section: &str) -> &str {
@@ -85,11 +151,15 @@ impl TownMap {
     /// CreateFlyIcons (region_map.c 3558-3575): on the FLY map an icon sits on every cell whose section is a town visited, row by row.
     /// The wall map has none (MAPPERM_HAS_FLY_DESTINATIONS is FALSE there).
     pub fn fly_icons(&self, fly: bool, flag: impl Fn(u16) -> bool) -> Vec<(i32, i32)> {
+        self.fly_icons_on(0, fly, flag)
+    }
+    /// The same on one page.
+    pub fn fly_icons_on(&self, page: usize, fly: bool, flag: impl Fn(u16) -> bool) -> Vec<(i32, i32)> {
         if !fly {
             return Vec::new();
         }
         let mut cells = Vec::new();
-        for (y, row) in self.grid.iter().enumerate() {
+        for (y, row) in self.pages.get(page).map_or(&[][..], |p| p.grid.as_slice()).iter().enumerate() {
             for (x, section) in row.iter().enumerate() {
                 if self.kind(section, true, &flag) == Kind::Visited {
                     cells.push((x as i32, y as i32));
@@ -98,9 +168,9 @@ impl TownMap {
         }
         cells
     }
-    /// The first cell (row by row) of a section.
+    /// The first cell (row by row) of a section on the Kanto page.
     pub fn cell_of(&self, section: &str) -> Option<(i32, i32)> {
-        self.grid.iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (x as i32, y as i32)))
+        self.grid().iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (x as i32, y as i32)))
     }
 }
 
@@ -128,9 +198,11 @@ pub fn section_of<'a>(world: &'a World, map: &str) -> Option<&'a str> {
 
 /// A on `section` of the FLY map: the heal location's cell where the player lands, or why not. Nothing about the party or the
 /// move: that is the caller's.
-pub fn fly_destination(world: &World, section: &str, flag: impl Fn(u16) -> bool) -> Result<Destination, Refusal> {
+pub fn fly_destination(world: &World, section: &str, flag: impl Fn(u16) -> bool + Copy) -> Result<Destination, Refusal> {
     let map = world.town_map.as_ref().ok_or(Refusal::NotVisited)?;
-    if map.kind(section, true, flag) != Kind::Visited {
+    // The cursor is only ever on a section of an open page, and never on Navel Rock or Birth Island before the player has been there.
+    let section = map.under_cursor(section, flag);
+    if !map.on_open_page(section, flag) || map.kind(section, true, flag) != Kind::Visited {
         return Err(Refusal::NotVisited);
     }
     let heal = *map.fly.get(section).ok_or(Refusal::NowhereToGo)?;
@@ -149,10 +221,10 @@ mod tests {
     use super::*;
 
     fn map() -> TownMap {
-        let mut m = TownMap { grid: vec![vec![NONE.into(); 3]; 2], ..Default::default() };
-        m.grid[0][1] = "MAPSEC_PALLET_TOWN".into();
-        m.grid[1][2] = "MAPSEC_ROUTE_1".into();
-        m.grid[1][0] = "MAPSEC_ROUTE_4_POKECENTER".into();
+        let mut m = TownMap { pages: vec![Page { id: "kanto".into(), grid: vec![vec![NONE.into(); 3]; 2], sections: vec![] }], ..Default::default() };
+        m.pages[0].grid[0][1] = "MAPSEC_PALLET_TOWN".into();
+        m.pages[0].grid[1][2] = "MAPSEC_ROUTE_1".into();
+        m.pages[0].grid[1][0] = "MAPSEC_ROUTE_4_POKECENTER".into();
         m.names.insert("MAPSEC_PALLET_TOWN".into(), "PALLET TOWN".into());
         m.visited_flag.insert("MAPSEC_PALLET_TOWN".into(), 0x890);
         m.visited_flag.insert("MAPSEC_ROUTE_4_POKECENTER".into(), 0x8A2);
@@ -207,5 +279,82 @@ mod tests {
         assert_eq!(fly_destination(&world, "MAPSEC_VIRIDIAN_CITY", visited), Err(Refusal::NotVisited));
         assert_eq!(fly_destination(&world, "MAPSEC_ROUTE_1", |_| true), Err(Refusal::NotVisited));
         assert_eq!(fly_destination(&world, NONE, |_| true), Err(Refusal::NotVisited));
+    }
+
+    /// A save whose flags are exactly these.
+    fn with<const N: usize>(set: [u16; N]) -> impl Fn(u16) -> bool + Copy {
+        move |f| set.contains(&f)
+    }
+
+    /// The import's four pages: Kanto's grid as before, then the three Sevii pages, each 22 by 15, the Sevii pages' own section lists, and the flags that open them.
+    #[test]
+    fn the_imported_map_has_the_kanto_page_and_the_three_sevii_pages() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let t = world.town_map.as_ref().expect("the import wrote the town map");
+        let ids: Vec<&str> = t.pages.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, ["kanto", "sevii123", "sevii45", "sevii67"]);
+        for p in &t.pages {
+            assert!(p.grid.len() == 15 && p.grid.iter().all(|r| r.len() == 22), "{} is 22 by 15", p.id);
+        }
+        assert!(t.pages[0].sections.is_empty() && t.pages[1..].iter().all(|p| !p.sections.is_empty()));
+        assert_eq!((t.unlock.sevii_123, t.unlock.sevii_4567), (0x845, 0x846), "FLAG_SYS_SEVII_MAP_123 and _4567");
+        // Every Sevii island has its name, its visited flag and its heal spot: One to Seven Island (the other Sevii sections are places, not FLY spots).
+        for (section, name) in [("MAPSEC_ONE_ISLAND", "ONE ISLAND"), ("MAPSEC_TWO_ISLAND", "TWO ISLAND"), ("MAPSEC_THREE_ISLAND", "THREE ISLAND"), ("MAPSEC_FOUR_ISLAND", "FOUR ISLAND"),
+            ("MAPSEC_FIVE_ISLAND", "FIVE ISLAND"), ("MAPSEC_SIX_ISLAND", "SIX ISLAND"), ("MAPSEC_SEVEN_ISLAND", "SEVEN ISLAND")] {
+            assert_eq!(t.name(section), name, "{section}");
+            assert!(t.visited_flag.contains_key(section) && t.fly.contains_key(section), "{section} has its flag and its heal spot");
+        }
+    }
+
+    /// Which pages are open (InitRegionMapType 1028, InitSwitchMapMenu 1556-1559): no flag, Kanto only and no switch button; the first flag adds
+    /// Sevii 1-2-3; the second adds the other two. Each flag opens exactly its pages.
+    #[test]
+    fn each_unlock_flag_opens_exactly_its_pages() {
+        let t = TownMap { pages: vec![Page::default(); 4], unlock: Unlock { sevii_123: 10, sevii_4567: 11 }, ..Default::default() };
+        assert_eq!(t.open_pages(|_| false), vec![0], "a save without the flags shows Kanto only");
+        assert!(!t.has_switch(|_| false));
+        assert_eq!(t.open_pages(|f| f == 10), vec![0, 1]);
+        assert!(t.has_switch(|f| f == 10));
+        assert_eq!(t.open_pages(|f| f == 10 || f == 11), vec![0, 1, 2, 3]);
+        assert_eq!(t.open_pages(|f| f == 11), vec![0], "the second flag alone gives no switch button, so no page");
+    }
+
+    /// InitRegionMapType: the map opens on the Sevii page whose list holds the player's section, else on Kanto's.
+    #[test]
+    fn the_map_opens_on_the_page_of_the_players_section() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let t = world.town_map.as_ref().unwrap();
+        assert_eq!(t.start_page("MAPSEC_PALLET_TOWN"), 0);
+        assert_eq!(t.start_page("MAPSEC_ONE_ISLAND"), 1);
+        assert_eq!(t.start_page("MAPSEC_THREE_ISLAND"), 1);
+        assert_eq!(t.start_page("MAPSEC_FOUR_ISLAND"), 2);
+        assert_eq!(t.start_page("MAPSEC_NAVEL_ROCK"), 2);
+        assert_eq!(t.start_page("MAPSEC_SIX_ISLAND"), 3);
+        assert_eq!(t.start_page("MAPSEC_TRAINER_TOWER"), 3);
+        assert_eq!(t.start_page(NONE), 0);
+    }
+
+    /// FLY to the islands: refused while their page is closed (the cursor cannot be on it), the island's own flag needed too; Navel Rock and
+    /// Birth Island are no section to the cursor until Navel Rock's exterior flag.
+    #[test]
+    fn fly_goes_to_an_island_only_on_an_open_page_where_it_was_visited() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let t = world.town_map.as_ref().unwrap();
+        let (f123, f4567) = (t.unlock.sevii_123, t.unlock.sevii_4567);
+        let one = t.visited_flag["MAPSEC_ONE_ISLAND"];
+        let four = t.visited_flag["MAPSEC_FOUR_ISLAND"];
+        let seven = t.visited_flag["MAPSEC_SEVEN_ISLAND"];
+        assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", with([one])), Err(Refusal::NotVisited), "the page is closed without the flag");
+        assert_eq!(fly_destination(&world, "MAPSEC_ONE_ISLAND", with([f123])), Err(Refusal::NotVisited), "the page is open but the island was not visited");
+        let to = fly_destination(&world, "MAPSEC_ONE_ISLAND", with([f123, one])).unwrap();
+        assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_ONE_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()));
+        assert_eq!(fly_destination(&world, "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
+        assert!(fly_destination(&world, "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
+        assert!(fly_destination(&world, "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
+        let navel = t.visited_flag["MAPSEC_NAVEL_ROCK"];
+        assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel + 1])), NONE);
+        assert_eq!(t.under_cursor("MAPSEC_BIRTH_ISLAND", with([])), NONE);
+        assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel])), "MAPSEC_NAVEL_ROCK");
+        assert_eq!(t.under_cursor("MAPSEC_BIRTH_ISLAND", with([navel])), "MAPSEC_BIRTH_ISLAND", "both wait for the one flag (region_map.c 2932)");
     }
 }

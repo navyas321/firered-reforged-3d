@@ -1478,17 +1478,35 @@ def flag_values():
 FLAGS=flag_values()
 region_c=(REF/'src/region_map.c').read_text(encoding='utf-8')
 sections={m['id']:m['name'] for m in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if 'name' in m}
-kanto=(REF/'src/data/region_map/region_map_layout_kanto.h').read_text(encoding='utf-8')
-layer=kanto[kanto.index('[LAYER_MAP]'):kanto.index('[LAYER_DUNGEON]')]
-grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
-assert len(grid)==15 and all(len(r)==22 for r in grid),'the Kanto map is 22 by 15'
+# The pages of the town map: Kanto's grid, then the three Sevii pages (region_map_layout_sevii_123/45/67.h, LAYER_MAP). `sections` is the page's
+# own list in region_map.c sSeviiMapsecs (which page the player's map section puts him on, InitRegionMapType 1007-1050); the Kanto page has none.
+PAGES=(('kanto','region_map_layout_kanto.h',None),('sevii123','region_map_layout_sevii_123.h','123'),
+       ('sevii45','region_map_layout_sevii_45.h','45'),('sevii67','region_map_layout_sevii_67.h','67'))
+def page_grid(file):
+    text=(REF/'src/data/region_map/'/file).read_text(encoding='utf-8')
+    layer=text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')]
+    grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
+    assert len(grid)==15 and all(len(r)==22 for r in grid),file+': a page of the town map is 22 by 15'
+    return grid
+seviis=region_c[region_c.index('sSeviiMapsecs[3][30]'):]
+seviis=seviis[:seviis.index('};')]
+def sevii_sections(index):
+    body=re.search(r'\[REGIONMAP_SEVII%s - 1\]\s*=\s*\{(.*?)MAPSEC_NONE'%index,seviis,re.S)
+    return re.findall(r'MAPSEC_\w+',body.group(1))
+pages=[dict(id=pid,grid=page_grid(file),**(dict(sections=sevii_sections(idx)) if idx else {})) for pid,file,idx in PAGES]
+grid=pages[0]['grid']
 visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):])}
 heal_ids=[h['id'] for h in heal]
 fly_to={m.group(1):heal_ids.index(m.group(2))+1 for m in re.finditer(r'\[(MAPSEC_\w+)\s*-\s*KANTO_MAPSEC_START\]\s*=\s*\{MAP\(\w+\),\s*(HEAL_LOCATION_\w+)\}',region_c) if m.group(2)!='HEAL_LOCATION_NONE'}
-used={x for row in grid for x in row if x!='MAPSEC_NONE'}
-town_map=dict(grid=grid,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used})
+used={x for pg in pages for row in pg['grid'] for x in row if x!='MAPSEC_NONE'}
+# The Sevii pages open with FLAG_SYS_SEVII_MAP_123 (the switch button, InitRegionMapType 1028) and FLAG_SYS_SEVII_MAP_4567 (InitSwitchMapMenu 1556-1559);
+# Navel Rock and Birth Island are not there to the cursor until FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR (GetMapsecUnderCursor 2932).
+unlock=dict(sevii_123=FLAGS['FLAG_SYS_SEVII_MAP_123'],sevii_4567=FLAGS['FLAG_SYS_SEVII_MAP_4567'])
+hidden_until=dict(MAPSEC_NAVEL_ROCK=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'],MAPSEC_BIRTH_ISLAND=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'])
+town_map=dict(pages=pages,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
+assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))
