@@ -173,7 +173,7 @@ def classes(files, w, h, res):
 
 
 def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
-    """R2: [(cell, full material name)] for each walkable cell whose samples (more than half) have no Let's Go ground or have water over it,
+    """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
     distance (a cave's floor is one model's, there is no 'too far'), and a cell with any sample of no ground is filled (MC-2 counts every one); the cells of `keep` (a ladder's opening and its rim, which the game fills
@@ -210,7 +210,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the
                         continue                      # a thing stands there: class B, the fill rules' (R6)
                     if not ground or (top is not None and top[1] == 'water'):
                         n += 1
-            if n > (0 if cave else res * res / 2):
+            if n > 0:      # any sample without ground: a cell that kept some of the model's ground and lost the rest was left a bare tooth where the lost part met the water (Vermilion's quay, 12-10)
                 needs[(x, z)] = n
     quads, grass = [], []
     for (x, z) in sorted(needs):
