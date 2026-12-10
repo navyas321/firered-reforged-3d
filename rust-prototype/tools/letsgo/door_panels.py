@@ -1,0 +1,152 @@
+"""Door panels: the doors Let's Go draws in a doorway (find-building-doors-black-holes).
+
+An area model holds the doorway FRAME only; the panel (a house's door, the Center's glass doors, a Mart's or a Gym's) is a separate model
+in field\\buildmodel.gfpak that Let's Go places from field\\placement.gfpak. In that file each zone's field 4 is a list of warps; a warp's
+table `wt` (its field 0) names the door model (wt field 10, a path under bin/field/model/buildmodel/) and its transform table (wt field 0:
+x = f0, y = f1, z = f2, rotation f3 to f5, scale f6 to f8), in the area model's own units (the model read with root (0, 0, 1)).
+A door model is drawn with its origin at that point: a single door's origin is its right-hand hinge (its middle stands `centre_x` from it),
+a pair of leaves (the Center, the Gym, the Mart) is centred on it, and z is the doorway's front face.
+
+The pairing of frames and instances is the nearest one in the doorway's own plane (the middle across the face, the front along it), taken
+one frame to one instance; what is left over on either side is returned, never guessed at (the import lists it, and the test on the
+game's own data for Pallet Town and Viridian City requires none).
+"""
+import os
+import re
+import struct
+
+import gfpak
+from cave_arrival import _tab, _ref, _vec, _u32, _q
+
+MODEL_DIR = 'bin/field/model/buildmodel/'
+ZONE_NAMES = os.path.join('bin', 'field', 'param', 'placement', 'table', 'ZoneNameHashTable.tbl')
+
+
+_FILES = {}   # buildmodel.gfpak read once per Let's Go folder
+
+
+class DoorPanelError(Exception):
+    pass
+
+
+def zone_names(romfs):
+    """The zone name of each hash the placement file keys its zones by (ZoneNameHashTable.tbl: u64 hash, u16 length, name + NUL)."""
+    nb = open(os.path.join(romfs, ZONE_NAMES), 'rb').read()
+    names, o = {}, 8
+    while o + 10 <= len(nb):
+        h, n = struct.unpack_from('<QH', nb, o)
+        names[h] = nb[o + 10:o + 10 + n - 1].decode('latin-1')
+        o += 10 + n
+    return names
+
+
+def instances(romfs):
+    """{zone name: [dict(model, x, y, z, rot, scale)]}: every door the placement file sets in each zone."""
+    names = zone_names(romfs)
+    out = {}
+    for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'placement.gfpak')):
+        for zone, found in instances_of(b, names).items():
+            out.setdefault(zone, []).extend(found)
+    return out
+
+
+def instances_of(b, names):
+    """The door instances of one placement file `b`: the warps (a zone's field 4) whose table names a door model (its field 10)."""
+    out = {}
+    try:
+        zones = _vec(b, _tab(b, _u32(b, 0))[0])
+    except (struct.error, KeyError, IndexError):
+        return out   # not a zone file (the area_test collision table)
+    for z in zones:
+        zt = _tab(b, z)
+        name = names.get(_q(b, _tab(b, _ref(b, zt[0])), 1)) if 0 in zt else None
+        if name is None or 4 not in zt:
+            continue
+        for w in _vec(b, zt[4]):
+            wt = _tab(b, _ref(b, _tab(b, w)[0]))
+            if 10 not in wt or 0 not in wt:
+                continue
+            v = _ref(b, wt[10])
+            path = b[v + 4:v + 4 + _u32(b, v)].decode()
+            if not path.startswith(MODEL_DIR) or 'door' not in path:
+                continue
+            tr = _tab(b, _ref(b, wt[0]))
+            f = lambda k: struct.unpack_from('<f', b, tr[k])[0] if k in tr else 0.0
+            out.setdefault(name, []).append(dict(model=os.path.basename(path)[:-len('.gfbmdl')], x=f(0), y=f(1), z=f(2),
+                                                 rot=(f(3), f(4), f(5)), scale=(f(6) or 1.0)))
+    return out
+
+
+def zone_of(model_name):
+    """The placement zone of an area model: town001_00 is zone town001, road002_1_00 zone road002_1."""
+    return re.sub(r'_\d\d$', '', model_name)
+
+
+def model_file(files, name):
+    """The data of the buildmodel entry called `name` (keyed by the hash of its file name, with or without the extension or folder)."""
+    by_hash = dict(files)
+    for key in (name + '.gfbmdl', MODEL_DIR + name + '.gfbmdl', name):
+        h = gfpak.fnv1a64(key)
+        if h in by_hash:
+            return by_hash[h]
+    raise DoorPanelError('no buildmodel entry for the door model %s' % name)
+
+
+def frame_raw(door, root):
+    """A drawn doorway of the importer (centre and bbox in cells, from a model read with `root` = (tx, tz, s)) in the model's own units."""
+    tx, tz, s = root
+    x0, x1, z0, z1 = door['bbox']
+    return dict(opening=door['opening'], centre=((door['centre'][0] - tx) / s, (door['centre'][1] - tz) / s),
+                bbox=((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s))
+
+
+def pair(frames, insts, centre_x):
+    """(pairs [(frame index, instance index)], frames with no instance, instances with no frame).
+    A frame facing south ('down') takes the instance whose middle (origin x plus the model's `centre_x`) and z are nearest the frame's
+    middle and its front (the box's far z edge), one to one, nearest first. Frames that face another way take none: a door model is set
+    unturned (rotation 0), so only a south-facing doorway is one it fits."""
+    cost = []
+    for fi, f in enumerate(frames):
+        if f['opening'] != 'down':
+            continue
+        for ii, i in enumerate(insts):
+            cost.append((abs(f['centre'][0] - (i['x'] + centre_x[i['model']])) + abs(f['bbox'][3] - i['z']), fi, ii))
+    pairs, used_f, used_i = [], set(), set()
+    for _, fi, ii in sorted(cost):
+        if fi not in used_f and ii not in used_i:
+            pairs.append((fi, ii))
+            used_f.add(fi)
+            used_i.add(ii)
+    return pairs, [i for i in range(len(frames)) if i not in used_f], [i for i in range(len(insts)) if i not in used_i]
+
+
+def check_rotation(inst):
+    """A door set turned is not placed (the kit's doors are laid unturned): stop, naming it."""
+    if any(abs(r) > 1e-6 for r in inst['rot']) or abs(inst['scale'] - 1.0) > 1e-6:
+        raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s or scaled %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot'], inst['scale']))
+
+
+def export_textures(romfs, texdir):
+    """The pictures of buildmodel.gfpak, exported once (before any map is made: maps are made in processes of their own) to `texdir`."""
+    import bntx
+    if not os.path.isdir(texdir):
+        for _, d in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')):
+            if d[:4] == b'BNTX':
+                bntx.export(d, texdir)
+
+
+def export_models(romfs, texdir, out, names, prefix=''):
+    """Each door model in `names` as <out>/<prefix>door_<name>.glb (its own origin kept, 0.01 scale: import_letsgo_kit.whole_model).
+    {name: dict(file, centre_x (model units), size)}."""
+    import import_letsgo_kit as kit
+    if romfs not in _FILES:
+        _FILES[romfs] = gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak'))
+    files = _FILES[romfs]
+    if not os.path.isdir(texdir):
+        raise DoorPanelError('the door pictures are not exported to %s' % texdir)
+    made = {}
+    for name in sorted(names):
+        dst = os.path.join(out, '%sdoor_%s.glb' % (prefix, name))
+        info = kit.whole_model(model_file(files, name), texdir, dst, keep_origin=True)
+        made[name] = dict(file=dst, centre_x=info['centre_x'], size=info['size'])
+    return made

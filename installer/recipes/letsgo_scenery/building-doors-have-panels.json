@@ -1,0 +1,7 @@
+{
+  "id": "building-doors-have-panels",
+  "areas": "all",
+  "changes": "Buildings' doorways show their doors as Let's Go draws them at rest: a house's door, the Pokemon Center's glass doors, the Mart's and the Gym's, closed in the doorway instead of an open black hole",
+  "gains": "closed doors on the buildings of every place with Let's Go buildings",
+  "at": 62
+}
