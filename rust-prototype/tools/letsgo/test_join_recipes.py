@@ -42,7 +42,7 @@ def text(path):
 
 def test_the_joined_file_is_the_join_of_the_row_files():
     skip_if_staged()
-    assert text(JOINED) == script().join(ROWS), 'installer/recipes.json is not the join of installer/recipes/: run  python tools/join_recipes.py  (a row is a file there; the joined file is never edited by hand)'
+    assert text(JOINED) == script().join(ROWS), "installer/recipes.json is not the join of installer/recipes/. The rule: on a conflict in installer/recipes.json take the line's side, make your row a file, run tools/join_recipes.py (a row is a file in installer/recipes/<group>/; the joined file is never edited by hand)."
 
 
 def test_the_table_at_the_split_is_kept():

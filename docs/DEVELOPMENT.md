@@ -103,8 +103,8 @@ and nothing else:
 then run `python tools/join_recipes.py` and commit the file it writes, `installer/recipes.json`. That is the
 table every reader (Setup, the game, the tools) reads, and it is **never edited by hand**: a test fails when
 it is not the join of the row files (`python tools/join_recipes.py --check` says the same). Two pull requests
-that add rows never conflict in the row files (different names); if the joined file conflicts at a merge, take
-either side and run the script again.
+that add rows never conflict in the row files (different names). The rule at a merge: on a conflict in
+`installer/recipes.json` take the line's side, make your row a file, run `tools/join_recipes.py`.
 
 - `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
   same one and the order they merge in does not matter. Never a number.

@@ -78,7 +78,7 @@ def main(argv):
     if '--check' in argv:
         have = open(JOINED, encoding='utf-8', newline='').read().replace('\r\n', '\n')
         if have != text:
-            print('installer/recipes.json is not the join of installer/recipes/: run  python tools/join_recipes.py  and commit the result')
+            print("installer/recipes.json is not the join of installer/recipes/. The rule: on a conflict in installer/recipes.json take the line's side, make your row a file, run tools/join_recipes.py")
             return 1
         print('installer/recipes.json is the join of installer/recipes/')
         return 0
