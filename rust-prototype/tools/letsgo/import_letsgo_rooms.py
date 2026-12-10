@@ -1461,6 +1461,39 @@ def wall_rows(model, texdir, t):
     return cells_per_repeat(m[3], t)
 
 
+def pillar_records(model):
+    """room-wall-corner-posts (D-1008): where Let's Go's own pillar parts stand in the room's model. Each part with `pillar` in its name (a part
+    under another pillar part is part of it) gives {part, at: [x, z] its middle, size: [w, h, d] its extent, room: [w, d] the room's floor},
+    all in cells from the floor's near corner (the model's own frame, x and z as the model has them). The game draws a post exactly where one
+    is recorded; a model with no pillar part gives none, and none is made up."""
+    bones = model.m["bones"]
+    if not any("pillar" in tokens(b["name"]) for b in bones):
+        return []          # a model with no pillar part gives none, and none is made up
+    (x0, x1), (z0, z1) = room_box(model)
+    if x0 < -1e8:
+        raise SystemExit(f"rooms: {model.key} has pillar parts but no floor, wall or level face to count their places from (stop and ask)")
+    out = []
+
+    def under_a_pillar(b):
+        # a part anywhere below another pillar part (not only its direct child) is part of that pillar
+        while b["parent"] >= 0:
+            b = bones[b["parent"]]
+            if "pillar" in tokens(b["name"]):
+                return True
+        return False
+    for i, b in enumerate(bones):
+        if "pillar" not in tokens(b["name"]) or under_a_pillar(b):
+            continue
+        e = model.extent(model.under(i))
+        if e is None:
+            raise SystemExit(f"rooms: the pillar part {b['name']} of {model.key} has no faces to measure (stop and ask)")
+        out.append({"part": b["name"],
+                    "at": [round(((e[0][0] + e[0][1]) / 2 - x0) / UNIT, 3), round(((e[2][0] + e[2][1]) / 2 - z0) / UNIT, 3)],
+                    "size": [round((e[0][1] - e[0][0]) / UNIT, 3), round((e[1][1] - e[1][0]) / UNIT, 3), round((e[2][1] - e[2][0]) / UNIT, 3)],
+                    "room": [round((x1 - x0) / UNIT, 3), round((z1 - z0) / UNIT, 3)]})
+    return sorted(out, key=lambda r: (r["at"][1], r["at"][0], r["part"]))
+
+
 def wall_trim(model, texdir, trim_share=0.2):
     """The wall's second picture (a cabin's wood frame beside its paint): the runner-up material of wall_texture when it
     covers `trim_share` of the area or more, else None. Returns {texture, cells, share, band: [low, high] (cells above the
@@ -2254,6 +2287,11 @@ def make_rooms(run, rooms, log=print, announce=None):
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        # room-wall-corner-posts (D-1008): the room's own pillars, where its model stands them (never in a room released as built, RC-24).
+        pillars = [] if frozen(name) else pillar_records(own)
+        if pillars:
+            entry["pillars"] = pillars
+            log(f"rooms: {name}: {len(pillars)} pillar part(s) of the model: {[p['at'] for p in pillars]}")
         # stills10-cerulean-gym-no-pool: the room's own water, for the cells FireRed has as water (RC-27, Misty's pool): the game lays it on the
         # pool's surface in place of the field's water colour.
         t, cells = water_texture(own, texdir)
