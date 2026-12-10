@@ -110,6 +110,20 @@ def test_a_kind_the_tables_do_not_hold_leaves_no_files_and_keeps_no_older_entry_
     assert (tmp_path / 'models' / 'bd0153').is_dir()
 
 
+def test_a_kind_whose_height_cannot_be_measured_leaves_no_files_beside_an_older_entry(tmp_path, monkeypatch):
+    """Nothing that can fail a kind comes after its files are on disk: the measure runs on a scratch copy, so a kind it fails has no folder
+    (and an older run's manifest entry of it is never beside this run's files)."""
+    def broken(path, clip='Idle'):
+        raise bm.MeasureError('%s has no Idle clip' % path)
+    monkeypatch.setattr(bm, 'own_height', broken)
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
+    failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
+    assert 'MeasureError' in failed['bd0152']
+    assert not (tmp_path / 'models' / 'bd0152').exists()
+
+
 def test_a_clip_speed_the_importer_could_not_measure_is_an_error():
     v = st.choose_variants([row(152)])[0]
     with pytest.raises(KeyError):
