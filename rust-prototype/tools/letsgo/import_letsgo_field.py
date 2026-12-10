@@ -1836,8 +1836,15 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
     for i, cell, had in had_opening:
         # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
         now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
-        if had and (now is None or (cell in moved_to and (not moved_to[cell] or not moved_to[cell] <= set(now)))):
-            lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0))
+        why = None
+        if had and now is None:
+            why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'
+        elif had and cell in moved_to and not moved_to[cell]:
+            why = 'the moved shape holds no sample of the ground'
+        elif had and cell in moved_to and not moved_to[cell] <= set(now):
+            why = f'{len(moved_to[cell] - set(now))} of {len(moved_to[cell])} samples of the moved shape are not in the opening at the warp cell'
+        if why:
+            lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0, why=why))
     log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
     area_rules.check_left_openings(mid, lefts, listed)
 

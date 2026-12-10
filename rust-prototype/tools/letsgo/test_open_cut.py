@@ -231,3 +231,9 @@ def test_a_ladder_touching_two_openings_stops_the_import_by_name_in_a_made_cave(
     assert len(sruns) == 2
     with pytest.raises(ValueError, match='more than one opening'):
         importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': False})
+
+
+def test_a_ladder_left_without_its_opening_is_named_with_the_reason_in_the_error():
+    left = [dict(floor='f', warp=[7, 17], way='down', moved=0.0, why='the moved shape holds no sample of the ground')]
+    with pytest.raises(a.LadderOpeningError, match=r'\[7, 17\]: the moved shape holds no sample of the ground'):
+        a.check_left_openings('f', left, {'checked': True, 'left': []})

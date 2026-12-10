@@ -192,7 +192,8 @@ def check_left_openings(floor, lefts, listed):
     want = sorted((tuple(r['warp']), r['way'], r['moved']) for r in listed['left'] if r['floor'] == floor)
     got = sorted((tuple(r['warp']), r['way'], r['moved']) for r in lefts)
     if want != got:
-        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s' % (floor, got, want))
+        whys = '; '.join('%s: %s' % (list(r['warp']), r['why']) for r in lefts if r.get('why'))
+        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s%s' % (floor, got, want, (' (why: ' + whys + ')') if whys else ''))
 
 
 def ladder_moves(ladders, warps):
