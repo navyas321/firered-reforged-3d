@@ -1191,8 +1191,18 @@ function Save-RunMedia($Oc, [string]$RecId) {
     try {
         try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
-        $cur = Read-Json $idx
-        $all = if ($cur) { @($cur) } else { @() }
+        # An index that is not there yet starts a new one. One that is there and cannot be read (locked, empty, cut off in the middle, not JSON)
+        # stops the save by name and is kept as it is: writing it back with only this run's rows would lose every earlier row without a word
+        # (read-781, find media-index-silent-wipe). The pictures are already copied; the next save lists them once the index is mended.
+        $all = @()
+        if (Test-Path -LiteralPath $idx) {
+            try {
+                $text = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
+                $cur = ConvertFrom-Json $text
+                if ($null -eq $cur -and $text.Trim() -ne '[]') { throw 'it holds no list of rows' }
+            } catch { throw "index.json cannot be read ($($_.Exception.Message)): $idx is kept as it is and the rows of this run are not listed" }
+            $all = @($cur)
+        }
         Save-Json $idx (@($all) + @($rows)) 6
     } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
 }

@@ -724,6 +724,39 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     $env:FR3D_TEST_K02 = $null
     $env:FR3D_TEST_CHECK = $null
 }
+# find media-index-silent-wipe (read-781): Save-RunMedia keeps an index.json it cannot read. The real function and the helpers it uses are read out of playtest.ps1 and run
+# against a folder of their own: a good index gains the run's row after the earlier ones; an unreadable one, a half-written one and an empty one stop the save by
+# name and stay byte for byte as they were; a missing one starts a new index.
+$smSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+foreach ($fn in 'Get-Utf8', 'Get-NowIso', 'Save-Json', 'Pick', 'Save-RunMedia') {
+    $mm = [regex]::Match($smSrc, '(?ms)^function ' + [regex]::Escape($fn) + ' ?[\(\{].*?^\}')
+    if (-not $mm.Success) { $mm = [regex]::Match($smSrc, '(?m)^function ' + [regex]::Escape($fn) + ' .*$') }
+    if (-not $mm.Success) { throw "function $fn not found in playtest.ps1" }
+    . ([scriptblock]::Create($mm.Value))
+}
+$smTop = Join-Path $top 'media-index'
+$PT = Join-Path $smTop 'pt'; $MediaDir = Join-Path $smTop 'media'
+New-Item -ItemType Directory -Force $PT, $MediaDir | Out-Null
+$smRun = Join-Path $smTop 'run'; New-Item -ItemType Directory -Force $smRun | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $smRun 'story-1.png'), [byte[]](1, 2, 3))
+$smOc = [pscustomobject]@{ job = [pscustomobject]@{ dir = $smRun; leg = 'K01'; run_id = 'r1' }; beats = @('B1'); ending = $null; progress = $null }
+$smIdx = Join-Path $MediaDir 'index.json'
+function Try-Save { try { Save-RunMedia $smOc 'rec1'; return '' } catch { return "$($_.Exception.Message)" } }
+$msg = Try-Save
+$rows1 = Get-Content -Raw $smIdx | ConvertFrom-Json
+Check ($msg -eq '' -and @($rows1).Count -eq 1 -and @($rows1)[0].record -eq 'rec1') 'media index: no index yet starts one with the run row'
+$msg = Try-Save
+$rows2 = Get-Content -Raw $smIdx | ConvertFrom-Json
+Check ($msg -eq '' -and @($rows2).Count -eq 2) 'media index: a good index gains the run row after the earlier one'
+foreach ($bad in @(@('half-written', '[ { "leg": "K01", "path": "x" ,'), @('not json', 'this is not json'), @('empty', ''), @('a bare null', 'null'))) {
+    [IO.File]::WriteAllText($smIdx, $bad[1], (New-Object Text.UTF8Encoding($false)))
+    $before = (Get-FileHash $smIdx -Algorithm SHA256).Hash
+    $msg = Try-Save
+    Check ($msg -match 'index.json cannot be read' -and (Get-FileHash $smIdx -Algorithm SHA256).Hash -eq $before) "media index: a $($bad[0]) index stops the save by name and is kept as it was"
+}
+[IO.File]::WriteAllText($smIdx, '[]', (New-Object Text.UTF8Encoding($false)))
+$msg = Try-Save
+Check ($msg -eq '' -and @(Get-Content -Raw $smIdx | ConvertFrom-Json).Count -eq 1) 'media index: an index that is an empty list is a good index'
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
 # The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
