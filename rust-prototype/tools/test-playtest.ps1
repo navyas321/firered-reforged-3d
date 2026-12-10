@@ -663,7 +663,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
     $pfProveNoCode = $LASTEXITCODE
     # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
-    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -ne 0 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -844,15 +844,14 @@ New-Item -ItemType Directory -Force (Join-Path $nxWt 'rust-prototype') | Out-Nul
 & git -C $nxWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
 $nxAssets = Join-Path $top 'na-assets'
 New-Item -ItemType Directory -Force $nxAssets | Out-Null
-foreach ($nx in @(@{ name = '-Round -NoLegs'; args = @('-Round', '-NoLegs'); verdict = '' })) {
-    $nxA = $nx.args
-    $nxOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @nxA -Wt $nxWt 2>&1 | Out-String
-    $nxCode = $LASTEXITCODE
-    $nxWith = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @nxA -Wt $nxWt -Assets $nxAssets 2>&1 | Out-String
-    $nxWithCode = $LASTEXITCODE
-    $nxNorm = { param($t) (($t -replace '\d+', '#') -replace '\s+', ' ').Trim() }
-    Check ($nxOut -notmatch 'no assets folder named' -and $nxCode -eq $nxWithCode -and (& $nxNorm $nxOut) -eq (& $nxNorm $nxWith) -and (& $nxNorm $nxOut) -match $nx.verdict) "no -Assets: $($nx.name) ends as it does with one (exit $nxCode, the same output: $((& $nxNorm $nxOut).Substring(0, [Math]::Min(80, (& $nxNorm $nxOut).Length))))"
-}
+$nxOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt 2>&1 | Out-String
+$nxCode = $LASTEXITCODE
+$nxWith = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt -Assets $nxAssets 2>&1 | Out-String
+$nxWithCode = $LASTEXITCODE
+Check ($nxCode -eq 0 -and $nxWithCode -eq 0 -and $nxOut -notmatch 'no assets folder named' -and $nxOut -match 'round: nothing to play' -and $nxWith -match 'round: nothing to play') "no -Assets: -Round -NoLegs plays nothing, is not refused and ends with exit 0 as it does with an assets folder (exit $nxCode and $nxWithCode)"
+# The cargo-test check path reads no assets and is not run here (it takes the real build slot): both of its sites keep the cargo-test-only exception, foot-slide is not in it.
+$ctSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{ Get-AssetsDir \}')).Count -eq 1 -and $ctSrc -match '''foot-slide''\) \{ [$]script:AssetsDir = Get-AssetsDir') 'no -Assets: only a cargo-test check is exempt from the assets folder at both sites (-Prove and -Check); a foot-slide check asks for it'
 # A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
 $fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
 $fsCode = $LASTEXITCODE
