@@ -42,7 +42,7 @@ mod gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
-mod move_kit;
+use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
