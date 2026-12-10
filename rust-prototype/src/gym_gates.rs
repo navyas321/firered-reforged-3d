@@ -14,7 +14,8 @@ pub fn draws(map: &Map, at: Cell) -> bool {
     map.id == MAP && matches!(cell_kind(map, at), CellKind::Kind(ref k) if k == "gate")
 }
 
-/// The gate cells the map shows shut now: a cell of the room's kind `gate` that FireRed's collision blocks, row by row.
+/// The gate cells the map shows shut now: a cell of the room's kind `gate` that FireRed's collision blocks and whose metatile is still a gate's (a
+/// script that sets a retracted barrier there leaves no panel), row by row.
 pub fn shut(map: &Map) -> Vec<Cell> {
     if map.id != MAP {
         return Vec::new();
@@ -23,7 +24,7 @@ pub fn shut(map: &Map) -> Vec<Cell> {
     for z in 0..map.height() as i32 {
         for x in 0..map.width() as i32 {
             let c = Cell(x, z);
-            if draws(map, c) && !map.terrain_walkable(c) {
+            if draws(map, c) && !map.terrain_walkable(c) && crate::rooms::kind_now(map, c).as_deref() == Some("gate") {
                 out.push(c);
             }
         }

@@ -205,6 +205,13 @@ pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
     (ts, mid)
 }
 
+/// The kind the cell's metatile NOW has in the room's kind table (a script's setmetatile changes it; `cell_kind` reads the shipped one).
+pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
+    let mid = map.cell(c) & 0x3ff;
+    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
+    kinds().by_metatile.get(&(ts, mid)).cloned()
+}
+
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if !is_fixture(map, c) {
         // RC-15: a rug or a chair at a table is a plain cell in FireRed's data, named by its metatile.
