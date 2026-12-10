@@ -2492,8 +2492,7 @@ fn with_printed_page(printed: String, body: &str, said: usize, box_of_a_line: bo
     }
     let mut shown = printed;
     if let Some(rest) = body.get(said..).filter(|r| !r.is_empty()) {
-        add_line(&mut shown, rest.trim_start_matches('
-'));
+        add_line(&mut shown, rest.trim_start_matches('\n'));
     }
     shown
 }
@@ -3105,22 +3104,16 @@ mod with_printed_page_tests {
     /// A hint or notice in the box: the page part is what the printer has printed, the hint lines come whole after it.
     #[test]
     fn a_hint_comes_whole_after_the_printed_part_of_the_page() {
-        let page = "Hello there!
-How are you?";
-        let body = format!("{page}
-Game speed 2x. Hold L3, or press Z, to change it.
-Saved.");
+        let page = "Hello there!\nHow are you?";
+        let body = format!("{page}\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
         let said = page.len();
         let shown = with_printed_page("Hello th".to_string(), &body, said, false);
-        assert_eq!(shown, "Hello th
-Game speed 2x. Hold L3, or press Z, to change it.
-Saved.");
+        assert_eq!(shown, "Hello th\nGame speed 2x. Hold L3, or press Z, to change it.\nSaved.");
         assert!(!shown.contains("How are you?"), "the rest of the page is not shown before it is printed");
         // Printed whole: the page, then the lines.
         assert_eq!(with_printed_page(page.to_string(), &body, said, false), body);
         // Nothing printed yet: the lines alone.
-        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.
-Saved.");
+        assert_eq!(with_printed_page(String::new(), &body, said, false), "Game speed 2x. Hold L3, or press Z, to change it.\nSaved.");
     }
 
     /// A box of one FireRed line and nothing else is the printer's text alone; a box with no page shows its lines as they are.
