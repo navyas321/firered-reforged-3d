@@ -59,6 +59,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 . (Join-Path $PSScriptRoot 'run-keep.ps1')
+. (Join-Path $PSScriptRoot 'run-shaders.ps1')
 
 # A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
 # game at its first picture (it keeps one preference per program path for the signed-in user), and that
@@ -155,6 +156,9 @@ if (!$Commit) {
 if ($Commit -match '-dirty-' -and !$Quick) {
     throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
 }
+# The shader the game reads beside the exe is the exe's own (tools/run-shaders.ps1); a run whose shader is of another commit stops here, before any game starts.
+$shaderFile = $null
+if (!$InPlace) { try { $shaderFile = Resolve-RunShader $Exe $Commit $root } catch { throw "${Mode}: $($_.Exception.Message)" } }
 
 # The machine lock (LG-19, tools/pc-lock.ps1): a run is a heavy job and takes the heavy slot, waiting while another
 # session's smoke set, import or Setup test holds it. Inside a set (tools/smokes.ps1 holds the slot and its jobs
@@ -236,6 +240,7 @@ if ($InPlace) {
     $shaders = Join-Path $assetDir 'shaders'
     New-Item -ItemType Directory -Force $shaders | Out-Null
     Copy-Item -Force (Join-Path $root 'shaders/*.wgsl') $shaders
+    Copy-Item -Force $shaderFile (Join-Path $shaders 'letsgo_field.wgsl')
 }
 
 $names = @{ 'smoke' = 'smoke-result.json'; 'diagonal-smoke' = 'smoke-result.json'; 'free-smoke' = 'smoke-result.json' }
