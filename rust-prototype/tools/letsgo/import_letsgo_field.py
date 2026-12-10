@@ -1309,7 +1309,18 @@ class Models:
         self.romfs = romfs
         self._doors = None
         self._door_models = {}
+        self._zones = None
         self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
+
+    def door_zone(self, model_name):
+        """The placement zone of an area model (door_panels.zone_models: the zone row that names the model's collision file), read once; None
+        when no zone row names it (road012_2_00, road012_3_00): such a model has no door, and the import log names it."""
+        if self._zones is None:
+            self._zones = door_panels.zone_models(self.romfs)
+        zone = self._zones.get(model_name)
+        if zone is None:
+            print(f"door panels: the area model {model_name} is named by no zone row of placement.gfpak: it has no door", flush=True)
+        return zone
 
     def door_instances(self, zone):
         """The door instances Let's Go's placement file sets in a zone (door_panels.instances), read once."""
@@ -1318,6 +1329,11 @@ class Models:
         if zone not in self._doors:
             raise door_panels.DoorPanelError('the zone %s of an area model is in no row of placement.gfpak' % zone)
         return self._doors[zone]
+
+    def door_instances_of_model(self, model_name):
+        """The door instances of an area model's zone; none for a model no zone row names."""
+        zone = self.door_zone(model_name)
+        return [] if zone is None else self.door_instances(zone)
 
     def door_model(self, mid, name):
         """A door model as a file of this map's own in the work folder (a map is made in a process of its own: no file is shared): the glb and
@@ -2028,7 +2044,7 @@ def door_panel_entry(mid, jobs, models, out, log):
     sources = {}
     rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[])
     for rec, items in by_rec.values():
-        insts = models.door_instances(door_panels.zone_of(rec['name']))
+        insts = models.door_instances_of_model(rec['name'])
         centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
         frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
         pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre)
@@ -2049,7 +2065,7 @@ def door_panel_entry(mid, jobs, models, out, log):
             door_panels.check_rotation(inst)
             sk = groot[2]
             sources.setdefault(models.door_model(mid, inst['model'])['file'], []).append(
-                (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], sk / SCALE))
+                (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale'])))
             rep['paired'] += 1
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
@@ -2101,8 +2117,8 @@ def add_door_panels(out, mid, models, root, area, name, log=print):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     if any(e.get('doors') for e in entry['scenes']):
-        log(f"{mid}: door panels: the manifest already holds a door scene for this map; none added again")
-        return
+        raise door_panels.DoorPanelError(f"{mid}: the manifest already holds a door scene for this map (the released importer starts its manifest empty "
+                                         "on every run, so a second door scene means this step ran twice and would double the panels)")
     rec = models.get(area, name, (root[0], root[1], SCALE))
     jobs = []
     for fd in entry['fit']['doors']:
@@ -2112,7 +2128,7 @@ def add_door_panels(out, mid, models, root, area, name, log=print):
         if len(match) != 1:
             raise door_panels.DoorPanelError('%s: the door at %s opening %s is on %d doorway frame(s) of %s' % (mid, fd['tile'], fd['opening'], len(match), name))
         jobs.append((rec, match[0], (rec['root'][0] + fd['move'][0], rec['root'][1] + fd['move'][1], SCALE), 0.0, None))
-    if entry.get('ground') and models.door_instances(door_panels.zone_of(name)):
+    if entry.get('ground') and models.door_instances_of_model(name):
         raise door_panels.DoorPanelError('%s: its ground is lifted and its zone holds doors: their height is not the model\'s' % mid)
     scene, rep = door_panel_entry(mid, jobs, models, out, log)
     if scene:

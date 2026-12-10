@@ -91,18 +91,40 @@ def instances_of(b, names):
     return out
 
 
-def zone_of(model_name):
-    """The placement zone of an area model: town001_00 is zone town001, road002_1_00 zone road002_1."""
-    return re.sub(r'_\d\d$', '', model_name)
+def zone_models(romfs):
+    """{area model name: the zone whose row names its collision file}: a zone's name table (the row's field 0) holds its collision file in field 3,
+    `bin/field/model/<folder>/<area model>_zone.gfbcol` (town001_00 for zone town001, gogo_park_00 for zone gogo_park01). Collision files not
+    named `<area model>_zone` (the area_test ones, a zone with no path) tie no model. An area model no zone row names (road012_2_00,
+    road012_3_00 in the game's own files) has no zone, and so no door."""
+    names = zone_names(romfs)
+    out = {}
+    for _, b in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'placement.gfpak')):
+        root = _tab(b, _u32(b, 0))
+        if 0 not in root:
+            continue
+        for z in _vec(b, root[0]):
+            zt = _tab(b, z)
+            if 0 not in zt:
+                continue
+            t = _tab(b, _ref(b, zt[0]))
+            if 3 not in t or 1 not in t:
+                continue
+            v = _ref(b, t[3])
+            m = re.fullmatch(r'bin/field/model/[a-z0-9_]+/([a-z0-9_]+)_zone\.gfbcol', b[v + 4:v + 4 + _u32(b, v)].decode())
+            if m:
+                if _q(b, t, 1) not in names:
+                    raise DoorPanelError('a placement zone with the name hash %s is in no ZoneNameHashTable.tbl row' % _q(b, t, 1))
+                out[m.group(1)] = names[_q(b, t, 1)]
+    return out
 
 
 def model_file(files, name):
-    """The data of the buildmodel entry called `name` (keyed by the hash of its file name, with or without the extension or folder)."""
+    """The data of the buildmodel entry called `name`: keyed by the hash of its path `bin/field/model/buildmodel/<name>.gfbmdl` (the form the
+    placement file names it by; checked on the 35 door models of the game's own files: all 35 are found by this key and by no other)."""
     by_hash = dict(files)
-    for key in (name + '.gfbmdl', MODEL_DIR + name + '.gfbmdl', name):
-        h = gfpak.fnv1a64(key)
-        if h in by_hash:
-            return by_hash[h]
+    h = gfpak.fnv1a64(MODEL_DIR + name + '.gfbmdl')
+    if h in by_hash:
+        return by_hash[h]
     raise DoorPanelError('no buildmodel entry for the door model %s' % name)
 
 
@@ -126,7 +148,7 @@ def pair(frames, insts, centre_x):
             continue
         x0, x1, z0, z1 = f['bbox']
         for ii, i in enumerate(insts):
-            if x0 <= i['x'] + centre_x[i['model']] <= x1 and z0 <= i['z'] <= z1:
+            if x0 <= i['x'] + centre_x[i['model']] * i['scale'][0] <= x1 and z0 <= i['z'] <= z1:
                 holds.setdefault(fi, []).append(ii)
     taken = {}
     for fi, found in holds.items():
@@ -138,9 +160,9 @@ def pair(frames, insts, centre_x):
 
 
 def check_rotation(inst):
-    """A door set turned is not placed (the kit's doors are laid unturned): stop, naming it."""
-    if any(r != 0.0 for r in inst['rot']) or any(k != 1.0 for k in inst['scale']):
-        raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s or scaled %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot'], inst['scale']))
+    """A door set turned is not placed (the kit's doors are laid unturned): stop, naming it. Its scale is the data's own and is applied."""
+    if any(r != 0.0 for r in inst['rot']):
+        raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot']))
 
 
 def export_textures(romfs, texdir):
