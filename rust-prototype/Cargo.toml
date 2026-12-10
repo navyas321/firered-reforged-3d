@@ -1,7 +1,7 @@
 [package]
 name = "firered-native-prototype"
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.18.6"
+version = "0.19.2"
 edition = "2024"
 
 [features]
