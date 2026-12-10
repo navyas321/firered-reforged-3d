@@ -7,7 +7,7 @@ autobins = false
 
 [features]
 default = ["renderer"]
-renderer = ["dep:bevy", "dep:bevy_hanabi"]
+renderer = ["dep:bevy", "dep:bevy_hanabi", "dep:fr3d_app_base"]
 # The test that compiles every shader of the game as the game does (src/shader_compile.rs). Off by default: CI turns it on for a pull request that
 # touches a shader or a Cargo file, and for every release build (build.yml, tools/build.ps1 -ShaderCheck). A run without it compiles none of it.
 shader-check = ["dep:naga"]
@@ -20,6 +20,8 @@ required-features = ["renderer"]
 [dependencies]
 # The simulation (the package fr3d-core at the workspace root): its lib is still called firered_native_prototype, so no `use` changes.
 firered_native_prototype = { package = "fr3d-core", path = ".." }
+# The types every module of the game shares (Simulation and the markers of the drawing): below all of them, moved out of main.rs (crate split step 1).
+fr3d_app_base = { package = "fr3d-app-base", path = "../app-base", optional = true }
 # Validates every shader of the game the way the game does (shader_compile.rs, feature shader-check); already in the build through wgpu.
 naga = { version = "=26.0.0", optional = true }
 serde = { version = "1", features = ["derive"] }
