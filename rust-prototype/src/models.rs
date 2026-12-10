@@ -1857,7 +1857,7 @@ pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
     manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
 }
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
-fn scenery_from(path: &std::path::Path) -> Scenery {
+pub(super) fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
     let manifest: serde_json::Value = match serde_json::from_str(&text) {
         Ok(v) => v,

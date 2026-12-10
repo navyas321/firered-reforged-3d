@@ -5354,6 +5354,163 @@ mod tests {
         assert_eq!(fit_scale(0.5, 1., 1., 1.), 0.75, "scaled down by a quarter at most; the rest is listed");
     }
 
+    /// look-route4-hole-in-grass census (run by a PC job, `--ignored --nocapture`): Route 4's own scene files (the manifest's `scenes`),
+    /// read as the game reads them (the node transforms of each glTF, `scene_transform`, then `settle_positions` by the height file's own
+    /// correction, as `settle` moves each vertex), and the ground the game draws from the height file where a model has none
+    /// (`hole_fill` of `Heights::holes`, `spawn_hole_ground`). For Cell(11, 19) and its eight neighbours, at 4 x 4 = 16 samples a cell, it
+    /// prints per sample the piece that is the top surface (its name and height), how many pieces cover the sample, whether the
+    /// height-file ground is drawn there, and the height grid's own height; then each pair of neighbouring samples whose top pieces are two
+    /// different pieces (the step between them), and the samples no piece covers where no height-file ground is drawn either (the hole).
+    #[test]
+    #[ignore = "census: needs the Let's Go import (FR3D_ASSETS = its assets folder); run by a PC job with --nocapture"]
+    fn census_of_route4_ground_around_cell_11_19() {
+        use bevy::math::Affine3A;
+        let assets = std::path::PathBuf::from(std::env::var_os("FR3D_ASSETS").expect("FR3D_ASSETS names the import's assets folder"));
+        let scenery = models::scenery_from(&assets.join("letsgo/scenery.json"));
+        let id = "route4";
+        let files = scenery.scenes.get(id).expect("the import has no Let's Go scenery for route4");
+        let g = scenery.heights.get(id).expect("the import has no height file for route4");
+        let scene = scenery.scene_transform(id, Vec3::ZERO).compute_affine();
+        let mut triangles: Vec<(String, [Vec3; 3])> = Vec::new();
+        for file in files {
+            let bytes = std::fs::read(assets.join(file)).unwrap_or_else(|e| panic!("{file}: {e}"));
+            assert_eq!(&bytes[0..4], b"glTF", "{file}: not a glb");
+            let u32_at = |o: usize| u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize;
+            let json_len = u32_at(12);
+            let json: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let bin_at = 20 + json_len + 8;
+            assert_eq!(&bytes[20 + json_len + 4..bin_at], b"BIN\0", "{file}: no binary chunk after the json");
+            assert!(json.get("extensionsRequired").is_none(), "{file}: a required extension this census does not read");
+            let floats = |v: &serde_json::Value, n: usize| -> Vec<f32> { (0..n).map(|i| v[i].as_f64().unwrap() as f32).collect() };
+            let read_f32x3 = |ai: usize| -> Vec<[f32; 3]> {
+                let a = &json["accessors"][ai];
+                assert_eq!((a["componentType"].as_u64(), a["type"].as_str()), (Some(5126), Some("VEC3")), "{file}: positions are not f32 VEC3");
+                let view = &json["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+                let start = bin_at + view["byteOffset"].as_u64().unwrap_or(0) as usize + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+                let stride = view["byteStride"].as_u64().unwrap_or(12) as usize;
+                (0..a["count"].as_u64().unwrap() as usize)
+                    .map(|i| {
+                        let o = start + i * stride;
+                        [0, 4, 8].map(|k| f32::from_le_bytes(bytes[o + k..o + k + 4].try_into().unwrap()))
+                    })
+                    .collect()
+            };
+            let read_indices = |ai: usize| -> Vec<usize> {
+                let a = &json["accessors"][ai];
+                let width = match a["componentType"].as_u64().unwrap() {
+                    5121 => 1,
+                    5123 => 2,
+                    5125 => 4,
+                    other => panic!("{file}: index type {other}"),
+                };
+                let view = &json["bufferViews"][a["bufferView"].as_u64().unwrap() as usize];
+                let start = bin_at + view["byteOffset"].as_u64().unwrap_or(0) as usize + a["byteOffset"].as_u64().unwrap_or(0) as usize;
+                (0..a["count"].as_u64().unwrap() as usize)
+                    .map(|i| {
+                        let o = start + i * width;
+                        match width {
+                            1 => bytes[o] as usize,
+                            2 => u16::from_le_bytes(bytes[o..o + 2].try_into().unwrap()) as usize,
+                            _ => u32::from_le_bytes(bytes[o..o + 4].try_into().unwrap()) as usize,
+                        }
+                    })
+                    .collect()
+            };
+            let local = |node: &serde_json::Value| -> Affine3A {
+                if node.get("matrix").is_some() {
+                    return Affine3A::from_mat4(Mat4::from_cols_slice(&floats(&node["matrix"], 16)));
+                }
+                let t = node.get("translation").map_or(Vec3::ZERO, |v| Vec3::from_slice(&floats(v, 3)));
+                let r = node.get("rotation").map_or(Quat::IDENTITY, |v| Quat::from_slice(&floats(v, 4)));
+                let s = node.get("scale").map_or(Vec3::ONE, |v| Vec3::from_slice(&floats(v, 3)));
+                Affine3A::from_scale_rotation_translation(s, r, t)
+            };
+            let first = json["scene"].as_u64().unwrap_or(0) as usize;
+            let mut stack: Vec<(usize, Affine3A)> = json["scenes"][first]["nodes"].as_array().unwrap().iter().map(|n| (n.as_u64().unwrap() as usize, Affine3A::IDENTITY)).collect();
+            while let Some((n, parent)) = stack.pop() {
+                let node = &json["nodes"][n];
+                let world = parent * local(node);
+                for child in node["children"].as_array().into_iter().flatten() {
+                    stack.push((child.as_u64().unwrap() as usize, world));
+                }
+                let Some(mi) = node["mesh"].as_u64() else { continue };
+                let mesh = &json["meshes"][mi as usize];
+                let name = node["name"].as_str().or(mesh["name"].as_str()).unwrap_or("unnamed").to_string();
+                for (pi, prim) in mesh["primitives"].as_array().unwrap().iter().enumerate() {
+                    assert!(prim["mode"].as_u64().is_none_or(|m| m == 4), "{file}: {name}: not a triangle list");
+                    let mut positions = read_f32x3(prim["attributes"]["POSITION"].as_u64().unwrap() as usize);
+                    let to_map = scene * world;
+                    settle_positions(&mut positions, to_map, &|x, z| g.moved_at(x, z));
+                    let at: Vec<Vec3> = positions.iter().map(|p| to_map.transform_point3(Vec3::from(*p))).collect();
+                    let index = match prim["indices"].as_u64() {
+                        Some(ai) => read_indices(ai as usize),
+                        None => (0..at.len()).collect(),
+                    };
+                    for t in index.chunks_exact(3) {
+                        triangles.push((format!("{file}:{name}:{pi}"), [at[t[0]], at[t[1]], at[t[2]]]));
+                    }
+                }
+            }
+        }
+        let fill = crate::world_fill::hole_fill(&g.holes, g.columns(), g.holes.len() / g.columns().max(1));
+        let cover = |x: f32, z: f32| -> (Option<(usize, f32)>, usize) {
+            let (mut top, mut n) = (None::<(usize, f32)>, 0);
+            for (i, (_, t)) in triangles.iter().enumerate() {
+                let d = (t[1].z - t[2].z) * (t[0].x - t[2].x) + (t[2].x - t[1].x) * (t[0].z - t[2].z);
+                if d == 0. {
+                    continue;
+                }
+                let a = ((t[1].z - t[2].z) * (x - t[2].x) + (t[2].x - t[1].x) * (z - t[2].z)) / d;
+                let b = ((t[2].z - t[0].z) * (x - t[2].x) + (t[0].x - t[2].x) * (z - t[2].z)) / d;
+                let c = 1. - a - b;
+                if a < 0. || b < 0. || c < 0. {
+                    continue;
+                }
+                n += 1;
+                let y = a * t[0].y + b * t[1].y + c * t[2].y;
+                if top.is_none_or(|(_, ty)| y > ty) {
+                    top = Some((i, y));
+                }
+            }
+            (top, n)
+        };
+        let (cols, res) = (g.columns(), g.res());
+        let mut grid: Vec<Vec<(f32, f32, Option<(usize, f32)>)>> = Vec::new();
+        let mut holes = Vec::new();
+        for sz in 0..12 {
+            let mut row = Vec::new();
+            for sx in 0..12 {
+                let x = 10. - 0.5 + (sx as f32 + 0.5) / 4.;
+                let z = 18. - 0.5 + (sz as f32 + 0.5) / 4.;
+                let (top, n) = cover(x, z);
+                let (gi, gj) = (((x + 0.5) * res) as usize, ((z + 0.5) * res) as usize);
+                let drawn = fill.get(gj * cols + gi).copied().unwrap_or(false);
+                println!("CENSUS S ({x:.3}, {z:.3}) top {} y {} pieces {n} height-file ground drawn {drawn} grid y {:.3}", top.map_or("NONE".to_string(), |(i, _)| triangles[i].0.clone()), top.map_or("-".to_string(), |(_, y)| format!("{y:.3}")), g.at(x, z));
+                if top.is_none() && !drawn {
+                    holes.push((x, z));
+                }
+                row.push((x, z, top));
+            }
+            grid.push(row);
+        }
+        for sz in 0..12 {
+            for sx in 0..12 {
+                for (nx, nz) in [(sx + 1, sz), (sx, sz + 1)] {
+                    if nx >= 12 || nz >= 12 {
+                        continue;
+                    }
+                    if let (Some((a, ya)), Some((b, yb))) = (grid[sz][sx].2, grid[nz][nx].2) {
+                        if triangles[a].0 != triangles[b].0 {
+                            println!("CENSUS STEP ({:.3}, {:.3}) {} y {ya:.3} -> ({:.3}, {:.3}) {} y {yb:.3}: {:.3}", grid[sz][sx].0, grid[sz][sx].1, triangles[a].0, grid[nz][nx].0, grid[nz][nx].1, triangles[b].0, yb - ya);
+                        }
+                    }
+                }
+            }
+        }
+        println!("CENSUS TOTAL: {} triangles of {} scene files; {} of 144 samples are covered by no piece and have no height-file ground: {:?}", triangles.len(), files.len(), holes.len(), holes);
+        assert!(!triangles.is_empty(), "no triangle was read");
+    }
+
     /// RC-11j: furniture keeps its height; its depth or its width alone may be squeezed to a half.
     #[test]
     fn a_piece_keeps_its_height_and_each_floor_axis_is_squeezed_alone() {
