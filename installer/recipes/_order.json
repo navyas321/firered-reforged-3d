@@ -1,0 +1,15 @@
+{
+  "_comment": "What each imported group is made by (BL-2928; rows since SETUP-BY-AREA 2026-12-07). A group's 'rows' list every change to what its import makes. When an import changes what it makes, ADD ONE ROW at the end of that group's 'rows' and touch nothing else: 'id' is your board piece's id (unique, so two branches never pick the same one), 'areas' is the list of map ids the change touches (or 'kit', 'battle', 'spawns'; \"all\" when it touches everything, and always for a group that is not the field's), 'changes' says in plain words what the row adds (for lists) and 'gains' what adding the files again gets the player (the end of Setup's sentence 'Choose your files again to get ...'). A row is never edited, renumbered or removed; a later change to the same area is a new row with its own piece id. Never raise 'recipe': it is frozen at the last number that was typed by hand and stays only so older versions can read the notes; the rows with 'was' are those old numbers (a note that says recipe R holds every row with 'was' up to R). Setup makes a group again when the table has a row the group's note lacks. 'stages' names the import scripts that make the group and nothing else: Setup runs only the stages of the groups it has to make (a group whose note holds every row and was made from the same files is left alone), so a script belongs to exactly one group. 'needs' names the groups whose files this group's scripts read: when one of those is made, this one is made too (the people's script lists the trees and props the scenery makes). Read by Setup, the game and tools/letsgo/scenery_kinds.py. A group with enabled set to false is described (takes, adds, without) but never made and never given a note: Setup shows its row and does not read the file (Brilliant Diamond, 0.18.0).",
+  "groups": [
+    "firered_battle",
+    "firered_music",
+    "letsgo_scenery",
+    "letsgo_people",
+    "letsgo_rooms",
+    "letsgo_pokemon",
+    "letsgo_effects",
+    "letsgo_items",
+    "firered_items",
+    "bdsp_pokemon"
+  ]
+}

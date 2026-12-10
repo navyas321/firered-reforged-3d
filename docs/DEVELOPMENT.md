@@ -91,19 +91,32 @@ Setup.exe --uninstall          # opens on the remove page
 `installer/recipes.json` lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
 the `rows` its import is made by. Setup writes the ids of those rows into the group's note
 (`import.json` beside the files) and makes a group again for a player when the table has a row the
-note lacks. So when a change to an importer changes what a group's files are, add **one row at the end
-of that group's `rows`**, and nothing else:
+note lacks. So when a change to an importer changes what a group's files are, add **one row file**,
+and nothing else:
+
+`installer/recipes/<group>/<your row id>.json`:
 
 ```json
-{"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs"}
+{"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs", "at": "0.20.0"}
 ```
 
-- `id` is the id of your board piece. It is unique, so two branches never pick the same one and the
-  order they merge in does not matter. Never a number.
+then run `python tools/join_recipes.py` and commit the file it writes, `installer/recipes.json`. That is the
+table every reader (Setup, the game, the tools) reads, and it is **never edited by hand**: a test fails when
+it is not the join of the row files (`python tools/join_recipes.py --check` says the same). Two pull requests
+that add rows never conflict in the row files (different names); if the joined file conflicts at a merge, take
+either side and run the script again.
+
+- `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
+  same one and the order they merge in does not matter. Never a number.
+- `at` is the version the row is made for (`"0.20.0"`). Setup lists a group's rows oldest first: the rows that
+  existed when the table was split (their `at` is a place number, 0, 1, 2 ...) first, then the rows with a
+  version, by version, then by id. Never type a number.
 - `areas` is what the change touches: map ids, or `kit`, `battle`, `spawns`; `"all"` when it touches
   everything, and always for a group that is not the field's.
 - `changes` says what the row adds; `gains` ends Setup's sentence "Choose your files again to get ...".
 - A row is never edited, renumbered or removed. A later change to the same area is a new row.
+- A group's own fields (`folder`, `stages`, `takes` ...) are `installer/recipes/<group>/_group.json`; the groups'
+  order and the table's comment are `installer/recipes/_order.json`.
 - Do not raise `recipe`, and do not type a recipe number anywhere else. The number is frozen at the
   last one typed by hand and stays only so older versions can read the notes; the rows with `was` are
   those old numbers (a note that says recipe R holds every row with `was` up to R).
