@@ -79,6 +79,74 @@ impl Door {
     }
 }
 
+/// Where a door panel is while the door is `amount` open (`Door::open_amount`), from the panel's own box and the way it faces (lead's
+/// decision D-1005, row door-opening-animation): a normal door turns 90 degrees INWARD, away from the player outside, about the vertical
+/// edge on its LEFT as seen from outside; a sliding door slides along the wall by its full width. Cells: x east, z south; `out` is the
+/// unit step from the building to the player outside (south door (0, 1), north (0, -1), east (1, 0), west (-1, 0)).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelBox {
+    /// The middle of the panel's box, x and z.
+    pub centre: (f32, f32),
+    /// Half its size along x and along z.
+    pub half: (f32, f32),
+}
+
+/// The unit step to the left of a viewer standing outside, who looks along `-out`: a south door (looked at from the south, northwards)
+/// has west on its left.
+pub fn left_of(out: (i32, i32)) -> (i32, i32) {
+    (-out.1, out.0)
+}
+
+impl PanelBox {
+    /// The panel's width: its size along the wall (x for a door facing north or south, z for one facing east or west).
+    pub fn width(&self, out: (i32, i32)) -> f32 {
+        if out.1 != 0 { self.half.0 * 2.0 } else { self.half.1 * 2.0 }
+    }
+    /// The hinge: the middle of the vertical edge on the left as seen from outside.
+    pub fn hinge(&self, out: (i32, i32)) -> (f32, f32) {
+        let l = left_of(out);
+        let w = self.width(out) / 2.0;
+        (self.centre.0 + l.0 as f32 * w, self.centre.1 + l.1 as f32 * w)
+    }
+}
+
+/// A turn about the vertical axis through `pivot`: a point p goes to pivot + (dx cos + dz sin, -dx sin + dz cos), (dx, dz) = p - pivot, which
+/// is a rotation about +y by the angle whose cosine and sine these are.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Swing {
+    pub pivot: (f32, f32),
+    pub cos: f32,
+    pub sin: f32,
+}
+
+impl Swing {
+    pub fn apply(&self, p: (f32, f32)) -> (f32, f32) {
+        let (dx, dz) = (p.0 - self.pivot.0, p.1 - self.pivot.1);
+        (self.pivot.0 + dx * self.cos + dz * self.sin, self.pivot.1 - dx * self.sin + dz * self.cos)
+    }
+}
+
+/// A normal door `amount` open (0.0 shut, 1.0 fully open). The free edge, on the right as seen from outside, swings to the inside: the
+/// angle is +90 degrees about +y for every facing (the pivot is what differs), and the ends are exact: 0 is no turn, 1 an exact quarter.
+pub fn swing(out: (i32, i32), panel: &PanelBox, amount: f32) -> Swing {
+    let (cos, sin) = if amount <= 0.0 {
+        (1.0, 0.0)
+    } else if amount >= 1.0 {
+        (0.0, 1.0)
+    } else {
+        let a = amount * std::f32::consts::FRAC_PI_2;
+        (a.cos(), a.sin())
+    };
+    Swing { pivot: panel.hinge(out), cos, sin }
+}
+
+/// A sliding door `amount` open: it moves along the wall towards its left (as seen from outside) by its full width times `amount`.
+pub fn slide(out: (i32, i32), panel: &PanelBox, amount: f32) -> (f32, f32) {
+    let l = left_of(out);
+    let by = panel.width(out) * amount.clamp(0.0, 1.0);
+    (l.0 as f32 * by, l.1 as f32 * by)
+}
+
 /// What the caller does in the frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -349,5 +417,55 @@ mod tests {
                 (79, Event::Release),                   // case 8 counts from frame 46: the 14th count (frame 59) closes the door (59 to 78); case 9 sees it shut at 79
             ]
         );
+    }
+
+    const FACINGS: [((i32, i32), &str); 4] = [((0, 1), "south"), ((0, -1), "north"), ((1, 0), "east"), ((-1, 0), "west")];
+    // A door 2 wide and 3 deep (a thin slab would hide a wrong axis): its box around (10, 20).
+    fn panel_for(out: (i32, i32)) -> PanelBox {
+        if out.1 != 0 { PanelBox { centre: (10.0, 20.0), half: (1.0, 0.1) } } else { PanelBox { centre: (10.0, 20.0), half: (0.1, 1.0) } }
+    }
+
+    #[test]
+    fn a_door_turns_inward_about_its_left_edge_for_each_facing() {
+        for (out, name) in FACINGS {
+            let p = panel_for(out);
+            let left = left_of(out);
+            let hinge = p.hinge(out);
+            // the hinge is the edge on the left as seen from outside: west of a south door, south of an east door
+            assert_eq!(hinge, (10.0 + left.0 as f32, 20.0 + left.1 as f32), "{name}");
+            let free = (10.0 - left.0 as f32, 20.0 - left.1 as f32);
+            let open = swing(out, &p, 1.0).apply(free);
+            // fully open: the free edge stands one width inside from the hinge, away from the player, never towards him
+            assert_eq!(open, (hinge.0 - 2.0 * out.0 as f32, hinge.1 - 2.0 * out.1 as f32), "{name}: the free edge is inside");
+            assert_eq!(swing(out, &p, 1.0).apply(hinge), hinge, "{name}: the hinge stays");
+            let half = swing(out, &p, 0.5).apply(free);
+            let inside = (half.0 - hinge.0) * -(out.0 as f32) + (half.1 - hinge.1) * -(out.1 as f32);
+            assert!(inside > 0.0, "{name}: halfway it is already inside, never in the player's side");
+        }
+        // the pivot differs between facings: a south door and an east door do not turn about the same point
+        assert_ne!(panel_for((0, 1)).hinge((0, 1)), panel_for((1, 0)).hinge((1, 0)));
+    }
+
+    #[test]
+    fn a_door_open_by_nothing_is_where_it_stands_and_open_by_all_is_an_exact_quarter_turn() {
+        for (out, name) in FACINGS {
+            let p = panel_for(out);
+            let corner = (10.0 + 1.0, 20.0 + 1.0);
+            assert_eq!(swing(out, &p, 0.0).apply(corner), corner, "{name}: shut is exactly where the model stands");
+            assert_eq!(slide(out, &p, 0.0), (0.0, 0.0), "{name}");
+            let s = swing(out, &p, 1.0);
+            assert_eq!((s.cos, s.sin), (0.0, 1.0), "{name}: exactly a quarter");
+        }
+    }
+
+    #[test]
+    fn a_sliding_door_goes_along_the_wall_by_its_full_width_towards_the_left_of_each_facing() {
+        let want = [((0, 1), (-2.0, 0.0)), ((0, -1), (2.0, 0.0)), ((1, 0), (0.0, -2.0)), ((-1, 0), (0.0, 2.0))];
+        for (out, by) in want {
+            let p = panel_for(out);
+            assert_eq!(slide(out, &p, 1.0), by, "facing {out:?}: its whole width, along the wall");
+            assert_eq!(slide(out, &p, 0.5), (by.0 / 2.0, by.1 / 2.0));
+            assert_eq!(slide(out, &p, 2.0), by, "no further than open");
+        }
     }
 }
