@@ -70,12 +70,16 @@ _R17_GROUND_END = "an end row: the model's triangles cover the cell's centre but
 _R17_GROUND_STRIP = "the model's road has no ground under all of the cell's height samples (mid-lane strip rows 68-91; no triangle of any material under x 10-13)"
 _R17_STRIP_ROWS = {68: (10, 11), 83: (10, 11)}
 _R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (69, 70, 71, 74, 75, 76, 77, 80, 81, 82, 86, 87, 88, 89)})
-_R17_STRIP_ROWS.update({z: (10, 11, 12, 17) for z in (72, 73, 78, 79, 84, 85, 90, 91)})
+_R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (72, 73, 78, 79, 84, 85, 90, 91)})
+# x 17 on rows 72-73, 78-79, 84-85, 90-91: the v0.19.4 report lists these cells too, with no ground under all their height samples; no cause beyond that was measured for them.
+_R17_X17_ROWS = (72, 73, 78, 79, 84, 85, 90, 91)
+_R17_GROUND_X17 = "the model's road has no ground under all of the cell's height samples (rows 72-91 in pairs, x 17: listed by the v0.19.4 report, no cause measured beyond that)"
 _R17_NO_GROUND = {
     **{(x, z): _R17_GROUND_END for z in range(4) for x in range(2, 15)},
     **{(x, 158): _R17_GROUND_END for x in (8, 9, 10, 11, 13, 14, 15, 16)},
     **{(x, 159): _R17_GROUND_END for x in range(8, 17)},
     **{(x, z): _R17_GROUND_STRIP for z, xs in _R17_STRIP_ROWS.items() for x in xs},
+    **{(17, z): _R17_GROUND_X17 for z in _R17_X17_ROWS},
 }
 
 MAPS = {
@@ -1775,7 +1779,7 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
     lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
-    The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
+    The only cells let off are the ones the map's MAPS row names with its measured reason (a data reason, not a decomp one): `lane_no_fence` and `lane_no_ground`, each
     {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells (each one is said in the log first,
     under the prefix `lane census REPORT`)."""
     row = MAPS.get(mid, {})

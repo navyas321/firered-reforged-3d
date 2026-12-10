@@ -200,4 +200,13 @@ def test_route17_names_exactly_the_cells_its_real_files_miss():
     import import_letsgo_field as ilf
     row = ilf.MAPS['route17']
     assert sorted(row['lane_no_fence']) == [(6, 137), (18, 137)]
-    assert len(row['lane_no_ground']) == 147 and all(row['lane_no_ground'].values()) and all(row['lane_no_fence'].values())
+    ends = {(x, z) for z in range(4) for x in range(2, 15)} | {(x, 158) for x in (8, 9, 10, 11, 13, 14, 15, 16)} | {(x, 159) for x in range(8, 17)}
+    strip = {(x, z) for z in (68, 83) for x in (10, 11)} | {(x, z) for z in (69, 70, 71, 74, 75, 76, 77, 80, 81, 82, 86, 87, 88, 89) for x in (10, 11, 12)}
+    strip |= {(x, z) for z in (72, 73, 78, 79, 84, 85, 90, 91) for x in (10, 11, 12)}
+    x17 = {(17, z) for z in (72, 73, 78, 79, 84, 85, 90, 91)}
+    ground = row['lane_no_ground']
+    assert set(ground) == ends | strip | x17 and (len(ends), len(strip), len(x17)) == (69, 70, 8)
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_END} == ends
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_STRIP} == strip
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_X17} == x17
+    assert all(row['lane_no_fence'].values())
