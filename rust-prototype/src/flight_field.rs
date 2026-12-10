@@ -280,9 +280,8 @@ pub(super) fn clouds(
     if shown.as_ref() == Some(&key) {
         if let Some((handle, painted)) = puff.as_mut() {
             if *painted != sky {
-                if let Some(mut m) = meshes.get_mut(&*handle) {
-                    paint(&mut m, sky);
-                }
+                let mut m = meshes.get_mut(&*handle).expect("the puff mesh is still loaded");
+                paint(&mut m, sky);
                 *painted = sky;
             }
         }
@@ -357,6 +356,11 @@ mod tests {
         let puffs = bank("route1", 40., 40.);
         for size in SIZES {
             assert!(puffs.iter().any(|p| p.radii.x == size), "a puff of radius {size}");
+        }
+        // Every puff's size is the one its own place asks for: large where the centre is within the first ring, small beyond the last.
+        for p in &puffs {
+            let edge = ((p.centre.x - 20.).abs() / 20.).max((p.centre.z - 20.).abs() / 20.);
+            assert_eq!(p.radii.x, size_at(edge), "{p:?} at {edge} of the way out");
         }
     }
 
