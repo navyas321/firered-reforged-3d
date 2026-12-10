@@ -582,6 +582,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     }
     // What a load does after it, so the state is the one the game would hold: the shoes by the rules, the team healed.
     session.follow_shoes(&mut game);
+    // And the numbers by the rules (the game does it every frame, Session::follow_rules): a fresh session holds FireRed's numbers whatever the
+    // save's rules say, so the heal below would write FireRed's full PP (Growth 40, not Modern's 20) into a Modern state.
+    session.follow_rules();
     let data = &session.data;
     session.state.heal_party(data)?;
     session.write_made(out, &game)?;
@@ -745,6 +748,19 @@ mod tests {
         assert_eq!(session.state.party.iter().map(|m| (data.species_id_name(m.species), m.level)).collect::<Vec<_>>(), [("VENUSAUR".to_string(), 43), ("EEVEE".to_string(), 25)]);
         assert!(session.state.party.iter().all(|m| m.hp == m.stats[0] && m.hp > 0), "healed");
         assert!(session.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead knows CUT");
+        // A made state holds the PP of its own rules (the K05.3 fault: Growth showed 40 of 20): read back from the file, every move's PP is
+        // the full PP under the numbers the state says its PP were counted under, and those are the rules'.
+        {
+            let saved: firered_native_prototype::core::State = serde_json::from_value(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&out).unwrap()).unwrap()["state"].clone()).unwrap();
+            assert_eq!(saved.pp_modern, saved.rules().split, "the PP were counted under the rules' numbers");
+            let mut numbers = firered_native_prototype::core::Data::source();
+            numbers.use_modern_numbers(saved.pp_modern);
+            for (n, m) in saved.party.iter().enumerate() {
+                for slot in (0..4).filter(|s| m.moves[*s] != 0) {
+                    assert_eq!(m.pp[slot], numbers.max_pp(m.moves[slot], m.pp_bonuses, slot), "party {n} move {} PP", m.moves[slot]);
+                }
+            }
+        }
         let has = |item: &str| session.state.bag.has(data, data.ids[item], 1);
         assert!(has("ITEM_HM04") && has("ITEM_POKE_FLUTE") && has("ITEM_SILPH_SCOPE") && has("ITEM_TM06"));
         assert!(!has("ITEM_GOLD_TEETH") && !has("ITEM_TEA"));
