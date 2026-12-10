@@ -3139,8 +3139,11 @@ mod tests {
         assert_eq!((at(10, 2), at(18, 2), at(16, 30)), (Some("stairs up"), Some("stairs down"), Some("stairs down")));
         assert!(b1f.iter().all(|(k, _)| k != "stairs"), "no plain stairs piece is left in B1F: {b1f:?}");
         let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        assert!(!released.is_empty(), "the newest release shipped rooms as built");
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
         for m in released {
-            let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+            assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
+            assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
             assert_eq!(plans["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
         }
     }

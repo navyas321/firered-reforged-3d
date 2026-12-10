@@ -104,10 +104,10 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
     it: set dressing) stays. `kinds`, `groups` and `with_tops` are room_kinds' results and are changed in place."""
     if "stairs" not in groups:
         return
-    pieces = [(p["kind"], {tuple(c) for c in p["cells"]}) for p in laid if p["kind"] in ("stairs up", "stairs down")]
+    pieces = [(p["kind"], {tuple(c) for c in p["cells"]}, tuple(p["size"])) for p in laid if p["kind"] in ("stairs up", "stairs down")]
     keep = []
     for g in groups["stairs"]:
-        ways = {k for k, cells in pieces if cells & g}
+        ways = {k for k, cells, _ in pieces if cells & g}
         if len(ways) > 1:
             raise ValueError(f"stairs: the flight at {sorted(g)[:3]}... is in plan pieces of both {sorted(ways)}")
         if not ways:
@@ -115,8 +115,14 @@ def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
             continue
         k = ways.pop()
         groups.setdefault(k, []).append(g)
+        # The flight's tops are the cells of its own group and the cells FireRed draws in the row above it: the same rule the box builder
+        # reads (a cell (x, z - 1) above a group cell (x, z) in `with_tops`, "the tops FireRed draws in the wall row above the group").
         with_tops.setdefault(k, set()).update(c for c in with_tops.get("stairs", ()) if c in g or (c[0], c[1] + 1) in g)
-        kinds.setdefault(k, kinds["stairs"])
+    # Each directed kind's size is its plan's: the largest piece the plan lays of that kind (the plan's own size, in its side's frame); tall as the
+    # stairs of the table are.
+    for k in {k for k, _, _ in pieces if k in groups}:
+        w, d = max((size for kk, _, size in pieces if kk == k), key=lambda z: z[0] * z[1])
+        kinds[k] = (w, d, kinds["stairs"][2])
     if keep:
         groups["stairs"] = keep
     else:
@@ -2141,7 +2147,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: not in the game's world import; not built")
             continue
         kinds, missing = room_kinds(fr, table, rooms_data["corrections"])
-        stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans.get(name, []))
+        if name not in plans:
+            raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
+        stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
         laid = plans.get(name, [])
