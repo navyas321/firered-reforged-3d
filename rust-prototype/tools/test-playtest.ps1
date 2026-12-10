@@ -129,7 +129,9 @@ function Run-Playtest([string[]]$Args2) {
     # A child process, as the planner starts it: the runner's own parameters bind as they do from a command line.
     $shell = (Get-Command powershell.exe).Source
     $ErrorActionPreference = "Continue"
-    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt 2>&1 | Out-String
+    # the runner has no default assets folder (find picture-tools-silent-fallback-to-output-smoke): a stand-in game needs none, so a made empty folder is named
+    $stAssets = Join-Path $top 'st-assets'; New-Item -ItemType Directory -Force $stAssets | Out-Null
+    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Assets $stAssets -Wt $wt 2>&1 | Out-String
     Write-Host ("  [playtest " + ($Args2 -join " ") + "]"); Write-Host (($out -split "`n" | ForEach-Object { "    " + $_.TrimEnd() }) -join "`n")
     return $out
 }
@@ -712,9 +714,10 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     'not really an exe' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'firered-native-prototype.exe')
     foreach ($dd in @((Join-Path $prBaseCi 'data'), $prData)) { '{ "maps": [] }' | Set-Content -Encoding ascii (Join-Path $dd 'world.json') }
     '{ "slowest": [60.0, 90.0], "avg": 8.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'data\stutter-test.json')
+    $prAssets = Join-Path $top 'paired-assets'; New-Item -ItemType Directory -Force $prAssets | Out-Null   # no default assets folder: a made empty one (the stand-in smoke reads none)
     $env:FR3D_PLAYTEST_DIR = Join-Path $top 'paired-playtest'; $env:FR3D_GAME_DATA = $prData
     $shellPr = (Get-Command powershell.exe).Source
-    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt @More 2>&1 | Out-String }
+    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt -Assets $prAssets @More 2>&1 | Out-String }
     $prRow = { (@((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C03' }) }
     $po1 = & $prRun @()
     Check ($po1 -match 'NOT A RESULT, a paired check \(D-824\) needs -BaseCi' -and (& $prRow).state -eq 'not-run') "a paired check without a base is no result and names -BaseCi ($((& $prRow).state))"
@@ -734,11 +737,8 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     Check ($c03b.state -eq 'bug' -and $rec3.signature -eq 'check|C03|slowest crossing' -and $rec3.text -match 'render frames over 200 ms') "a build above the base is a bug record named by the first rule it broke, all of them in its text ($($rec3.signature))"
     # -Prove of that record on a build that breaks another rule: not fixed (the check failed), the record stays open.
     '{ "slowest": [55.0, 90.0], "avg": 9.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
-    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
+    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -Assets $prAssets -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
     Check ($po4 -match 'NOT FIXED, the check failed with another fault' -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$($c03b.bug).json"))) "-Prove of a check record is not fixed when the check fails with another fault ($(($po4 -split "`n" | Where-Object { $_ -match 'PROVE' }) -join ' '))"
-    # A check about an install's own files is no result without -Assets (never the builders' import).
-    $po5 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C04 -Wt $prWt 2>&1 | Out-String
-    Check ($po5 -match 'C04: NOT A RESULT, this check runs only on an install copy: give -Assets') "a needs_assets check without -Assets is no result and says so"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
@@ -808,6 +808,28 @@ Remove-Job $lsJob2 -Force
 $lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
 Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
+
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): every mode that reads an assets folder stops by name, before a game starts,
+# when none is named; the old default (tail-wt's output-smoke) had building boxes with no roof height and the game panicked at models.rs:1968.
+$naShell = (Get-Command powershell.exe).Source
+$naCases = @(
+    @{ name = '-Round'; args = @('-Round', '-Only', 'K01') },
+    @{ name = '-Preflight'; args = @('-Preflight', '-Exe', (Join-Path $top 'no-such-game.exe')) },
+    @{ name = '-Check'; args = @('-Check', '-Id', 'C09') },
+    @{ name = '-Seeds'; args = @('-Seeds') },
+    @{ name = '-Tour'; args = @('-Tour') },
+    @{ name = '-Census'; args = @('-Census') },
+    @{ name = '-Skip'; args = @('-Skip', '-Id', 'K01') },
+    @{ name = '-Prove'; args = @('-Prove', '-Id', 'BUG-0na00000') }
+)
+foreach ($c in $naCases) {
+    $naA = $c.args
+    $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
+    $naCode = $LASTEXITCODE
+    Check ($naCode -ne 0 -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+}
+$naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'
 
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'

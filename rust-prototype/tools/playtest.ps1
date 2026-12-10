@@ -108,7 +108,15 @@ $Folders = @('open', 'taken', 'fixed', 'closed')
 $LegSeconds = 840
 $RunTimeout = 1140
 $MaxLegRuns = 12
-$DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): the old default, tail-wt's output-smoke, has building boxes without a roof height,
+# so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
+function Get-AssetsDir {
+    if (-not $Assets) {
+        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the v0.19.4 install copy, FB\pt1\install-copy-0.19.4\FireRed Reforged 3D, read only, or the import output of the PR that ships new importer data). ' +
+            'There is no default: the old one, tail-wt\rust-prototype\output-smoke, has no roof heights and the game panics at models.rs:1968 on an outdoor map.')
+    }
+    $Assets
+}
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
@@ -907,7 +915,7 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
 # when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
 function Get-PreflightBuilds {
-    $assetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $assetsDir = Get-AssetsDir
     # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
     $buildExe = ''; $why = ''
     try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
@@ -1534,7 +1542,7 @@ function Invoke-Round {
     $route = Get-Route
     Invoke-Init
     $script:ProbeRound = [bool]$Probe
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $script:RoundExe = $null
     try { $script:RoundExe = Get-ExePath } catch { }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
@@ -1782,7 +1790,7 @@ function Invoke-Close {
 # A check's record: the check is played again on the given build; no fault of that signature = fixed.
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
@@ -1994,7 +2002,7 @@ function Invoke-SeedsCommand {
     $ids = @(); if ($json.PSObject.Properties['seeds']) { $ids = @($json.seeds | ForEach-Object { "$($_.id)" }) }
     if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
     if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
@@ -2115,7 +2123,7 @@ function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get
 # The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
 function Invoke-TourCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
@@ -2216,7 +2224,7 @@ function Invoke-TourBatchChild {
     if (-not $b) { throw "tour: no batch $BatchNo in $PlanDir\plan.json" }
     # Two -Tour starts at once: a batch that already has its result is not made again.
     if (-not @(Get-MissingTourBatches $PlanDir $plan | Where-Object { [int]$_.n -eq $BatchNo }).Count) { Say "tour $($b.name): it has a result already; nothing to do"; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
@@ -2288,7 +2296,7 @@ function Invoke-TourBatchChild {
 # two seas, F walkable with the game's fall-back ground.
 function Invoke-CensusCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
@@ -2405,7 +2413,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $hold = Enter-PcLock -Slot heavy -Job "playtest skip $Leg"
@@ -2583,12 +2591,6 @@ function Invoke-OneCheck($Rr, $Build) {
     # Nothing an earlier run of this check left is read as this run's: its logs go aside first (a run refused before the game starts writes none).
     Move-OldRunLogs $dir @("$mode.log", "$mode-errors.log")
     $assetsForRun = "$($Build.assets)"
-    # A check that is about an install's own files (C18: the owner's bicycle) runs only on the assets it is given (-Assets, an install copy
-    # made from a published Setup), never on the builders' import the runner takes by default.
-    if ([bool](Pick $raw @('needs_assets') $false) -and -not $Assets) {
-        foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
-        return @{ verdict = "${cid}: NOT A RESULT, this check runs only on an install copy: give -Assets <the copy's folder holding assets>"; record = ''; passed = $false; env_fault = $true }
-    }
     # A paired check (D-824, C13): the build players have (-BaseCi, its worktree -BaseWt) walks the same smoke first, on the same assets,
     # with its own data and its own run-smoke (its shaders); the verdict is the pair's (tools\stutter_paired.py), not the smoke's own rule.
     $paired = [bool](Pick $raw @('paired') $false)
@@ -2654,7 +2656,7 @@ function Invoke-Check {
     Invoke-Init
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
