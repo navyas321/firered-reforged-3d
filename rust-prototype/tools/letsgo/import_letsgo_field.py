@@ -1089,6 +1089,26 @@ def reset_map_state():
     _BUILDINGS.clear()
 
 
+def reset_process_state(models, made, mid, out):
+    """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
+    the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
+    the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
+    Run after every map made by import_map (the plan's maps and the Sevii islands), so the maps of one process never depend on one another,
+    whatever FR3D_LETSGO_FIELD_PART_SIZE is."""
+    reset_map_state()
+    models.cache.clear()
+    _AREA_THINGS.clear()
+    _AREA_GROUND.clear()
+    _THING_TRIS.clear()
+    gf2glb._FITTED.clear()
+    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+        cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
+    # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
+    with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
+        made[mid] = json.load(f)
+    gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
+
+
 DOOR_OFF = 0.1     # a placed door's middle may stand this far (cells) from its warp cell along the wall
 
 
@@ -3494,20 +3514,10 @@ def main(romfs, out, work, only=None, log=print):
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:
             del made[k]
         t0 = time.time()
-        wanted = [k for k in order if not want or k in want]
         # R1: levelled to the maps before it in the table, never to one after it, whatever this run makes.
         manifest[mid] = import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order))
-        # The models of an area folder no later map draws are never read again: drop them (their parts and triangles were most of the
-        # run's memory, which grew with every area folder and peaked over 6 GB by Cerulean). What a map keeps standing is in its kept file.
-        later_areas = {r['area'] for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
-        for key in [k for k in models.cache if k[0] not in later_areas]:
-            del models.cache[key]
-        for key in [k for k in _AREA_THINGS if k[0] not in later_areas]:
-            del _AREA_THINGS[key]
-        _THING_TRIS.clear()      # the triangles of this map's fill things (fill_<map>_<n>.glb): no other map reads them
-        for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
-            cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
-        gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
+        # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
+        reset_process_state(models, made, mid, out)
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
         print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
@@ -3522,6 +3532,7 @@ def main(romfs, out, work, only=None, log=print):
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
+            reset_process_state(models, made, mid, out)
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:
