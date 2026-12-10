@@ -410,6 +410,8 @@ pub(super) struct StorySmoke {
     /// played in legs that each start from the one before (the machine's heavy place is held for a short time only).
     started: Option<std::time::Instant>,
     leg: bool,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -853,10 +855,15 @@ pub(super) fn drive(
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
     (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     for k in PRESSED {
         keys.release(k);
     }
