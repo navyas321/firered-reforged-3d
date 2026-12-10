@@ -48,7 +48,8 @@
         ],
         "vars": [{"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2}],
         "items": [
-          {"item": "ITEM_TM39", "quantity": 1}
+          {"item": "ITEM_TM39", "quantity": 1},
+          {"item": "ITEM_POTION", "quantity": 5}
         ],
         "place": {"map": "pewter_gym"},
         "team": {"leader": "TRAINER_LEADER_BROCK"},

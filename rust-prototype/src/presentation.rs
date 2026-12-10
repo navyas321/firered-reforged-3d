@@ -4656,6 +4656,11 @@ pub(super) fn rebuild(
     if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
+    // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
+    // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
+        return;
+    }
     s.dirty = false;
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;

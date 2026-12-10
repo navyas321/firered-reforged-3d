@@ -45,7 +45,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The rival at the Nugget Bridge's end",
         reached: |w| w.session.state.events.var_get(0x4052) == Ok(1),
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route24", None)],
+        acts: &[Act::Buy("cerulean_mart"), Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(CERULEAN_RIVAL), "cerulean_center"), Act::Heal("cerulean_center"), Act::Go("route24", None)],
     },
     Beat { name: "North over the bridge to Route 25", reached: |w| w.s.game.map == "route25", acts: &[Act::Go("route25", None)] },
     Beat { name: "BILL's sea cottage", reached: |w| w.s.game.map == "route25_sea_cottage", acts: &[Act::Go("route25_sea_cottage", None)] },
@@ -74,7 +74,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| has_item(w.session, "ITEM_TM28"),
         acts: &[Act::Talk("cerulean", "Grunt")],
     },
-    Beat { name: "Route 5", reached: |w| w.s.game.map == "route5", acts: &[Act::Heal("cerulean_center"), Act::Go("route5", None)] },
+    Beat { name: "Route 5", reached: |w| w.s.game.map == "route5", acts: &[Act::Buy("cerulean_mart"), Act::Heal("cerulean_center"), Act::Go("route5", None)] },
     Beat { name: "Down the Underground Path", reached: |w| w.s.game.map == "underground_path_tunnel", acts: &[Act::Go("underground_path_tunnel", None)] },
     // The way to Vermilion City is read from here, which also makes Vermilion's Center the one a weak lead goes to.
     Beat {
@@ -88,7 +88,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ticket checked at the pier",
         reached: |w| said(w, "flashed the s.s. ticket"),
-        acts: &[Act::Heal("vermilion_center"), Act::Train("route6", Goal::Leader(RIVAL), "vermilion_center"), Act::Heal("vermilion_center"), Act::Go("ssanne_exterior", None)],
+        acts: &[Act::Buy("vermilion_mart"), Act::Heal("vermilion_center"), Act::Train("route6", Goal::Leader(RIVAL), "vermilion_center"), Act::Heal("vermilion_center"), Act::Go("ssanne_exterior", None)],
     },
     // The ship's trainers that see the player are fought on the way; the rival waits in the corridor before the captain's door.
     Beat {
@@ -112,7 +112,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Into Vermilion's Gym",
         reached: |w| w.s.game.map == "vermilion_gym",
-        acts: &[Act::Heal("vermilion_center"), Act::Train("route6", Goal::Leader(SURGE), "vermilion_center"), Act::Heal("vermilion_center"), Act::Go("vermilion_gym", None)],
+        acts: &[Act::Buy("vermilion_mart"), Act::Heal("vermilion_center"), Act::Train("route6", Goal::Leader(SURGE), "vermilion_center"), Act::Heal("vermilion_center"), Act::Go("vermilion_gym", None)],
     },
     // The two switches under the trash cans, found as a player finds them (the lines the cans say), the beams gone.
     Beat { name: "The Gym's two switches found", reached: |w| said(w, "second electric lock opened"), acts: &[Act::Cans] },
