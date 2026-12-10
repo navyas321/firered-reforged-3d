@@ -678,326 +678,6 @@ for name,id in NAMES.items():
     # Presentation hints never determine collision: original map cells do.
     for s in signs:
         if id in ['pallet','route1']:props.append(dict(kind='sign',at=s['at'],size=[1,1]))
-    # A map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on and no FireRed object's: where the old
-    # hand value stood on one (the player drawn inside the Diglett's Cave hikers, on Route 2's CUT tree), it is FireRed's own arrival cell,
-    # the destination of the warp into the map; Ruin Valley's arrival from the Dotted Hole is the door, and the cell below it is where its
-    # scientist stands, so its spawn is the next one south (stills10-diglett-entrances-sealed; test every_spawn_is_free_of_objects in lib.rs).
-    spawn = {
-        'pallet': [10, 10], 'route1': [12, 36], 'home': [4, 7], 'bedroom': [10, 3],
-        'rival_home': [4, 7], 'lab': [6, 11], 'viridian': [23, 26], 'viridian_mart': [4, 7],
-        'viridian_center': [7, 8], 'viridian_house': [4, 7], 'viridian_school': [4, 7],
-        'viridian_gym': [17, 21],
-        'route22': [39, 13], 'route2': [5, 51], 'route2_gate_south': [6, 7],
-        'viridian_forest': [29, 61], 'route2_gate_north': [6, 7],
-        'route2_house': [4, 7], 'route2_gate_east': [6, 7],
-        'pewter': [23, 38], 'pewter_gym': [5, 12], 'pewter_mart': [4, 7],
-        'pewter_center': [7, 8], 'pewter_museum': [14, 8],
-        'pewter_house1': [4, 7], 'pewter_house2': [4, 7],
-        'route3': [5, 10], 'route4': [19, 6], 'route4_center': [7, 8],
-        'viridian_center_2f': [1, 6], 'route22_gate_north': [7, 10], 'pewter_center_2f': [1, 6],
-        'pewter_museum_2f': [11, 8], 'route4_center_2f': [1, 6],
-        'mt_moon_1f': [18, 37], 'mt_moon_b1f': [5, 6], 'mt_moon_b2f': [25, 21],
-        'cerulean': [22, 20], 'cerulean_gym': [8, 16], 'cerulean_bike_shop': [5, 6],
-        'cerulean_house1': [3, 6], 'cerulean_house2': [3, 6], 'cerulean_house3': [4, 6],
-        'cerulean_house4': [4, 6], 'cerulean_house5': [4, 6], 'cerulean_mart': [4, 6],
-        'cerulean_center': [7, 7], 'route24': [11, 22], 'route25': [51, 5],
-        'route25_sea_cottage': [7, 8],
-        'route5': [31, 32], 'route5_daycare': [4, 6], 'route5_gate_south': [4, 4],
-        'underground_path_north_entrance': [6, 6], 'underground_path_tunnel': [3, 5],
-        'underground_path_south_entrance': [6, 6], 'route6': [19, 14],
-        'route6_gate_north': [4, 4], 'vermilion': [15, 7], 'vermilion_gym': [5, 17],
-        'vermilion_center': [7, 7], 'vermilion_mart': [4, 6],
-        'vermilion_fan_club': [5, 8], 'vermilion_house1': [4, 6],
-        'vermilion_house2': [4, 6], 'vermilion_house3': [4, 6],
-        'ssanne_exterior': [32, 6],
-        'digletts_cave_north_entrance': [4, 6], 'digletts_cave_b1f': [3, 4],
-        'digletts_cave_south_entrance': [4, 6], 'route11': [10, 8],
-        'route11_gate_1f': [5, 6], 'route11_gate_2f': [5, 6],
-        'ssanne_1f_corridor': [3, 9],
-        'ssanne_1f_room1': [2, 3], 'ssanne_1f_room2': [2, 3], 'ssanne_1f_room3': [2, 3],
-        'ssanne_1f_room4': [2, 3], 'ssanne_1f_room5': [2, 3], 'ssanne_1f_room6': [2, 3],
-        'ssanne_1f_room7': [2, 3],
-        'ssanne_2f_corridor': [3, 11],
-        'ssanne_2f_room1': [4, 5], 'ssanne_2f_room2': [4, 5], 'ssanne_2f_room3': [4, 5],
-        'ssanne_2f_room4': [4, 5], 'ssanne_2f_room5': [4, 5], 'ssanne_2f_room6': [4, 5],
-        'ssanne_3f_corridor': [3, 4],
-        'ssanne_b1f_corridor': [5, 3],
-        'ssanne_b1f_room1': [4, 5], 'ssanne_b1f_room2': [4, 5], 'ssanne_b1f_room3': [4, 5],
-        'ssanne_b1f_room4': [4, 5], 'ssanne_b1f_room5': [4, 5],
-        'ssanne_deck': [14, 8], 'ssanne_kitchen': [7, 3], 'ssanne_captains_office': [3, 5],
-        'route9': [10, 8], 'route10': [13, 21], 'route10_center': [7, 7],
-        'rock_tunnel_1f': [17, 3], 'rock_tunnel_b1f': [38, 28],
-        'lavender': [6, 6], 'lavender_center': [7, 7],
-        'lavender_mart': [4, 6], 'lavender_volunteer_house': [4, 6],
-        'lavender_house1': [4, 6], 'lavender_house2': [4, 6],
-        'pokemon_tower_1f': [11, 17], 'pokemon_tower_2f': [4, 10],
-        'pokemon_tower_3f': [5, 10], 'pokemon_tower_4f': [5, 10],
-        'pokemon_tower_5f': [4, 10], 'pokemon_tower_6f': [12, 16],
-        'pokemon_tower_7f': [12, 16], 'power_plant': [5, 37],
-        'celadon': [48, 12], 'celadon_gym': [6, 17],
-        'celadon_dept_store_1f': [2, 13], 'celadon_dept_store_2f': [3, 3],
-        'celadon_dept_store_3f': [9, 3], 'celadon_dept_store_4f': [3, 3],
-        'celadon_dept_store_5f': [9, 3], 'celadon_dept_store_roof': [15, 7],
-        'celadon_dept_store_elevator': [2, 4], 'celadon_game_corner': [10, 12],
-        'celadon_prize_room': [4, 7], 'rocket_hideout_b1f': [12, 3],
-        'rocket_hideout_b2f': [28, 3], 'rocket_hideout_b3f': [18, 3],
-        'rocket_hideout_b4f': [11, 16], 'rocket_hideout_elevator': [2, 4],
-        'celadon_condo_1f': [12, 17], 'celadon_condo_2f': [4, 3],
-        'celadon_condo_3f': [2, 3], 'celadon_condo_roof': [4, 3],
-        'celadon_condo_roof_room': [4, 6], 'celadon_hotel': [4, 8],
-        'celadon_center': [7, 7], 'celadon_restaurant': [6, 8],
-        'celadon_house1': [4, 6],
-        'route7': [7, 15], 'route7_gate_east': [1, 5],
-        'route8': [13, 5], 'route8_gate_west': [1, 4],
-        'underground_path_east_entrance': [5, 8], 'underground_path_east_west_tunnel': [76, 3],
-        'underground_path_west_entrance': [5, 8],
-        'route16': [10, 6], 'route16_house': [3, 7],
-        'route16_gate_1f': [1, 3], 'route16_gate_2f': [10, 9],
-        'route17': [20, 77], 'route18': [41, 9],
-        'route18_gate_1f': [1, 6], 'route18_gate_2f': [10, 9],
-        'route12': [12, 87], 'route12_fishing_house': [2, 7],
-        'route12_gate_1f': [5, 1], 'route12_gate_2f': [10, 9],
-        'route13': [47, 12], 'route14': [14, 37],
-        'route15': [9, 11], 'route15_gate_1f': [1, 6],
-        'route15_gate_2f': [10, 9],
-        'fuchsia': [24, 6], 'fuchsia_gym': [6, 21],
-        'fuchsia_house1': [3, 7], 'fuchsia_house2': [2, 8],
-        'fuchsia_house3': [4, 7], 'fuchsia_mart': [3, 7],
-        'fuchsia_center': [6, 8], 'safari_zone_entrance': [4, 1],
-        'safari_zone_office': [5, 9], 'safari_wardens_house': [5, 9],
-        'safari_zone_center': [25, 30], 'safari_center_rest_house': [3, 9],
-        'safari_zone_east': [8, 9], 'safari_east_rest_house': [3, 9],
-        'safari_zone_north': [10, 34], 'safari_north_rest_house': [3, 9],
-        'safari_zone_west': [30, 5], 'safari_west_rest_house': [3, 9],
-        'safari_secret_house': [3, 9],
-        'saffron': [24, 39],
-        'saffron_connection': [24, 24],
-        'saffron_copycat_1f': [3, 7],
-        'saffron_copycat_2f': [10, 3],
-        'saffron_dojo': [5, 13],
-        'saffron_gym': [13, 22],
-        'saffron_house': [3, 6],
-        'saffron_mart': [3, 6],
-        'saffron_mr_psychic': [3, 6],
-        'saffron_center': [6, 7],
-        'saffron_fan_club': [5, 14],
-        'silph_co_1f': [7, 20],
-        'silph_co_2f': [28, 3],
-        'silph_co_3f': [28, 3],
-        'silph_co_4f': [28, 3],
-        'silph_co_5f': [28, 3],
-        'silph_co_6f': [14, 3],
-        'silph_co_7f': [19, 3],
-        'silph_co_8f': [16, 3],
-        'silph_co_9f': [16, 3],
-        'silph_co_10f': [6, 3],
-        'silph_co_11f': [7, 3],
-        'silph_co_elevator': [2, 4],
-        'route19': [12, 30],
-        'route20': [60, 9],
-        'route21_north': [12, 25],
-        'route21_south': [12, 25],
-        'seafoam_islands_1f': [10, 7],
-        'seafoam_islands_b1f': [10, 7],
-        'seafoam_islands_b2f': [7, 18],
-        'seafoam_islands_b3f': [31, 5],
-        'seafoam_islands_b4f': [15, 10],
-        'cinnabar_island': [8, 4],
-        'cinnabar_gym': [24, 22],
-        'cinnabar_mart': [3, 6],
-        'cinnabar_center': [7, 7],
-        'cinnabar_lab_entrance': [3, 8],
-        'cinnabar_lab_experiment_room': [7, 8],
-        'cinnabar_lab_lounge': [7, 8],
-        'cinnabar_lab_research_room': [7, 8],
-        'pokemon_mansion_1f': [7, 32],
-        'pokemon_mansion_2f': [9, 4],
-        'pokemon_mansion_3f': [8, 4],
-        'pokemon_mansion_b1f': [34, 30],
-        'route23': [8, 152],
-        'victory_road_1f': [11, 19],
-        'victory_road_2f': [1, 9],
-        'victory_road_3f': [5, 3],
-        'indigo_plateau': [11, 7],
-        'indigo_center': [11, 16],
-        'indigo_center_2f': [1, 6],
-        'cerulean_center_2f': [1, 6],
-        'vermilion_center_2f': [1, 6],
-        'route10_center_2f': [1, 6],
-        'lavender_center_2f': [1, 6],
-        'celadon_center_2f': [1, 6],
-        'fuchsia_center_2f': [1, 6],
-        'saffron_center_2f': [1, 6],
-        'cinnabar_center_2f': [1, 6],
-        'one_island_center_2f': [1, 6],
-        'two_island_center_2f': [1, 6],
-        'three_island_center_2f': [1, 6],
-        'four_island_center_2f': [1, 6],
-        'five_island_center_2f': [1, 6],
-        'six_island_center_2f': [1, 6],
-        'seven_island_center_2f': [1, 6],
-        'three_island_dunsparce_tunnel': [3, 4],
-        'league_lorelei': [6, 10],
-        'league_bruno': [6, 10],
-        'league_agatha': [6, 10],
-        'league_lance': [23, 13],
-        'league_champion': [6, 19],
-        'hall_of_fame': [5, 12],
-        'cerulean_cave_1f': [33, 20],
-        'cerulean_cave_2f': [33, 4],
-        'cerulean_cave_b1f': [5, 8],
-        'one_island': [14, 6],
-        'one_island_harbor': [8, 3],
-        'one_island_house1': [4, 6],
-        'one_island_house2': [4, 6],
-        'kindle_road': [11, 7],
-        'kindle_road_ember_spa': [13, 35],
-        'one_island_center': [9, 8],
-        'treasure_beach': [11, 18],
-        'two_island': [39, 10],
-        'two_island_harbor': [8, 3],
-        'two_island_house': [4, 6],
-        'two_island_game_corner': [5, 7],
-        'two_island_center': [7, 7],
-        'cape_brink': [12, 17],
-        'cape_brink_house': [4, 6],
-        'three_island': [3, 32],
-        'three_island_harbor': [8, 3],
-        'three_island_house1': [4, 6],
-        'three_island_house2': [4, 6],
-        'three_island_house3': [4, 6],
-        'three_island_house4': [4, 6],
-        'three_island_house5': [4, 6],
-        'three_island_mart': [4, 6],
-        'three_island_center': [7, 7],
-        'berry_forest': [43, 40],
-        'bond_bridge': [12, 7],
-        'three_isle_port': [11, 13],
-        'mt_ember_exterior': [27, 48],
-        'mt_ember_ruby_path_1f': [21, 17],
-        'mt_ember_ruby_path_b1f': [8, 21],
-        'mt_ember_ruby_path_b1f_stairs': [3, 2],
-        'mt_ember_ruby_path_b2f': [2, 8],
-        'mt_ember_ruby_path_b2f_stairs': [5, 2],
-        'mt_ember_ruby_path_b3f': [1, 5],
-        'mt_ember_ruby_path_b4f': [13, 14],
-        'mt_ember_ruby_path_b5f': [11, 8],
-        'mt_ember_summit': [9, 14],
-        'mt_ember_summit_path_1f': [2, 14],
-        'mt_ember_summit_path_2f': [7, 39],
-        'mt_ember_summit_path_3f': [2, 3],
-        'four_island': [18, 21],
-        'four_island_harbor': [8, 3],
-        'four_island_house1': [4, 6],
-        'four_island_house2': [4, 6],
-        'four_island_lorelei_house': [4, 6],
-        'four_island_mart': [4, 6],
-        'four_island_center': [7, 7],
-        'four_island_day_care': [4, 6],
-        'icefall_cave_entrance': [17, 29],
-        'icefall_cave_1f': [3, 16],
-        'icefall_cave_b1f': [11, 12],
-        'icefall_cave_back': [12, 22],
-        'five_island': [12, 13],
-        'five_island_harbor': [8, 3],
-        'five_island_house1': [4, 6],
-        'five_island_house2': [4, 6],
-        'five_island_center': [7, 7],
-        'five_isle_meadow': [12, 22],
-        'memorial_pillar': [16, 52],
-        'water_labyrinth': [13, 12],
-        'resort_gorgeous': [64, 14],
-        'resort_gorgeous_house': [4, 6],
-        'rocket_warehouse': [24, 24],
-        'lost_cave_entrance': [5, 7],
-        'lost_cave_room1': [8, 3],
-        'lost_cave_room2': [5, 2],
-        'lost_cave_room3': [5, 2],
-        'lost_cave_room4': [5, 2],
-        'lost_cave_room5': [5, 2],
-        'lost_cave_room6': [5, 2],
-        'lost_cave_room7': [5, 2],
-        'lost_cave_room8': [5, 2],
-        'lost_cave_room9': [5, 2],
-        'lost_cave_room10': [5, 7],
-        'lost_cave_room11': [5, 2],
-        'lost_cave_room12': [5, 7],
-        'lost_cave_room13': [2, 6],
-        'lost_cave_room14': [8, 6],
-        'six_island': [11, 22],
-        'six_island_harbor': [8, 3],
-        'six_island_house': [4, 6],
-        'six_island_mart': [4, 6],
-        'six_island_center': [7, 7],
-        'dotted_hole_1f': [6, 8],
-        'dotted_hole_b1f': [6, 8],
-        'dotted_hole_b2f': [6, 8],
-        'dotted_hole_b3f': [6, 8],
-        'dotted_hole_b4f': [6, 8],
-        'dotted_hole_sapphire_room': [11, 8],
-        'ruin_valley': [24, 26],
-        'pattern_bush': [54, 25],
-        'green_path': [63, 11],
-        'outcast_island': [7, 22],
-        'water_path': [5, 14],
-        'water_path_house1': [3, 6],
-        'water_path_house2': [4, 6],
-        'altering_cave': [18, 21],
-        'seven_island': [11, 10],
-        'seven_island_harbor': [8, 3],
-        'seven_island_house_room1': [4, 6],
-        'seven_island_house_room2': [3, 2],
-        'seven_island_mart': [4, 6],
-        'seven_island_center': [7, 7],
-        'sevault_canyon_entrance': [18, 32],
-        'sevault_canyon': [7, 18],
-        'sevault_canyon_house': [4, 6],
-        'tanoby_key': [7, 12],
-        'tanoby_ruins': [120, 11],
-        'tanoby_ruins_monean_chamber': [11, 14],
-        'tanoby_ruins_liptoo_chamber': [11, 14],
-        'tanoby_ruins_weepth_chamber': [11, 14],
-        'tanoby_ruins_dilford_chamber': [11, 14],
-        'tanoby_ruins_scufib_chamber': [11, 14],
-        'tanoby_ruins_rixy_chamber': [11, 14],
-        'tanoby_ruins_viapois_chamber': [11, 14],
-        'seven_island_trainer_tower': [58, 8],
-        'trainer_tower_lobby': [9, 3],
-        'trainer_tower_1f': [15, 7],
-        'trainer_tower_2f': [15, 7],
-        'trainer_tower_3f': [15, 7],
-        'trainer_tower_4f': [15, 7],
-        'trainer_tower_5f': [15, 7],
-        'trainer_tower_6f': [15, 7],
-        'trainer_tower_7f': [15, 7],
-        'trainer_tower_8f': [15, 7],
-        'trainer_tower_elevator': [2, 4],
-        'trainer_tower_roof': [13, 6],
-        'navel_rock_exterior': [9, 9],
-        'navel_rock_harbor': [8, 3],
-        'navel_rock_1f': [8, 5],
-        'navel_rock_b1f': [4, 3],
-        'navel_rock_fork': [13, 96],
-        'navel_rock_summit': [10, 19],
-        'navel_rock_base': [12, 20],
-        'navel_rock_summit_path_2f': [4, 3],
-        'navel_rock_summit_path_3f': [2, 3],
-        'navel_rock_summit_path_4f': [4, 3],
-        'navel_rock_summit_path_5f': [2, 3],
-        'navel_rock_base_path_b1f': [2, 3],
-        'navel_rock_base_path_b2f': [3, 4],
-        'navel_rock_base_path_b3f': [2, 3],
-        'navel_rock_base_path_b4f': [3, 4],
-        'navel_rock_base_path_b5f': [2, 3],
-        'navel_rock_base_path_b6f': [3, 4],
-        'navel_rock_base_path_b7f': [2, 3],
-        'navel_rock_base_path_b8f': [3, 4],
-        'navel_rock_base_path_b9f': [2, 3],
-        'navel_rock_base_path_b10f': [3, 4],
-        'navel_rock_base_path_b11f': [2, 3],
-        'birth_island_exterior': [15, 23],
-        'birth_island_harbor': [8, 3],
-    }[id]
     name_map = {
         'pallet': 'Pallet Town', 'route1': 'Route 1', 'home': 'Your home - downstairs',
         'bedroom': 'Your bedroom', 'rival_home': "Rival's house", 'lab': "Oak's laboratory",
@@ -1380,7 +1060,7 @@ for name,id in NAMES.items():
         'birth_island_exterior': "Birth Island Exterior",
         'birth_island_harbor': "Birth Island Harbor",
     }
-    maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
+    maps.append(dict(id=id,name=name_map[id],spawn=None,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
                      indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),floor_number=original['floor_number'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
@@ -1466,6 +1146,70 @@ assert respawns[0]['map'] is not None, 'home must exist: every unknown place fal
 # 615-620 sets the warp to it), where FLY lands the player.
 for r,h in zip(respawns,heal):
     r.update(fly_map=by_const.get(h['map'][len('MAP_'):]),fly_x=h['x'],fly_y=h['y'])
+# D-1026: a map's spawn (where a hidden run, a tour or a test puts the player; in play only Pallet Town, Route 1 and the player's home) is
+# COMPUTED, never typed: a cell a player can stand on, and never a warp, a stairs cell, or the cell of a FireRed object. In this order:
+#   1. FireRed's own start cells: the new game's (new_game.c: SetWarpDestination to the player's room at (6,6)), then each heal location's
+#      respawn spot (the whiteout spots above) and then its fly spot (heal_locations.json x, y);
+#   2. the cell a player stands on after coming in through the map's FIRST warp event (FireRed's own order, a lift's dynamic warp included)
+#      and stepping out of it: an exit mat (MB_*_ARROW_WARP) is stepped out of away from its exit side; any other warp (a door, stairs, a
+#      ladder) is stepped out of to the first walkable cell beside it, south, north, west, east, that is neither a warp, a stairs cell nor an
+#      object's;
+#   3. a map with no warp event (a route): the first connection's border, the cell of the overlap with the neighbour nearest its middle
+#      that FireRed's collision lets one stand on (land, or water on a water route), no warp, no object.
+# A map for which none exists stops the import by name; there is no fallback.
+STAIRS_BEHAVIORS={0x6C,0x6D,0x6E,0x6F}
+ARROW_EXIT={0x62:(1,0),0x63:(-1,0),0x64:(0,-1),0x65:(0,1)}
+NEW_GAME_START={'PalletTown_PlayersHouse_2F':(6,6)}
+explicit_start={}
+spawn_failures=[]
+for r in respawns:
+    if r['map']: explicit_start.setdefault(r['map'],(r['x'],r['y']))
+for r in respawns:
+    if r.get('fly_map'): explicit_start.setdefault(r['fly_map'],(r['fly_x'],r['fly_y']))
+by_size={m['id']:(len(m['tiles'][0]),len(m['tiles'])) for m in maps}
+for m in maps:
+    original=originals[m['id']];W,H=by_size[m['id']]
+    warp_cells={(w['x'],w['y']) for w in original['warp_events']}
+    object_cells={tuple(n['at']) for n in m['npcs']}
+    def stands(c):
+        x,y=c
+        return 0<=x<W and 0<=y<H and ((m['cells'][y*W+x]>>10)&3)==0 and c not in warp_cells and m['behaviors'][y*W+x] not in STAIRS_BEHAVIORS and c not in object_cells
+    def behavior_at(c):return m['behaviors'][c[1]*W+c[0]]
+    start=None;why=''
+    if m.get('source') in NEW_GAME_START or m['id'] in explicit_start:
+        start=NEW_GAME_START.get(m.get('source')) or explicit_start[m['id']];why='FireRed start cell'
+        if not stands(start):raise ValueError('spawn of '+m['id']+': the FireRed start cell '+str(start)+' is not a cell to stand on (warp, stairs, object or blocked)')
+    elif original['warp_events']:
+        # The first warp, in FireRed's order, that has a cell to step out onto; from it the nearest cell (south, north, west, east first) to stand
+        # on, reached over cells FireRed's collision lets one walk (an object or a stairs cell is walked past, never stood on).
+        why='first warp'
+        for first in original['warp_events']:
+            at=(first['x'],first['y']);order=[(0,1),(0,-1),(-1,0),(1,0)]
+            if behavior_at(at) in ARROW_EXIT:
+                side=ARROW_EXIT[behavior_at(at)];order=[(-side[0],-side[1])]+[d for d in order if d!=(-side[0],-side[1])]
+            seen={at};ring=[at]
+            while ring and start is None:
+                nxt=[]
+                for c in ring:
+                    for d in order:
+                        q=(c[0]+d[0],c[1]+d[1])
+                        if q in seen or not (0<=q[0]<W and 0<=q[1]<H) or ((m['cells'][q[1]*W+q[0]]>>10)&3)!=0:continue
+                        seen.add(q);nxt.append(q)
+                        if start is None and stands(q):start=q
+                ring=nxt
+            if start is not None:break
+    elif m['connections']:
+        c=m['connections'][0];nw,nh=by_size[c['map']]
+        if c['direction'] in ('up','down'):
+            lo,hi=max(0,c['offset']),min(W,c['offset']+nw);edge=[(x,0 if c['direction']=='up' else H-1) for x in range(lo,hi)];mid=(lo+hi-1)/2;key=lambda q:(abs(q[0]-mid),q[0])
+        else:
+            lo,hi=max(0,c['offset']),min(H,c['offset']+nh);edge=[(0 if c['direction']=='left' else W-1,y) for y in range(lo,hi)];mid=(lo+hi-1)/2;key=lambda q:(abs(q[1]-mid),q[1])
+        start=next((q for q in sorted(edge,key=key) if stands(q)),None);why='first connection border'
+    if start is None:
+        spawn_failures.append(m['id']+' (after '+why+')')
+        continue
+    m['spawn']=[start[0],start[1]]
+if spawn_failures:raise ValueError('no spawn cell (blocked, a warp, a stairs cell or an object all round): '+', '.join(spawn_failures))
 # The town map (region_map.c): the Kanto grid of map sections (region_map_layout_kanto.h, LAYER_MAP), each section's name
 # (region_map_sections.json), the flag that makes it VISITED (GetMapsecType, region_map.c 2952-3003) and the heal
 # location FLY takes it to (sMapFlyDestinations, region_map.c 828-). Read as text: the checkout's own files, not hashed.
