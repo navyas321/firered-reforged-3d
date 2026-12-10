@@ -1199,9 +1199,9 @@ function Save-RunMedia($Oc, [string]$RecId) {
             try {
                 $text = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
                 $cur = ConvertFrom-Json $text
-                if ($cur -isnot [array]) { throw 'it holds no list of rows' }
+                if (-not $text.TrimStart().StartsWith('[')) { throw 'it holds no list of rows' }   # by the text: 5.1 returns a list whole, 7 one row at a time
             } catch { throw "index.json cannot be read ($($_.Exception.Message)): $idx is kept as it is and the rows of this run are not listed" }
-            $all = @($cur)
+            $all = if ($null -eq $cur) { @() } else { @($cur) }
         }
         Save-Json $idx (@($all) + @($rows)) 6
     } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
