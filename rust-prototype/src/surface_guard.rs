@@ -67,18 +67,17 @@ pub fn is_surface_panic(message: &str) -> bool {
     m.contains("swap chain texture") || m.contains("surface::present") || m.contains("surface::get_current_texture") || (m.contains("surface") && (m.contains("lost") || m.contains("outdated") || m.contains("not configured")))
 }
 
-/// What the game does about an error wgpu reports that no one asked for (`Device::on_uncaptured_error`): the kind is the first word of its
-/// Debug form (`OutOfMemory`, `Validation`, `Internal`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reaction {
-    /// Write it down and go on: the one draw or pass it was about is skipped by wgpu (a first DX12 pass that a driver finds fault with, BL-3086).
-    Log,
-    /// End the game cleanly, after it is written down.
-    End,
-}
-
-pub fn on_uncaptured(kind: &str) -> Reaction {
-    if kind.starts_with("OutOfMemory") { Reaction::End } else { Reaction::Log }
+/// The text the game stops with for an error wgpu reports that no one asked for (`Device::on_uncaptured_error`): any such error ends the
+/// game at the first one, by name. `kind` is the first word of its Debug form (`OutOfMemory`, `Validation`, `Internal`); the error's own
+/// text and every cause under it are kept, because wgpu writes the pass, the pipeline and the shader labels into those causes.
+pub fn uncaptured_stop_text(kind: &str, ms: u128, error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(c) = cause {
+        text.push_str(&format!(": caused by: {c}"));
+        cause = c.source();
+    }
+    format!("wgpu {kind} error {ms} ms after the start: {text}")
 }
 
 #[cfg(test)]
@@ -115,11 +114,31 @@ mod tests {
         assert!(!is_surface_panic("index out of bounds: the len is 3 but the index is 7"));
     }
 
-    /// An uncaptured validation or internal error is written down and the game goes on; only no memory ends it.
+    #[derive(Debug)]
+    struct Cause(&'static str);
+    impl std::fmt::Display for Cause {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
+    }
+    impl std::error::Error for Cause {}
+    #[derive(Debug)]
+    struct Outer(&'static str, Cause);
+    impl std::fmt::Display for Outer {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
+    }
+    impl std::error::Error for Outer {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> { Some(&self.1) }
+    }
+
+    /// A validation error stops the game with its kind, the time, its own text and every cause under it (the pass and the shader).
     #[test]
-    fn an_uncaptured_error_ends_the_game_only_for_no_memory() {
-        assert_eq!(on_uncaptured("Validation"), Reaction::Log);
-        assert_eq!(on_uncaptured("Internal"), Reaction::Log);
-        assert_eq!(on_uncaptured("OutOfMemory"), Reaction::End);
+    fn an_uncaptured_validation_error_stops_the_game_naming_the_pass_and_the_shader() {
+        let error = Outer(
+            "Validation Error: Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0",
+            Cause("In a draw command, in render pass `main_opaque_pass_3d`, with shader `letsgo_field.wgsl`"),
+        );
+        assert_eq!(
+            uncaptured_stop_text("Validation", 1234, &error),
+            "wgpu Validation error 1234 ms after the start: Validation Error: Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0: caused by: In a draw command, in render pass `main_opaque_pass_3d`, with shader `letsgo_field.wgsl`"
+        );
     }
 }

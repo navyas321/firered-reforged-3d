@@ -258,14 +258,11 @@ pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render
                 }
             }
         }
-        // An error nobody asked for no longer ends the game (BL-3086: a first DX12 pass a driver finds fault with): it is written down and the
-        // pass or draw it was about is skipped; only no memory is fatal (`surface_guard::on_uncaptured`).
-        match firered_native_prototype::surface_guard::on_uncaptured(kind) {
-            firered_native_prototype::surface_guard::Reaction::Log => {
-                firered_native_prototype::crash_log::record("graphics error (the game goes on)", &format!("{} ms after the start: {kind}: {error}", since_start()));
-            }
-            firered_native_prototype::surface_guard::Reaction::End => panic!("wgpu error: {error}"),
-        }
+        // An error nobody asked for ends the game at the first one, by name (a validation error is a fault of the game's own pass or shader:
+        // it must not run on, 28,000 times, until memory is gone): the stop text names the kind, the pass and the shader.
+        let text = firered_native_prototype::surface_guard::uncaptured_stop_text(kind, since_start(), &error);
+        firered_native_prototype::crash_log::record("graphics error (the game stops)", &text);
+        panic!("{text}");
     }));
 }
 
