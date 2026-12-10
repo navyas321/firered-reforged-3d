@@ -1152,6 +1152,15 @@ pub(super) struct RoomArt {
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
     /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
     pub rails: HashMap<String, DeckRail>,
+    /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
+    pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
+}
+/// One piece of the deck cut from the scene (`rooms::DeckPieceEntry`) with its model loaded.
+pub(super) struct DeckPiece {
+    pub scene: Handle<Scene>,
+    pub x: f32,
+    pub z: f32,
+    pub scale: f32,
 }
 /// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
 /// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
@@ -1321,6 +1330,15 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
                 out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
+            if !r["deck_pieces"].is_null() {
+                match firered_native_prototype::rooms::deck_piece_entries(&r["deck_pieces"]) {
+                    Ok(list) => {
+                        let pieces = list.into_iter().map(|e| DeckPiece { scene: server.load(GltfAssetLabel::Scene(0).from_asset(e.path)), x: e.x, z: e.z, scale: e.scale }).collect();
+                        out.deck_pieces.insert(map.clone(), pieces);
+                    }
+                    Err(why) => warn!("[look] {map}: the deck's pieces are not drawn: {why}"),
+                }
             }
             continue;
         }

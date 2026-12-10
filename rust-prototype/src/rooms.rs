@@ -3932,6 +3932,70 @@ pub fn rail_places(edges: &[(i32, i32, u8)], caps: bool) -> Vec<RailPlace> {
     out
 }
 
+/// One piece of the deck cut from the scene's own parts (the importer's `deck_pieces`, tools/letsgo/scene_pieces.py `place`): the cut glb,
+/// the middle of FireRed's cells it stands on (cell units from the map's origin, x and z) and the one scale that fits it into those cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeckPieceEntry {
+    pub kind: String,
+    pub path: String,
+    pub x: f32,
+    pub z: f32,
+    pub scale: f32,
+}
+
+/// Reads the manifest's `deck_pieces` list. An entry that lacks a field, or whose scale is not above zero, is an error that names it: a
+/// piece is never drawn from a guess.
+pub fn deck_piece_entries(list: &serde_json::Value) -> Result<Vec<DeckPieceEntry>, String> {
+    let Some(list) = list.as_array() else { return Err("deck_pieces is not a list".to_string()) };
+    list.iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let kind = e["kind"].as_str().ok_or(format!("deck_pieces[{i}] has no kind"))?;
+            let path = e["path"].as_str().ok_or(format!("deck_pieces[{i}] ({kind}) has no path"))?;
+            let at = e["at"].as_array().filter(|a| a.len() == 2).ok_or(format!("deck_pieces[{i}] ({kind}) has no at [x, z]"))?;
+            let (x, z) = (at[0].as_f64(), at[1].as_f64());
+            let (Some(x), Some(z)) = (x, z) else { return Err(format!("deck_pieces[{i}] ({kind}): at is not two numbers")) };
+            let scale = e["scale"].as_f64().filter(|s| *s > 0.).ok_or(format!("deck_pieces[{i}] ({kind}) has no scale above zero"))?;
+            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, scale: scale as f32 })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod deck_piece_tests {
+    use super::*;
+
+    /// The importer's own manifest shape reads to one entry per piece, each with its file, its place and its scale exactly as written.
+    #[test]
+    fn the_importers_deck_pieces_read_back_exactly() {
+        let list = serde_json::json!([
+            {"kind": "table", "cells": [[3, 4], [4, 4]], "part": "t006r0301_00_ship_table_group", "at": [3.5, 4.0], "scale": 0.8125, "path": "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"},
+            {"kind": "table", "cells": [[9, 2]], "part": "t006r0301_00_ship_table_group", "at": [9.0, 2.0], "scale": 0.5, "path": "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"}
+        ]);
+        let got = deck_piece_entries(&list).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, scale: 0.8125 },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, scale: 0.5 },
+            ]
+        );
+        assert_eq!(deck_piece_entries(&serde_json::json!([])).unwrap(), Vec::new(), "a room with no piece taken has none");
+    }
+
+    /// A broken entry stops with a message that names the entry and the missing field; nothing is drawn from a default.
+    #[test]
+    fn a_broken_deck_piece_is_named() {
+        let no_path = serde_json::json!([{"kind": "table", "at": [1.0, 2.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&no_path).unwrap_err(), "deck_pieces[0] (table) has no path");
+        let flat = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0, 2.0], "scale": 0.0}]);
+        assert_eq!(deck_piece_entries(&flat).unwrap_err(), "deck_pieces[0] (crate) has no scale above zero");
+        let short = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&short).unwrap_err(), "deck_pieces[0] (crate) has no at [x, z]");
+        assert_eq!(deck_piece_entries(&serde_json::json!({})).unwrap_err(), "deck_pieces is not a list");
+    }
+}
+
 #[cfg(test)]
 mod rail_tests {
     use super::*;
