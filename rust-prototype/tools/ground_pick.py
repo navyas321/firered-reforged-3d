@@ -1,8 +1,9 @@
-"""Which metatile is a map's source-art ground (import_art): the one the player mostly walks on that has a picture.
+"""Which metatile is a map's source-art ground (import_art): the one the player mostly stands on, on foot, that has a picture.
 
-The player walks only where he can get on foot from the map's own entry cells, by the game's own rules: a cell is
-reachable when its collision bits are 0 and the elevations agree (src/event_object_movement.c IsElevationMismatchAt,
-ObjectEventUpdateElevation). A walkable-looking cell no entry reaches (the S.S. Anne corridor's black surround) is never counted."""
+The walk is FireRed's own, over the whole world (so a way in by sea counts): from every place the player is put on a map (a warp's landing,
+a dynamic warp's cell) he moves by the game's own rules, and water is crossed by SURF as src/surf.rs has it. Only cells he stands on FOOT
+count for the ground; water cells are crossed, never counted. Waterfalls are not climbed (a map reached only up a waterfall is not
+reached by this walk)."""
 import collections
 
 SIDE = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
@@ -13,75 +14,140 @@ BLOCKS = {"right": (0x30, 0x34, 0x36), "left": (0x31, 0x35, 0x37), "up": (0x32, 
 LEDGE = {"right": 0x38, "left": 0x39, "up": 0x3A, "down": 0x3B}
 
 
-def entry_cells(width, height, spawn, warps, dynamic_warps, connections, sizes):
-    """The map's own entry cells (x, z): where the player is put on it by a new game (spawn), a warp (each warp's own cell and each
-    dynamic warp's) or a connection: the cells of the edge the connection is on that the neighbour's own edge meets, the neighbour's cell
-    c lying at ours c + offset along the edge (`sizes`: {map id: (width, height)} of the world's maps; a neighbour not in it is a KeyError)."""
+MB_WATERFALL = 0x13
+
+
+def dry(m, x, z):
+    """Whether the player can stand on cell (x, z) of world map `m` dry: collision 0 and not water (the map's own terrain bit 2, the waterfall
+    excepted: src/lib.rs Map::water, terrain_walkable)."""
+    i = z * len(m["tiles"][0]) + x
+    return (m["cells"][i] >> 10) & 3 == 0 and not (m["behaviors"][i] != MB_WATERFALL and m["terrains"][i] & 2)
+
+
+MB_WATERFALL = 0x13
+MB_FAST_WATER = 0x11
+LAND = 3
+
+
+def water(m, i):
+    """A water cell as src/lib.rs Map::water has it: the terrain's water bit, the waterfall excepted."""
+    return m["behaviors"][i] != MB_WATERFALL and bool(m["terrains"][i] & 2)
+
+
+def dry(m, x, z):
+    """Whether (x, z) of world map `m` can be stood on dry: collision 0 and not water (src/water_rule.rs seeds only such cells)."""
+    i = z * len(m["tiles"][0]) + x
+    return (m["cells"][i] >> 10) & 3 == 0 and not water(m, i)
+
+
+def destination(maps, mid, x, z):
+    """src/lib.rs World::destination: the cell (x, z) of map `mid`, or across the connection of the side it falls off to (the neighbour, its cell)."""
+    m = maps[mid]
+    w, h = len(m["tiles"][0]), len(m["tiles"])
+    if 0 <= x < w and 0 <= z < h:
+        return mid, x, z
+    d = "up" if z < 0 else "down" if z >= h else "left" if x < 0 else "right"
+    for c in m["connections"]:
+        if c["direction"] != d:
+            continue
+        t = maps[c["map"]]
+        tw, th = len(t["tiles"][0]), len(t["tiles"])
+        nx, nz = {"up": (x - c["offset"], th + z), "down": (x - c["offset"], z - h),
+                  "left": (tw + x, z - c["offset"]), "right": (x - w, z - c["offset"])}[d]
+        if 0 <= nx < tw and 0 <= nz < th:
+            return c["map"], nx, nz
+    return None
+
+
+def seeds(maps):
+    """Where the player is put on a map by a way the game has: each warp's landing on its target map and each dynamic warp's cell, kept when it is not water (a door's own cell is a wall he is put on and walks out of, as the game has it). A hand-set spawn (where a test or a tour puts him) is no way in."""
     out = []
-    if spawn:
-        out.append(tuple(spawn))
-    out += [tuple(w["at"]) for w in warps]
-    out += [tuple(c) for c in dynamic_warps]
-    for c in connections:
-        dx, dz = SIDE[c["direction"]]
-        nw, nh = sizes[c["map"]]
-        if dz:
-            out += [(x, 0 if dz < 0 else height - 1) for x in range(width) if 0 <= x - c["offset"] < nw]
-        else:
-            out += [(0 if dx < 0 else width - 1, z) for z in range(height) if 0 <= z - c["offset"] < nh]
+    for m in maps.values():
+        out += [(w["map"], w["to"][0], w["to"][1]) for w in m["warps"]]
+        out += [(m["id"], c[0], c[1]) for c in m["dynamic_warps"]]
+    return [(mid, x, z) for mid, x, z in out if 0 <= x < len(maps[mid]["tiles"][0]) and 0 <= z < len(maps[mid]["tiles"]) and not water(maps[mid], z * len(maps[mid]["tiles"][0]) + x)]
+
+
+def reachable(maps, entries):
+    """{map id: the set of cell indexes he can stand on FOOT, dry, walking and surfing from `entries` [(map id, x, z)]}. The game's own rules:
+    - a step needs the next cell's collision 0 and no elevation mismatch (IsElevationMismatchAt: a cell elevation of 0 or 15 never mismatches,
+      else it must equal his); he arrives with the cell's own elevation, or 3 on a cell of 0 or 15, and keeps his elevation over a cell of 0 or 15
+      (ObjectEventUpdateElevation), as src/water_rule.rs walks;
+    - a side is shut by a MB_IMPASSABLE_* behaviour on the cell he leaves (that side) or the cell he enters (the side he comes in by);
+    - a ledge cell (MB_JUMP_*) entered in its own direction is jumped on foot whatever the collision and the shut sides said: he lands two cells on;
+    - SURF (src/surf.rs): from land at height 3 facing water whose height he cannot walk on (an elevation mismatch), not fast water (MB_FAST_WATER),
+      he jumps onto it and is surfing; surfing he moves over water by the same step rules; walking at land of height 3 (collision 0) takes him off.
+    Waterfalls are not climbed. Cells that are water are never in the result."""
+    sides = {mid: (len(m["tiles"][0]), len(m["tiles"])) for mid, m in maps.items()}
+    elev = lambda m, i: m["cells"][i] >> 12
+    def settle(m, i, e):
+        return elev(m, i) if elev(m, i) not in (0, 15) else e
+    seen, todo = set(), []
+    for mid, x, z in entries:
+        i = z * sides[mid][0] + x
+        st = (mid, i, settle(maps[mid], i, LAND), False)
+        if st not in seen:
+            seen.add(st)
+            todo.append(st)
+    while todo:
+        mid, i, e, surf = todo.pop()
+        m = maps[mid]
+        x, z = i % sides[mid][0], i // sides[mid][0]
+        for d, (dx, dz) in SIDE.items():
+            t = destination(maps, mid, x + dx, z + dz)
+            if t is None:
+                continue
+            tid, tx, tz = t
+            tm = maps[tid]
+            n = tz * sides[tid][0] + tx
+            if not surf and tm["behaviors"][n] == LEDGE[d]:
+                # ShouldJumpLedge is asked after the collision, whatever it said (CheckForPlayerAvatarCollision): the ledge is jumped.
+                t2 = destination(maps, tid, tx + dx, tz + dz)
+                if t2 is None:
+                    continue
+                tid, tx, tz = t2
+                tm = maps[tid]
+                n = tz * sides[tid][0] + tx
+                nxt = (tid, n, settle(tm, n, e), False)
+            else:
+                if m["behaviors"][i] in BLOCKS[d] or tm["behaviors"][n] in BLOCKS[OPPOSITE[d]] or (tm["cells"][n] >> 10) & 3:
+                    continue
+                ne = elev(tm, n)
+                mismatch = ne not in (0, 15) and ne != e
+                if surf and not water(tm, n):
+                    if ne != LAND:
+                        continue
+                    nxt = (tid, n, LAND, False)
+                elif surf:
+                    if mismatch:
+                        continue
+                    nxt = (tid, n, settle(tm, n, e), True)
+                elif water(tm, n) and mismatch:
+                    if e != LAND or tm["behaviors"][n] == MB_FAST_WATER:
+                        continue
+                    nxt = (tid, n, ne, True)
+                elif mismatch:
+                    continue
+                else:
+                    nxt = (tid, n, settle(tm, n, e), False)
+            if nxt not in seen:
+                seen.add(nxt)
+                todo.append(nxt)
+    out = {mid: set() for mid in maps}
+    for mid, i, e, surf in seen:
+        if not water(maps[mid], i):
+            out[mid].add(i)
     return out
 
 
-def reachable(cells, behaviors, width, entries):
-    """The set of cell indexes a player on foot can stand on, starting from `entries` (x, z). `cells` are the map's cell words (metatile in
-    the low 10 bits, collision in bits 10-11, elevation in bits 12-15), `behaviors` each cell's metatile behaviour. The game's own rules
-    (src/field_player_avatar.c CheckForPlayerAvatarCollision, src/event_object_movement.c):
-    - a step needs the next cell's collision 0 and no elevation mismatch (IsElevationMismatchAt: the player's elevation 0 never mismatches,
-      a cell elevation of 0 or 15 never does, else they must be equal); after a step the player takes the cell's elevation unless the cell he
-      left or enters is 15 (ObjectEventUpdateElevation); he arrives with elevation 0, so on a 15 cell he has 0;
-    - a side is shut by a MB_IMPASSABLE_* behaviour on the cell he leaves (that side) or the cell he enters (the side he comes in by) (IsMetatileDirectionallyImpassable);
-    - a ledge cell (MB_JUMP_*) entered in its own direction is jumped whatever the collision and the shut sides said: he lands two cells on (ShouldJumpLedge, GetLedgeJumpDirection).
-    The player is put on an entry cell whatever it holds (the game checks only the cell he steps to). Raises ValueError when no entry is on the map."""
-    height = len(cells) // width
-    elev = lambda i: cells[i] >> 12
-    start = lambda i: 0 if elev(i) == 15 else elev(i)
-    seen, todo = set(), []
-    for x, z in entries:
-        i = z * width + x
-        if 0 <= x < width and 0 <= z < height and (i, start(i)) not in seen:
-            seen.add((i, start(i)))
-            todo.append((i, start(i)))
-    if not todo:
-        raise ValueError("no entry cell of the map is on the map")
-    def settle(i, e, n):
-        """His elevation after a move from cell i to n."""
-        return e if elev(i) == 15 or elev(n) == 15 else elev(n)
-    while todo:
-        i, e = todo.pop()
-        x, z = i % width, i // width
-        for d, (dx, dz) in SIDE.items():
-            nx, nz = x + dx, z + dz
-            if not (0 <= nx < width and 0 <= nz < height):
-                continue
-            n = nz * width + nx
-            if behaviors[n] == LEDGE[d]:
-                # ShouldJumpLedge is asked after the collision, whatever it said (CheckForPlayerAvatarCollision): the ledge is jumped.
-                lx, lz = nx + dx, nz + dz
-                if not (0 <= lx < width and 0 <= lz < height):
-                    continue
-                n = lz * width + lx
-                e2 = settle(i, e, n)
-            else:
-                if behaviors[i] in BLOCKS[d] or behaviors[n] in BLOCKS[OPPOSITE[d]] or (cells[n] >> 10) & 3:
-                    continue
-                ne = elev(n)
-                if e != 0 and ne not in (0, 15) and ne != e:
-                    continue
-                e2 = settle(i, e, n)
-            if (n, e2) not in seen:
-                seen.add((n, e2))
-                todo.append((n, e2))
-    return {i for i, _ in seen}
+def stood_on(m, foot):
+    """The cell indexes to take map `m`'s ground from: those he stands on on foot (`foot`, from `reachable`). A map no walk reaches at all (no warp into it,
+    no open connection edge, not by sea) is view-only: he never stands in it, so no cell is preferred and the ground is picked among all its dry
+    collision-0 cells."""
+    if foot:
+        return foot
+    w = len(m["tiles"][0])
+    return {i for i in range(len(m["cells"])) if dry(m, i % w, i // w)}
 
 
 def counter(cells, behaviors, drawn, reach):
