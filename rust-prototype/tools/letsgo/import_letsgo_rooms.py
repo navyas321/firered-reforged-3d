@@ -2158,7 +2158,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
-        laid = plans.get(name, [])
+        laid = plans[name]
         # RC-19: every piece of a kind is squeezed within the bound, not only the largest: the size of each, in its own side's frame.
         wants_of = {}
         for p in laid:

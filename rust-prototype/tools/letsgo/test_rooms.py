@@ -904,26 +904,20 @@ class StairsKindsFromPlanTest(unittest.TestCase):
             R.stairs_kinds_from_plan(kinds, groups, tops, laid)
 
     def test_the_real_plan_of_b1f_gives_each_flight_its_own_size_and_cells(self):
-        """Rocket Hideout B1F's own plan (room-plans.json: the cells and sizes rooms.rs lays), its three flights named by the ways the rooms.rs
-        test pins (the stair warps at (12,2), (17,2) and (15,30): up at x 10, down at x 18 and x 16)."""
+        """Rocket Hideout B1F's own plan (room-plans.json, written from rooms.rs): its three flights are named by the plan itself, one up and two down
+        (the stair warps at (12,2), (17,2) and (15,30)); the importer's groups are the plan pieces' cells and each kind's size is the plan piece's own."""
         import json
         import import_letsgo_rooms as R
         plan = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "room-plans.json")))["rooms"]["RocketHideout_B1F"]
-        flights = [p for p in plan if p["kind"] in ("stairs", "stairs up", "stairs down")]
-        self.assertEqual(len(flights), 3)
-        way = {10: "stairs up", 18: "stairs down", 16: "stairs down"}
-        laid, groups_in = [], []
-        for p in flights:
-            cells = {tuple(c) for c in p["cells"]}
-            laid.append(dict(p, kind=way[min(c[0] for c in cells)]))
-            groups_in.append(cells)
-        kinds, groups, tops = {"stairs": (3, 4, True)}, {"stairs": groups_in}, {"stairs": set().union(*groups_in)}
-        R.stairs_kinds_from_plan(kinds, groups, tops, laid)
-        by = {p["cells"][0][0]: p["size"] for p in flights}
-        self.assertEqual(kinds["stairs up"], (by[10][0], by[10][1], True))
-        self.assertEqual(kinds["stairs down"], (max(by[18], by[16], key=lambda z: z[0] * z[1])[0], max(by[18], by[16], key=lambda z: z[0] * z[1])[1], True))
-        self.assertEqual(len(groups["stairs up"]), 1)
-        self.assertEqual(len(groups["stairs down"]), 2)
+        flights = [p for p in plan if p["kind"].startswith("stairs")]
+        self.assertEqual(sorted(p["kind"] for p in flights), ["stairs down", "stairs down", "stairs up"])
+        cells = [{tuple(c) for c in p["cells"]} for p in flights]
+        kinds, groups, tops = {"stairs": (9, 9, True)}, {"stairs": list(cells)}, {"stairs": set().union(*cells)}
+        R.stairs_kinds_from_plan(kinds, groups, tops, flights)
+        self.assertEqual((kinds["stairs up"], kinds["stairs down"]), ((3.0, 4.0, True), (2.0, 4.0, True)))
+        self.assertEqual(sorted(len(g) for g in groups["stairs up"]), [5])
+        self.assertEqual(sorted(len(g) for g in groups["stairs down"]), [4, 4])
+        self.assertNotIn("stairs", groups)
 
     def test_a_directed_kind_of_the_table_is_left_alone(self):
         import import_letsgo_rooms as R
