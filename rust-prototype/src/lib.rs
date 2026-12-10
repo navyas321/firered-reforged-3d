@@ -1129,6 +1129,9 @@ pub struct Game {
     pub position: Cell,
     pub facing: Cell,
     pub elevation: u8,
+    /// FireRed's `previousCoords` (ObjectEvent): the cell the last step left, with its map. ObjectEventUpdateElevation reads the elevation of
+    /// both this and the current cell. A teleport (warp, spawn) sets it to the cell he stands on.
+    pub previous: (String, Cell),
     pub dialogue: Option<(String, Vec<String>, usize)>,
     pub motion: Option<Motion>,
     pub running_shoes: bool,
@@ -1245,6 +1248,7 @@ impl Game {
             position,
             facing: SOUTH,
             elevation: world.map(id).elevation(position),
+            previous: (id.into(), position),
             dialogue: None,
             motion: None,
             running_shoes: true,
@@ -1336,10 +1340,10 @@ impl Game {
         m.ticks += 1;
         if m.ticks >= m.duration {
             let m = self.motion.take().unwrap();
-            self.map = m.target_map;
+            self.previous = (std::mem::replace(&mut self.map, m.target_map), m.from);
             self.position = m.to;
             self.step_ended_at = self.ticks;
-            self.update_elevation(world);
+            self.apply_elevation(world);
             self.arrive(world);
         }
     }
@@ -1479,11 +1483,21 @@ impl Game {
         });
         self.continuous = true;
     }
-    fn update_elevation(&mut self, world: &World) {
-        let e = world.map(&self.map).elevation(self.position);
-        if e != 0 && e != 15 {
-            self.elevation = e;
+    /// He was put on this cell (a warp, a spawn): previousCoords are the current ones too (FireRed sets both), then `apply_elevation`.
+    pub(crate) fn update_elevation(&mut self, world: &World) {
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// ObjectEventUpdateElevation (pokefirered src/event_object_movement.c 8400-8412): if the elevation of the current cell or of the previous
+    /// one is 15 nothing changes; otherwise the object's elevation is the current cell's, a 0 included (a 0 cell is "any": the object
+    /// then collides with no elevation, `IsElevationMismatchAt`, 8346-8362).
+    pub(crate) fn apply_elevation(&mut self, world: &World) {
+        let current = world.map(&self.map).elevation(self.position);
+        let previous = world.map(&self.previous.0).elevation(self.previous.1);
+        if current == 15 || previous == 15 {
+            return;
         }
+        self.elevation = current;
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -2413,6 +2427,63 @@ mod tests {
             collision(&w, "pallet", Cell(10, 10), 0, EAST),
             Collision::None
         );
+    }
+    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets the object's elevation to 0 (`currentElevation =
+    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation. Sevault Canyon's Entrance: the way
+    /// in is the plateau at (21..23, 28..29), elevation 3, entered from the elevation-5 ground below by the 0 cells (21, 30) and (22, 30).
+    #[test]
+    fn a_zero_cell_sets_the_elevation_to_zero_and_the_step_on_to_the_plateau_is_open() {
+        let w = world();
+        let id = "sevault_canyon_entrance";
+        assert_eq!((w.map(id).elevation(Cell(22, 31)), w.map(id).elevation(Cell(22, 30)), w.map(id).elevation(Cell(22, 29))), (5, 0, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(22, 31);
+        g.elevation = 5;
+        g.previous = (id.into(), g.position);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation), (Cell(22, 30), 0), "on the 0 cell his elevation is 0");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation), (Cell(22, 29), 3), "the plateau is open to him and he is at its height");
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((g.position, g.elevation), (Cell(22, 30), 0));
+    }
+    /// A cell of elevation 15 (a bridge's far side, "any") changes nothing: neither stepping on to it nor stepping off it (cur or prev = 15:
+    /// `return`, 8405-8406). Three cells of Pallet Town's top row, their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it).
+    #[test]
+    fn an_elevation_15_cell_keeps_the_elevation_over_and_under() {
+        for (level, over) in [(4u8, "over"), (3u8, "under")] {
+            let mut w = world();
+            let id = "pallet";
+            let width = w.map(id).width();
+            let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+            for (x, e) in [(2usize, level as u16), (3, 15), (4, level as u16)] {
+                let i = 2 * width + x;
+                m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+            }
+            let mut g = Game::new(&w, id);
+            g.position = Cell(2, 2);
+            g.elevation = level;
+            g.previous = (id.into(), g.position);
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation), (Cell(3, 2), level), "{over}: on the 15 cell");
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation), (Cell(4, 2), level), "{over}: off the 15 cell");
+        }
+    }
+    /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
+    /// Town's south shore: the water (8, 17), the land (8, 16).
+    #[test]
+    fn a_surfer_coming_ashore_stands_at_the_lands_elevation() {
+        let w = world();
+        let id = "pallet";
+        assert_eq!((w.map(id).elevation(Cell(8, 17)), w.map(id).elevation(Cell(8, 16))), (1, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(8, 17);
+        g.elevation = 1;
+        g.previous = (id.into(), g.position);
+        g.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation, g.surf.is_none()), (Cell(8, 16), 3, true));
     }
     #[test]
     fn route_round_trip() {

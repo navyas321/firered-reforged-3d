@@ -787,11 +787,14 @@ impl Controller {
                             }
                             next[0] += (q.0 - next_cell.0) as f32;
                             next[1] += (q.1 - next_cell.1) as f32;
+                            game.previous = (game.map.clone(), game.position);
                             game.map = id;
+                        } else {
+                            game.previous = (game.map.clone(), game.position);
                         }
                         self.position = next;
                         game.position = q;
-                        game.update_elevation(world);
+                        game.apply_elevation(world);
                     }
                     continue;
                 }
@@ -877,6 +880,7 @@ impl Controller {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
+                    game.previous = (game.map.clone(), game.position);
                     if id != game.map {
                         next[0] += (q.0 - next_cell.0) as f32;
                         next[1] += (q.1 - next_cell.1) as f32;
@@ -885,7 +889,7 @@ impl Controller {
                     self.position = next;
                     let entered = game.position != q;
                     game.position = q;
-                    game.update_elevation(world);
+                    game.apply_elevation(world);
                     // A step on to a spinner tile or a stopping tile begins or ends the spin (Game::entered_cell).
                     if entered {
                         game.entered_cell(world);
