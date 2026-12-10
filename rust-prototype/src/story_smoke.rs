@@ -410,6 +410,8 @@ pub(super) struct StorySmoke {
     /// played in legs that each start from the one before (the machine's heavy place is held for a short time only).
     started: Option<std::time::Instant>,
     leg: bool,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// The beat being played, the act in it, and frames spent on each.
     beat: usize,
@@ -650,7 +652,7 @@ fn usable_not(battle: &battle_screen::Screen, i: usize) -> bool {
 
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power.
-fn best_move(battle: &battle_screen::Screen) -> KeyCode {
+pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
         let Some(mv) = me.moves.get(i).and_then(|id| battle.data.moves.get(id)) else { return 0 };
@@ -849,14 +851,19 @@ pub(super) fn drive(
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
     session: Res<persistence::Session>,
-    (field, battle, welcome, roamers, fade, team, evo, director): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>),
+    (field, battle, welcome, roamers, fade, team, evo, director, blur): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>, Res<super::battle_blur::Blur>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
     (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     for k in PRESSED {
         keys.release(k);
     }
@@ -1078,7 +1085,7 @@ pub(super) fn drive(
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
     // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
-    let holds = lit(fade.alpha(), director.player.black) && (beat.reached)(&seen);
+    let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
     if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
@@ -2016,8 +2023,20 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
 
 /// The screen is shown: no darkness over it, neither a way through's fade (fade.rs) nor a battle's return (battle_director.rs, Beat::Return: black
 /// over the field while the battle fades out and the field fades in).
-fn lit(fade: f32, battle_black: f32) -> bool {
-    fade == 0. && battle_black == 0.
+fn lit(c: Covers) -> bool {
+    c.fade == 0. && c.battle_black == 0. && c.script_fade == 0. && c.legendary_black == 0. && c.opening_white == 0.
+}
+
+/// Everything that can lie over the field, each 0 (none) to 1: a way through's fade (fade.rs), a battle's return (Beat::Return), a script's
+/// fadescreen (script_music.rs `overlay`, black or white), a legendary battle's opening black (battle_blur.rs `Blur::alpha`) and a battle
+/// opening's white (`Player::white`).
+#[derive(Clone, Copy, Default)]
+struct Covers {
+    fade: f32,
+    battle_black: f32,
+    script_fade: f32,
+    legendary_black: f32,
+    opening_white: f32,
 }
 
 #[cfg(test)]
@@ -2039,12 +2058,21 @@ mod tests {
             }
             if left && p.black > 0. {
                 dark_after_leaving += 1;
-                assert!(!super::lit(0., p.black), "the field fading in from the battle (black {}) is not a lit screen", p.black);
+                assert!(!super::lit(super::Covers { battle_black: p.black, ..Default::default() }), "the field fading in from the battle (black {}) is not a lit screen", p.black);
             }
         }
         assert!(dark_after_leaving > 0, "the field fades in after the battle is left (the frames a badge can be set in)");
-        assert!(super::lit(0., p.black), "the return over: lit");
-        assert!(!super::lit(0.5, 0.), "a way through's fade is not lit either");
+        assert!(super::lit(super::Covers { battle_black: p.black, ..Default::default() }), "the return over: lit");
+        assert!(!super::lit(super::Covers { fade: 0.5, ..Default::default() }), "a way through's fade is not lit either");
+        // story-still-other-darkness: every other cover that can lie over the field is dark too, and nothing over it is lit.
+        for (name, c) in [
+            ("a script's fadescreen", super::Covers { script_fade: 0.5, ..Default::default() }),
+            ("a legendary battle's opening black", super::Covers { legendary_black: 0.5, ..Default::default() }),
+            ("a battle opening's white", super::Covers { opening_white: 0.5, ..Default::default() }),
+        ] {
+            assert!(!super::lit(c), "{name} is not a lit screen");
+        }
+        assert!(super::lit(super::Covers::default()), "no cover: lit");
     }
 
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
