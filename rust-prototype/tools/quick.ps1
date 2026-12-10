@@ -55,7 +55,7 @@ $labels = @(& (Join-Path $PSScriptRoot 'smokes.ps1') -ListLabels)
 $wanted = if ($all) { $labels } else { @($labels | Where-Object { $l = $_; @($names | Where-Object { $l -eq $_ -or $l.StartsWith("$_ ") }).Count }) }
 $skipped = @($wanted | Where-Object { $l = $_; @($map.release_only | Where-Object { $l -eq $_ -or $l.StartsWith("$_ ") }).Count })
 $wanted = @($wanted | Where-Object { $_ -notin $skipped })
-$code = @($changed | Where-Object { $_ -like 'rust-prototype/src/*' -or $_ -like 'rust-prototype/shaders/*' -or $_ -like 'rust-prototype/data/*' -or $_ -in 'rust-prototype/Cargo.toml', 'rust-prototype/Cargo.lock', 'rust-prototype/app/Cargo.toml', 'rust-prototype/build.rs' }).Count -gt 0
+$code = @($changed | Where-Object { $_ -like 'rust-prototype/src/*' -or $_ -like 'rust-prototype/app-base/src/*' -or $_ -like 'rust-prototype/shaders/*' -or $_ -like 'rust-prototype/data/*' -or $_ -in 'rust-prototype/Cargo.toml', 'rust-prototype/Cargo.lock', 'rust-prototype/app/Cargo.toml', 'rust-prototype/app-base/Cargo.toml', 'rust-prototype/build.rs' }).Count -gt 0
 $needBuild = $code -or $wanted.Count -gt 0
 
 Step "$($changed.Count) changed file(s) since $Base"

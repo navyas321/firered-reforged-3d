@@ -263,7 +263,10 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
         let sky = file.clone();
-        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.queue(move |w: &mut World| {
+            super::sky_band::check(w, &sky);
+            super::still_camera::write(w, &sky);
+        });
         c.spawn(Screenshot::primary_window()).observe(on_captured(file));
     });
 }
@@ -274,7 +277,10 @@ pub fn shoot_then(c: &mut Commands, file: impl Into<PathBuf>, then: impl FnMut(O
     let file = file.into();
     ask(c, file.clone(), move |c| {
         let sky = file.clone();
-        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.queue(move |w: &mut World| {
+            super::sky_band::check(w, &sky);
+            super::still_camera::write(w, &sky);
+        });
         c.spawn(Screenshot::primary_window()).observe(on_captured(file)).observe(then);
     });
 }

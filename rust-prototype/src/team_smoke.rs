@@ -141,9 +141,9 @@ const TRADE_LINES: [&str; 7] = ["will be
 sent to REYLEY.", "Bye-bye,", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 /// With Let's Go's trade scene (the player's files): the first line, "Bye-bye", the scene's opening on the stage, the ball's change taking the
 /// Pokemon in, the ball leaving, the pipes, the other ball landing, its opening, the new one's line; then "Take good care".
-const LETS_STILLS: [f32; 9] = [1.5, 2.45, 4.0, 5.75, 7.6, 11.25, 14.9, 17.1, 18.1];
-const LETS_LINES: [&str; 10] = ["will be
-sent to REYLEY.", "Bye-bye,", "", "", "", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
+const LETS_STILLS: [f32; 13] = [1.5, 2.45, 4.0, 5.75, 7.6, 9.0, 10.5, 11.25, 12.0, 13.2, 14.9, 17.1, 18.1];
+const LETS_LINES: [&str; 14] = ["will be
+sent to REYLEY.", "Bye-bye,", "", "", "", "", "", "", "", "", "", "", "REYLEY sent over MIMIEN.", "Take good care of MIMIEN!"];
 
 /// The stills of a trade by how it is shown: (the times, the lines).
 fn trade_stills(m: super::trade_cable::Mode) -> (&'static [f32], &'static [&'static str]) {
@@ -628,6 +628,11 @@ pub(super) fn drive(
             sm.since = Some(pressed_at);
         }
         14 => {
+            // The picture is of the whole line: the box prints it a letter at a time (the first still of 12-10 06:22 caught "You"), so the step
+            // waits for the box's own text to hold the line's last words (the hang guard above ends a wait that never comes).
+            if !text.contains("for winning!") {
+                return;
+            }
             sm.check("does not open during text", !team.open, format!("open = {}", team.open));
             // BL-3245: FireRed's money character in a running line of the field's box is drawn as the Poke Dollar.
             shot(sm, &mut c, "money-field-box");
@@ -674,7 +679,11 @@ pub(super) fn drive(
                 .iter()
                 .enumerate()
                 .map(|(i, k)| {
-                    let got = match pictures.picture(i) {
+                    // What the main menu's row i SHOWS (the party was swapped on the team screen: the set's slots are still in the old order), held
+                    // against the kind of the member the row names: a model picture must be that kind's own.
+                    let shown_pic = start_menu::card_portrait(&pictures, &server, &session.data, &session.state.party[i], i);
+                    let got = match &shown_pic {
+                        Portrait::Model(h) if pictures.kept_of(k) != Some(Portrait::Model(h.clone())) => "another kind's model",
                         Portrait::Model(_) => "model",
                         Portrait::Battle(_) => "battle picture",
                         Portrait::Letter(_) => "letter",
