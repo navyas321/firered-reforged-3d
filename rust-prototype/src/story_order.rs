@@ -25,6 +25,8 @@ mod tests {
         value: u16,
         cond: u8,
         target: u32,
+        /// Whether the jump lands on the start of a script of FireRed's. One that does not is no gate this reading can follow: its beat is "not checked".
+        lands: bool,
         /// Where a result variable (0x800D) the gate reads comes from, as the command just before the compare.
         made: Made,
     }
@@ -175,11 +177,11 @@ mod tests {
                 Made::Other("a result whose command is not read")
             };
             for i in 0..b.len() {
-                if i + 11 <= b.len() && b[i] == cmp && (b[i + 5] == goto_if || b[i + 5] == call_if) && self.is_start(w(i + 7)) {
-                    out.push(Gate { flag: false, what: h(i + 1), value: h(i + 3), cond: b[i + 6], target: w(i + 7), made: if h(i + 1) >= 0x8000 { made_before(i, h(i + 1)) } else { Made::NoResult } });
+                if i + 11 <= b.len() && b[i] == cmp && (b[i + 5] == goto_if || b[i + 5] == call_if) {
+                    out.push(Gate { flag: false, what: h(i + 1), value: h(i + 3), cond: b[i + 6], target: w(i + 7), lands: self.is_start(w(i + 7)), made: if h(i + 1) >= 0x8000 { made_before(i, h(i + 1)) } else { Made::NoResult } });
                 }
-                if i + 9 <= b.len() && b[i] == cf && (b[i + 3] == goto_if || b[i + 3] == call_if) && self.is_start(w(i + 5)) {
-                    out.push(Gate { flag: true, what: h(i + 1), value: 0, cond: b[i + 4], target: w(i + 5), made: Made::NoResult });
+                if i + 9 <= b.len() && b[i] == cf && (b[i + 3] == goto_if || b[i + 3] == call_if) {
+                    out.push(Gate { flag: true, what: h(i + 1), value: 0, cond: b[i + 4], target: w(i + 5), lands: self.is_start(w(i + 5)), made: Made::NoResult });
                 }
             }
             out
@@ -187,6 +189,9 @@ mod tests {
         /// What reaching the branch behind a gate needs, when it needs a state: a flag that is set, a variable that has a value or at least one
         /// (the condition numbers are scripts.inc's: 1 equal, 2 greater, 4 greater or equal, 5 not equal to 0; any other gate needs no state: Free; a result variable, 0x8000 and up, is read by the command before it (`Made`): Free, an item the bag must hold, or Unread with the reason).
         fn need(g: &Gate) -> Want {
+            if !g.lands {
+                return Want::Unread("a gate whose jump does not land on a script of FireRed's");
+            }
             if g.flag {
                 return if g.cond == 1 { Want::State(Need::Flag(g.what)) } else { Want::Free };
             }
@@ -393,18 +398,25 @@ mod tests {
                 Err(why) => ("not checked", why.clone()),
                 Ok(l) => {
                     // The branches that do something, with what each needs.
-                    let needs: Vec<Want> = a.gates(*l).iter().filter(|g| a.does_something(g.target)).map(Archive::need).collect();
+                    let needs: Vec<Want> = a.gates(*l).iter().filter(|g| !g.lands || a.does_something(g.target)).map(Archive::need).collect();
                     if needs.is_empty() {
                         ("no gated branch", "no branch of the script that does something stands behind a gate".to_string())
                     } else {
                         let results: Vec<Result<Met, Want>> = needs.into_iter().map(|w| if let Want::State(nd) = w { Ok(met(&a, &nd, *n, &reached, &mut Vec::new())) } else { Err(w) }).collect();
-                        if let Some(r) = results.iter().find(|r| matches!(r, Err(Want::Free) | Ok(Met::Earlier(_)) | Ok(Met::InThisBeat))) {
-                            let why = match r {
-                                Ok(Met::Earlier(j)) => by(*j),
-                                Ok(Met::InThisBeat) => "set by this beat's own script".to_string(),
-                                _ => "a branch that does something needs no state".to_string(),
-                            };
-                            ("in order", why)
+                        // A branch whose need is met: set by an earlier beat's script, by this beat's own, or needing no state.
+                        let met_by = |r: &Result<Met, Want>| match r {
+                            Ok(Met::Earlier(j)) => Some(by(*j)),
+                            Ok(Met::InThisBeat) => Some("set by this beat's own script".to_string()),
+                            Err(Want::Free) => Some("a branch that does something needs no state".to_string()),
+                            _ => None,
+                        };
+                        let met: Vec<String> = results.iter().filter_map(met_by).collect();
+                        let rest: Vec<String> = results.iter().filter(|r| met_by(r).is_none()).map(|r| match r { Ok(Met::OnlyLater(j)) => format!("only the beat \"{}\" sets it", names[*j]), Ok(m) => m.says(), Err(Want::Unread(why)) => (*why).to_string(), Err(_) => "no state".to_string() }).collect();
+                        if !met.is_empty() && rest.is_empty() {
+                            ("in order", met.join("; "))
+                        } else if !met.is_empty() {
+                            // Some branch is met, but the script has others that are not: which branch the beat takes is not proven.
+                            ("in order on a branch not proven taken", format!("{}, on a branch not proven taken; the other branches: {}", met.join("; "), rest.join("; ")))
                         } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread(_)))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
                             out_of_order.push(format!("{name} ({map}, {who}) needs a state that only the beat \"{}\" sets, and that beat comes later", names[j]));
                             ("out of order", format!("only the beat \"{}\" sets what it needs, and that beat comes later", names[j]))
@@ -445,5 +457,30 @@ mod tests {
             nl = "\n",
             list = changed.join("\n")
         );
+
+    }
+
+    /// A gate whose jump does not land on the start of a script is not dropped: it is a gate the reading cannot follow, so it reads as "unread" (its
+    /// beat is "not checked", with the reason), while one that lands on a script is read as before.
+    #[test]
+    fn a_gate_whose_jump_lands_nowhere_is_unread_not_skipped() {
+        let op: HashMap<&str, u8> = HashMap::from([("compare_var_to_value", 1), ("checkflag", 2), ("goto_if", 3), ("call_if", 4)]);
+        // compare VAR 0x4000 to 1, goto_if equal (1) to `target`; two scripts start at 0 and at 20.
+        let mut b = vec![1u8, 0x00, 0x40, 1, 0, 3, 1];
+        b.extend_from_slice(&20u32.to_le_bytes());
+        b.resize(20, 0);
+        b.extend_from_slice(&[0; 8]);
+        let a = Archive { b: &b, starts: vec![0, 20], op: op.clone() };
+        let gates = a.gates(0);
+        assert_eq!(gates.len(), 1, "the gate to a script start is found");
+        assert!(gates[0].lands);
+        assert!(matches!(Archive::need(&gates[0]), Want::State(Need::Var(0x4000, 1))), "a gate that lands is read: it needs VAR 0x4000 = 1");
+        let mut b2 = b.clone();
+        b2[7..11].copy_from_slice(&13u32.to_le_bytes());
+        let a2 = Archive { b: &b2, starts: vec![0, 20], op };
+        let gates = a2.gates(0);
+        assert_eq!(gates.len(), 1, "a gate whose jump lands inside a script is still a gate, not dropped");
+        assert!(!gates[0].lands);
+        assert!(matches!(Archive::need(&gates[0]), Want::Unread(_)), "it is unread, so its beat is not checked");
     }
 }
