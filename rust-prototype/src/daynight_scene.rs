@@ -194,12 +194,7 @@ pub(super) fn shine(
 }
 
 /// D-562: the light in a room's way out takes the colour of the hour outside (warm by day, dim blue at night), whatever the room's own light.
-/// How much of `daynight::exit_light`'s colour the opening adds to what is behind it.
-const EXIT_GLOW: f32 = 0.45;
-/// The colour the opening adds at an hour: `daynight::exit_light`'s colour, a part of it.
-fn exit_glow(c: [f32; 3]) -> Color {
-    Color::srgb(c[0] * EXIT_GLOW, c[1] * EXIT_GLOW, c[2] * EXIT_GLOW)
-}
+/// Its material adds the colour over what lies behind it (presentation.rs `exit_material`), so the opening glows and stays see-through.
 pub(super) fn exit_light(
     session: Res<persistence::Session>,
     pin: Res<HourPin>,
@@ -211,8 +206,7 @@ pub(super) fn exit_light(
     let pc = if mode == daynight::DayNight::PcClock { persistence::pc_clock_secs() } else { 0 };
     let hour = pin.0.filter(|_| mode != daynight::DayNight::AlwaysDay).unwrap_or_else(|| daynight::hour(mode, session.state.day_time, pc));
     let c = daynight::exit_light(hour);
-    // Added light: the glow is a part of the full colour, so what lies behind the opening still shows through it.
-    let want = exit_glow(c);
+    let want = Color::srgb(c[0], c[1], c[2]);
     // All the pieces share one material.
     if let Some(m) = materials.get_mut(&first.0) {
         if m.base_color != want {
@@ -394,23 +388,6 @@ mod tests {
             Hold { field_taken: true, ..default() },
         ] {
             assert!(!held.walking(), "{held:?}");
-        }
-    }
-}
-
-#[cfg(test)]
-mod exit_glow_tests {
-    use super::*;
-
-    /// The glow keeps the hour's tint (warm by day, blue at night) and is only a part of its full colour, so it adds to what is behind it.
-    #[test]
-    fn the_glow_is_the_hours_colour_in_part() {
-        for hour in [0., 12., 19.] {
-            let c = daynight::exit_light(hour);
-            let g = exit_glow(c).to_srgba();
-            for (full, got) in c.iter().zip([g.red, g.green, g.blue]) {
-                assert_eq!(got, full * EXIT_GLOW, "hour {hour}");
-            }
         }
     }
 }
