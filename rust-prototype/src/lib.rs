@@ -150,6 +150,7 @@ pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
+pub mod metatile_scripts;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cell(pub i32, pub i32);
@@ -1129,6 +1130,9 @@ pub struct Game {
     pub position: Cell,
     pub facing: Cell,
     pub elevation: u8,
+    /// FireRed's `previousCoords` (ObjectEvent): the cell the last step left, with its map. ObjectEventUpdateElevation reads the elevation of
+    /// both this and the current cell. A teleport (warp, spawn) sets it to the cell he stands on.
+    pub previous: (String, Cell),
     pub dialogue: Option<(String, Vec<String>, usize)>,
     pub motion: Option<Motion>,
     pub running_shoes: bool,
@@ -1245,6 +1249,7 @@ impl Game {
             position,
             facing: SOUTH,
             elevation: world.map(id).elevation(position),
+            previous: (id.into(), position),
             dialogue: None,
             motion: None,
             running_shoes: true,
@@ -1336,10 +1341,10 @@ impl Game {
         m.ticks += 1;
         if m.ticks >= m.duration {
             let m = self.motion.take().unwrap();
-            self.map = m.target_map;
+            self.previous = (std::mem::replace(&mut self.map, m.target_map), m.from);
             self.position = m.to;
             self.step_ended_at = self.ticks;
-            self.update_elevation(world);
+            self.settle_elevation(world);
             self.arrive(world);
         }
     }
@@ -1403,7 +1408,7 @@ impl Game {
             }
             return;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
         if self.last_collision == Collision::Elevation && self.skims() {
             let ahead = world.destination(&self.map, self.position.offset(d));
@@ -1479,11 +1484,37 @@ impl Game {
         });
         self.continuous = true;
     }
-    fn update_elevation(&mut self, world: &World) {
-        let e = world.map(&self.map).elevation(self.position);
-        if e != 0 && e != 15 {
-            self.elevation = e;
+    /// He was put on this cell (a warp, a spawn): previousCoords are the current ones too (FireRed sets both), then `apply_elevation`.
+    pub(crate) fn update_elevation(&mut self, world: &World) {
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// ObjectEventUpdateElevation (pokefirered src/event_object_movement.c 8400-8412): if the elevation of the current cell or of the previous
+    /// one is 15 nothing changes; otherwise `currentElevation` is the current cell's, a 0 included, and `previousElevation` the last that was
+    /// not 0 or 15. `Game::elevation` is FireRed's previousElevation, what PlayerGetElevation returns (coord events, hidden items, the surf
+    /// checks read it); the elevation a step is checked against is currentElevation: `collision_elevation`.
+    pub(crate) fn apply_elevation(&mut self, world: &World) {
+        let current = world.map(&self.map).elevation(self.position);
+        let previous = world.map(&self.previous.0).elevation(self.previous.1);
+        if current == 15 || previous == 15 {
+            return;
         }
+        if current != 0 {
+            self.elevation = current;
+        }
+    }
+    /// The step is over: UpdateMovementNormal's ShiftStillObjectEventCoords (event_object_movement.c 5343) makes previousCoords the current ones
+    /// again, and the next frame's update (no previous cell of 15 now) takes the cell's elevation: `apply_elevation` for the frames of the step,
+    /// then this for the one after it.
+    pub(crate) fn settle_elevation(&mut self, world: &World) {
+        self.apply_elevation(world);
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
+    /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
+    pub fn collision_elevation(&self, world: &World) -> u8 {
+        if world.map(&self.map).elevation(self.position) == 0 { 0 } else { self.elevation }
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -1578,7 +1609,7 @@ impl Game {
         if self.script_locked || self.dialogue.is_some() {
             return false;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ahead = world.destination(&self.map, self.position.offset(d));
         let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
             self.spin = None;
@@ -1610,7 +1641,7 @@ impl Game {
             _ => return false,
         };
         self.facing = d;
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ledge = downhill && self.last_collision == Collision::Ledge;
         if self.last_collision != Collision::None && !ledge {
             // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
@@ -1747,15 +1778,15 @@ impl Game {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
-        } else if m.behavior(q) == MB_PC {
-            // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
-            // boxes open as before (BL-3011).
-            if self.field_scripts {
-                self.pending_script = Some(("EventScript_PC".into(), String::new()));
-                self.script_locked = true;
-            } else {
-                self.pending_pc = true;
-            }
+        } else if m.behavior(q) == MB_PC && !self.field_scripts {
+            // With the story's scripts off the boxes open as before (BL-3011).
+            self.pending_pc = true;
+        } else if let Some(script) = metatile_scripts::script(m.behavior(q), self.facing).filter(|_| self.field_scripts) {
+            // The tile's own script, by its behaviour and the way he faces (GetInteractedMetatileScript, field_control_avatar.c 515-599; the one table is
+            // metatile_scripts.rs): after the people, the signs and the hidden items, as GetInteractionScript asks them. A PC, a bookshelf, a
+            // television, the Cable Club's monitors, the Indigo Plateau's signs. Only with the story's scripts (they are scripts).
+            self.pending_script = Some((script.into(), String::new()));
+            self.script_locked = true;
         }
     }
     pub fn cancel_dialogue(&mut self) {
@@ -1778,6 +1809,21 @@ mod tests {
     }
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
+    }
+    /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
+    /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
+    /// Each of the four spawns that stood on an object is the one import_world.py names now.
+    #[test]
+    fn every_spawn_is_free_of_objects() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.terrain_walkable(m.spawn), "{}: spawn {:?} is not a cell one can stand on", m.id, m.spawn);
+            let on: Vec<&str> = m.npcs.iter().filter(|n| n.at == m.spawn).map(|n| n.graphics.as_str()).collect();
+            assert!(on.is_empty(), "{}: spawn {:?} is the cell of {:?}", m.id, m.spawn, on);
+        }
+        for (id, at) in [("digletts_cave_north_entrance", Cell(4, 6)), ("digletts_cave_south_entrance", Cell(4, 6)), ("route2", Cell(5, 51)), ("ruin_valley", Cell(24, 26))] {
+            assert_eq!(w.map(id).spawn, at, "{id}");
+        }
     }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
@@ -2413,6 +2459,80 @@ mod tests {
             collision(&w, "pallet", Cell(10, 10), 0, EAST),
             Collision::None
         );
+    }
+    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets `currentElevation` to 0 (`currentElevation =
+    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation; `previousElevation` (what
+    /// PlayerGetElevation returns, `Game::elevation`) is only set from a cell that is not 0 or 15. Sevault Canyon's Entrance: the way
+    /// in is the plateau at (21..23, 28..29), elevation 3, entered from the elevation-5 ground below by the 0 cells (21, 30) and (22, 30).
+    #[test]
+    fn a_zero_cell_sets_the_elevation_to_zero_and_the_step_on_to_the_plateau_is_open() {
+        let w = world();
+        let id = "sevault_canyon_entrance";
+        assert_eq!((w.map(id).elevation(Cell(22, 31)), w.map(id).elevation(Cell(22, 30)), w.map(id).elevation(Cell(22, 29))), (5, 0, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(22, 31);
+        g.elevation = 5;
+        g.previous = (id.into(), g.position);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0), "on the 0 cell the elevation a step is checked against is 0");
+        assert_eq!(g.elevation, 5, "PlayerGetElevation (previousElevation) is still the last that was not 0 or 15");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w), g.elevation), (Cell(22, 29), 3, 3), "the plateau is open to him and he is at its height");
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0));
+    }
+    /// A step whose current or previous cell is 15 changes neither elevation (8405-8406: `return`). Three cells of Pallet Town's top row,
+    /// their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it): the player's elevation holds, on and off the 15 cell.
+    #[test]
+    fn an_elevation_15_cell_keeps_the_elevation_over_and_under() {
+        for (level, over) in [(4u8, "over"), (3u8, "under")] {
+            let mut w = world();
+            let id = "pallet";
+            let width = w.map(id).width();
+            let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+            for (x, e) in [(2usize, level as u16), (3, 15), (4, level as u16)] {
+                let i = 2 * width + x;
+                m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+            }
+            let mut g = Game::new(&w, id);
+            g.position = Cell(2, 2);
+            g.elevation = level;
+            g.previous = (id.into(), g.position);
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(3, 2), level, level), "{over}: on the 15 cell");
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(4, 2), level, level), "{over}: off the 15 cell");
+        }
+        // The cell after the 15 cell one height lower (4, 15, 3): the elevation he kept on the 15 cell (4) meets the 3 as a mismatch, so he stays on the 15 cell.
+        let mut w = world();
+        let width = w.map("pallet").width();
+        let m = w.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        for (x, e) in [(2usize, 4u16), (3, 15), (4, 3)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(2, 2);
+        g.elevation = 4;
+        g.previous = ("pallet".into(), g.position);
+        complete(&mut g, &w, EAST, false);
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
+    }
+    /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
+    /// Town's south shore: the water (8, 17), the land (8, 16).
+    #[test]
+    fn a_surfer_coming_ashore_stands_at_the_lands_elevation() {
+        let w = world();
+        let id = "pallet";
+        assert_eq!((w.map(id).elevation(Cell(8, 17)), w.map(id).elevation(Cell(8, 16))), (1, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(8, 17);
+        g.elevation = 1;
+        g.previous = (id.into(), g.position);
+        g.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation, g.surf.is_none()), (Cell(8, 16), 3, true));
     }
     #[test]
     fn route_round_trip() {

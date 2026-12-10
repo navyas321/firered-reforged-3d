@@ -1,0 +1,8 @@
+{
+  "id": "letsgo_scenery-29",
+  "was": 29,
+  "areas": "all",
+  "changes": "Route 17's ground following the slope across its whole lane",
+  "gains": "Route 17 (the Cycling Road): where Let's Go's ground ends beside the lane, the ground the game draws continues level across the slope with the road beside it",
+  "at": 28
+}

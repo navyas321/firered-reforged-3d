@@ -9,10 +9,13 @@ import pathlib
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 OUT = ROOT / 'tools/letsgo/effects-moves.json'
 
 
-def table(data=ROOT / 'data'):
+def table(data=None):
+    data = pathlib.Path(data if data is not None else game_data.data_dir(ROOT))
     battle = json.loads((data / 'battle_all.json').read_text(encoding='utf-8'))
     modern = json.loads((data / 'modern.json').read_text(encoding='utf-8'))
     ids = list(battle['moves'])
@@ -34,7 +37,7 @@ def text(moves):
 
 if __name__ == '__main__':
     args = sys.argv[1:]
-    data = ROOT / 'data'
+    data = None
     if '--data' in args:
         data = pathlib.Path(args[args.index('--data') + 1])
         del args[args.index('--data'):args.index('--data') + 2]
