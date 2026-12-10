@@ -105,7 +105,7 @@ def clip(materials, frames=100, fps=30):
 
 def test_only_moving_tracks_are_kept_with_the_files_own_keys():
     d = ma.decode(clip([('sea', [track('Tex01_Translate_U', 3, [0.0, 0.5, 1.0], [0, 40, 99]), track('Tex01_Scale_U', 1, 2.0),
-                                 track('Transparent', 2, [1.0, 1.0, 1.0])], [track('Shadow_Color', 1, (0.1, 0.2, 0.3))])]))
+                                 track('Transparent', 1, 1.0)], [track('Shadow_Color', 1, (0.1, 0.2, 0.3))])]))
     assert (d['frames'], d['fps']) == (100, 30)
     assert list(d['materials']) == ['sea']
     assert d['materials']['sea'] == {'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [40, 0.5], [99, 1.0]]}}
@@ -139,10 +139,24 @@ def test_moving_tracks_the_game_does_not_play_are_listed():
 
 
 def test_a_file_that_is_not_in_the_layout_is_named_and_not_decoded():
-    with pytest.raises(ma.MaterialAnimError):
+    with pytest.raises(ma.MaterialAnimError, match='frames 0'):
         ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.0, 1.0], [0, 99])], [])], frames=0))
-    with pytest.raises(ma.MaterialAnimError):
+    with pytest.raises(ma.MaterialAnimError, match='no material table'):
         ma.decode(build({0: ('tab', {1: ('I', 5), 2: ('I', 30)})}))
+    with pytest.raises(ma.MaterialAnimError, match='per-frame track has 2 values in a clip of 5 frames'):
+        ma.decode(clip([('a', [track('Transparent', 2, [0.0, 1.0])], [])], frames=5))
+    with pytest.raises(ma.MaterialAnimError, match='going back or past the end of the clip of 100 frames'):
+        ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0], [50, 20])], [])]))
+    with pytest.raises(ma.MaterialAnimError, match='going back or past the end of the clip of 100 frames'):
+        ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0], [0, 100])], [])]))
+    with pytest.raises(ma.MaterialAnimError, match='track of kind 4'):
+        ma.decode(clip([('a', [track('Transparent', 4, [0.0, 1.0], [0, 99])], [])]))
+
+
+def test_a_colour_track_is_decoded_in_three_floats_per_key():
+    d = ma.decode(clip([('a', [], [track('lightColor', 3, [(0.0, 0.5, 1.0), (1.0, 0.5, 0.0)], [0, 99]), track('Shadow_Color', 1, (0.1, 0.2, 0.3))])]))
+    assert d['materials'] == {'a': {'lightColor': {'kind': 3, 'keys': [[0, [0.0, 0.5, 1.0]], [99, [1.0, 0.5, 0.0]]]}}}
+    assert ma.failing(d) == [('a', 'lightColor')]
 
 
 def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():

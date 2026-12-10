@@ -17,41 +17,35 @@ import struct
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gfbanm  # noqa: E402
 from gfbmdl import T  # noqa: E402
 
 # Track names the game plays (LOOK-scenery-animations rule 3): a UV translate, the alpha, the emissive strength. Rotate, scale and colour tracks are
 # decoded and listed when they move, but the game plays none of them yet.
 UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
 PLAYED = (UV_TRANSLATE, re.compile(r'^Transparent$'), re.compile(r'^Emissive_Intensity$'))
-TOLERANCE = 1e-4          # float32 keys of a whole number of repeats: the file's own rounding, not a game threshold
+TOLERANCE = 1e-4          # float32 keys: far above their rounding (about 1e-6), far below anything seen as a jump; the file's own wrap, not a game threshold
 
 
 class MaterialAnimError(Exception):
     pass
 
 
-def _keys(kind, table, width):
-    """The keys (frame, value) of a track; `width` 1 for a float, 3 for a colour. Kind 1 is one key at frame 0."""
-    fmt = '<' + 'f' * width
-    size = 4 * width
-    if kind == 1:
-        v = table.struct_(0, 'f' * width) or (0.0,) * width      # a FlatBuffer leaves a field at its default (0) out of the table
-        return [(0, v[0] if width == 1 else list(v))]
-    if kind == 2:
-        n, b = table._vec(0)
-        return [(i, _one(struct.unpack_from(fmt, table.d, b + size * i), width)) for i in range(n)]
+def _keys(kind, table, width, frames):
+    """The keys (frame, value) of a track, by gfbanm._vec_track (the one track-kind reader); `width` 1 for a float, 3 for a colour. A
+    fixed track left out of the table is the FlatBuffer default 0. Layouts the decoder was not read from raise."""
+    if kind not in (1, 2, 3):
+        raise MaterialAnimError('a track of kind %d' % kind)
+    keys = gfbanm._vec_track(kind, table, frames, width)
+    if kind == 1 and keys[0][1] is None:
+        keys = [(0, (0.0,) * width)]
+    if kind == 2 and len(keys) != frames:
+        raise MaterialAnimError('a per-frame track has %d values in a clip of %d frames' % (len(keys), frames))
     if kind == 3:
-        n, fb = table._vec(0)
-        frames = struct.unpack_from('<%dH' % n, table.d, fb) if n else ()
-        m, vb = table._vec(1)
-        if m != n:
-            raise MaterialAnimError('a framed track has %d frames and %d values' % (n, m))
-        return [(frames[i], _one(struct.unpack_from(fmt, table.d, vb + size * i), width)) for i in range(m)]
-    raise MaterialAnimError('a track of kind %d' % kind)
-
-
-def _one(v, width):
-    return v[0] if width == 1 else list(v)
+        fr = [f for f, _ in keys]
+        if any(b < a for a, b in zip(fr, fr[1:])) or (fr and fr[-1] >= frames):
+            raise MaterialAnimError('a framed track whose frames %s are going back or past the end of the clip of %d frames' % (fr[:4], frames))
+    return [(f, v[0] if width == 1 else list(v)) for f, v in keys]
 
 
 def decode(data):
@@ -63,6 +57,8 @@ def decode(data):
             raise MaterialAnimError('no config table')
         frames = cfg.scalar(1, 'I')
         fps = cfg.scalar(2, 'I')
+        if not frames or not fps:
+            raise MaterialAnimError('frames %s, fps %s' % (frames, fps))
         mats = root.table(2)
         if mats is None:
             raise MaterialAnimError('no material table (root slot 2)')
@@ -77,15 +73,13 @@ def decode(data):
                     tname, kind, val = tr.string(0), tr.scalar(1, 'B'), tr.table(2)
                     if not tname or val is None:
                         raise MaterialAnimError('material %s: a track with no name or value' % name)
-                    keys = _keys(kind, val, width)
+                    keys = _keys(kind, val, width, frames)
                     if len({json.dumps(v) for _, v in keys}) > 1:
                         tracks[tname] = {'kind': kind, 'keys': [[f, v] for f, v in keys]}
             if tracks:
                 out[name] = tracks
     except (struct.error, IndexError, UnicodeDecodeError, ValueError) as x:
         raise MaterialAnimError('the layout is not the one read from the bytes: %s' % x)
-    if not frames or not fps:
-        raise MaterialAnimError('frames %s, fps %s' % (frames, fps))
     return {'frames': frames, 'fps': fps, 'materials': out}
 
 
