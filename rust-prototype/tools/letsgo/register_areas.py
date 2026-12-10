@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gfpak, gfbmdl, scenery_kinds  # noqa: E402
+import game_data, gfpak, gfbmdl, scenery_kinds  # noqa: E402
 from gf2glb import decode_vertices  # noqa: E402
 
 TABLE = os.path.join(HERE, 'letsgo_roots.json')
@@ -53,9 +53,13 @@ def lane_maps():
 SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
+def world_path():
+    """FireRed's world.json: the game's one data set (FR3D_GAME_DATA), else this tree's data folder."""
+    return game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+
+
 def world():
-    path = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
-    return {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    return {m['id']: m for m in json.load(open(world_path(), encoding='utf-8'))['maps']}
 
 
 def load_model(romfs, area, name):
@@ -506,6 +510,21 @@ def compare(want, have):
     return bad
 
 
+def write_table(t, path=None):
+    """Writes the table whole or not at all: beside it first (<table>.new), then one os.replace. A failure at any point (a value that is
+    not JSON, a full disk) leaves the table as it was and no half-written file behind; the table is never edited in place."""
+    path = path or TABLE
+    new = path + ".new"
+    try:
+        with open(new, "w", encoding="utf-8") as f:
+            json.dump(t, f, indent=1)
+        os.replace(new, path)
+    except BaseException:
+        if os.path.exists(new):
+            os.remove(new)
+        raise
+
+
 def main(argv):
     if len(argv) < 2:
         print(__doc__.splitlines()[2])
@@ -529,7 +548,7 @@ def main(argv):
         t['pending'] = []
     else:
         t['models'] = register(argv[1], rows, released=t.get('released'))
-    json.dump(t, open(TABLE, 'w', encoding='utf-8'), indent=1)
+    write_table(t)
     print('wrote', TABLE)
     return 0
 

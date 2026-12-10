@@ -1,0 +1,9 @@
+{
+  "group": "letsgo_pokemon",
+  "folder": "assets/models",
+  "from": "Let's Go",
+  "stages": [
+    "import_letsgo_pokemon.py"
+  ],
+  "recipe": 16
+}

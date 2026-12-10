@@ -2,21 +2,23 @@
 
 usage: python make_room_rows.py [--check] [world.json] [rooms.json]
 Writes (or with --check only compares) the generated rows: a row with a "rule" key is generated, one without is by hand and is never
-changed. The generated rows are the last lines of the "rooms" list, one per line, in the order of world.json. FIRERED_WORLD_JSON or
-data/world.json says which maps there are."""
+changed. The generated rows are the last lines of the "rooms" list, one per line, in the order of world.json. FR3D_GAME_DATA's
+world.json (else data/world.json) says which maps there are."""
 import json
 import os
 import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import game_data  # noqa: E402
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
 RULES = os.path.join(HERE, 'room_rules.json')
 ROOMS = os.path.join(ROOT, 'rooms.json')
 
 
 def world_path():
-    return os.environ.get('FIRERED_WORLD_JSON') or os.path.join(ROOT, 'data', 'world.json')
+    return game_data.data_file('world.json', ROOT)
 
 
 def row(map_id, letsgo, building, rule, turned, status=''):
@@ -38,7 +40,9 @@ def generate(maps, hand_rows, rules):
         if not m.get('indoor') or src in hand_rows:
             continue
         tilesets = m.get('tilesets') or []
-        if any(t in rules['no_row_tilesets'] for t in tilesets):
+        # SR-3 (design SEVII-look-by-rule.md section 6): a map on a no-row tileset (primary/general: the S.S. ANNE's rooms, the Sevii harbours)
+        # gets no generated row, unless its secondary tileset has a room of its own in the `tilesets` table (the harbours' island_harbor).
+        if any(t in rules['no_row_tilesets'] for t in tilesets) and not any(t in rules['tilesets'] for t in tilesets[1:]):
             continue
         made = None
         for rule in rules['rules']:

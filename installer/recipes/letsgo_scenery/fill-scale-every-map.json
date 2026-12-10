@@ -1,0 +1,7 @@
+{
+  "id": "fill-scale-every-map",
+  "areas": "all",
+  "changes": "A tree or rock that fills a blocked cell is scaled to fit its cell (at most 1.5 cells across) on every map, as it already was in the harbour: no more piles of overlapping full-size trees",
+  "gains": "fill trees and rocks that stand one to a cell",
+  "at": 50
+}

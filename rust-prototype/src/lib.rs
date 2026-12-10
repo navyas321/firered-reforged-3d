@@ -6,6 +6,16 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
+/// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
+pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
+/// The repository's folder, one above the project's (.github/, installer/, captures/): the one place that steps up from PROJECT_ROOT.
+pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+/// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files differed from it (build.rs; the game's smoke
+/// reports and crash log carry it).
+pub const COMMIT: &str = env!("FR3D_COMMIT");
+/// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket (smoke_report.rs keeps it in the exe).
+pub const BUILD_STAMP: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 /// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
 /// tools/make_data.ps1 made) whenever it is set, so a smoke or a dev run reads what the build compiled in and no copy in the tree can go
 /// stale; a player's game has none set and reads the `data` folder Setup made beside its exe (`base`), else the working folder's.
@@ -150,6 +160,7 @@ pub mod safari;
 #[cfg(test)]
 mod water_rule;
 pub mod starter;
+pub mod metatile_scripts;
 pub const TICK_HZ: f64 = 16_777_216.0 / 280_896.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Cell(pub i32, pub i32);
@@ -490,6 +501,11 @@ pub struct Map {
     /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
     #[serde(default)]
     pub region_section: String,
+    /// FireRed's `floor_number` (the map header's floorNum, data/maps/<Map>/map.json): the floor this map is on, 0 for the ground floor, below 0 for
+    /// a basement (-1 for Rocket Hideout B1F). The rooms import reads it to tell the way down of an undirected stairs warp (the destination's
+    /// number against this map's). 0 in an import from before it.
+    #[serde(default)]
+    pub floor_number: i32,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -943,6 +959,7 @@ impl Map {
             requires_flash: false,
             weather: String::new(),
             region_section: String::new(),
+            floor_number: 0,
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -1052,6 +1069,12 @@ pub fn camera_direction(x: i32, z: i32, yaw: f32, diagonal: bool) -> Option<Cell
         Some(Cell(0, if z > 0. { 1 } else { -1 }))
     }
 }
+/// FireRed's currentElevation for a step from `cell` of `map` by one who keeps `kept` (`Game::elevation`): 0 on a 0 cell, else the one kept. The one
+/// rule: `Game::collision_elevation` and every search that walks the player (route, flight, the puzzle rigs) read it here.
+pub fn step_elevation(world: &World, map: &str, cell: Cell, kept: u8) -> u8 {
+    if world.map(map).elevation(cell) == 0 { 0 } else { kept }
+}
+
 pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Collision {
     if d.0.abs() == 1 && d.1.abs() == 1 {
         return diagonal_collision(world, id, p, elevation, d);
@@ -1129,6 +1152,9 @@ pub struct Game {
     pub position: Cell,
     pub facing: Cell,
     pub elevation: u8,
+    /// FireRed's `previousCoords` (ObjectEvent): the cell the last step left, with its map. ObjectEventUpdateElevation reads the elevation of
+    /// both this and the current cell. A teleport (warp, spawn) sets it to the cell he stands on.
+    pub previous: (String, Cell),
     pub dialogue: Option<(String, Vec<String>, usize)>,
     pub motion: Option<Motion>,
     pub running_shoes: bool,
@@ -1245,6 +1271,7 @@ impl Game {
             position,
             facing: SOUTH,
             elevation: world.map(id).elevation(position),
+            previous: (id.into(), position),
             dialogue: None,
             motion: None,
             running_shoes: true,
@@ -1336,10 +1363,10 @@ impl Game {
         m.ticks += 1;
         if m.ticks >= m.duration {
             let m = self.motion.take().unwrap();
-            self.map = m.target_map;
+            self.previous = (std::mem::replace(&mut self.map, m.target_map), m.from);
             self.position = m.to;
             self.step_ended_at = self.ticks;
-            self.update_elevation(world);
+            self.settle_elevation(world);
             self.arrive(world);
         }
     }
@@ -1403,7 +1430,7 @@ impl Game {
             }
             return;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
         if self.last_collision == Collision::Elevation && self.skims() {
             let ahead = world.destination(&self.map, self.position.offset(d));
@@ -1479,11 +1506,37 @@ impl Game {
         });
         self.continuous = true;
     }
-    fn update_elevation(&mut self, world: &World) {
-        let e = world.map(&self.map).elevation(self.position);
-        if e != 0 && e != 15 {
-            self.elevation = e;
+    /// He was put on this cell (a warp, a spawn): previousCoords are the current ones too (FireRed sets both), then `apply_elevation`.
+    pub(crate) fn update_elevation(&mut self, world: &World) {
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// ObjectEventUpdateElevation (pokefirered src/event_object_movement.c 8400-8412): if the elevation of the current cell or of the previous
+    /// one is 15 nothing changes; otherwise `currentElevation` is the current cell's, a 0 included, and `previousElevation` the last that was
+    /// not 0 or 15. `Game::elevation` is FireRed's previousElevation, what PlayerGetElevation returns (coord events, hidden items, the surf
+    /// checks read it); the elevation a step is checked against is currentElevation: `collision_elevation`.
+    pub(crate) fn apply_elevation(&mut self, world: &World) {
+        let current = world.map(&self.map).elevation(self.position);
+        let previous = world.map(&self.previous.0).elevation(self.previous.1);
+        if current == 15 || previous == 15 {
+            return;
         }
+        if current != 0 {
+            self.elevation = current;
+        }
+    }
+    /// The step is over: UpdateMovementNormal's ShiftStillObjectEventCoords (event_object_movement.c 5343) makes previousCoords the current ones
+    /// again, and the next frame's update (no previous cell of 15 now) takes the cell's elevation: `apply_elevation` for the frames of the step,
+    /// then this for the one after it.
+    pub(crate) fn settle_elevation(&mut self, world: &World) {
+        self.apply_elevation(world);
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
+    /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
+    pub fn collision_elevation(&self, world: &World) -> u8 {
+        step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -1578,7 +1631,7 @@ impl Game {
         if self.script_locked || self.dialogue.is_some() {
             return false;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ahead = world.destination(&self.map, self.position.offset(d));
         let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
             self.spin = None;
@@ -1610,7 +1663,7 @@ impl Game {
             _ => return false,
         };
         self.facing = d;
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ledge = downhill && self.last_collision == Collision::Ledge;
         if self.last_collision != Collision::None && !ledge {
             // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
@@ -1747,15 +1800,15 @@ impl Game {
             // The bed (TD-5): rest until night or morning, one question; only with the story's scripts (it is a script).
             self.pending_script = Some((BED_SCRIPT.into(), String::new()));
             self.script_locked = true;
-        } else if m.behavior(q) == MB_PC {
-            // A on a PC starts FireRed's script (field_control_avatar.c: EventScript_PC); with the story's scripts off the
-            // boxes open as before (BL-3011).
-            if self.field_scripts {
-                self.pending_script = Some(("EventScript_PC".into(), String::new()));
-                self.script_locked = true;
-            } else {
-                self.pending_pc = true;
-            }
+        } else if m.behavior(q) == MB_PC && !self.field_scripts {
+            // With the story's scripts off the boxes open as before (BL-3011).
+            self.pending_pc = true;
+        } else if let Some(script) = metatile_scripts::script(m.behavior(q), self.facing).filter(|_| self.field_scripts) {
+            // The tile's own script, by its behaviour and the way he faces (GetInteractedMetatileScript, field_control_avatar.c 515-599; the one table is
+            // metatile_scripts.rs): after the people, the signs and the hidden items, as GetInteractionScript asks them. A PC, a bookshelf, a
+            // television, the Cable Club's monitors, the Indigo Plateau's signs. Only with the story's scripts (they are scripts).
+            self.pending_script = Some((script.into(), String::new()));
+            self.script_locked = true;
         }
     }
     pub fn cancel_dialogue(&mut self) {
@@ -1778,6 +1831,30 @@ mod tests {
     }
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
+    }
+    /// D-956: the world carries each map's floor number as FireRed's own map.json gives it: the reader keeps it (not ignored as an unknown field).
+    #[test]
+    fn the_world_keeps_each_maps_floor_number() {
+        let w = world();
+        let floor = |id: &str| w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no map {id}")).floor_number;
+        assert_eq!(floor("rocket_hideout_b1f"), -1, "data/maps/RocketHideout_B1F/map.json: floor_number -1");
+        assert_eq!(floor("underground_path_north_entrance"), 0, "data/maps/UndergroundPath_NorthEntrance/map.json: floor_number 0");
+        assert_eq!(floor("rocket_hideout_b4f"), -4, "data/maps/RocketHideout_B4F/map.json: floor_number -4");
+    }
+    /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
+    /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
+    /// Each of the four spawns that stood on an object is the one import_world.py names now.
+    #[test]
+    fn every_spawn_is_free_of_objects() {
+        let w = world();
+        for m in &w.maps {
+            assert!(m.terrain_walkable(m.spawn), "{}: spawn {:?} is not a cell one can stand on", m.id, m.spawn);
+            let on: Vec<&str> = m.npcs.iter().filter(|n| n.at == m.spawn).map(|n| n.graphics.as_str()).collect();
+            assert!(on.is_empty(), "{}: spawn {:?} is the cell of {:?}", m.id, m.spawn, on);
+        }
+        for (id, at) in [("digletts_cave_north_entrance", Cell(4, 6)), ("digletts_cave_south_entrance", Cell(4, 6)), ("route2", Cell(5, 51)), ("ruin_valley", Cell(24, 26))] {
+            assert_eq!(w.map(id).spawn, at, "{id}");
+        }
     }
     /// S-2, setmetatile: the cell's metatile and collision change, its elevation stays; outside the map, nothing.
     #[test]
@@ -2002,8 +2079,8 @@ mod tests {
     /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
     /// whiteout places), and the player put on any heal spot takes a real step off it (the world's own tick, not only the collision rule).
     /// The landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
-    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the Kanto page
-    /// (region_map_layout_kanto.h), so the Sevii Islands' heal spots are stepped off here but not flown to.
+    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the four pages (Kanto
+    /// and the three Sevii pages, region_map_layout_*.h), so every heal spot of the decomp, the Sevii Islands' too, is flown to here.
     #[test]
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
@@ -2040,21 +2117,29 @@ mod tests {
             })
             .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
             .collect();
-        // And the other way: every section of the Kanto page (region_map_layout_kanto.h) whose row names a heal location is on the game's
-        // FLY map (the Sevii rows are on their own pages, row fly-sevii-pages).
-        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/region_map/region_map_layout_kanto.h")).expect("the decomp's Kanto page");
+        // And the other way: every section of the four pages (region_map_layout_kanto.h, _sevii_123.h, _sevii_45.h, _sevii_67.h) whose row names
+        // a heal location is on the game's FLY map.
+        let page: String = ["kanto", "sevii_123", "sevii_45", "sevii_67"]
+            .iter()
+            .map(|p| std::fs::read_to_string(format!("{}/reference/pokefirered/src/data/region_map/region_map_layout_{p}.h", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("the decomp's {p} page: {e}")))
+            .collect();
         let mut on_page: Vec<&String> = rows.keys().filter(|k| page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == k.as_str())).collect();
         on_page.sort();
         let mut flown: Vec<&String> = fly.keys().collect();
         flown.sort();
-        assert_eq!(flown, on_page, "the game's FLY sections are the Kanto page's sections with a heal location");
+        assert_eq!(flown, on_page, "the game's FLY sections are the pages' sections with a heal location");
+        let mut flown_heals: Vec<&str> = flown.iter().map(|k| rows[k.as_str()].as_str()).collect();
+        flown_heals.sort();
+        let mut all_heals: Vec<&str> = heals.iter().map(|h| h["id"].as_str().expect("a heal location id")).collect();
+        all_heals.sort();
+        assert_eq!(flown_heals, all_heals, "every heal location has its own FLY section, and no heal location is flown to twice");
         let decomp_id = |map: &str| {
             let source = &w.map(map).source;
             let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
             serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
         };
         for (section, _) in sections {
-            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let dest = crate::town_map::fly_destination(&w, section, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
             let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
             let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
             let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
@@ -2413,6 +2498,129 @@ mod tests {
             collision(&w, "pallet", Cell(10, 10), 0, EAST),
             Collision::None
         );
+    }
+    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets `currentElevation` to 0 (`currentElevation =
+    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation; `previousElevation` (what
+    /// PlayerGetElevation returns, `Game::elevation`) is only set from a cell that is not 0 or 15. Sevault Canyon's Entrance: the way
+    /// in is the plateau at (21..23, 28..29), elevation 3, entered from the elevation-5 ground below by the 0 cells (21, 30) and (22, 30).
+    #[test]
+    fn a_zero_cell_sets_the_elevation_to_zero_and_the_step_on_to_the_plateau_is_open() {
+        let w = world();
+        let id = "sevault_canyon_entrance";
+        assert_eq!((w.map(id).elevation(Cell(22, 31)), w.map(id).elevation(Cell(22, 30)), w.map(id).elevation(Cell(22, 29))), (5, 0, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(22, 31);
+        g.elevation = 5;
+        g.previous = (id.into(), g.position);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0), "on the 0 cell the elevation a step is checked against is 0");
+        assert_eq!(g.elevation, 5, "PlayerGetElevation (previousElevation) is still the last that was not 0 or 15");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w), g.elevation), (Cell(22, 29), 3, 3), "the plateau is open to him and he is at its height");
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0));
+    }
+    /// A step whose current or previous cell is 15 changes neither elevation (8405-8406: `return`). Three cells of Pallet Town's top row,
+    /// their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it): the player's elevation holds, on and off the 15 cell.
+    #[test]
+    fn an_elevation_15_cell_keeps_the_elevation_over_and_under() {
+        for (level, over) in [(4u8, "over"), (3u8, "under")] {
+            let mut w = world();
+            let id = "pallet";
+            let width = w.map(id).width();
+            let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+            for (x, e) in [(2usize, level as u16), (3, 15), (4, level as u16)] {
+                let i = 2 * width + x;
+                m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+            }
+            let mut g = Game::new(&w, id);
+            g.position = Cell(2, 2);
+            g.elevation = level;
+            g.previous = (id.into(), g.position);
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(3, 2), level, level), "{over}: on the 15 cell");
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(4, 2), level, level), "{over}: off the 15 cell");
+        }
+        // The cell after the 15 cell one height lower (4, 15, 3): the elevation he kept on the 15 cell (4) meets the 3 as a mismatch, so he stays on the 15 cell.
+        let mut w = world();
+        let width = w.map("pallet").width();
+        let m = w.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        for (x, e) in [(2usize, 4u16), (3, 15), (4, 3)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(2, 2);
+        g.elevation = 4;
+        g.previous = ("pallet".into(), g.position);
+        complete(&mut g, &w, EAST, false);
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
+    }
+    /// `step_elevation`, the one rule every walk of the player reads (Game::collision_elevation, route, flight, the puzzle rigs): FireRed's currentElevation
+    /// (event_object_movement.c 8346-8362, 8400-8412) is 0 on a 0 cell ("any"), and on any other cell, a 15 cell included (which changes nothing), the elevation
+    /// he kept. Pallet Town's top row made 0, 15, 4: whatever he kept, the 0 cell gives 0, the 15 cell and the 4 cell give what he kept.
+    #[test]
+    fn step_elevation_is_zero_on_a_zero_cell_and_the_kept_one_elsewhere() {
+        let mut w = world();
+        let id = "pallet";
+        let width = w.map(id).width();
+        let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+        for (x, e) in [(2usize, 0u16), (3, 15), (4, 4)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        for kept in [0u8, 3, 4, 5] {
+            assert_eq!(step_elevation(&w, id, Cell(2, 2), kept), 0, "a 0 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(3, 2), kept), kept, "a 15 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(4, 2), kept), kept, "a 4 cell, kept {kept}");
+            for x in 2..=4 {
+                let mut g = Game::new(&w, id);
+                g.position = Cell(x, 2);
+                g.elevation = kept;
+                assert_eq!(g.collision_elevation(&w), step_elevation(&w, id, Cell(x, 2), kept), "Game::collision_elevation reads the same rule: cell {x}, kept {kept}");
+            }
+        }
+    }
+    /// The pin under `step_elevation`: FireRed keeps the last currentElevation when a step goes from a 0 cell onto a 15 cell (event_object_movement.c
+    /// 8405-8408), which `step_elevation` (one rule, the kept height) does not carry. No cell of the made world has elevation 15, so that case is
+    /// unreachable; if the data ever gets one, this fails with the map and cell and that case becomes reachable, to be ported (current and previous
+    /// elevation as a pair carried by every search).
+    #[test]
+    fn no_cell_of_the_world_has_elevation_15() {
+        let w = world();
+        let found: Vec<String> = w
+            .maps
+            .iter()
+            .flat_map(|m| {
+                let (width, height) = (m.width(), m.height());
+                (0..height)
+                    .flat_map(move |y| (0..width).map(move |x| (x, y)))
+                    .filter(|&(x, y)| m.elevation(Cell(x as i32, y as i32)) == 15)
+                    .map(|(x, y)| format!("{} ({x}, {y})", m.id))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "elevation 15 cells exist: {found:?}; a step from a 0 cell onto one keeps currentElevation 0 in FireRed (event_object_movement.c 8405-8408), which step_elevation does not carry yet"
+        );
+    }
+    /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
+    /// Town's south shore: the water (8, 17), the land (8, 16).
+    #[test]
+    fn a_surfer_coming_ashore_stands_at_the_lands_elevation() {
+        let w = world();
+        let id = "pallet";
+        assert_eq!((w.map(id).elevation(Cell(8, 17)), w.map(id).elevation(Cell(8, 16))), (1, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(8, 17);
+        g.elevation = 1;
+        g.previous = (id.into(), g.position);
+        g.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation, g.surf.is_none()), (Cell(8, 16), 3, true));
     }
     #[test]
     fn route_round_trip() {
@@ -3416,6 +3624,135 @@ mod tests {
             let g = press(&world, &g, key).unwrap_or_else(|| panic!("{map} {from:?} {key:?} did not move"));
             assert_eq!((g.map.as_str(), g.position), (map, stop), "{map}: {key:?} from {from:?}");
             assert!(!g.spinning());
+        }
+    }
+
+    /// The setmetatile lines of one Cinnabar Gym door script as the decomp's text gives them (x, y, the metatile's number from metatile_labels.h, whether
+    /// it blocks), read from the source, not from the game's own script data.
+    fn decomp_cinnabar_door(n: usize) -> Vec<(i32, i32, u16, bool)> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered");
+        let scripts = std::fs::read_to_string(format!("{root}/data/maps/CinnabarIsland_Gym/scripts.inc")).expect("the gym's scripts.inc");
+        let labels = std::fs::read_to_string(format!("{root}/include/constants/metatile_labels.h")).expect("metatile_labels.h");
+        let start = scripts.find(&format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}::")).unwrap_or_else(|| panic!("OpenDoor{n}"));
+        let body = &scripts[start..];
+        let body = &body[..body.find("	return").expect("the door script returns")];
+        let metatile = |name: &str| {
+            let line = labels.lines().find(|l| l.split_whitespace().nth(1) == Some(name)).unwrap_or_else(|| panic!("{name} in metatile_labels.h"));
+            u16::from_str_radix(line.split_whitespace().nth(2).unwrap().trim_start_matches("0x"), 16).unwrap()
+        };
+        body.lines()
+            .filter_map(|l| l.trim().strip_prefix("setmetatile"))
+            .map(|l| {
+                let a: Vec<&str> = l.split(',').map(str::trim).collect();
+                (a[0].parse().unwrap(), a[1].parse().unwrap(), metatile(a[2]), a[3] == "1")
+            })
+            .collect()
+    }
+
+    /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
+    /// its gate with `setmetatile`; applied to the gym's own map each cell it names shows the script's metatile (impassable 0 except the one barrier
+    /// cell the script itself marks impassable), and some cell each script opens is blocked as the map loads. A script that does not reach its end fails the test.
+    #[test]
+    fn the_cinnabar_gym_quiz_scripts_open_their_gates_in_the_map() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let mut world = world();
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        for door in 1..=6 {
+            let label = format!("CinnabarIsland_Gym_EventScript_OpenDoor{door}");
+            let mut vm = Vm::start(&field, &label).unwrap();
+            let mut sets = Vec::new();
+            let mut ended = false;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(ended, "{label}: the script did not reach its end");
+            let want = decomp_cinnabar_door(door);
+            assert_eq!(sets.iter().map(|(c, m, i)| (c.0, c.1, *m, *i)).collect::<Vec<_>>(), want, "{label}: the decomp's own setmetatile lines");
+            // The map as it loads has the gate shut: some cell the script opens is blocked (a gate's row also holds cells that stand open as drawn).
+            assert!(sets.iter().any(|(c, _, i)| !i && !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
+            for (c, metatile, impassable) in &sets {
+                map.set_metatile(*c, *metatile, *impassable);
+                assert_eq!(map.cell(*c) & 0x3ff, *metatile, "{label}: {c:?}");
+            }
+        }
+    }
+
+    /// Cinnabar Gym's gates as FireRed opens them, through the gym's own scripts: a right answer (QuizNCorrect) and the tail a beaten quiz trainer's
+    /// battle falls into (QuizNComplete: scripts.inc 237-243 and its five twins) each set the quiz's flag (flags.h 0x265, 0x267 to 0x26B) and run that
+    /// door's setmetatile calls; an answer after the flag is set changes nothing (DoorAlreadyOpen); and the map's OnLoad opens the door of each set
+    /// flag, and all six once Blaine is beaten (FLAG_DEFEATED_BLAINE 0x4B6), each cell those doors name showing the script's metatile.
+    #[test]
+    fn the_cinnabar_gym_gates_open_with_their_quiz_and_stay_open_on_reentry() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        const QUIZ: [u16; 6] = [0x265, 0x267, 0x268, 0x269, 0x26A, 0x26B];
+        const BLAINE: u16 = 0x4B6;
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(i32, i32, u16, bool)> {
+            let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let mut sets = Vec::new();
+            let mut ended = false;
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
+                    // (the script's talk and jingle: the lock, the face, the message and its wait, the sound and its wait; the redraw of the map that QuizNComplete
+                    // (the tail of QuizNCorrect) holds, `special DrawWholeMapView` by that name only; a warp, a choice or any other special is not one of them and
+                    // stops the test by name)
+                    Step::Host(Host::Special { name, .. }) if name == "DrawWholeMapView" => {}
+                    Step::Host(Host::Lock(_) | Host::Release(_) | Host::FacePlayer | Host::Message(_) | Host::CloseMessage | Host::WaitMessage | Host::WaitButton | Host::Sound(..) | Host::WaitSound(_)) => {}
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(ended, "{label}: the script did not reach its end");
+            sets
+        };
+        let fresh = || crate::core::State::new(&core, 1, 2);
+        let doors: Vec<_> = (1..=6).map(|n| run(&mut fresh(), &format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}"))).collect();
+        assert!(doors.iter().all(|d| !d.is_empty()));
+        for n in 1..=6usize {
+            for tail in ["Correct", "Complete"] {
+                let mut state = fresh();
+                let label = format!("CinnabarIsland_Gym_EventScript_Quiz{n}{tail}");
+                assert_eq!(run(&mut state, &label), doors[n - 1], "{label}: opens door {n}");
+                assert!(state.events.flag_get(QUIZ[n - 1]), "{label}: sets the quiz's flag");
+                assert!((1..=6).filter(|k| *k != n).all(|k| !state.events.flag_get(QUIZ[k - 1])), "{label}: only its own flag");
+                if tail == "Correct" {
+                    assert!(run(&mut state, &label).is_empty(), "{label}: the door is already open");
+                }
+            }
+            let mut state = fresh();
+            state.events.flag_set(QUIZ[n - 1]);
+            assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), doors[n - 1], "OnLoad with quiz {n} answered opens only door {n}");
+        }
+        assert!(run(&mut fresh(), "CinnabarIsland_Gym_OnLoad").is_empty(), "no quiz answered: the gates stay shut");
+        let mut state = fresh();
+        state.events.flag_set(BLAINE);
+        let all: Vec<_> = doors.iter().flatten().copied().collect();
+        assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), all, "Blaine beaten: all six open");
+        // In the map: every cell the six doors name shows the script's own metatile after (and its impassable bit as the script gives it), and some were shut before.
+        let mut world = world();
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        for (n, door) in doors.iter().enumerate() {
+            assert_eq!(*door, decomp_cinnabar_door(n + 1), "door {} against the decomp's own lines", n + 1);
+            assert!(door.iter().any(|(x, y, _, i)| !i && !map.terrain_walkable(Cell(*x, *y))), "door {} is shut as the map loads", n + 1);
+        }
+        for (x, y, metatile, impassable) in &all {
+            map.set_metatile(Cell(*x, *y), *metatile, *impassable);
+            assert_eq!(map.cell(Cell(*x, *y)) & 0x3ff, *metatile, "({x}, {y}) shows the script's metatile");
         }
     }
 

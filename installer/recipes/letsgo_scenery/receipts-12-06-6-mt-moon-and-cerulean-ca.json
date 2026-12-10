@@ -1,0 +1,18 @@
+{
+  "id": "receipts-12-06-6-mt-moon-and-cerulean-ca",
+  "areas": [
+    "mt_moon_b1f",
+    "mt_moon_b2f",
+    "rock_tunnel_1f",
+    "cerulean",
+    "route2",
+    "route4",
+    "route10",
+    "route11",
+    "route20",
+    "route23"
+  ],
+  "changes": "Mt. Moon B1F's way up to Route 4 and Rock Tunnel's way up to Route 10 have their ladder, and Mt. Moon B2F's cliffs keep their height to the edge: no flat teeth on the cliff tops and no low bank where a one-way wall stands; the blocked rock cells round each cave mouth (Cerulean Cave, Diglett's Cave, Mt. Moon, Rock Tunnel, Seafoam, Victory Road) get the area's own rocks, or the game's filler, where the mouth leaves them bare",
+  "gains": "ladders on the cave ways out, Mt. Moon B2F cliffs that read as walls, and rocks at the feet of the cave mouths",
+  "at": 56
+}

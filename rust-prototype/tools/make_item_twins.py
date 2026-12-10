@@ -20,6 +20,7 @@ import unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+import game_data  # noqa: E402
 
 # The items Let's Go calls by another name (FireRed's english name -> Let's Go's).
 RENAMED = {
@@ -45,11 +46,11 @@ def constants():
     """Every item constant of the game: FireRed's (data/core.json `items`), the KEY STONE and the 15 Mega Stones (data/modern.json `mega_forms`,
     each form's `stone`; the KEY STONE is mega.rs `KEY_STONE`), and the items src/added_items.rs declares (its `pub const NAME: &str = "ITEM_..."`
     lines: the game's own data, never a test's strings)."""
-    items = json.load(open(os.path.join(ROOT, 'data', 'core.json'), encoding='utf-8'))['items']
+    items = json.load(open(game_data.data_file('core.json', ROOT), encoding='utf-8'))['items']
     out = [v['itemId'] for k, v in sorted(items.items(), key=lambda kv: int(kv[0])) if v['itemId'] != 'ITEM_NONE']
     declared = re.compile(r'^pub const [A-Z0-9_]+: &str = "(ITEM_[A-Z0-9_]+)";', re.M)
     added = declared.findall(open(os.path.join(ROOT, 'src', 'mega.rs'), encoding='utf-8').read())
-    forms = json.load(open(os.path.join(ROOT, 'data', 'modern.json'), encoding='utf-8'))['mega_forms']
+    forms = json.load(open(game_data.data_file('modern.json', ROOT), encoding='utf-8'))['mega_forms']
     added += sorted({f['stone'] for f in forms.values()})
     added += declared.findall(open(os.path.join(ROOT, 'src', 'added_items.rs'), encoding='utf-8').read())
     for c in added:

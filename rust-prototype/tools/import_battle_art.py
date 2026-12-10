@@ -4,6 +4,8 @@ them; and the town map."""
 import hashlib, json, os, struct, sys, zlib
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 try:
     import numpy as np
 except ImportError:   # the pictures are then made pixel by pixel, as before (the files are the same)
@@ -302,12 +304,20 @@ def town_map_art(rom,symbols,out):
     for name,data in pictures.items():(out/name).write_bytes(data)
     return dict(source='the region map as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in TOWN_MAP_SYMBOLS},
         files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
+class Symbols(dict):
+    """name -> every address (ROM offset) it has; `sizes` holds (name, address) -> the size the table gives it, in bytes."""
+    def __init__(self,*a):
+        super().__init__(*a)
+        self.sizes={}
 def town_map_symbols(path):
-    """Every address of every name in a symbol table file, as ROM offsets."""
-    every={}
+    """Every address of every name in a symbol table file, as ROM offsets, with each one's size."""
+    every=Symbols()
     for line in path.read_text().splitlines():
         f=line.split('\t')
-        if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
+        if len(f)>=3 and not line.startswith('#'):
+            at=int(f[0],16)-0x08000000
+            every.setdefault(f[-1],[]).append(at)
+            every.sizes[(f[-1],at)]=int(f[1],16)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
 # ---- weather fog (field_weather_effects.c FogHorizontal_*, field_weather.c) ----------------------------------------------------------
@@ -385,7 +395,9 @@ def pokedex_area_art(rom,symbols,out):
         pictures[f'pokedex_area_{name}.png']=png(wide*8,high*8,window(tiles(lz(rom,one(symbol))),wide,high))
     # The marker tiles: the sMarkerTiles CreatePokedexAreaMarkers loads is the one its own literal pool points at.
     pool=one('CreatePokedexAreaMarkers')
-    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+0x1C4,2)}
+    size=getattr(symbols,'sizes',{}).get(('CreatePokedexAreaMarkers',pool))
+    assert size,'the symbol map gives no size for CreatePokedexAreaMarkers'     # the function's own size from the symbol map, not a count kept here
+    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+size-3,2)}
     found=[a for a in symbols.get('sMarkerTiles',()) if a in words]
     assert len(found)==1,'sMarkerTiles is not in the literal pool of CreatePokedexAreaMarkers'
     marks=tiles(lz(rom,found[0]));assert len(marks)==AREA_MARKER_TILES,f'{len(marks)} marker tiles'
@@ -489,7 +501,7 @@ def main():
     out=ROOT/'assets/battle';out.mkdir(parents=True,exist_ok=True)
     records=[]
     # BL-3026 and 0.21.0 (PIC-152-386, ICON-1-386): every kind's front and back picture in its normal and shiny colours, and its party icon.
-    ids=json.loads((ROOT/'data/core.json').read_text(encoding='utf-8'))['ids']
+    ids=json.loads(Path(game_data.data_file('core.json',ROOT)).read_text(encoding='utf-8'))['ids']
     records.extend(species_art_pooled(ROOT/'rom/firered_usa.gba',rom,symbols,out,kinds_of(ids)))
     # battle-152-plus-pictures-census: FireRed's own forms (UNOWN's letters, CASTFORM's looks, DEOXYS's ATTACK Forme), each under its key.
     records.extend(forms_art(rom,symbols,out,forms_of(ids)))

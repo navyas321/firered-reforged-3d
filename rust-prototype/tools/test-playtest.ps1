@@ -638,6 +638,28 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfOut4 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode4 = $LASTEXITCODE
     Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
+    # A check that runs no game names the code it ran on: the worktree's own clean commit (never an exe's stamp, never 'no-exe'); uncommitted changes are refused.
+    # The worktree's recipes.json was changed after the build commit above: it is dirty here.
+    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'recipes\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
+    $pfRow4 = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
+    Check (-not $pfRow4 -or "$($pfRow4.commit)" -ne 'no-exe') "the refused check wrote no 'no-exe' commit on its row"
+    & git -C $pfWt add installer/recipes.json
+    & git @pfGit commit -q -m 'the recipes moved on'
+    $pfHead = (& git -C $pfWt rev-parse HEAD).Trim()
+    $null = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfRow4b = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
+    Check ($pfRow4b -and "$($pfRow4b.commit)" -eq $pfHead -and $pfHead -ne $pfSha) "a check that runs no game records the worktree's clean commit on its row, not an exe's stamp or no-exe ($($pfRow4b.commit) vs $pfHead)"
+    # -Prove of a record of that check (it runs no game either): the same commit rule. A dirty worktree decides nothing, and the record stays where it is.
+    $pfOpen = Join-Path $pfDir 'queue\open'
+    New-Item -ItemType Directory -Force $pfOpen | Out-Null
+    $pfRecPath = Join-Path $pfOpen 'BUG-0pf0c090.json'
+    '{"id":"BUG-0pf0c090","leg":"C09","kind":"check-failed","signature":"check|C09|the made models measured","count":1,"commit":"' + $pfHead + '","text":"planted"}' | Set-Content -Encoding ascii $pfRecPath
+    Add-Content -Encoding ascii (Join-Path $pfWt 'installer/recipes.json') ' '
+    $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
+    & git -C $pfWt checkout -q -- installer/recipes.json
+    $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode5 = $LASTEXITCODE
     Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"
@@ -724,6 +746,43 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     $env:FR3D_TEST_K02 = $null
     $env:FR3D_TEST_CHECK = $null
 }
+# find media-index-silent-wipe (read-781): Save-RunMedia keeps an index.json it cannot read. The real function and the helpers it uses are read out of playtest.ps1 and run
+# against a folder of their own: a good index gains the run's row after the earlier ones; an unreadable one, a half-written one and an empty one stop the save by
+# name and stay byte for byte as they were; a missing one starts a new index.
+$smSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+foreach ($fn in 'Get-Utf8', 'Get-NowIso', 'Save-Json', 'Pick', 'Save-RunMedia') {
+    $mm = [regex]::Match($smSrc, '(?ms)^function ' + [regex]::Escape($fn) + ' ?[\(\{].*?^\}')
+    if (-not $mm.Success) { $mm = [regex]::Match($smSrc, '(?m)^function ' + [regex]::Escape($fn) + ' .*$') }
+    if (-not $mm.Success) { throw "function $fn not found in playtest.ps1" }
+    . ([scriptblock]::Create($mm.Value))
+}
+$smTop = Join-Path $top 'media-index'
+$PT = Join-Path $smTop 'pt'; $MediaDir = Join-Path $smTop 'media'
+New-Item -ItemType Directory -Force $PT, $MediaDir | Out-Null
+$smRun = Join-Path $smTop 'run'; New-Item -ItemType Directory -Force $smRun | Out-Null
+[IO.File]::WriteAllBytes((Join-Path $smRun 'story-1.png'), [byte[]](1, 2, 3))
+$smOc = [pscustomobject]@{ job = [pscustomobject]@{ dir = $smRun; leg = 'K01'; run_id = 'r1' }; beats = @('B1'); ending = $null; progress = $null }
+$smIdx = Join-Path $MediaDir 'index.json'
+function Try-Save { try { Save-RunMedia $smOc 'rec1'; return '' } catch { return "$($_.Exception.Message)" } }
+$msg = Try-Save
+$rows1 = Get-Content -Raw $smIdx | ConvertFrom-Json
+Check ($msg -eq '' -and @($rows1).Count -eq 1 -and @($rows1)[0].record -eq 'rec1') 'media index: no index yet starts one with the run row'
+$msg = Try-Save
+$rows2 = Get-Content -Raw $smIdx | ConvertFrom-Json
+Check ($msg -eq '' -and @($rows2).Count -eq 2) 'media index: a good index gains the run row after the earlier one'
+foreach ($bad in @(@('half-written', '[ { "leg": "K01", "path": "x" ,'), @('not json', 'this is not json'), @('empty', ''), @('whitespace-only', "  `r`n "), @('a bare null', 'null'), @('object, not a list', '{}'), @('string, not a list', '"abc"'), @('number, not a list', '5'))) {
+    [IO.File]::WriteAllText($smIdx, $bad[1], (New-Object Text.UTF8Encoding($false)))
+    $before = (Get-FileHash $smIdx -Algorithm SHA256).Hash
+    $msg = Try-Save
+    Check ($msg -match 'index.json cannot be read' -and (Get-FileHash $smIdx -Algorithm SHA256).Hash -eq $before) "media index: a $($bad[0]) index stops the save by name and is kept as it was"
+}
+[IO.File]::WriteAllText($smIdx, '[]', (New-Object Text.UTF8Encoding($false)))
+$msg = Try-Save
+Check ($msg -eq '' -and @(Get-Content -Raw $smIdx | ConvertFrom-Json).Count -eq 1) 'media index: an index that is an empty list is a good index'
+# (WaitOne(0) is a try, not a wait; WaitOne() has no limit.) No fixed wait on a lock: the table and the exe-copy mutexes are waited for without a limit (a dead holder's mutex is abandoned, so it is released).
+$ptText = Get-Content -Raw (Join-Path $PSScriptRoot 'playtest.ps1')
+$rsText = Get-Content -Raw (Join-Path $PSScriptRoot 'run-smoke.ps1')
+Check ($ptText -notmatch 'WaitOne\((?!\s*0?\s*\))' -and $rsText -notmatch 'WaitOne\((?!\s*0?\s*\))') 'no mutex is waited for with a time limit'
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
 # The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.

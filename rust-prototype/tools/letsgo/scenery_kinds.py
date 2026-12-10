@@ -34,6 +34,7 @@ def table():
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
+        t['_foliage_props'] = [re.compile(p) for p in t['foliage_props']]
         t['_building_signs'] = [re.compile(p) for p in t.get('building_signs', [])]
         _table = t
     return _table
@@ -81,6 +82,14 @@ def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
     k = kind(material, cave)
     return k in STANDING or (k == 'rock' and cave)
+
+
+def is_foliage(material):
+    """D-862 (#828): leaves: a tree (its crown, trunk and hedge rows: Pewter's tree05/tree06 hedges) or a potted or bedded plant
+    (`foliage_props`, props of leaves). The importer marks their materials `foliage`; the game clears them whole in front of the lens
+    at any height (the camera is never inside a wall of leaves), while the ground under the eye is never cleared."""
+    n = (material or '').lower()
+    return kind(material) == 'tree' or (kind(material) == 'prop' and any(p.search(n) for p in table()['_foliage_props']))
 
 
 def is_walk(material):

@@ -164,7 +164,7 @@ def test_a_model_that_draws_two_maps_takes_the_root_of_the_map_made():
     assert not ra.carry(dict(model='road024_00', map='route24'), placed, maps)        # another model: its own root (chain, then settle)
     # the committed table agrees: every model that draws two maps has one place, in whichever map it is read
     table = ra.json.load(open(ra.TABLE, encoding='utf-8'))['models']
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = ra.world_path()
     if os.path.exists(world):
         real = ra.world()
         by = {}
@@ -284,6 +284,6 @@ def test_cm1_a_cave_mouth_leaves_the_rock_round_its_door_to_the_fills():
     house, mouth = dict(path='letsgo/m_0.glb', building=True), dict(path='letsgo/m_1.glb', building=True, mouth=True)
     scenes = [(house, wall(5.6, 7.4, 0.6, 2.4)), (mouth, wall(-0.4, 2.4, 0.6, 2.4))]
     fm = fm_of(['XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX'])
-    assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4)]
+    assert world_fit.body_boxes(scenes) == [(5.6, 7.4, 0.6, 2.4, 1.0)]          # the box's fifth number is its roof height (D-862): the walls' top
     cells = world_fit.building_cells(fm, world_fit.body_boxes(scenes))
     assert cells == {(6, 1), (6, 2), (7, 1), (7, 2)}          # the house's cells only: none of the mouth's
