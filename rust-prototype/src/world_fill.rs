@@ -289,6 +289,40 @@ pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     out
 }
 
+/// Whether a ground quad of side `step` centred at map-local (`cx`, `cz`) is a ledge's drop face, read from FireRed's own ledge cells
+/// (their behaviour code gives the cell and the way it drops), never from how steep the drawn ground happens to be there. The height
+/// map steps from a ledge cell's last sample row over the jump edge (the cell's border toward the drop) to the first row of the cell
+/// beyond (`Heights::step_ties`), so the face is the quad on either side of that border. `Some(true)`: it is that face; `Some(false)`:
+/// a quad of a ledge cell away from the border (level ground); `None`: not in a ledge cell and not touching the border of one, so
+/// the caller's own rule for steep ground applies.
+pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if tile(m, x, z) == b'L' && ledge_drop(m, x, z).is_none() {
+        panic!("{}: the ledge cell ({x}, {z}) has no jump behaviour: FireRed's ledge cells are all jump cells (0x38..0x3b)", m.id);
+    }
+    if let Some(d) = ledge_drop(m, x, z) {
+        let edge = 0.5 - ((cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32);
+        return Some(edge < step);
+    }
+    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let (lx, lz) = (x - d.0, z - d.1);
+        if ledge_drop(m, lx, lz) == Some(d) {
+            let edge = (cx - lx as f32) * d.0 as f32 + (cz - lz as f32) * d.1 as f32 - 0.5;
+            return if edge < step { Some(true) } else { None };
+        }
+    }
+    None
+}
+
+/// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
+/// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
+pub fn ground_quad_ledge_face(m: &Map, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
+    if !walked_ground || !m.in_bounds(Cell(cx.round() as i32, cz.round() as i32)) {
+        return None;
+    }
+    ledge_face_quad(m, cx, cz, step)
+}
+
 /// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
 /// raised; the ledge cell itself is a ridge. It rises over its own depth from the ground on the upper side to this
 /// height at the edge one jumps over (Route 1's own step is about this much), shows a
@@ -1006,7 +1040,7 @@ mod tests {
         // same place, two tiles off, is a doorway of its own.
         let mut m = map(&[".....", "XXXXX"], vec![1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[1] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0, to_indoor: None };
         m.warps = vec![warp(0, 1), warp(1, 0), warp(2, 1), warp(4, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(t.len(), 2, "{t:?}");
@@ -1057,7 +1091,7 @@ mod tests {
         let mut m = map(&["....", "...X", "XXXX"], vec![1, 1, 1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[5] = 0x65;
         m.behaviors[6] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 1), warp(2, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
@@ -1212,7 +1246,7 @@ mod tests {
         let mut m = map(&["XXX", "...", "..."], vec![1 << 10, 1 << 10, 1 << 10, 1, 1, 1, 1, 1, 1]);
         m.behaviors = vec![0, MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0];
         // Each to its own arrival tile: three doorways, not one (WR-17 links only warps to the same place).
-        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0 };
+        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 0, "in"), warp(0, 1, "in"), warp(2, 1, "in"), warp(1, 2, "out")];
         let t = kit_doors(&m, &|id| id == "in");
         assert_eq!(t.len(), 3, "only ways into buildings");
@@ -1497,6 +1531,62 @@ mod tests {
         let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
         println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
         assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn a_ledge_s_drop_face_is_the_quads_either_side_of_its_jump_edge_from_the_cells_not_from_the_rise() {
+        // Row 0: a ledge of two cells (1 and 2) jumped south, the cells at both ends (0 and 3) not ledges; row 1 is the ground below it.
+        let mut m = map(&["XLLX", "...."], vec![1; 8]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
+        let step = 0.25;
+        // The jump edge is z = 0.5; quads of a quarter tile have their centres at 0.375 (in the ledge cell) and 0.625 (in the cell below).
+        // Both end cells of the run (x 1 and x 2) have their face on either side of the edge.
+        for x in [1.0f32, 1.125, 1.875, 2.0, 2.375] {
+            assert_eq!(ledge_face_quad(&m, x, 0.375, step), Some(true), "in the cell, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.625, step), Some(true), "below the edge, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.125, step), Some(false), "the cell's level top, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.875, step), None, "the foot below the face, x {x}");
+        }
+        // The cells beyond the run's ends (x 0 and x 3) are not ledge cells: nothing there is a face from the cells; the rise rule is the caller's.
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.625, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.625, step), None);
+        // A ledge jumped north (0x3a) has its face at the cell's top border (z = 0.5 for the cell at z = 1).
+        let mut n = map(&["....", "XLLX"], vec![1; 8]);
+        n.behaviors = vec![0, 0, 0, 0, 0, 0x3a, 0x3a, 0];
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.625, step), Some(true), "in the cell");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.375, step), Some(true), "above the edge");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.875, step), Some(false), "the cell's level top");
+    }
+
+    #[test]
+    fn the_ground_drawing_gives_the_foot_side_of_a_jump_edge_the_face_too_and_every_l_cell_of_the_world_jumps() {
+        // The function spawn_ground_rows asks (ground_quad_ledge_face), not ledge_face_quad alone: the quad below the edge is in a plain cell.
+        let mut m = map(&["XLLX", "...."], vec![1; 8]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
+        let step = 0.25;
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.625, step), Some(true), "the foot side, in a '.' cell");
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.375, step), Some(true), "the ledge side");
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.875, step), None, "the foot below the face is the caller's rule");
+        assert_eq!(ground_quad_ledge_face(&m, false, 1.0, 0.625, step), None, "a ground file that does not say walked_ground keeps the quad's own rise");
+        assert_eq!(ground_quad_ledge_face(&m, true, -1.0, 0.375, step), None, "outside the map");
+        // Every L cell of FireRed's real maps has a jump behaviour, so ledge_face_quad's named stop is never reached by the game's data.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for map in &world.maps {
+            for (z, row) in map.tiles.iter().enumerate() {
+                for (x, t) in row.bytes().enumerate() {
+                    assert!(t != b'L' || ledge_drop(map, x as i32, z as i32).is_some(), "{} ({x}, {z})", map.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "has no jump behaviour")]
+    fn an_l_cell_that_does_not_jump_stops_with_a_named_error() {
+        let m = map(&["L."], vec![1; 2]);
+        ledge_face_quad(&m, 0.0, 0.0, 0.25);
     }
 
     #[test]

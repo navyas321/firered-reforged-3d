@@ -10,7 +10,7 @@ use super::*;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
-use bevy::render::render_resource::{AsBindGroup, ShaderType, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, DepthBiasState, ShaderType, TextureFormat};
 use bevy::shader::ShaderRef;
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +51,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 const F_SCENT_OBJECT: u32 = 4194304;
 /// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
 const F_LEAVES: u32 = 8388608;
+/// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
+const F_DECAL: u32 = 16777216;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -249,6 +251,7 @@ impl LgExt {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(LgKey)]
 pub(super) struct LgExt {
     #[uniform(100)]
     p: LgParams,
@@ -277,9 +280,49 @@ pub(super) struct LgExt {
     fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
+/// What a field material's pipeline depends on beyond its shader: whether it is an overlay decal (`is_overlay_decal`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LgKey {
+    decal: bool,
+}
+
+impl From<&LgExt> for LgKey {
+    fn from(e: &LgExt) -> Self {
+        LgKey { decal: e.p.flags & F_DECAL != 0 }
+    }
+}
+
+/// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
+/// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
+/// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
+/// depth. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
+/// test against that surface then flickered. Water (BlendMode 5 too) is no decal: it is a surface of its own.
+fn is_overlay_decal(kind: u32, blend5: bool, blended: bool) -> bool {
+    blend5 && blended && matches!(kind, 0 | KIND_BLEND2)
+}
+
+/// The depth bias an overlay decal's pipeline carries (a polygon offset, as the GPU's own coplanar-decal feature: `constant` in the depth
+/// format's smallest steps, `slope_scale` times the surface's depth slope): it is pulled toward the camera so it passes the depth test over
+/// the coplanar surface everywhere, and it still writes no depth.
+const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if key.bind_group_data.decal {
+            if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                depth.bias = DECAL_BIAS;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -751,6 +794,9 @@ pub(super) fn swap(
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
             std.alpha_mode = AlphaMode::Mask(discard);
+        }
+        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
+            flags |= F_DECAL;
         }
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1230,10 +1276,11 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
-/// Whether the map's own black stands round the picture: a room or a cave on the field, and in a battle too when the battle stands on the
-/// map's world (the far stage draws its own set).
-pub(super) fn black_round(indoor: bool, battle_active: bool, world_battle: bool) -> bool {
-    indoor && (!battle_active || world_battle)
+/// Whether the map's own black stands round the picture: a room or a cave on the field (and through a battle's opening, whose rings and smear are the
+/// field's picture: `scene_up` is only true once they have covered it), and in a battle too when the battle stands on the map's world (the far stage
+/// draws its own set).
+pub(super) fn black_round(indoor: bool, scene_up: bool, world_battle: bool) -> bool {
+    indoor && (!scene_up || world_battle)
 }
 #[cfg(test)]
 mod outside_tests {
@@ -1241,6 +1288,33 @@ mod outside_tests {
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// `look-oak-lab-sky-above-walls-in-the-batt` (K01 replay, story-06): a trainer's battle in a room opens with rings over the FIELD's picture; the
+    /// field's black round the room stays until the far stage is up, never the sky behind the lab's walls while the rings play.
+    #[test]
+    fn a_rooms_black_stays_through_the_openings_rings() {
+        use super::*;
+        use super::super::battle_director::{start_beats_from, opening_lines, Director};
+        use super::super::battle_stage::scene_is_up;
+        let mut d = Director::default();
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        // The opening runs to its own end (the player has turns to choose: `in_opening` false), a button pressed whenever it waits for one.
+        let mut frames: Vec<(bool, Color)> = Vec::new();
+        while d.player.in_opening() {
+            d.player.step(1. / 60., d.player.waiting_for_button(), false);
+            let up = scene_is_up(true, true, d.directing(), d.player.over_field);
+            frames.push((d.player.over_field, outside_at(black_round(true, up, false), false, crate::FIELD_SKY)));
+        }
+        // Every frame the rings are still over the field shows the room's black; every frame after shows the far stage's sky, never the other way.
+        let first_clear = frames.iter().position(|(over, _)| !over).expect("the opening's rings clear the field");
+        assert!(first_clear > 0, "the opening has frames over the field");
+        for (i, (_, clear)) in frames.iter().enumerate() {
+            let want = if i < first_clear { Color::BLACK } else { crate::FIELD_SKY };
+            assert_eq!(*clear, want, "frame {i}: the first frame off the field is {first_clear}");
+        }
+        assert!(frames[first_clear..].iter().all(|(over, _)| !over), "the rings do not come back over the field");
     }
 
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
@@ -1342,6 +1416,7 @@ pub(super) fn sky(
     p: Res<Preferences>,
     s: Res<Simulation>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     server: Res<AssetServer>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
@@ -1361,7 +1436,8 @@ pub(super) fn sky(
     let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
-        let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
+        // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
+        let want = outside_at(black_round(indoor, super::battle_stage::scene_up(&battle, &director), super::battle_stage::world_battle()), cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
@@ -1397,7 +1473,7 @@ mod tests {
     #[test]
     fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
         use bevy::prelude::AlphaMode;
-        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let py = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/letsgo/bdsp_eyes.py")).unwrap();
         let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, ["add", "add_one"]);
@@ -1750,6 +1826,32 @@ pub(super) fn clear_near_eye(
     }
 }
 #[cfg(test)]
+mod decal_tests {
+    use super::*;
+
+    /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
+    /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
+    #[test]
+    fn a_blend_mode_5_blended_card_is_the_decal_and_nothing_else() {
+        assert!(is_overlay_decal(KIND_BLEND2, true, true));
+        assert!(is_overlay_decal(0, true, true));
+        assert!(!is_overlay_decal(0, true, false), "a cut-out card is no overlay");
+        assert!(!is_overlay_decal(KIND_BLEND2, false, true), "no BlendMode 5");
+        for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
+            assert!(!is_overlay_decal(kind, true, true), "kind {kind} is not an overlay decal");
+        }
+    }
+
+    /// The pipeline key reads the decal bit the material was given.
+    #[test]
+    fn the_pipeline_key_follows_the_decal_bit() {
+        let ext = |flags: u32| LgExt { p: LgParams { flags, ..Default::default() }, ..Default::default() };
+        assert!(LgKey::from(&ext(F_DECAL | F_BLEND5)).decal);
+        assert!(!LgKey::from(&ext(F_BLEND5)).decal);
+    }
+}
+
+#[cfg(test)]
 mod chain_tests {
     use super::*;
     use bevy::asset::io::Reader;
@@ -1816,7 +1918,7 @@ mod chain_tests {
         let made = std::process::Command::new("python")
             .args(["-I", "tools/letsgo/test_mips.py", how])
             .arg(dir.join("tree.glb"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(firered_native_prototype::PROJECT_ROOT)
             .output()
             .expect("python runs the importer's writer");
         assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));

@@ -6,6 +6,18 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
+/// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
+pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
+/// The repository's folder, one above the project's (.github/, installer/, captures/): the one place that steps up from PROJECT_ROOT.
+pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+/// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files differed from it (build.rs; the game's smoke
+/// reports and crash log carry it).
+pub const COMMIT: &str = env!("FR3D_COMMIT");
+/// Setup's recipe table (D-1039): the row files of installer/recipes, joined by build.rs into the build's own output folder; in no commit.
+pub const RECIPES: &str = include_str!(concat!(env!("OUT_DIR"), "/recipes.json"));
+/// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket (smoke_report.rs keeps it in the exe).
+pub const BUILD_STAMP: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 /// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
 /// tools/make_data.ps1 made) whenever it is set, so a smoke or a dev run reads what the build compiled in and no copy in the tree can go
 /// stale; a player's game has none set and reads the `data` folder Setup made beside its exe (`base`), else the working folder's.
@@ -409,6 +421,10 @@ pub struct Warp {
     pub map: String,
     pub to: Cell,
     pub source_index: usize,
+    /// Whether the map this warp leads to is an indoor map in FireRed's data (`Map::indoor`): Some(true) a way to another room, Some(false) a
+    /// way out to the open, None a destination that is not in the game. Set by `World::load` (the file does not carry it).
+    #[serde(default, skip_deserializing)]
+    pub to_indoor: Option<bool>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Connection {
@@ -589,17 +605,29 @@ impl World {
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
+        // Each warp knows whether it leads to a room or to the open, from the destination map's own FireRed data (rooms.rs `ship_doors`).
+        let indoor: HashMap<String, bool> = w.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
+        for m in &mut w.maps {
+            for warp in &mut m.warps {
+                warp.to_indoor = indoor.get(&warp.map).copied();
+            }
+        }
         w.validate()?;
         Ok(w)
     }
-    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). Never fails:
-    /// an unknown index, or a place whose map is not in the game yet, wakes them at home (BL-2926).
-    pub fn respawn(&self, index: u16) -> (String, Cell) {
-        let found = usize::from(index)
+    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). An unknown index,
+    /// a heal location the data gives no map, or a map that is not loaded is an error naming it: the
+    /// player is never woken somewhere they did not heal (no home fallback).
+    pub fn respawn(&self, index: u16) -> Result<(String, Cell), String> {
+        let r = usize::from(index)
             .checked_sub(1)
             .and_then(|i| self.respawns.get(i))
-            .and_then(|r| r.map.clone().filter(|m| self.maps.iter().any(|x| &x.id == m)).map(|m| (m, Cell(r.x, r.y))));
-        found.unwrap_or_else(|| ("home".into(), Cell(8, 5)))
+            .ok_or_else(|| format!("Whiteout: heal location {index} is not one of the game's {} heal locations", self.respawns.len()))?;
+        let map = r.map.clone().ok_or_else(|| format!("Whiteout: heal location {index} has no map in the game data"))?;
+        if !self.maps.iter().any(|x| x.id == map) {
+            return Err(format!("Whiteout: heal location {index} wakes the player in map {map}, which is not loaded"));
+        }
+        Ok((map, Cell(r.x, r.y)))
     }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
@@ -910,6 +938,14 @@ impl Map {
         }));
         self.on_layout = Some(name.to_string());
         true
+    }
+    /// D-1020: a solid Let's Go prop's footprint blocks the cell (FireRed's impassable collision, the word a script's setmetatile makes), or the
+    /// cell goes back to FireRed's own (`blocked` false: the import lists only cells FireRed lets one walk, so the cell is walkable again).
+    /// A cell outside the map stops with its name.
+    pub fn set_prop_block(&mut self, p: Cell, blocked: bool) {
+        assert!(self.in_bounds(p), "{}: a prop's blocked cell ({}, {}) lies outside the map", self.id, p.0, p.1);
+        let i = self.index(p);
+        self.cells[i] = if blocked { self.cells[i] | 0x0c00 } else { self.cells[i] & !0x0c00 };
     }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
@@ -2069,8 +2105,8 @@ mod tests {
     /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
     /// whiteout places), and the player put on any heal spot takes a real step off it (the world's own tick, not only the collision rule).
     /// The landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
-    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the Kanto page
-    /// (region_map_layout_kanto.h), so the Sevii Islands' heal spots are stepped off here but not flown to.
+    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the four pages (Kanto
+    /// and the three Sevii pages, region_map_layout_*.h), so every heal spot of the decomp, the Sevii Islands' too, is flown to here.
     #[test]
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
@@ -2107,21 +2143,29 @@ mod tests {
             })
             .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
             .collect();
-        // And the other way: every section of the Kanto page (region_map_layout_kanto.h) whose row names a heal location is on the game's
-        // FLY map (the Sevii rows are on their own pages, row fly-sevii-pages).
-        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/region_map/region_map_layout_kanto.h")).expect("the decomp's Kanto page");
+        // And the other way: every section of the four pages (region_map_layout_kanto.h, _sevii_123.h, _sevii_45.h, _sevii_67.h) whose row names
+        // a heal location is on the game's FLY map.
+        let page: String = ["kanto", "sevii_123", "sevii_45", "sevii_67"]
+            .iter()
+            .map(|p| std::fs::read_to_string(format!("{}/reference/pokefirered/src/data/region_map/region_map_layout_{p}.h", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("the decomp's {p} page: {e}")))
+            .collect();
         let mut on_page: Vec<&String> = rows.keys().filter(|k| page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == k.as_str())).collect();
         on_page.sort();
         let mut flown: Vec<&String> = fly.keys().collect();
         flown.sort();
-        assert_eq!(flown, on_page, "the game's FLY sections are the Kanto page's sections with a heal location");
+        assert_eq!(flown, on_page, "the game's FLY sections are the pages' sections with a heal location");
+        let mut flown_heals: Vec<&str> = flown.iter().map(|k| rows[k.as_str()].as_str()).collect();
+        flown_heals.sort();
+        let mut all_heals: Vec<&str> = heals.iter().map(|h| h["id"].as_str().expect("a heal location id")).collect();
+        all_heals.sort();
+        assert_eq!(flown_heals, all_heals, "every heal location has its own FLY section, and no heal location is flown to twice");
         let decomp_id = |map: &str| {
             let source = &w.map(map).source;
             let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
             serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
         };
         for (section, _) in sections {
-            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let dest = crate::town_map::fly_destination(&w, section, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
             let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
             let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
             let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
@@ -2356,20 +2400,42 @@ mod tests {
         g.interact(&w);
         assert!(!g.pending_pc);
     }
-    // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
-    // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.
+    // BL-2926: a whiteout wakes the player on a walkable tile of the map they healed in; the list is
+    // the decompilation's 20 heal locations. A place that is not loaded (or an unknown index) is a
+    // named error, never home.
     #[test]
-    fn whiteout_always_wakes_somewhere_walkable() {
+    fn whiteout_wakes_where_healed_or_is_a_named_error() {
         let w = world();
         assert_eq!(w.respawns.len(), 20);
         assert_eq!(w.respawns[0].map.as_deref(), Some("home"));
-        for index in 0..=25u16 {
-            let (map, cell) = w.respawn(index);
-            assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}");
+        for index in 1..=20u16 {
+            match w.respawn(index) {
+                Ok((map, cell)) => assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}"),
+                Err(e) => {
+                    let place = w.respawns[usize::from(index) - 1].map.clone().expect("a heal location with a map");
+                    assert_eq!(e, format!("Whiteout: heal location {index} wakes the player in map {place}, which is not loaded"));
+                }
+            }
         }
-        assert_eq!(w.respawn(2), ("viridian_center".into(), Cell(7, 4)));
-        assert_eq!(w.respawn(8), ("fuchsia_center".into(), Cell(7, 4)), "Fuchsia was missing from the old list");
-        assert_eq!(w.respawn(99).0, "home");
+        let mut no_map = world();
+        no_map.respawns[3].map = None;
+        assert_eq!(no_map.respawn(4), Err("Whiteout: heal location 4 has no map in the game data".to_string()));
+        assert_eq!(w.respawn(2), Ok(("viridian_center".into(), Cell(7, 4))));
+        assert_eq!(w.respawn(8), Ok(("fuchsia_center".into(), Cell(7, 4))), "Fuchsia was missing from the old list");
+        assert_eq!(w.respawn(99), Err("Whiteout: heal location 99 is not one of the game's 20 heal locations".into()));
+        assert_eq!(w.respawn(0), Err("Whiteout: heal location 0 is not one of the game's 20 heal locations".into()));
+    }
+    // The pin run of 12-10: the saved respawn (Cerulean's Center, index 4) with that map missing woke the
+    // player at home. With the map there they wake in it; without it the error names the map.
+    #[test]
+    fn whiteout_respawn_map_present_wakes_there_and_absent_is_a_named_error() {
+        let w = world();
+        let index = 1 + w.respawns.iter().position(|r| r.map.as_deref() == Some("cerulean_center")).expect("a heal location at Cerulean's Center") as u16;
+        let r = &w.respawns[usize::from(index) - 1];
+        assert_eq!(w.respawn(index), Ok(("cerulean_center".into(), Cell(r.x, r.y))));
+        let mut without = w.clone();
+        without.maps.retain(|m| m.id != "cerulean_center");
+        assert_eq!(without.respawn(index), Err(format!("Whiteout: heal location {index} wakes the player in map cerulean_center, which is not loaded")));
     }
     fn complete(g: &mut Game, w: &World, d: Cell, run: bool) {
         g.facing = d;
@@ -3487,6 +3553,7 @@ mod tests {
             map: "home".into(),
             to: Cell(4, 7),
             source_index: 0,
+            to_indoor: Some(true),
         });
         let mut g = Game::new(&w, "pallet");
         g.allow_diagonal = true;
@@ -3606,6 +3673,135 @@ mod tests {
             let g = press(&world, &g, key).unwrap_or_else(|| panic!("{map} {from:?} {key:?} did not move"));
             assert_eq!((g.map.as_str(), g.position), (map, stop), "{map}: {key:?} from {from:?}");
             assert!(!g.spinning());
+        }
+    }
+
+    /// The setmetatile lines of one Cinnabar Gym door script as the decomp's text gives them (x, y, the metatile's number from metatile_labels.h, whether
+    /// it blocks), read from the source, not from the game's own script data.
+    fn decomp_cinnabar_door(n: usize) -> Vec<(i32, i32, u16, bool)> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered");
+        let scripts = std::fs::read_to_string(format!("{root}/data/maps/CinnabarIsland_Gym/scripts.inc")).expect("the gym's scripts.inc");
+        let labels = std::fs::read_to_string(format!("{root}/include/constants/metatile_labels.h")).expect("metatile_labels.h");
+        let start = scripts.find(&format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}::")).unwrap_or_else(|| panic!("OpenDoor{n}"));
+        let body = &scripts[start..];
+        let body = &body[..body.find("	return").expect("the door script returns")];
+        let metatile = |name: &str| {
+            let line = labels.lines().find(|l| l.split_whitespace().nth(1) == Some(name)).unwrap_or_else(|| panic!("{name} in metatile_labels.h"));
+            u16::from_str_radix(line.split_whitespace().nth(2).unwrap().trim_start_matches("0x"), 16).unwrap()
+        };
+        body.lines()
+            .filter_map(|l| l.trim().strip_prefix("setmetatile"))
+            .map(|l| {
+                let a: Vec<&str> = l.split(',').map(str::trim).collect();
+                (a[0].parse().unwrap(), a[1].parse().unwrap(), metatile(a[2]), a[3] == "1")
+            })
+            .collect()
+    }
+
+    /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
+    /// its gate with `setmetatile`; applied to the gym's own map each cell it names shows the script's metatile (impassable 0 except the one barrier
+    /// cell the script itself marks impassable), and some cell each script opens is blocked as the map loads. A script that does not reach its end fails the test.
+    #[test]
+    fn the_cinnabar_gym_quiz_scripts_open_their_gates_in_the_map() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let mut world = world();
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        for door in 1..=6 {
+            let label = format!("CinnabarIsland_Gym_EventScript_OpenDoor{door}");
+            let mut vm = Vm::start(&field, &label).unwrap();
+            let mut sets = Vec::new();
+            let mut ended = false;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(ended, "{label}: the script did not reach its end");
+            let want = decomp_cinnabar_door(door);
+            assert_eq!(sets.iter().map(|(c, m, i)| (c.0, c.1, *m, *i)).collect::<Vec<_>>(), want, "{label}: the decomp's own setmetatile lines");
+            // The map as it loads has the gate shut: some cell the script opens is blocked (a gate's row also holds cells that stand open as drawn).
+            assert!(sets.iter().any(|(c, _, i)| !i && !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
+            for (c, metatile, impassable) in &sets {
+                map.set_metatile(*c, *metatile, *impassable);
+                assert_eq!(map.cell(*c) & 0x3ff, *metatile, "{label}: {c:?}");
+            }
+        }
+    }
+
+    /// Cinnabar Gym's gates as FireRed opens them, through the gym's own scripts: a right answer (QuizNCorrect) and the tail a beaten quiz trainer's
+    /// battle falls into (QuizNComplete: scripts.inc 237-243 and its five twins) each set the quiz's flag (flags.h 0x265, 0x267 to 0x26B) and run that
+    /// door's setmetatile calls; an answer after the flag is set changes nothing (DoorAlreadyOpen); and the map's OnLoad opens the door of each set
+    /// flag, and all six once Blaine is beaten (FLAG_DEFEATED_BLAINE 0x4B6), each cell those doors name showing the script's metatile.
+    #[test]
+    fn the_cinnabar_gym_gates_open_with_their_quiz_and_stay_open_on_reentry() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        const QUIZ: [u16; 6] = [0x265, 0x267, 0x268, 0x269, 0x26A, 0x26B];
+        const BLAINE: u16 = 0x4B6;
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(i32, i32, u16, bool)> {
+            let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let mut sets = Vec::new();
+            let mut ended = false;
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
+                    // (the script's talk and jingle: the lock, the face, the message and its wait, the sound and its wait; the redraw of the map that QuizNComplete
+                    // (the tail of QuizNCorrect) holds, `special DrawWholeMapView` by that name only; a warp, a choice or any other special is not one of them and
+                    // stops the test by name)
+                    Step::Host(Host::Special { name, .. }) if name == "DrawWholeMapView" => {}
+                    Step::Host(Host::Lock(_) | Host::Release(_) | Host::FacePlayer | Host::Message(_) | Host::CloseMessage | Host::WaitMessage | Host::WaitButton | Host::Sound(..) | Host::WaitSound(_)) => {}
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(ended, "{label}: the script did not reach its end");
+            sets
+        };
+        let fresh = || crate::core::State::new(&core, 1, 2);
+        let doors: Vec<_> = (1..=6).map(|n| run(&mut fresh(), &format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}"))).collect();
+        assert!(doors.iter().all(|d| !d.is_empty()));
+        for n in 1..=6usize {
+            for tail in ["Correct", "Complete"] {
+                let mut state = fresh();
+                let label = format!("CinnabarIsland_Gym_EventScript_Quiz{n}{tail}");
+                assert_eq!(run(&mut state, &label), doors[n - 1], "{label}: opens door {n}");
+                assert!(state.events.flag_get(QUIZ[n - 1]), "{label}: sets the quiz's flag");
+                assert!((1..=6).filter(|k| *k != n).all(|k| !state.events.flag_get(QUIZ[k - 1])), "{label}: only its own flag");
+                if tail == "Correct" {
+                    assert!(run(&mut state, &label).is_empty(), "{label}: the door is already open");
+                }
+            }
+            let mut state = fresh();
+            state.events.flag_set(QUIZ[n - 1]);
+            assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), doors[n - 1], "OnLoad with quiz {n} answered opens only door {n}");
+        }
+        assert!(run(&mut fresh(), "CinnabarIsland_Gym_OnLoad").is_empty(), "no quiz answered: the gates stay shut");
+        let mut state = fresh();
+        state.events.flag_set(BLAINE);
+        let all: Vec<_> = doors.iter().flatten().copied().collect();
+        assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), all, "Blaine beaten: all six open");
+        // In the map: every cell the six doors name shows the script's own metatile after (and its impassable bit as the script gives it), and some were shut before.
+        let mut world = world();
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        for (n, door) in doors.iter().enumerate() {
+            assert_eq!(*door, decomp_cinnabar_door(n + 1), "door {} against the decomp's own lines", n + 1);
+            assert!(door.iter().any(|(x, y, _, i)| !i && !map.terrain_walkable(Cell(*x, *y))), "door {} is shut as the map loads", n + 1);
+        }
+        for (x, y, metatile, impassable) in &all {
+            map.set_metatile(Cell(*x, *y), *metatile, *impassable);
+            assert_eq!(map.cell(Cell(*x, *y)) & 0x3ff, *metatile, "({x}, {y}) shows the script's metatile");
         }
     }
 

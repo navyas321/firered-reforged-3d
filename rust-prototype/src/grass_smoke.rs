@@ -61,6 +61,8 @@ pub(super) struct GrassSmoke {
     result: Option<PathBuf>,
     pub mode: Mode,
     frame: u32,
+    /// The frames in which nothing was loading: `frame` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     strip: Option<(Cell, Cell)>,
     last: Option<Cell>,
     steps: u32,
@@ -118,11 +120,16 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     battle: Res<battle_screen::Screen>,
     field: Res<field_screen::Field>,
+    loading: super::smoke_clock::Loading,
 ) {
     if !smoke.enabled() || battle.active {
         return;
     }
-    smoke.frame += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !smoke.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    smoke.frame = smoke.clock.counted;
     for k in [KeyCode::Digit1, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::Space, KeyCode::Tab, KeyCode::KeyU] {
         keys.release(k);
     }
@@ -244,14 +251,18 @@ pub(super) fn check(
             return;
         }
         let expected = s.world.respawn(session.state.respawn);
+        let expected_json = match &expected {
+            Ok((m, c)) => serde_json::json!([m, c.0, c.1]),
+            Err(e) => serde_json::json!(e),
+        };
         let (active, locked, map, cell, start, _) = smoke.after.clone().unwrap_or((true, true, String::new(), Cell(-1, -1), [0., 0.], Cell(-1, -1)));
         let walked = (s.free.position[0] - start[0]).hypot(s.free.position[1] - start[1]).max(
             ((s.game.position.0 - cell.0).abs() + (s.game.position.1 - cell.1).abs()) as f32);
-        let passed = smoke.script_seen && !active && !locked && (map.clone(), cell) == expected && walked > 0.5 && session.error.is_empty();
+        let passed = smoke.script_seen && !active && !locked && expected.as_ref() == Ok(&(map.clone(), cell)) && walked > 0.5 && session.error.is_empty();
         let json = serde_json::json!({
             "passed": passed, "mode": "Stuck", "script_was_waiting": smoke.script_seen,
             "script_still_running_after": active, "locked_after": locked,
-            "moved_to": [map, cell.0, cell.1], "expected": [expected.0, expected.1.0, expected.1.1],
+            "moved_to": [map, cell.0, cell.1], "expected": expected_json,
             "walked_after": walked, "frames": smoke.frame,
             "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
@@ -268,13 +279,17 @@ pub(super) fn check(
             return;
         }
         let expected = s.world.respawn(session.state.respawn);
+        let expected_json = match &expected {
+            Ok((m, c)) => serde_json::json!([m, c.0, c.1]),
+            Err(e) => serde_json::json!(e),
+        };
         let (map, cell, start) = smoke.woke.clone().unwrap_or_else(|| (String::new(), Cell(-1, -1), [0., 0.]));
         let walked = (s.free.position[0] - start[0]).hypot(s.free.position[1] - start[1]);
         let healed = !session.state.party.is_empty() && session.state.party.iter().all(|m| m.hp > 0);
-        let passed = smoke.lost && (map.clone(), cell) == expected && healed && smoke.inside_tile && walked > 0.5 && s.free_active;
+        let passed = smoke.lost && expected.as_ref() == Ok(&(map.clone(), cell)) && healed && smoke.inside_tile && walked > 0.5 && s.free_active;
         let json = serde_json::json!({
             "passed": passed, "mode": "Whiteout", "lost": smoke.lost, "free_movement": s.free_active,
-            "woke_at": [map, cell.0, cell.1], "expected": [expected.0, expected.1.0, expected.1.1],
+            "woke_at": [map, cell.0, cell.1], "expected": expected_json,
             "team_healed": healed, "free_position_inside_tile": smoke.inside_tile, "walked_tiles": walked,
             "frames": smoke.frame, "error": (!session.error.is_empty()).then(|| session.error.clone()),
         });
