@@ -2682,7 +2682,7 @@ mod tests {
                     assert_eq!(n, 1, "{}: the warp {:?} ends with {n} doors in its passage", m.source, wp.at);
                     assert!(!p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|qc| cells.contains(qc))), "{}: a cabin door of the ship's rule stands in the passage of the warp {:?}", m.source, wp.at);
                 }
-                assert!(matched >= 1, "{}: no warp was matched to the passage door {:?}", m.source, mouth);
+                assert_eq!(matched, 1, "{}: the passage door {:?} must belong to exactly one warp", m.source, mouth);
             }
             if !p.passage_doors.is_empty() {
                 fired.insert(m.source.clone(), p.passage_doors.clone());
@@ -2694,6 +2694,16 @@ mod tests {
         assert_eq!(rooms, ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom", "SSAnne_1F_Corridor"], "the rooms a passage door is made in");
         // The S.S. Anne corridor's two: the warp (20,0) to the ship's deck (ssanne_exterior) and the warp (3,20) to the kitchen (ssanne_kitchen).
         assert_eq!(fired["SSAnne_1F_Corridor"], [Cell(20, 1), Cell(3, 19)], "the corridor's two passage doors");
+        // The three Elite Four rooms: FireRed's way in is the warp at (6, 12) (data/maps/PokemonLeague_{Lorelei,Brunos,Agathas}Room/map.json
+        // warp_events[0]), behind a wall of rows 11 and 12 with floor from row 10: the door stands in (6, 11), its mat on (6, 10). The warp at (6, 2)
+        // (warp_events[1]) has one wall cell (row 2) before the floor at row 3, so it is no passage.
+        for room in ["PokemonLeague_AgathasRoom", "PokemonLeague_BrunosRoom", "PokemonLeague_LoreleisRoom"] {
+            assert_eq!(fired[room], [Cell(6, 11)], "{room}: the way in's passage door");
+            let m = w.maps.iter().find(|m| m.source == room).unwrap_or_else(|| panic!("{room} is not in the world"));
+            let p = plan(m);
+            let d = p.doors.iter().find(|d| d.row == vec![Cell(6, 11)]).unwrap_or_else(|| panic!("{room}: no door on (6, 11)"));
+            assert_eq!(d.mat, [Cell(6, 10)], "{room}: the way in's mat");
+        }
     }
 
     /// 0.17.2 (C5, the owner's find: the Route 2 gate's two mats, one small and under the wall, one big and off its door): in every built
