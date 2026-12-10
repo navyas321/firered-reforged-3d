@@ -2330,7 +2330,7 @@ pub(super) fn backdrop(
     }
     let t = if versus { time.elapsed_secs() - *since.get_or_insert(time.elapsed_secs()) } else { 0. };
     // The camera's own projection, read each frame: its vertical field of view and the view's shape (bevy keeps `aspect_ratio` at the view's).
-    let Projection::Perspective(projection) = camera.1 else { return };
+    let Projection::Perspective(projection) = camera.1 else { panic!("the stage camera is not a perspective camera: the versus panel cannot be sized from its field of view") };
     let (fov, aspect) = (projection.fov, projection.aspect_ratio);
     for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
@@ -2659,14 +2659,17 @@ mod tests {
     /// (clip x and y at +-1) for each shape a window takes, and at the versus shot's field of view.
     #[test]
     fn the_versus_panel_fills_the_view_exactly_at_every_window_shape() {
+        use bevy::camera::CameraProjection;
         for (w, h) in [(16., 9.), (16., 10.), (4., 3.)] {
             let aspect = w / h;
             for fov in [VERSUS_FOV_DEGREES.to_radians(), FOV_Y_DEGREES.to_radians()] {
-                let proj = Mat4::perspective_rh(fov, aspect, 0.1, 600.);
+                // the camera's own projection, as the game builds it (bevy's perspective matrix)
+                let proj = Projection::Perspective(PerspectiveProjection { fov, aspect_ratio: aspect, ..default() }).get_clip_from_view();
                 let size = backdrop_size(fov, aspect);
                 for (sx, sy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
                     let clip = proj * Vec4::new(sx * size.x / 2., sy * size.y / 2., -BACKDROP_DISTANCE, 1.);
                     let (x, y) = (clip.x / clip.w, clip.y / clip.w);
+                    // (single-precision rounding of the matrix product only: far under a pixel)
                     assert!((x - sx).abs() < 1e-4 && (y - sy).abs() < 1e-4, "{w}:{h} at fov {fov}: a corner lands at ({x}, {y})");
                 }
             }
