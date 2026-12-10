@@ -90,6 +90,7 @@ mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod story_smoke;
+mod story_order;
 mod state_maker;
 mod story_smoke_boulders;
 mod story_smoke_cascade;
