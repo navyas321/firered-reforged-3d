@@ -422,7 +422,8 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
         let here = world.map(&id);
         let mut next: Vec<(String, Cell)> = Vec::new();
         for d in WAYS {
-            let c = collision(world, &id, at, elevation, d);
+            // FireRed's currentElevation, from the game's own rule (step_elevation, also Game::collision_elevation).
+            let c = collision(world, &id, at, crate::step_elevation(world, &id, at, elevation), d);
             let ahead = world.destination(&id, at.offset(d));
             match c {
                 Collision::None => next.extend(ahead),
