@@ -356,6 +356,10 @@ pub enum Host {
     Release(bool),
     FacePlayer,
     Message(u32),
+    /// `braillemessage`: the text at the address in the braille window.
+    BrailleMessage(u32),
+    /// `getbraillestringwidth`: the width of the text at the address, written to VAR_0x8004.
+    BrailleWidth(u32),
     CloseMessage,
     WaitMessage,
     WaitButton,
@@ -1823,15 +1827,18 @@ impl Vm {
                 let address = if address == 0 { self.locals[0] } else { address };
                 return Ok(Some(Host::Message(address)));
             }
-            // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
-            // built: the text is read and not drawn, and VAR_0x8004 is set to 0. No script reads that width: the one wait that would
-            // (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now (own_words::CLOSED_FOR_NOW).
+            // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame, the text in the braille font; the script then waits for its button
+            // (`waitbuttonpress`, or EventScript_BrailleCursorWaitButton) as it was written to. A null pointer reads the script's own text (`data[0]`).
             "braillemessage" => {
-                let _text = self.word(data)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleMessage(address)));
             }
+            // ScrCmd_getbraillestringwidth (scrcmd.c 1570-1578): VAR_0x8004 is the width of the text in the braille font.
             "getbraillestringwidth" => {
-                let _text = self.word(data)?;
-                Self::write(state, 0x8004, 0)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleWidth(address)));
             }
             // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,
             // so the script goes on, as FireRed's does with none.
@@ -3796,14 +3803,9 @@ mod rest_tests {
     }
 
     #[test]
-    fn braillemessage_reads_its_text_and_getbraillestringwidth_writes_a_width() {
-        ended("braillemessage", &word(0x1234));
-        let core = crate::core::Data::source();
-        let mut state = State::new(&core, 42, 1234);
-        state.events.var_set(0x8004, 9).unwrap();
-        let (step, _, state, _) = run_with("getbraillestringwidth", &word(0x1234), &[], state);
-        assert!(matches!(step, Ok(Step::End)));
-        assert_eq!(state.events.var_get(0x8004), Ok(0));
+    fn braillemessage_and_getbraillestringwidth_ask_for_the_text_at_their_address() {
+        assert!(matches!(host(run_one("braillemessage", &word(0x1234), &[]).0), Host::BrailleMessage(0x1234)));
+        assert!(matches!(host(run_one("getbraillestringwidth", &word(0x1234), &[]).0), Host::BrailleWidth(0x1234)));
     }
 
     #[test]

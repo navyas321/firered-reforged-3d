@@ -4,9 +4,12 @@
 //! first, with their kind and the milliseconds since the game started.
 //!
 //! The cause is not shown yet (D-237). What a loss does:
-//! - a test run or a game in a hidden window, in its first ten seconds: it ends at once with the plain line and
-//!   exit code 3: run-smoke fails the run, named, and never starts it again (12-08: a loss is a fault with its evidence);
-//! - a player's game, or any loss later: it ends as it did in 0.7.2, after the lines above. The game does not
+//! - a test run, at any time: it ends at once with the plain line and exit code 3: run-smoke fails the run, named, and never starts it
+//!   again (12-08: a loss is a fault with its evidence). A test run's result after a loss is no result; going on, the errors that follow
+//!   can end in an abort Windows never finishes under low memory (12-08: two team-smokes sat 'not responding' for two hours after a loss
+//!   and a failed allocation);
+//! - a game in a hidden window, in its first ten seconds: the same;
+//! - a player's game, or a hidden one later: it ends as it did in 0.7.2, after the lines above. The game does not
 //!   start itself again (0.7.3's restart, D-216, is taken out).
 //!
 //! gpu-device-lost-under-load (12-08): at a loss, and once a minute while the game runs, the game's own graphics memory, its budget
@@ -19,14 +22,15 @@ use std::time::Instant;
 
 /// The hidden test switch: fire the lost-device path at this many milliseconds after start (a test flag).
 pub const FORCE: &str = "--force-device-loss-at-ms";
-/// A test run's losses later than this end as a player's do.
+/// A hidden window's losses later than this end as a player's do.
 const EARLY_MS: u128 = 10_000;
 /// The exit code of a game ended by a lost device.
 pub const EXIT_LOST: i32 = 3;
 
 struct Start {
     at: Instant,
-    test_or_hidden: bool,
+    test: bool,
+    hidden: bool,
 }
 static START: OnceLock<Start> = OnceLock::new();
 /// Set once a loss is being handled: other threads' panics stay quiet while this one ends the game.
@@ -35,7 +39,7 @@ static ENDING: AtomicBool = AtomicBool::new(false);
 /// Marks the game's start, first thing in main: whether it is a test run (main's `test_run`) and whether its
 /// window was started hidden.
 pub fn mark_start(test: bool) {
-    let _ = START.set(Start { at: Instant::now(), test_or_hidden: test || started_hidden() });
+    let _ = START.set(Start { at: Instant::now(), test, hidden: started_hidden() });
 }
 
 pub(crate) fn since_start() -> u128 {
@@ -51,9 +55,9 @@ pub enum OnLoss {
     AsBefore,
 }
 
-/// The decision as a pure function: the milliseconds since start, whether it is a test run or hidden.
-pub fn decide(ms: u128, test_or_hidden: bool) -> OnLoss {
-    if ms <= EARLY_MS && test_or_hidden { OnLoss::EndTest } else { OnLoss::AsBefore }
+/// The decision as a pure function: the milliseconds since start, whether it is a test run, whether its window started hidden.
+pub fn decide(ms: u128, test: bool, hidden: bool) -> OnLoss {
+    if test || (hidden && ms <= EARLY_MS) { OnLoss::EndTest } else { OnLoss::AsBefore }
 }
 
 /// Whether another thread is ending the game for a lost device (main's panic hook stays quiet then).
@@ -71,7 +75,7 @@ fn on_loss(reason: &str) {
     // Kept in crash-log.txt too, before the game ends (a windowed game's standard error is seen by nobody).
     firered_native_prototype::crash_log::record("graphics device lost", &format!("{ms} ms after the start: {reason}; memory: {memory}"));
     let Some(start) = START.get() else { return };
-    if decide(ms, start.test_or_hidden) == OnLoss::EndTest {
+    if decide(ms, start.test, start.hidden) == OnLoss::EndTest {
         end(&format!("BL-3081: device lost at {ms} ms; ended (test run)"));
     }
 }
@@ -380,15 +384,16 @@ mod tests {
     #[cfg(windows)]
     static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    /// D-237: a test run or hidden window ends at once in its first ten seconds (exit code 3); a player's game
-    /// never starts itself again (0.7.3's restart is out) and ends as it did in 0.7.2.
+    /// D-237: a test run ends at once at a loss, whenever it comes (exit code 3); a hidden window in its first ten seconds too; a
+    /// player's game never starts itself again (0.7.3's restart is out) and ends as it did in 0.7.2.
     #[test]
-    fn a_lost_device_ends_a_test_early_and_never_restarts() {
-        assert_eq!(decide(1_330, true), OnLoss::EndTest);
-        assert_eq!(decide(10_000, true), OnLoss::EndTest);
-        assert_eq!(decide(10_001, true), OnLoss::AsBefore);
-        assert_eq!(decide(1_330, false), OnLoss::AsBefore);
-        assert_eq!(decide(60_000, false), OnLoss::AsBefore);
+    fn a_lost_device_ends_a_test_at_once_and_never_restarts() {
+        assert_eq!(decide(1_330, true, false), OnLoss::EndTest);
+        assert_eq!(decide(2_096_235, true, false), OnLoss::EndTest, "a team-smoke's loss 35 minutes in (12-08)");
+        assert_eq!(decide(10_000, false, true), OnLoss::EndTest);
+        assert_eq!(decide(10_001, false, true), OnLoss::AsBefore);
+        assert_eq!(decide(1_330, false, false), OnLoss::AsBefore);
+        assert_eq!(decide(60_000, false, false), OnLoss::AsBefore);
     }
 
     /// gpu-device-lost-under-load: a game marks itself running and the count of games sees it (this test process is one); the memory

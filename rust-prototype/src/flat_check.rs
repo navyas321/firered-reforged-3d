@@ -11,7 +11,7 @@
 //! A picture is flat when the world's band of it (not the HUD strips: the top 12 % and the bottom 8 %) holds fewer than `FLAT_BELOW` distinct colours
 //! (sampled every 5th pixel, 6 bits a channel): one colour, a sky and nothing else, black, or a plain fill.
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{save_to_disk, Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -74,15 +74,20 @@ pub fn record(file: &std::path::Path, data: Option<&[u8]>, width: usize, height:
         Kind::World => (data.map_or(0, |d| distinct_colours(d, width, height)), FLAT_BELOW),
         Kind::Screen => (data.map_or(0, |d| screen_colours(d, width, height)), SCREEN_FLAT_BELOW),
     };
-    if let Ok(mut v) = PICTURES.lock() {
-        v.push((file.to_path_buf(), n, below));
-    }
+    pictures(&format!("the picture {}", file.display())).push((file.to_path_buf(), n, below));
     n < below
 }
 
-/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which runs in the same
-/// trigger as `save_to_disk`, is one row): a capture asked for after this count is in once the count has grown, and then a missing file is
-/// a failed save, not one still to come. A second picture of the same name is told from the first by the count.
+/// Whether the picture `file` is captured and saved: `on_captured_as` writes the file itself and notes it only once the write succeeded (a
+/// failed write ends the run).
+/// A poisoned list (a capture observer panicked while holding it) can never say: the run stops here, naming the picture.
+pub fn captured(file: &std::path::Path) -> bool {
+    pictures(&format!("a smoke waiting for the capture of {},", file.display())).iter().any(|p| p.0 == file)
+}
+
+/// How many pictures for `file` have been captured so far (each `ScreenshotCaptured` that reached `on_captured*`, which writes the file itself
+/// and notes it only once the write succeeded, is one row): a capture asked for after this count is in once the count has grown, its file
+/// written (a failed write ends the run there). A second picture of the same name is told from the first by the count.
 pub fn captures(file: &std::path::Path) -> Result<usize, String> {
     PICTURES.lock().map(|v| captures_in(&v, file)).map_err(|e| format!("the pictures list is poisoned: {e}"))
 }
@@ -96,21 +101,27 @@ fn named((f, n, _): &(PathBuf, usize, usize)) -> String {
     format!("{} ({n} colours)", f.file_name().map_or(String::new(), |f| f.to_string_lossy().to_string()))
 }
 
+/// The pictures list, read for a verdict. A poisoned list (a capture observer panicked while holding it) can never say which pictures were flat:
+/// the run stops here, naming what asked, so a broken list never reads as "no flat pictures".
+fn pictures(asked: &str) -> std::sync::MutexGuard<'static, Vec<(PathBuf, usize, usize)>> {
+    PICTURES.lock().unwrap_or_else(|e| panic!("flat check: {asked} reads the pictures list, but it is poisoned: {e}"))
+}
+
 /// Whether the capture of `file` has come back from the render side (`on_captured` recorded it).
 pub fn capture_recorded(file: &std::path::Path) -> bool {
-    PICTURES.lock().is_ok_and(|v| v.iter().any(|p| p.0 == file))
+    pictures("capture_recorded").iter().any(|p| p.0 == file)
 }
 
 /// The flat pictures so far (all folders), named with their colours.
 pub fn flat_pictures() -> Vec<String> {
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2).map(named).collect()).unwrap_or_default()
+    pictures("the flat pictures of the run").iter().filter(|p| p.1 < p.2).map(named).collect()
 }
 
 /// The flat pictures saved in the folder of a result file (or below it): the pictures of the run that wrote it. Another run's pictures, in
 /// another folder, never judge it.
 pub fn flat_pictures_of(report: &std::path::Path) -> Vec<String> {
     let Some(dir) = report.parent() else { return Vec::new() };
-    PICTURES.lock().map(|v| v.iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()).unwrap_or_default()
+    pictures(&format!("the verdict of {}", report.display())).iter().filter(|p| p.1 < p.2 && p.0.starts_with(dir)).map(named).collect()
 }
 
 /// The exit of a capture run: success, or code 4 when a picture was flat (the runner fails any non-zero exit).
@@ -161,9 +172,21 @@ pub fn on_captured(file: impl Into<PathBuf>) -> impl FnMut(On<ScreenshotCaptured
     on_captured_as(file, Kind::World)
 }
 
+/// Writes a captured picture to `file` as Bevy's `save_to_disk` does (the alpha channel dropped: under HDR it holds brightness), and says
+/// why it could not. Bevy's own observer only logs a failed write, so a run would go on and pass with the picture missing (#750 third read).
+fn save(file: &std::path::Path, image: &Image) -> Result<(), String> {
+    let picture = image.clone().try_into_dynamic().map_err(|e| e.to_string())?;
+    picture.to_rgb8().save(file).map_err(|e| e.to_string())
+}
+
+/// The capture observer of every still: writes the picture to `file`, then notes it (`record`). A picture that cannot be written fails the run
+/// here, naming the file: a still that is not on disk can never be judged, so the run never reads as passed without it.
 pub fn on_captured_as(file: impl Into<PathBuf>, kind: Kind) -> impl FnMut(On<ScreenshotCaptured>) {
     let file = file.into();
     move |cap: On<ScreenshotCaptured>| {
+        if let Err(e) = save(&file, &cap.image) {
+            panic!("flat check: the picture {} could not be saved: {e}", file.display());
+        }
         if record(&file, cap.image.data.as_deref(), cap.image.width() as usize, cap.image.height() as usize, kind) {
             late();
         }
@@ -183,14 +206,19 @@ pub struct PendingShot {
     asked_at: Option<u64>,
     /// Frames it has waited (the hang guard fails the run on it).
     waited: u32,
+    /// The order it was asked in: stills are taken in this order, one a frame.
+    seq: u64,
 }
+
+static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// A still held this many frames for the render side's uploads is a hang: the run fails and names the still (a hang guard, not a wait: 4 MiB a
 /// frame uploads 8 GB in about 2000, so 20 000 is ten times what the biggest place needs).
 pub const UPLOAD_HANG_GUARD: u32 = 20_000;
 
 fn ask(c: &mut Commands, file: PathBuf, take: impl FnOnce(&mut Commands) + Send + Sync + 'static) {
-    c.spawn(PendingShot { file, take: Some(Box::new(take)), asked_at: None, waited: 0 });
+    let seq = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    c.spawn(PendingShot { file, take: Some(Box::new(take)), asked_at: None, waited: 0, seq });
 }
 
 /// Takes each asked-for picture once the render side has uploaded everything (see `PendingShot`). Runs in `Last`, after the frame's
@@ -203,7 +231,12 @@ pub fn release_shots(
 ) {
     let now = uploads.as_deref().copied().unwrap_or_default();
     let mips = mip.is_some_and(|m| m.0 > 0);
-    for (id, mut p) in &mut pending {
+    // In the order asked, and at most ONE a frame: the engine takes one picture of a window a frame and throws every other asked for in the
+    // same frame away (bevy_render 0.17.3 screenshot.rs 241-247, "Duplicate render target"), so stills that waited together for the render
+    // side and were all let go in one frame left one file of twelve (the timed looks run).
+    let mut order: Vec<_> = pending.iter_mut().collect();
+    order.sort_by_key(|(_, p)| p.seq);
+    for (id, mut p) in order {
         // Asked for in `Update` of this very frame (this system runs in `Last`): the extract count the assets of the frame will be taken at.
         let since = *p.asked_at.get_or_insert(now.extracts);
         let busy = mips || !now.done_since(since);
@@ -211,11 +244,16 @@ pub fn release_shots(
             p.waited += 1;
             continue;
         }
-        assert!(!busy, "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is still uploading (or a mip chain is still being built): the run fails here", p.file.display());
+        assert!(
+            !busy,
+            "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is not done (mip chains being built: {mips}; uploads {now:?}: busy = the budget used up, unprepared = materials waiting for a picture, unmade = views with a pipeline not made, failed = things shown that can never be drawn): the run fails here",
+            p.file.display()
+        );
         if let Some(take) = p.take.take() {
             take(&mut c);
         }
         c.entity(id).despawn();
+        break;
     }
 }
 
@@ -226,7 +264,18 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     ask(c, file.clone(), move |c| {
         let sky = file.clone();
         c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file));
+    });
+}
+
+/// `shoot`, and when the still is taken `then` runs too (a sheet's still writes the screen box of its two Pokemon beside it). Through the same queue,
+/// so it too is taken one a frame, in the order asked.
+pub fn shoot_then(c: &mut Commands, file: impl Into<PathBuf>, then: impl FnMut(On<ScreenshotCaptured>) + Send + Sync + 'static) {
+    let file = file.into();
+    ask(c, file.clone(), move |c| {
+        let sky = file.clone();
+        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file)).observe(then);
     });
 }
 
@@ -234,7 +283,7 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::primary_window()).observe(save_to_disk(file.clone())).observe(on_captured_as(file, Kind::Screen));
+        c.spawn(Screenshot::primary_window()).observe(on_captured_as(file, Kind::Screen));
     });
 }
 
@@ -242,13 +291,54 @@ pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
 pub fn shoot_image(c: &mut Commands, image: Handle<Image>, file: impl Into<PathBuf>) {
     let file = file.into();
     ask(c, file.clone(), move |c| {
-        c.spawn(Screenshot::image(image)).observe(save_to_disk(file.clone())).observe(on_captured(file));
+        c.spawn(Screenshot::image(image)).observe(on_captured(file));
     });
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn a_picture() -> Image {
+        // Many colours (each sampled pixel its own), so the picture is never flat and never fails another test's verdict.
+        let (w, h) = (64u32, 64u32);
+        Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, (((i % w) ^ (i / w)) * 4) as u8, 0xFF]).collect(),
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        )
+    }
+
+    /// #750 third read: through the real capture path (an observed entity, `ScreenshotCaptured` triggered on it), the observer writes the file and
+    /// the picture is captured only then; a picture that cannot be written (its folder does not exist) fails the run, naming the file.
+    #[test]
+    fn a_still_is_captured_only_once_its_file_is_written() {
+        let dir = std::env::temp_dir().join("fr3d-flat-check-save-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("saved-still.png");
+        // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
+        if let Err(e) = std::fs::remove_file(&file) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{}: {e}", file.display());
+        }
+        assert!(!file.exists());
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file.clone())).id();
+        assert!(!captured(&file));
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+        assert!(file.exists(), "the observer wrote the picture");
+        assert!(captured(&file), "and noted it once written");
+    }
+
+    #[test]
+    #[should_panic(expected = "could not be saved")]
+    fn a_still_that_cannot_be_saved_fails_the_run() {
+        let file = std::env::temp_dir().join("fr3d-flat-check-no-such-folder").join("deeper").join("lost-still.png");
+        let mut app = App::new();
+        let still = app.world_mut().spawn_empty().observe(on_captured(file)).id();
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image: a_picture() });
+    }
 
     /// A still asked for in the frame that assets were added is not taken on the report of a prepare that never saw them: it waits for the
     /// report two extracts after the one it was asked at, with the budget not used up and no material unprepared, and a mip chain waits too.
@@ -256,7 +346,7 @@ mod tests {
     fn a_still_waits_for_the_report_that_saw_its_frames_assets() {
         use super::super::gpu_uploads::GpuUploads;
         let mut app = App::new();
-        app.insert_resource(GpuUploads { render_side: true, extracts: 5, busy: false, unprepared: 0, held_back: 0 }).add_systems(Last, release_shots);
+        app.insert_resource(GpuUploads { render_side: true, extracts: 5, ..default() }).add_systems(Last, release_shots);
         shoot(&mut app.world_mut().commands(), "a-still-test.png");
         app.world_mut().flush();
         let asked = |app: &mut App| app.world_mut().query::<&PendingShot>().iter(app.world()).count();
@@ -272,6 +362,26 @@ mod tests {
         app.world_mut().resource_mut::<GpuUploads>().unprepared = 0;
         app.update();
         assert_eq!(asked(&mut app), 0, "taken once the report that saw the assets says they are on the GPU");
+    }
+
+    /// Stills asked for together are taken one a frame, in the order asked: the engine drops all but one picture of a window in a frame.
+    #[test]
+    fn stills_waiting_together_are_taken_one_a_frame() {
+        use super::super::gpu_uploads::GpuUploads;
+        let mut app = App::new();
+        app.insert_resource(GpuUploads { render_side: true, extracts: 5, ..default() }).add_systems(Last, release_shots);
+        for i in 0..3 {
+            shoot(&mut app.world_mut().commands(), format!("together-{i}.png"));
+        }
+        app.world_mut().flush();
+        let left = |app: &mut App| app.world_mut().query::<&PendingShot>().iter(app.world()).count();
+        app.update();
+        assert_eq!(left(&mut app), 3);
+        app.world_mut().resource_mut::<GpuUploads>().extracts = 7;
+        for want in [2, 1, 0] {
+            app.update();
+            assert_eq!(left(&mut app), want, "one still a frame");
+        }
     }
 
     /// A frame of a drawn world, as a RGBA buffer: a sky band over ground with grass, paths and trees (hundreds of colours).

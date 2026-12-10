@@ -1,0 +1,7 @@
+{
+  "id": "look-route-17-sparse-where-firered-s-lan",
+  "areas": "all",
+  "changes": "Route 17, the Cycling Road, drawn on Let's Go's own road with its fence on both of FireRed's rails and its lamps and trees beside them, open where FireRed's lane is open; on every map, a fence or tree whose middle stands on a cell FireRed blocks is kept, never taken off by the cull",
+  "gains": "Route 17's road, fence, lamps and trees along the Cycling Road, and fences and trees on blocked cells kept on every map",
+  "at": 48
+}

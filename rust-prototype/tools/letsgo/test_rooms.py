@@ -84,6 +84,32 @@ class KindTable(unittest.TestCase):
                 else:
                     self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
 
+    def test_a_cell_named_by_a_corrections_row_has_that_kind_for_a_hand_pick(self):
+        """0.20.0 rooms-kanto-rest: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
+        corrections row names (the gates' long counters, a metatile the kind table leaves unclear) has that kind, as `kinds_of` reads it."""
+        import import_letsgo_rooms as R  # needs the importer's own packages
+        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], behaviors=[0, 0, 0, 0x80], tilesets=["a", "b"])
+        table = dict(rows=[dict(tileset="a", ids=["000"], kind="floor")])
+        fixed = [dict(map="M", at=[1, 0], kind="counter")]
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0)), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "M"), "counter")
+        self.assertEqual(R.fr_kind_at(fr, table, (0, 0), fixed, "M"), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "N"), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 1)), "counter", "MB_COUNTER (0x80) names a counter whatever the table says")
+
+    def test_the_importers_counter_rule_names_the_real_gate_and_tower_counters(self):
+        """MB_COUNTER on the game's real maps (world.json): the importer's `fr_kind_at` names the Route 5 and Route 6 gates' 28 side-counter cells and
+        the Trainer Tower Lobby's eight cells `counter` (the cells the rooms.json hand rows used to name), whatever the kind table calls their metatile."""
+        import import_letsgo_rooms as R  # needs the importer's own packages
+        import game_data
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        table = load("room-kinds.json")
+        gate = [(x, z) for z in range(2, 9) for x in (2, 6)]
+        for name, cells in (("Route5_SouthEntrance", gate), ("Route6_NorthEntrance", gate),
+                            ("TrainerTower_Lobby", [(x, z) for z in range(5, 9) for x in (8, 10)])):
+            for at in cells:
+                self.assertEqual(R.fr_kind_at(world[name], table, at), "counter", (name, at))
+
     def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
         """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
         glb, its place and turn and holds no pieces; the glb's extent is read from its positions."""
@@ -349,8 +375,13 @@ class Rules(unittest.TestCase):
         self.assertEqual([b("t002pc01"), b("t002fs01"), b("t003gym"), b("r002g01"), b("t001r01")],
                          ["center", "mart", "gym", "gate", "house"])
 
+    def columns(self, points):
+        """A model's vertex columns as Model.mesh gives them (import_letsgo_rooms.Columns), of a mesh of these positions alone."""
+        mesh = dict(attrs=[dict(type=0, fmt=0, count=3)], data=b"".join(struct.pack("<3f", *p) for p in points))
+        return self.R.Columns(mesh)
+
     def test_a_quarter_turn_makes_east_face_south(self):
-        cols = {0: [(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (0.0, 5.0, 0.0)])
         tris = [(0, (0, 1, 1), cols, [(1.0, 0.0, 0.0), (0.0, 1.0, 0.0)])]
         out = self.R.turned(tris, 1, (0.0, 0.0))
         p = out[0][2][0][0]
@@ -451,7 +482,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(squeeze_mismatches(rooms), ([], 1))
 
     def test_mirrored_keeps_faces_out(self):
-        cols = {0: [(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)]}
+        cols = self.columns([(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)])
         out = self.R.mirrored([(0, (0, 1, 2), cols, [(1.0, 0.0, 0.0)] * 3)], 0.0)
         self.assertEqual(out[0][1], (0, 2, 1))
         self.assertEqual(out[0][2][0][1][0], -2.0)
@@ -671,6 +702,30 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
+        # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
+        # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
+        # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
+        R = self.R
+
+        def tri(x0, x1):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 2.), (x0, 1., 2.)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * 2   # four triangles: one piece
+
+        def model(parts):
+            mdl = R.Model.__new__(R.Model)
+            mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+            mdl.m = {"materials": [{"name": "counter"}], "bones": [{"name": "counter02"}]}
+            mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+            return mdl
+        mdl = model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400))
+        twins = mdl.twins(0)
+        self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
+        self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400)).twins(0), [], "a tube on the mirror plane")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
@@ -687,6 +742,126 @@ class Rules(unittest.TestCase):
         self.assertEqual(kept, [[20, 1, 2]], "the edge inboard of the model's rail is dropped, so is one right on it outside the outline (7, 0.5 is 1 from the box), the one with no rail near is kept")
         self.assertEqual(len(r.rail_edges(walk, set(), floor, [])), 3, "no rail of its own: every edge is hung")
         self.assertEqual(r.rail_edges(walk, {(20, 2)}, floor, own), [], "a piece of the plan's is never hung")
+
+
+class CounterCorner(unittest.TestCase):
+    """The v0.19.1 Setup stop (CeladonCity_DepartmentStore_3F): a counter round a corner needs its straight bar only when the game draws it.
+    A made-up room on a made-up counter piece, through the importer's own counter_bars and room_cover.straight_run."""
+
+    @staticmethod
+    def box_glb(folder, name, w, h, d):
+        """A counter piece: one box w x h x d (metres), standing on the floor, centred on x and z, with its indices (as the importer writes)."""
+        import gf2glb
+        g = gf2glb.GLB()
+        x, z = w / 2, d / 2
+        pos = [(sx * x, y, sz * z) for y in (0.0, h) for sx in (-1, 1) for sz in (-1, 1)]
+        faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+        idx = [i for f in faces for i in f]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", comp=5125, target=34963))
+        g.j["meshes"].append(dict(name="m", primitives=[prim]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        g.save(os.path.join(folder, name))
+
+    def room(self, folder, size, unbound):
+        """The 3F's counter as the plan lays it (an L: one row along z and one along x, each a `group` of the cut counter), its piece the
+        made-up box; `unbound`: the piece was scaled whole below the squeeze bound (RC-19)."""
+        self.box_glb(folder, "room_counter.glb", *size)
+        laid = [dict(kind="counter", cells=[[0, 8], [0, 9], [0, 10]], group=[1.92, 3.92], side="east"),
+                dict(kind="counter", cells=[[1, 10], [2, 10]], group=[1.92, 3.92], side="south")]
+        art = {"path": "letsgo/rooms/room_counter.glb", "size": list(size)}
+        if unbound:
+            art["unbound"] = 0.19
+        return laid, {"letsgo": "x", "pieces": {"counter": art}}
+
+    def test_a_left_out_counter_needs_no_bar_and_a_drawn_one_round_a_corner_with_none_stops(self):
+        import tempfile
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        u = (4.826, 0.722, 3.597)          # the 3F's counter piece's size: a U, no straight slab within 1.6 across (straight_run cuts none)
+        folder = tempfile.mkdtemp()
+        # Left out (unbound, the room not released): the game draws no counter there (models.rs), so no corner: the import goes on.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertTrue(R.left_out(entry["pieces"]["counter"], released=False))
+        R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
+        self.assertFalse(os.path.exists(os.path.join(folder, "room_counter_run.glb")))
+        # The same piece in a released room: the game keeps it and draws it, so its open corner stops the import.
+        laid, entry = self.room(folder, u, unbound=True)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=True))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("CeladonCity_DepartmentStore_3F", laid, entry, set(), folder, released=True)
+        self.assertEqual(str(stop.exception), "rooms: CeladonCity_DepartmentStore_3F: the counter round a corner has no straight bar "
+                         "(room_cover.straight_run cut none from room_counter.glb): its corner would stay open")
+        # Drawn (fits within the bound) with no bar to cut: stops, named.
+        laid, entry = self.room(folder, u, unbound=False)
+        self.assertFalse(R.left_out(entry["pieces"]["counter"], released=False))
+        with self.assertRaises(SystemExit) as stop:
+            R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertIn("rooms: Some_Room: the counter round a corner has no straight bar", str(stop.exception))
+        # Drawn with a straight part: its bar is cut (the 0.8 slab round the middle of its long side, as deep and high as the piece).
+        laid, entry = self.room(folder, (2.0, 0.7, 0.6), unbound=False)
+        R.counter_bars("Some_Room", laid, entry, set(), folder, released=False)
+        self.assertEqual(entry["pieces"]["counter"]["run"], {"path": "letsgo/rooms/room_counter_run.glb", "size": [0.8, 0.7, 0.6]})
+        # A left-out counter with no corner but blocking cells to cover keeps the old path: a bar where one can be cut, no stop where none.
+        laid, entry = self.room(folder, u, unbound=True)
+        R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
+        self.assertNotIn("run", entry["pieces"]["counter"])
+
+class DrawnFirst(unittest.TestCase):
+    def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
+        """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is
+        a pinned (shipped) room."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        pinned = set(load("room-plans-released.json")["rooms"])
+        try:
+            import import_letsgo_rooms as R  # needs the importer's own packages
+        except ImportError as e:
+            self.skipTest(str(e))
+        self.assertEqual(len(R.DRAWN_FIRST), 6)
+        # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
+        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
+        if os.path.exists(recipes):
+            import re
+            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
+        for name in R.DRAWN_FIRST:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, pinned, name)
+
+
+class RoomWater(unittest.TestCase):
+    """stills10-cerulean-gym-no-pool: the room's own water is the largest part named water whose triangles are of a water material (Misty's pool:
+    t004gym01_00's water_01 of water_com); a part named water of another material, or none, gives none."""
+
+    class Stub:
+        """A model as the importer reads one: bones, materials (a water one has FieldWaterShader01 and its own maps, as t004gym01_00's water_com)."""
+        def __init__(self, bones, mats, tris):
+            water = {"shader": "FieldWaterShader01", "maps": [("WaterNetTex02", 0), ("NormalMap", 1), ("WaterNetTex01", 2)]}
+            self.m = {"bones": [{"name": b} for b in bones], "textures": ["sea04_com", "sea01_com_n", "sea02_com"],
+                      "materials": [{"name": n, **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
+            self._tris = tris
+
+        def surface(self, word):
+            return next((i for i, b in enumerate(self.m["bones"]) if word in b["name"]), None)
+
+        def triangles(self, bones):
+            return [(mi, (0, 1, 2), {}, None) for b, mi in self._tris if b in bones]
+
+    def test_the_water_part_of_a_water_material_is_the_rooms_water(self):
+        import tempfile
+        import import_letsgo_rooms as r
+        with tempfile.TemporaryDirectory() as tex:
+            for n in ("sea04_com", "sea02_com"):
+                open(os.path.join(tex, n + ".png"), "wb").close()
+            pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(pool, tex)[0], "sea02_com", "the water shader's first slot (WaterNetTex01), not the first map listed")
+            dry = self.Stub(["gym_floor", "water_bottle"], ["floor01_01_t004gym", "bottle01"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(dry, tex), (None, None), "a part named water of no water material is no water")
+            none = self.Stub(["gym_floor"], ["floor01_01_t004gym"], [(0, 0)])
+            self.assertEqual(r.water_texture(none, tex), (None, None))
 
 
 if __name__ == "__main__":

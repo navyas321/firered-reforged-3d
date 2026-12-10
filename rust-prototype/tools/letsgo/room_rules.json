@@ -31,19 +31,18 @@
   "secondary/museum": {"letsgo": "t003r01/t003r0101_00", "building": "other"},
   "secondary/silph_co": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
   "secondary/seafoam_islands": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
-  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"}
+  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
+  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate"}
  },
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
-  "tilesets": {"secondary/power_plant": "129 metatiles of the Power Plant's tileset have no name yet (batch 3: names.txt)"},
+  "tilesets": {},
   "maps": {
    "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)",
    "FiveIsland_RocketWarehouse": "its railing has no place in the table and stands on a cell FireRed blocks (batch 3: not built until the railing has a row)",
-   "CinnabarIsland_Gym": "10 cells the kind table calls unclear (batch 3: names.txt)",
-   "CeladonCity_Restaurant": "2 cells the kind table calls unclear (batch 3: names.txt)",
-   "FuchsiaCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)",
-   "SaffronCity_Gym": "1 cell the kind table calls unclear (batch 3: names.txt)"
+   "CinnabarIsland_Gym": "the quiz gates (kind gate: blocked as shipped, opened by the quiz scripts' setmetatile) need a piece that opens with its quiz, as the Vermilion Gym's beams switch off (find cinnabar-gym-quiz-gates-open-with-the-qu); the stand-in stays"
   }
  },
- "no_row_tilesets": ["primary/general"]
+ "no_row_tilesets": ["primary/general"],
+ "drawn_first": ["PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance"]
 }

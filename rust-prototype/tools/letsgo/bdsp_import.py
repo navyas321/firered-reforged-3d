@@ -18,6 +18,7 @@ in the report and the run goes on with the rest (BD-10); the run then exits 1.
 import json
 import os
 import sys
+import tempfile
 import time
 import traceback
 
@@ -43,10 +44,13 @@ def parse_kinds(text):
     return sorted(out)
 
 
-def finish(romfs, out, kinds, catalog, bu):
+def finish(romfs, out, kinds, catalog, bu, bb):
     """The finished importer (0.20.0 stages, bdsp_stages.py): per kind and form the normal, shiny and female looks, the model's folder
-    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read."""
+    models/<key>/ and the manifest slice-models.json beside it, with the game's per-kind numbers and hit frames where the tables read; and the seven
+    balls by `bb` (bdsp_balls; the tests give a stand-in, as `bu` stands in for bdsp_unity)."""
     import bdsp_clips as bc
+    import bdsp_measure as bm
+    import import_letsgo_pokemon as lp      # drawn_height: Let's Go's size rule (D-16, D-33)
     variants = st.choose_variants(catalog, set(kinds))
     print('bdsp: PokemonInfo row fields: %s' % ', '.join(sorted(catalog[0])))     # the real names, for the log (BD-19)
     # A table that cannot be read ends the run (st.TableError, or SystemExit from the reader), named: no numbers and no hit frames is not a model.
@@ -64,6 +68,7 @@ def finish(romfs, out, kinds, catalog, bu):
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     for v in variants:
         try:
+            st.restore_folder(os.path.join(models, v['key']))     # before anything can fail this kind: a killed run's only copy of its folder
             made, clips, speed, missing, looks = {}, None, {}, [], {}
             if st.shiny_problems(v):
                 raise ValueError('; '.join(st.shiny_problems(v)))
@@ -86,32 +91,44 @@ def finish(romfs, out, kinds, catalog, bu):
                     clips, missing = report, rep['missing_roles']
                     speed = {r: bc.travel_speed(chosen[r][1], origin_hash) for r in ('Idle', 'Walk', 'Run') if r in chosen}
             kept = st.keep_looks(made)
-            folder = os.path.join(models, v['key'])
-            os.makedirs(folder, exist_ok=True)
-            for look, (data, _) in kept.items():
-                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
-                    f.write(data)
+            # The tables first, then the measure and the entry: a kind that fails on any of them fails before any of its files is written (a rerun
+            # into the same folder never meets files whose manifest entry is an older run's).
             key_n, key_h = (v['kind'], v['form']), (v['kind'], v['form'], int(v['normal']['Sex']))
             if key_n not in numbers or key_h not in hits:     # a kind the tables do not hold is a failure of that kind, not an entry without numbers
                 raise ValueError('the tables hold no %s for %s' % ('PokemonInfo row' if key_n not in numbers else 'MotionTimingData row with a hit frame', key_n))
             key_f = (v['kind'], v['form'], int(v['female']['Sex'])) if v['female'] else None
             if key_f is not None and key_f not in hits:     # the female look takes the female row of the table: without it the run fails
                 raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
-            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None)
+            st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
+            # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py); measured on a scratch copy of the normal look and the
+            # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its folder is put in place.
+            with tempfile.TemporaryDirectory() as scratch:
+                probe = os.path.join(scratch, v['key'] + '.glb')
+                with open(probe, 'wb') as f:
+                    f.write(kept['normal'][0])
+                own = bm.own_height(probe)
+            e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
+                                  own_m=round(own, 4), drawn_m=lp.drawn_height(own))
+            # The kind's folder is replaced whole, only when every file is written (st.put_folder).
+            st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
             e['missing_roles'] = missing
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal
             failed[v['key']] = '%s: %s' % (type(ex).__name__, ex)
             traceback.print_exc(limit=2)
         per_kind[v['key']] = looks
+    # The seven balls Let's Go has no model of (bdsp_balls.py): one that cannot be read is listed with the failed kinds, never fatal.
+    ball_entries, ball_failed, ball_reports = bb.write_balls(romfs, models)
+    entries += ball_entries
+    failed.update(ball_failed)
     os.makedirs(models, exist_ok=True)
     with open(path, 'w', encoding='utf-8') as f:
         f.write(st.dumps(st.merge_manifest(manifest, entries)))
     summary = dict(asked=len(variants), written=len(entries), failed=failed, seconds=round(time.time() - t0, 1),
-                   blends=blends, kinds=per_kind)
+                   blends=blends, kinds=per_kind, balls=ball_reports)
     with open(os.path.join(out, 'bdsp-report.json'), 'w', encoding='utf-8') as f:
         json.dump(summary, f, indent=1)
-    print('bdsp: %d of %d models written, %d failed, %.0f s' % (len(entries), len(variants), len(failed), summary['seconds']))
+    print('bdsp: %d of %d models written (%d balls), %d failed, %.0f s' % (len(entries), len(variants) + len(bb.BALLS), len(ball_entries), len(failed), summary['seconds']))
     return 1 if failed else 0
 
 
@@ -147,7 +164,8 @@ def main(argv):
             print('  %d -> %s' % (k, json.dumps(br.bundle_names(rows[k]['AssetBundleName']))))
         return 0
     if '--plain' not in flags:
-        return finish(romfs, out, kinds, catalog, bu)
+        import bdsp_balls
+        return finish(romfs, out, kinds, catalog, bu, bdsp_balls)
     os.makedirs(out, exist_ok=True)
     reports, failed, t0 = {}, {}, time.time()
     for k in sorted(rows):

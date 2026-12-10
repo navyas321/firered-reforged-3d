@@ -1,6 +1,6 @@
 """BL-3282, BL-3283: door_rule.py (the importer's copy of the game's door rule) gives the cells the game's tests pin:
 Route 2's north gate is a doorway four cells wide in an eight-wide building (its rows 13 to 18), and no cell of it is a tree's.
-Reads FireRed's world.json (data/world.json, or FIRERED_WORLD_JSON); skipped without it.
+Reads FireRed's world.json (FR3D_GAME_DATA's world.json, else data/world.json); skipped without it.
 usage: python test_door_rule.py   (or pytest)
 """
 import json
@@ -9,9 +9,9 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import door_rule  # noqa: E402
+import door_rule, game_data  # noqa: E402
 
-WORLD = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+WORLD = game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
 
 
 def maps():

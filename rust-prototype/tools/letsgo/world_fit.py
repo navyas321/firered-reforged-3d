@@ -164,11 +164,28 @@ def tile_face(tile, opening):
     return {'down': (x, z + 0.5), 'up': (x, z - 0.5), 'left': (x - 0.5, z), 'right': (x + 0.5, z)}[opening]
 
 
+# FireRed's arrow warps (pokefirered include/constants/metatile_behaviors.h:74-77): MB_EAST_ARROW_WARP 0x62, MB_WEST_ARROW_WARP 0x63,
+# MB_NORTH_ARROW_WARP 0x64, MB_SOUTH_ARROW_WARP 0x65, by the side of the cell the arrow points to.
+ARROW_WARPS = {0x62: 'right', 0x63: 'left', 0x64: 'up', 0x65: 'down'}
+
+
+def entry_face(entry, opening):
+    """The face a building's door is set on for an entry (`entries`). A door cell (a house's MB_WARP_DOOR, a cave door) is in the building's
+    front: the face is the cell's side the door opens to (`tile_face`). An arrow warp is not: the player stands ON the warp cell and is
+    warped when he walks on the way its arrow points (field_control_avatar.c:825-840 TryArrowWarp, :944-958 IsArrowWarpMetatileBehavior),
+    so the cell is ground in front of the building and the building's face is the cell's side the arrow points to (Saffron's Route 8 gate:
+    (58, 27) is MB_EAST_ARROW_WARP, its gate's west face at x 58.5, not 57.5 over the cell one walks up by)."""
+    side = entry.get('arrow')
+    return tile_face(entry['at'], side if side else opening)
+
+
 def entries(fm, maps):
     """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
     by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
     are one entry (a gate's two cells). Each: dict(at (x, z), cells, map, kind)."""
     out = []
+    behaviours = fm.get('behaviors') or []
+    width = len(fm['tiles'][0])
     for w in fm['warps']:
         to = maps.get(w['map'], {})
         if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
@@ -182,6 +199,31 @@ def entries(fm, maps):
     for e in out:
         e['at'] = (sum(c[0] for c in e['cells']) / len(e['cells']), sum(c[1] for c in e['cells']) / len(e['cells']))
         e['kind'] = scenery_kinds.door_kind(e['map']) or ('house' if maps.get(e['map'], {}).get('indoor') else 'cave')
+        # An entry of arrow warps (every cell the same arrow): the side its arrow points to (`entry_face`); None for any other way in.
+        arrows = {ARROW_WARPS.get(behaviours[z * width + x]) if behaviours else None for x, z in e['cells']}
+        e['arrow'] = arrows.pop() if len(arrows) == 1 else None
+    return out
+
+
+# pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
+ARROW_WARP_STEP = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
+
+
+def cave_exits(fm, maps, cave_maps):
+    """stills10-diglett-entrances-sealed: a cave's ways out FireRed draws in its own wall: each warp on an arrow-warp cell (MB_*_ARROW_WARP) to a
+    map that is no floor of a cave (`cave_maps`, nor one FireRed calls underground). Each is an entry of kind 'cave' whose cell is the wall cell
+    the arrow walks one into (FireRed's exit tiles: the Diglett's Cave entrances' (4, 7)), so the cave mouth stands in that wall and opens onto
+    the warp cell. Each: dict(at, cells, map, kind, warp)."""
+    w = len(fm['tiles'][0])
+    out = []
+    for wp in fm['warps']:
+        x, z = wp['at']
+        step = ARROW_WARP_STEP.get(fm['behaviors'][z * w + x])
+        to = maps.get(wp['map'], {})
+        if step is None or wp['map'] in cave_maps or to.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            continue
+        cell = (x + step[0], z + step[1])
+        out.append(dict(at=cell, cells=[cell], map=wp['map'], kind='cave', warp=(x, z)))
     return out
 
 
@@ -266,7 +308,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
             continue
         tile = tiles[pairs[i]]
         fx, fz = door_face(d)
-        tx, tz = tile_face(tile, d['opening'])
+        tx, tz = entry_face(entry_rows[pairs[i]], d['opening'])
         moves.append((i, tx - fx, tz - fz))
         report['doors'].append(dict(tile=list(tile), opening=d['opening'], move=[round(tx - fx, 3), round(tz - fz, 3)]))
         report['paired'].append((d, tile))
@@ -539,8 +581,9 @@ def fence_runs(fm):
     """FireRed's fence runs (scenery_fit::runs): rows first; a lone cell is a row unless fence goes on above or
     below it. Each run: (along_x, line, from, to)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    rails = fm.get('rails') or ()      # R17: a lane map's rails (lane_fit.rail_cells) are fence, whatever their metatile
     def fence(x, z):
-        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (fm['cells'][z * w + x] & 0x3ff) in FENCES
+        return 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and ((fm['cells'][z * w + x] & 0x3ff) in FENCES or (x, z) in rails)
     out = []
     for z in range(h):
         x = 0
@@ -805,30 +848,39 @@ BUILDING_MIN_AREA = 1.0  # tiles: a smaller cluster of building parts (a mailbox
 
 
 def building_boxes(mat_tris):
-    """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes: triangles of building
-    materials (kind building in letsgo_kinds.json) clustered by touching boxes. `mat_tris`: [(node path, material,
-    triangle)]."""
+    """The ground footprints (x0, x1, z0, z1) of the buildings drawn by an area's scenes, each with `top`, the highest point
+    of its triangles (the roof's ridge, in the frame of the height grid: the triangles are those of the written models, as
+    the game draws them): triangles of building materials (kind building in letsgo_kinds.json) clustered by touching boxes.
+    D-862: the game's camera boom takes a building as solid up to its top and lifts the eye over the roof.
+    `mat_tris`: [(node path, material, triangle)]. Returns [(x0, x1, z0, z1, top)]."""
     boxes = []
     for _, mat, tri in mat_tris:
         if not mat or scenery_kinds.kind(mat) != 'building':
             continue
-        b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri)]
+        b = [min(v[0] for v in tri), max(v[0] for v in tri), min(v[2] for v in tri), max(v[2] for v in tri), max(v[1] for v in tri)]
         hit = [o for o in boxes if b[0] <= o[1] + 0.05 and b[1] >= o[0] - 0.05 and b[2] <= o[3] + 0.05 and b[3] >= o[2] - 0.05]
         for o in hit:
             boxes.remove(o)
-            b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3])]
+            b = [min(b[0], o[0]), max(b[1], o[1]), min(b[2], o[2]), max(b[3], o[3]), max(b[4], o[4])]
         boxes.append(b)
     return [tuple(round(v, 3) for v in b) for b in boxes if (b[1] - b[0]) * (b[3] - b[2]) >= BUILDING_MIN_AREA]
 
 
+def body_boxes(mats_by_scene):
+    """CM-1: the ground footprints of the buildings' bodies: `building_boxes` of every scene but a cave mouth's (`mouth` in its
+    manifest entry), whose cells stay the rock cells FireRed draws round the door. `mats_by_scene`: [(scene entry, [(node path,
+    material, triangle)])]."""
+    return building_boxes([t for s, ts in mats_by_scene if not s.get('mouth') for t in ts])
+
+
 def building_cells(fm, boxes):
     """The cells the buildings show: each whose centre a box holds, and each cell of FireRed's house and lab props that
-    a box reaches into (the building stands on its own cells, WR-3)."""
+    a box reaches into (the building stands on its own cells, WR-3). `boxes`: building_boxes' (x0, x1, z0, z1, top)."""
     out = set()
     props = [p for p in fm.get('props', []) if p.get('kind') in ('house', 'lab')]
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
-            for x0, x1, z0, z1 in boxes:
+            for x0, x1, z0, z1, _top in boxes:
                 if x0 <= x <= x1 and z0 <= z <= z1:
                     out.add((x, z))
                 elif (x0 < x + 0.5 and x1 > x - 0.5 and z0 < z + 0.5 and z1 > z - 0.5) and any(

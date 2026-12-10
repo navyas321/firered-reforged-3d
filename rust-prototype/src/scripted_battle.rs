@@ -124,7 +124,7 @@ pub(super) fn beats(row: &Row, foe: &str) -> Vec<Beat> {
         Beat::View(View::Main),
         Beat::Fx(Fx::WhiteFade),
         Beat::Cry(1, CryMode::Normal),
-        Beat::Message(format!("Wild {} appeared!", foe.to_uppercase()), row.appeared_frames / 60.),
+        Beat::Message(format!("Wild {} appeared!", foe.to_uppercase()), row.appeared_frames),
         Beat::Line(row.question.into()),
         Beat::Choose,
     ]
@@ -353,6 +353,7 @@ mod tests {
         .init_resource::<super::super::battle_stage::Stages>()
         .init_resource::<super::super::follow_field::Follow>()
         .init_resource::<super::super::screens_up::ScreensUp>()
+        .init_resource::<super::super::field_hud::BoxPrinter>()
         .insert_resource(super::super::models::Catalog::empty(server))
         .add_systems(Update, (super::super::sound_device::advance, field_screen::update, super::super::battle_screen::controls, drive, super::super::battle_director::run).chain());
         let mut played = Played { saw_battle: false, lines: Vec::new(), bags: (false, false), ended: false, diffs: Vec::new() };

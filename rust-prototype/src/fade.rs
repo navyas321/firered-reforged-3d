@@ -14,7 +14,7 @@ pub const LIFT: f32 = 0.25;
 /// one never traps the player: the lift starts, and the person appears when ready (no block stands in for it).
 pub const MODELS_HOLD_MAX: f32 = 2.0;
 /// Outdoors, the people this near the player (cells) are in the picture and held for; indoors every person is.
-const VIEW_CELLS: f32 = 14.;
+pub(super) const VIEW_CELLS: f32 = 14.;
 /// A frame slower than this is still the new place being built.
 const SLOW_FRAME: f32 = 0.025;
 /// Frames drawn at a normal pace before the lift starts.
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn the_darkness_waits_for_the_scenes_placed_and_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
-        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
+        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, ..Default::default() };
         let mut placed = None;
         assert!(!placed_and_up(2, &mut placed, &at(10, false)) && placed.is_none(), "two scenes not placed");
         assert!(!placed_and_up(0, &mut placed, &at(11, false)) && placed == Some(11), "all placed this frame: not on the GPU yet");

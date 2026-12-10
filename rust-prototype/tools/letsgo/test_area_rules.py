@@ -117,6 +117,18 @@ def test_nothing_covers_a_way_in():
     assert out[0].get('source') is None or not area_rules.reaches(fm, crown, 0, 0, out[0]['scale'], ground, None, area_rules.ways_in(fm)), out
 
 
+def test_no_fill_stands_on_the_cell_an_arrow_warp_leads_into():
+    """stills10-diglett-entrances-sealed: a blocked cell with nothing covering it, that an arrow warp leads into, gets no fill (Victory Road's ways out)."""
+    fm = made_map(['.X'], tree_metatiles=[5])
+    fm['cells'] = [0, 5]
+    w = len(fm['tiles'][0])
+    fm['behaviors'] = [0x62, 0]                     # MB_EAST_ARROW_WARP on cell (0, 0): one walks east into (1, 0)
+    fm['warps'] = [dict(at=[0, 0], map='outside')]
+    wide = dict(kind='tree', parts=[part('tree', (5, 5), size=0.4)], centre=(5, 5))
+    out = area_rules.fill(fm, [[1.0, 0.0]], [('own', [wide])], [], lambda x, z: 0.0)
+    assert out == [dict(cell=[1, 0], kind='tree', source=None, dropped=True)], out
+
+
 def test_a_crown_above_head_height_stands_on_nothing():
     # SF-5a: a flat crown 2 cells up over a path cell stands on nothing; the same at 1 cell up stands there.
     high = ((-0.5, 2.0, -0.5), (0.5, 2.0, -0.5), (0.0, 2.0, 0.5))
@@ -179,3 +191,71 @@ def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     for m in (fm, dict(fm, id='vermilion')):
         assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
+
+
+def test_every_firered_way_out_is_open():
+    """stills10-diglett-entrances-sealed, on the real world.json: the cell every arrow warp of every map leads into (FireRed's way out, drawn open in
+    its wall) is a way in (area_rules.ways_in), so no fill stands on it; a cave's six ways out are entries of kind 'cave' at exactly those cells.
+    Skipped without the world (CI makes it first)."""
+    import register_areas
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        print('skipped:', e)
+        return
+    n = 0
+    for mid, fm in maps.items():
+        w = len(fm['tiles'][0])
+        ways = area_rules.ways_in(fm)
+        for wp in fm['warps']:
+            step = world_fit.ARROW_WARP_STEP.get(fm['behaviors'][wp['at'][1] * w + wp['at'][0]])
+            if step is not None:
+                n += 1
+                assert (wp['at'][0] + step[0], wp['at'][1] + step[1]) in ways, (mid, wp['at'])
+    assert n > 0
+    caves = {'mt_moon_1f', 'mt_moon_b1f', 'mt_moon_b2f', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'digletts_cave_north_entrance', 'digletts_cave_b1f',
+             'digletts_cave_south_entrance', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f'}
+    exits = {mid: [(e['warp'], e['at'], e['map'], e['kind']) for e in world_fit.cave_exits(maps[mid], maps, caves)] for mid in sorted(caves)}
+    assert exits['digletts_cave_north_entrance'] == [((4, 6), (4, 7), 'route2', 'cave')]
+    assert exits['digletts_cave_south_entrance'] == [((4, 6), (4, 7), 'route11', 'cave')]
+    assert exits['mt_moon_1f'] == [((18, 37), (18, 38), 'route4', 'cave')]
+    assert exits['rock_tunnel_1f'] == [((18, 37), (18, 38), 'route10', 'cave')]
+    assert exits['victory_road_1f'] == [((11, 20), (11, 21), 'route23', 'cave')]
+    assert exits['victory_road_2f'] == [((48, 12), (48, 13), 'route23', 'cave')]
+    assert not any(exits[m] for m in caves - {'digletts_cave_north_entrance', 'digletts_cave_south_entrance', 'mt_moon_1f', 'rock_tunnel_1f',
+                                             'victory_road_1f', 'victory_road_2f'})
+
+
+def test_a_fill_is_judged_by_the_triangles_it_emitted_not_by_the_nearest_fill_cell():
+    """saffron-16-10-tree-fill (Saffron (16,10) was covered 0.62 by a tree fill the check had not dropped): two adjacent fills and a third scene share the
+    walkable cell (16,10). Fill A's wide crown (cell (16,8)) reaches over it, its middle nearer fill B's cell (17,8); B's own crown stands
+    nowhere near. The fill to drop is A: the cell is clear once A's triangles are gone, and B (which never touched the cell) stays."""
+    import import_letsgo_field as imp
+    rows = ['X' * 24 for _ in range(14)]
+    rows[10] = rows[10][:16] + '.' + rows[10][17:]
+    fm = made_map(rows)
+    crown_a = [[(15.5, 1.0, 9.5), (19.5, 1.0, 10.0), (15.5, 1.0, 10.5)]]
+    crown_b = [[(17.2, 1.0, 7.8), (17.8, 1.0, 7.8), (17.8, 1.0, 8.4)]]
+    other = [[(15.5, 1.0, 10.3), (16.5, 1.0, 10.3), (16.5, 1.0, 10.5)]]
+    half = world_fit.SUB * world_fit.SUB / 2
+    on_cell = lambda tris: {s for t in tris for s in world_fit.low_samples(t, 0.0, world_fit.HEAD) if (s[0] // world_fit.SUB, s[1] // world_fit.SUB) == (16, 10)}
+    assert len(on_cell(crown_a)) >= half and len(on_cell(other)) > 0 and not on_cell(crown_b)       # A alone covers the cell, B not at all
+    tris = [((16, 8), t) for t in crown_a] + [((17, 8), t) for t in crown_b]
+    dropped = imp.fills_on_ways(fm, lambda x, z: 0.0, set(), other, tris)
+    assert dropped == {(16, 8)}, dropped
+    left = [t for cell, t in tris if cell not in dropped]
+    assert len(on_cell(left + other)) < half
+
+
+def test_cull_takes_nothing_whose_middle_stands_on_a_cell_firered_blocks():
+    # Route 17 (second reviewer): a piece is taken away only where FireRed's cell is walkable. A fence with no FireRed fence run
+    # on a blocking cell stays; a tree on a blocking cell stays even when its triangles reach a walkable cell beside it.
+    fm = made_map(['X.', 'X.'])
+    fence = part('fence', (0, 0), ('area02_fence1',), size=0.45)
+    big_tree = part('tree', (0, 1), ('area02_tree1_tree_miki',), size=0.9)
+    gone, kept, n = area_rules.cull([fence, big_tree], fm, lambda x, z: 0.0)
+    assert gone == set() and n == 0 and len(kept) == 2, (gone, n, len(kept))
+    # the same fence on a walkable cell, still with no run to fit, goes
+    fm2 = made_map(['.X', '.X'])
+    gone, kept, n = area_rules.cull([fence], fm2, lambda x, z: 0.0)
+    assert n == 1 and gone == {fence['key']}, (gone, n)

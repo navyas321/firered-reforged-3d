@@ -239,6 +239,8 @@ pub(super) struct BattleFlowSmoke {
     money_before: u32,
     stage: Stage,
     case: usize,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// The case being timed and the frame it began on: the time limit is each case's own.
     timed_case: Option<usize>,
@@ -413,11 +415,15 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
-    (ball_models, marks, dex_page): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>),
+    (ball_models, marks, dex_page, loading): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>, super::smoke_clock::Loading),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
         return;
     }
     sm.ball_model_exists |= !ball_models.is_empty();
@@ -436,7 +442,7 @@ pub(super) fn drive(
         let case_name = sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default();
         sm.beat_log.push((case_name, director.player.beat_name(), clocks.0.delta_secs(), clocks.1.relative_speed(), director.player.last_step.0, director.player.last_step.1));
     }
-    sm.frames += 1;
+    sm.frames = sm.clock.counted;
     sm.stage_frames += 1;
     // WS-11a: the case's timeline, each sound as it is asked for (no device opens in a hidden run: it is recorded,
     // never played) and each line as the director shows it.
@@ -606,10 +612,13 @@ pub(super) fn drive(
             shot(&mut c, sm, "trainer-prize-waits".into());
         }
     }
+    // TEXT SPEED: a picture of the box is taken only once its line is printed (the battle printer's own done state, talk::battle_printing); the 30-frame
+    // counts below (older than TEXT SPEED) start only then.
+    let printed = !firered_native_prototype::talk::battle_printing();
     if director.waiting_for_button() {
         let oak = director.player.shown.last().is_some_and(|l| l.starts_with("OAK:"));
         let pictured = sm.shots.iter().any(|n| n.starts_with("oak-wait"));
-        if oak && !pictured {
+        if oak && !pictured && printed {
             sm.oak_wait += 1;
             if sm.oak_wait == 30 {
                 shot(&mut c, sm, format!("oak-wait-{tag}"));
@@ -617,7 +626,7 @@ pub(super) fn drive(
         }
         // BL-3234: the benched Pokemon's level-up line waits for the button like the battler's own (the same string id).
         let team_level = case == Case::TeamShare && director.player.shown.last().is_some_and(|l| l.replace('\n', " ").starts_with("PIDGEY grew to"));
-        if team_level {
+        if team_level && printed {
             sm.team_wait += 1;
             if sm.team_wait == 30 {
                 shot(&mut c, sm, "teamlevel-wait".into());
@@ -625,7 +634,7 @@ pub(super) fn drive(
         }
         // A plain waiting line is held up once for a picture of the box with the button's cue in its corner.
         let line_pictured = sm.shots.iter().any(|n| n.starts_with("line-wait"));
-        if !oak && !line_pictured && !team_level {
+        if !oak && !line_pictured && !team_level && printed {
             sm.line_wait += 1;
             if sm.line_wait == 30 {
                 shot(&mut c, sm, format!("line-wait-{tag}"));
@@ -675,7 +684,7 @@ pub(super) fn drive(
     if matches!(case, Case::Catch | Case::CatchFull | Case::Mark | Case::Ball) {
         let last = director.player.shown.last().cloned().unwrap_or_default();
         for (i, (name, now)) in [("gotcha", last.starts_with("Gotcha!")), ("data-line", last.contains("data was")), ("pc-line", last.contains("was transferred to"))].into_iter().enumerate() {
-            if now && director.player.shown.len() > 1 {
+            if now && director.player.shown.len() > 1 && printed {
                 sm.line_pic[i] += 1;
                 if sm.line_pic[i] == 30 {
                     shot(&mut c, sm, format!("{tag}-{name}"));

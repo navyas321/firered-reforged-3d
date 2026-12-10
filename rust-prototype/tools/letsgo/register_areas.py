@@ -32,7 +32,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import gfpak, gfbmdl, scenery_kinds  # noqa: E402
+import game_data, gfpak, gfbmdl, scenery_kinds  # noqa: E402
 from gf2glb import decode_vertices  # noqa: E402
 
 TABLE = os.path.join(HERE, 'letsgo_roots.json')
@@ -42,12 +42,24 @@ HIGH = 25.0           # standing: more than a quarter cell above the ground (wor
 STRIP = 10
 BAND_REACH = 0.2
 TOLERANCE = 0.25      # a quarter cell
+
+
+def lane_maps():
+    """R17: the maps whose model is fitted to FireRed's lane (import_letsgo_field MAPS `lane`): no chain is taken from them."""
+    import import_letsgo_field
+    return {m for m, v in import_letsgo_field.MAPS.items() if v.get('lane')}
+
+
 SETTLE = 3.0          # SF-2b: a chained model settles on its own best registration within 3 cells
 
 
+def world_path():
+    """FireRed's world.json: the game's one data set (FR3D_GAME_DATA), else this tree's data folder."""
+    return game_data.data_file('world.json', os.path.join(HERE, '..', '..'))
+
+
 def world():
-    path = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
-    return {m['id']: m for m in json.load(open(path, encoding='utf-8'))['maps']}
+    return {m['id']: m for m in json.load(open(world_path(), encoding='utf-8'))['maps']}
 
 
 def load_model(romfs, area, name):
@@ -60,9 +72,11 @@ def materials(m):
     return sorted({m['materials'][p['material']]['name'] or '' for g in m['groups'] for p in m['meshes'][g['mesh']]['polys']})
 
 
-def is_cave(fm, m):
-    """SF-10: a cave is a map nothing joins to by a FireRed connection whose model has no tree."""
-    return not fm['connections'] and not any(scenery_kinds.kind(n) == 'tree' for n in materials(m))
+def is_cave(fm):
+    """SF-10: a cave is a map FireRed's own header calls underground (MAP_TYPE_UNDERGROUND, pokefirered include/constants/map_types.h:8; for
+    example data/maps/SeafoamIslands_1F/map.json:9 `"map_type": "MAP_TYPE_UNDERGROUND"`). Seafoam's floors showed why it is not read
+    from the model: their shadow tables (`shadowtable02_t`) are of the tree kind's names, so a "no tree" test called them open ground."""
+    return fm['map_type'] == 'MAP_TYPE_UNDERGROUND'
 
 
 def triangles(m):
@@ -133,7 +147,7 @@ def raster(m, cave):
     # fences and props do not vote: each building is moved onto its own entry anyway (WR-10).
     ground = np.full((H, W), -1e9)
     for name, _, tp in tris:
-        if scenery_kinds.kind(name) in ('ground', 'paving'):
+        if scenery_kinds.kind(name, cave) in ('ground', 'paving'):
             c = cells(tp)
             if c is not None:
                 np.maximum.at(ground, (c[0], c[1]), c[2])
@@ -141,7 +155,7 @@ def raster(m, cave):
     g = _fill(ground, valid)
     layers = {k: np.zeros((H, W), dtype=bool) for k in ('block', 'water', 'walk')}
     for name, _, tp in tris:
-        k = scenery_kinds.kind(name)
+        k = scenery_kinds.kind(name, cave)
         if k == 'water' or k == 'walk':
             c = cells(tp)
             if c is not None:
@@ -225,12 +239,15 @@ def search(r, fm, cave):
     tx0, tx1 = span(mx0, mx1, w)
     tz0, tz1 = span(mz0, mz1, h)
     best = None
-    for tx in np.arange(math.floor(tx0), tx1 + 1e-9, 1.0):
-        for tz in np.arange(math.floor(tz0), tz1 + 1e-9, 1.0):
+    # A cave model's own grid: its vertices lie on multiples of 100 units, one cell, and FireRed's cell edges lie at k - 0.5, so a cave's root
+    # is a whole cell plus a half on both axes (Mt. Moon 1F (-0.5, -0.5), Rock Tunnel (-5.5, -5.5)): no finer step is the model's own.
+    lo_x, lo_z = (math.floor(tx0) + 0.5, math.floor(tz0) + 0.5) if cave else (math.floor(tx0), math.floor(tz0))
+    for tx in np.arange(lo_x, tx1 + 1e-9, 1.0):
+        for tz in np.arange(lo_z, tz1 + 1e-9, 1.0):
             s = score(r, fm, (tx, tz), cave)
             if best is None or s > best[0] + 1e-12:
                 best = (s, tx, tz)
-    for _ in range(2):
+    for _ in range(0 if cave else 2):
         s0, bx, bz = best
         for dx in np.arange(-1.0, 1.0 + 1e-9, 0.25):
             for dz in np.arange(-1.0, 1.0 + 1e-9, 0.25):
@@ -257,8 +274,8 @@ def carry(mdl, placed, maps):
 
 
 def settle(r, fm, start, cave, reach=SETTLE):
-    """SF-2b: the best registration within each cells of a chained starting place: at 1 cell, then at a quarter
-    cell round the best, never further than each from the start."""
+    """SF-2b: the best registration within `reach` cells of a chained starting place: at 1 cell, then at a quarter
+    cell round the best, never further than `reach` from the start."""
     sx, sz = start
     best = (score(r, fm, start, cave), sx, sz)
     steps = np.arange(-reach, reach + 1e-9, 1.0)
@@ -267,7 +284,7 @@ def settle(r, fm, start, cave, reach=SETTLE):
             s = score(r, fm, (sx + dx, sz + dz), cave)
             if s > best[0] + 1e-12:
                 best = (s, sx + dx, sz + dz)
-    for _ in range(2):
+    for _ in range(0 if cave else 2):  # a cave's root stays on the model's own cell grid (see search)
         _, bx, bz = best
         for dx in np.arange(-1.0, 1.0 + 1e-9, 0.25):
             for dz in np.arange(-1.0, 1.0 + 1e-9, 0.25):
@@ -353,7 +370,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
     for row in rows:
         fm = maps[row['map']]
         m = load_model(romfs, row['area'], row['model'])
-        cave = is_cave(fm, m)
+        cave = is_cave(fm)
         r = raster(m, cave)
         s, tx, tz = search(r, fm, cave)
         sharp = sharpness(r, fm, (tx, tz), cave)
@@ -370,7 +387,7 @@ def register(romfs, rows, log=print, released=None, fixed=None):
         def expand():
             while queue:
                 frm = queue.pop(0)
-                for c in maps[frm]['connections']:
+                for c in ([] if frm in lane_maps() else maps[frm]['connections']):
                     to = next((mdl for mdl in frame if mdl['map'] == c['map'] and mdl['map'] not in placed), None)
                     if to is None:
                         continue
@@ -437,6 +454,19 @@ def register(romfs, rows, log=print, released=None, fixed=None):
         placed[anchor['map']] = anchor
         queue.append(anchor['map'])
         expand()
+    # D-890/D-892: a cave floor of `rows` stands where Let's Go's own placement and FireRed's warps put it (cave_arrival.py), never where a score
+    # found it. The walk runs over every cave floor of the table (the shipped ones too, only to place their neighbours); only the new floors take
+    # their root from it (a shipped row never moves).
+    if any(mdl['_cave'] for mdl in models):
+        import cave_arrival
+        cave_rows = [dict(map=p['map'], model=p['model']) for p in pinned if p.get('cave')] + [dict(map=mdl['map'], model=mdl['model']) for mdl in models if mdl['_cave']]
+        other = [dict(map=p['map'], model=p['model']) for p in pinned if not p.get('cave')] + [dict(map=mdl['map'], model=mdl['model']) for mdl in models if not mdl['_cave']]
+        arrival = cave_arrival.arrival_roots(cave_arrival.zone_warps(romfs), maps, cave_rows, other, log=log)      # a floor it cannot place stops the import, named
+        for mdl in models:
+            if mdl['_cave']:
+                tx, tz, how = arrival[mdl['map']]
+                mdl['root'], mdl['how'] = (tx, tz), how
+                log(f"{mdl['map']} {mdl['model']}: root ({tx}, {tz}) by {how}")
     # CE-8: the models of one area folder share one frame, so a map drawn by several of them that no chain reached stands them all on ONE root:
     # the sharpest registration's (each one's own registration is a noisy estimate of the same root; route 12's three models differed by 8 cells).
     for mid in dict.fromkeys(mdl['map'] for mdl in models):

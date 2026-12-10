@@ -43,6 +43,8 @@ fn witnesses() -> Vec<(&'static str, &'static str, fn())> {
         ("egg_cycles", "breeding::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row", crate::breeding::tests::a_flame_body_halves_the_egg_cycle_only_under_the_egg_cycles_row),
         ("master_trainers", "rules_parity::master_trainers", master_trainers),
         ("day_night", "rules_parity::day_and_night", day_and_night),
+        ("text_speed", "core::text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default", crate::core::rules_tests::text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default),
+        ("text_speed", "rules_parity::text_speed_prints", text_speed_prints),
         ("no_hms", "field_move::a_technique_is_on_only_with_its_badge_and_its_hm", crate::field_move::tests::a_technique_is_on_only_with_its_badge_and_its_hm),
         ("shiny_odds", "shiny::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds", crate::shiny::tests::the_shiny_test_is_fire_reds_and_the_rules_choose_the_odds),
         ("modern_extras", "field::oaks_aide_on_route_11_gives_the_judge_under_modern_only", crate::field::tests::oaks_aide_on_route_11_gives_the_judge_under_modern_only),
@@ -292,6 +294,32 @@ fn extra_legends() {
         st.events.flag_set(crate::encounter::FLAG_SYS_NATIONAL_DEX);
         assert_eq!(crate::mew_truck::dock_open(&st), open, "{rules:?}");
     }
+}
+
+/// TEXT SPEED (row text_speed): the presets' values, played on a real message.
+fn text_speed_prints() {
+    // TEXT SPEED on a real field message (the first page of PalletTown_Text_CanStoreItemsAndMonsInPC, as the game's own field data has it) through the game's printer
+    // (`talk::Typed::run`, the frame clock the field box uses) at the speed each preset gives: a letter a frame under Modern (FAST), four frames a letter under
+    // FireRed original (MID, sTextSpeedFrameDelays).
+    let field = crate::field::Data::source();
+    let raw = field.text(field.label("PalletTown_Text_CanStoreItemsAndMonsInPC").unwrap()).unwrap();
+    let page = raw.trim_end_matches('$').split("\\p").next().unwrap().to_string();
+    assert_eq!(page, "Technology is incredible!", "the field's own first page of the message");
+    let letters = page.chars().count();
+    // The box after each frame, from the first: letter n is on the box on frame (n - 1) * delay (counted from 0).
+    let frames_a_letter = |rules: Rules| {
+        let mut t = crate::talk::Typed::default();
+        let speed = rules.text_speed();
+        let mut boxes = vec![t.run(1, 0, &page, 1, speed, false, false)];
+        while !t.done() {
+            boxes.push(t.run(1, 0, &page, 1, speed, false, false));
+        }
+        assert_eq!(boxes.last().unwrap(), &page, "the whole page ends on the box");
+        let at = |n: usize| boxes.iter().position(|b| b.chars().count() == n).unwrap_or_else(|| panic!("letter {n} never on the box"));
+        (at(letters) - at(letters - 1), at(2) - at(1))
+    };
+    assert_eq!((frames_a_letter(Rules::modern()), frames_a_letter(Rules::firered())), ((1, 1), (4, 4)), "Modern: a letter a frame; FireRed original: four frames a letter");
+    assert_eq!((crate::talk::FAST, crate::talk::MID), (1, 4));
 }
 
 /// STATS ST-3: the most EVs one stat can hold is FireRed's 255 with FireRed original's rules and 252 with Modern's (the last three could never add a point).

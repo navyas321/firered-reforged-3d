@@ -229,8 +229,8 @@ function Use-Table([scriptblock]$Do) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-table')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-        if (-not $got) { throw 'playtest: the table was held by another process for a minute' }
+        # No time limit: a holder keeps the table for one read-and-save only, and a holder that dies releases it (an abandoned mutex is ours).
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }
         $t = Read-Table
         Repair-Table $t
         Update-Starts $t
@@ -637,6 +637,9 @@ if ($RunOne) {
     $run = $null
     try {
         $args2 = @{ Mode = $s.mode; Arguments = @($s.arguments); TimeoutSeconds = [int]$s.timeout }
+        # The clock counts from the game's first life sign (it writes story-progress.json while it lives), not from the process start: a game that starts slowly on a loaded PC is not timed for its start.
+        # (A build from before this knob has a runner without it: it keeps its clock from the start.)
+        if ($s.mode -eq 'story-smoke' -and (Get-Command $s.runsmoke).Parameters.ContainsKey('ClockFromFile')) { $args2.ClockFromFile = 'story-progress.json' }
         if ($s.no_result) { $args2.NoResult = $true }
         if ($s.standin) {
             $shell = (Get-Command powershell.exe).Source
@@ -1008,6 +1011,20 @@ function Get-BuildStamp([string]$ExePath = '') {
     }
     return $script:Stamps[$ExePath]
 }
+# A check that runs no game has no exe to read a stamp from (and the worktree's release exe, if any, is not the code the check runs): what it ran on is the
+# worktree's own clean commit. A worktree with uncommitted changes to tracked files is refused: the row would name code that is not what ran.
+function Get-WorktreeCommit {
+    $oldErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $dirty = @(& git -C $Wt status --porcelain --untracked-files=no 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "git status in $Wt failed: $($dirty -join ' ')" }
+        $sha = (& git -C $Wt rev-parse HEAD 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "git rev-parse HEAD in $Wt failed: $sha" }
+    } finally { $ErrorActionPreference = $oldErr }
+    if ($dirty.Count) { throw "the worktree $Wt has uncommitted changes ($($dirty.Count) tracked file(s), first: $("$($dirty[0])".Trim())); commit them first, so the row names the code it ran on" }
+    return $sha
+}
 # A job names its own worktree, exe and import: a proof of a pull request's build and a leg of the round's build can share a hold.
 function New-Job([hashtable]$H) {
     $job = [pscustomobject]$H
@@ -1245,8 +1262,18 @@ function Save-RunMedia($Oc, [string]$RecId) {
     try {
         try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }   # no limit: index.json is never written without the lock
         $idx = Join-Path $MediaDir 'index.json'
-        $cur = Read-Json $idx
-        $all = if ($cur) { @($cur) } else { @() }
+        # An index that is not there yet starts a new one. One that is there and cannot be read (locked, empty, cut off in the middle, not JSON)
+        # stops the save by name and is kept as it is: writing it back with only this run's rows would lose every earlier row without a word
+        # (read-781, find media-index-silent-wipe). The pictures are already copied; the next save lists them once the index is mended.
+        $all = @()
+        if (Test-Path -LiteralPath $idx) {
+            try {
+                $text = [IO.File]::ReadAllText($idx, [Text.Encoding]::UTF8)
+                $cur = ConvertFrom-Json $text
+                if (-not $text.TrimStart().StartsWith('[')) { throw 'it holds no list of rows' }   # by the text: 5.1 returns a list whole, 7 one row at a time
+            } catch { throw "index.json cannot be read ($($_.Exception.Message)): $idx is kept as it is and the rows of this run are not listed" }
+            $all = if ($null -eq $cur) { @() } else { @($cur) }
+        }
         Save-Json $idx (@($all) + @($rows)) 6
     } finally { if ($got) { $m.ReleaseMutex() }; $m.Dispose() }
 }
@@ -1789,7 +1816,13 @@ function Invoke-ProveCheck($Found, $Rr) {
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
-    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
+    $ranOn = ''
+    if ($isTest) {
+        try { $ranOn = Get-WorktreeCommit }
+        catch { Say "PROVE $($rec.id): NOT DECIDED, $($_.Exception.Message); the record stays"; return }
+    } else { $ranOn = Get-BuildStamp $buildExe }
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = $ranOn; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
     # The check did not run to its end: nothing is proved either way, and the record stays as it is.
     if ($o.lost) { Say "PROVE $($rec.id): NOT DECIDED, the graphics device was lost ($($o.record)); the record stays"; return }
@@ -2696,7 +2729,7 @@ function Invoke-Check {
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = (Get-BuildStamp ''); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }
@@ -2707,7 +2740,18 @@ function Invoke-Check {
             continue
         }
         $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
-        if (-not $isTest) { $build.exe = (Get-ExePath) }
+        if ($isTest) {
+            # No game: the commit it ran on is the worktree's own, clean. A dirty worktree is not a result and the row keeps what it had.
+            $build.exe = ''
+            try { $build.commit = Get-WorktreeCommit }
+            catch {
+                Say "${cid}: NOT A RESULT, $($_.Exception.Message)"
+                continue
+            }
+        } else {
+            $build.exe = (Get-ExePath)
+            $build.commit = Get-BuildStamp $build.exe
+        }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
         $o = $null
         try { $o = Invoke-OneCheck $rr $build }

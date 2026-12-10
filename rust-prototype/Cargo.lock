@@ -2059,6 +2059,7 @@ version = "0.18.6"
 dependencies = [
  "bevy",
  "bevy_hanabi",
+ "naga",
  "serde",
  "serde_json",
  "ttf-parser 0.21.1",

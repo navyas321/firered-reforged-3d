@@ -29,6 +29,13 @@ use firered_native_prototype::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// How long the line of a save's success stays after it has been printed: SetSaveDialogDelayTo60Frames (start_menu.c 668, called at 813 by SaveDialogCB_PrintSaveResult)
+/// and SaveDialog_Wait60FramesOrAButtonHeld (671-687) count 60 game frames. Not counted here: the jingle (SE_SAVE, 829) and the A button that ends it early.
+pub const SAVE_LINE_FRAMES: f32 = 60.;
+/// A note that is no save's success (a save's error, which FireRed holds for 60 frames and then for A: SaveDialog_Wait60FramesThenCheckAButtonHeld, 849; a
+/// rules change; a notice): 240 game frames, as long as the 4 seconds it was.
+pub const NOTE_FRAMES: f32 = 240.;
+
 /// V3-5: the line when a save could not be read and its previous file was loaded instead.
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
@@ -97,7 +104,8 @@ pub(super) struct Session {
     /// after V3-3's question, and then nothing of it is left. None for a new game.
     loaded_from: Option<PathBuf>,
     pub error: String,
-    /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
+    /// One line for the text box and the game frames it still shows ("RED saved the game."): counted by `count_notice_down` in the game's own frames
+    /// (59.7 a second at game speed 1), not in the seconds of the clock on the wall.
     pub notice: Option<(String, f32)>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
     pub autosave: bool,
@@ -289,13 +297,22 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     if let Some(line) = settle_starter(data, &actor_data, &mut saved.state) {
         eprintln!("{line}");
     }
-    for (map_id, templates) in &saved.actors {
+    for (map_id, templates) in &mut saved.actors {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
         let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
+        // A person a later version moved to another map or took out (the two Alolan traders left the Cerulean Center for the badge house
+        // in 0.17.5) is a saved template for an object the map no longer has: `Actors::load` gives a template to the object it names and
+        // to no other, so it holds nothing the game can use. It is left out; every template that remains is still checked.
+        templates.retain(|t| {
+            let known = definitions.objects.iter().any(|o| o.local_id == t.local_id);
+            if !known {
+                eprintln!("[saves] the saved person {} of {map_id} is not in that map any more (a later version moved or removed it): left out", t.local_id);
+            }
+            known
+        });
         let mut ids = std::collections::HashSet::new();
-        for t in templates {
+        for t in templates.iter() {
             if !ids.insert(t.local_id)
-                || !definitions.objects.iter().any(|o| o.local_id == t.local_id)
                 || t.at.0 < 0
                 || t.at.1 < 0
                 || t.at.0 >= map.width() as i32
@@ -459,7 +476,7 @@ impl Session {
                     // V3-5: tried from its one previous file; that file stays the guard until a save succeeds.
                     match previous_of(&session.path).and_then(|p| read_save(&p, &session.data, world).ok()) {
                         Some(saved) => {
-                            session.notice = Some((DAMAGED_LINE.into(), 8.));
+                            session.notice = Some((DAMAGED_LINE.into(), 480.));
                             Some(saved)
                         }
                         None => {
@@ -562,6 +579,7 @@ impl Session {
         let party: Vec<(u16, u32, u16)> = saved.state.party.iter().map(|m| (m.species, m.personality, m.hp)).collect();
         game.mount = saved.exploration_fixture.mount.filter(|m| m.still_ridden(&party) && world.map(&game.map).allow_cycling);
         game.elevation = world.map(&game.map).elevation(game.position);
+        game.previous = (game.map.clone(), game.position);   // a loaded player is set down: previous coords are the current ones (FireRed sets both)
         // The scripts-off Route 1 Potion is in the real bag; only its "picked up" mark goes to the field.
         if saved.state.events.flag_get(0x230) {
             game.flags.insert("FLAG_GOT_POTION_ON_ROUTE_1".into());
@@ -575,7 +593,7 @@ impl Session {
         // A save from before 0.6.0 has no rules: it moves to Modern, and says so once (RULES 2a).
         if self.state.rules.is_none() {
             self.state.rules = Some(firered_native_prototype::core::Rules::modern());
-            self.notice = Some((RULES_LINE.into(), 8.));
+            self.notice = Some((RULES_LINE.into(), 480.));
         } else if let Some(rules) = self.state.rules.as_mut() {
             // A save from 0.6.0 has no AUTOSAVE row: it takes its preset's value, and says so once if on.
             let autosave = rules.fill_missing() && rules.autosave();
@@ -587,7 +605,7 @@ impl Session {
             let poison_field = rules.fill_poison_field();
             let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE), (catch_formula, CATCH_FORMULA_LINE), (poison_field, POISON_FIELD_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
             if !lines.is_empty() {
-                self.notice = Some((lines.join(" "), 8.));
+                self.notice = Some((lines.join(" "), 480.));
             }
         }
         self.autosave = self.state.rules().autosave();
@@ -810,6 +828,37 @@ pub(super) fn recovery_path(save: &Path) -> PathBuf {
     }
 }
 
+/// The game time one update feeds the game's clock, as main.rs feeds its ticks (`s.accumulator`): a replay gives one frame (1 / TICK_HZ) whatever the game
+/// speed, otherwise the wall clock's delta cut at a quarter of a second (a slow screen) and scaled by the game speed.
+pub(super) fn game_time_of(replay: bool, delta: f64, speed: f64) -> f64 {
+    if replay { 1. / super::TICK_HZ } else { delta.min(0.25) * speed }
+}
+
+/// The game frames in `game_time` seconds of the game's clock (a frame is 1 / TICK_HZ), with the part of a frame not yet over kept in `carry`.
+pub(super) fn game_frames_in(carry: &mut f64, game_time: f64) -> u32 {
+    let frame = 1. / super::TICK_HZ;
+    *carry += game_time;
+    let frames = (*carry / frame).floor();
+    *carry -= frames * frame;
+    frames as u32
+}
+
+/// The text box note's life, counted in game frames: it goes when its frames are used up, whatever the wall clock did meanwhile. While the box is still
+/// printing the line (`printing`), its frames are not counted: FireRed waits after the print (start_menu.c 818-829), not during it. At game speed 4 the
+/// frames pass four times as fast, as the game's do.
+pub(super) fn count_notice_down(notice: &mut Option<(String, f32)>, carry: &mut f64, game_time: f64, printing: bool) {
+    let frames = game_frames_in(carry, game_time);
+    if printing {
+        return;
+    }
+    if let Some((_, left)) = notice {
+        *left -= frames as f32;
+        if *left <= 0. {
+            *notice = None;
+        }
+    }
+}
+
 /// Recovery moments: after a battle, a heal or a map change (never during a battle or a dialogue), and
 /// the one-bag sync. Also counts down the text box notice.
 pub(super) fn update(
@@ -820,13 +869,13 @@ pub(super) fn update(
     time: Res<Time>,
     mut last: Local<Option<(String, bool, u32)>>,
     mut due: Local<bool>,
+    prefs: Res<Preferences>,
+    replay: Res<super::smoke::Replay>,
+    printer: Res<super::field_hud::BoxPrinter>,
+    mut clock: Local<f64>,
 ) {
-    if let Some((_, left)) = &mut session.notice {
-        *left -= time.delta_secs();
-        if *left <= 0. {
-            session.notice = None;
-        }
-    }
+    let game_time = game_time_of(replay.enabled, time.delta_secs_f64(), f64::from(prefs.game_speed));
+    count_notice_down(&mut session.notice, &mut clock, game_time, printer.printing());
     let game = &simulation.game;
     let hp: u32 = session.state.party.iter().map(|m| u32::from(m.hp)).sum();
     let now = (game.map.clone(), battle.active, hp);
@@ -953,6 +1002,54 @@ pub(crate) mod tests {
 
     fn world() -> World {
         World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// The line a save leaves ("RED saved the game.") stays 60 game frames, as FireRed's dialog waits them (start_menu.c SetSaveDialogDelayTo60Frames 668,
+    /// SaveDialog_Wait60FramesOrAButtonHeld 671-687): after 59 frames of the game's clock it is there, after the 60th it is gone.
+    #[test]
+    fn the_save_line_lasts_sixty_game_frames() {
+        assert_eq!(SAVE_LINE_FRAMES, 60.);
+        let frame = 1. / firered_native_prototype::TICK_HZ;
+        let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
+        // While the box is still printing it nothing is counted: FireRed waits its 60 frames after the print.
+        for _ in 0..100 {
+            count_notice_down(&mut notice, &mut carry, game_time_of(false, frame, 1.), true);
+        }
+        assert_eq!(notice.as_ref().map(|n| n.1), Some(SAVE_LINE_FRAMES), "nothing counted while printing");
+        for n in 1..=59 {
+            count_notice_down(&mut notice, &mut carry, game_time_of(false, frame, 1.), false);
+            assert!(notice.is_some(), "still shown after {n} frames");
+        }
+        count_notice_down(&mut notice, &mut carry, game_time_of(false, frame, 1.), false);
+        assert!(notice.is_none(), "gone after the 60th frame");
+    }
+
+    /// A slow screen (a frame of five seconds) does not use the line up: the game's clock cuts a frame's time at a quarter of a second as its ticks do, so a
+    /// frame like that is 14 game frames, and the line is still there after four of them (about 59 game frames) and gone after the fifth. The 4 s of the wall
+    /// clock that the line used to last had run out after one.
+    #[test]
+    fn a_slow_screen_does_not_use_the_save_line_up() {
+        let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for n in 1..=4 {
+            count_notice_down(&mut notice, &mut carry, game_time_of(false, 5., 1.), false);
+            assert!(notice.is_some(), "after {n} slow frames");
+        }
+        count_notice_down(&mut notice, &mut carry, game_time_of(false, 5., 1.), false);
+        assert!(notice.is_none(), "after the fifth");
+        // At game speed 2 the game's frames come twice as fast.
+        let (mut fast, mut carry) = (Some(("x".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for _ in 0..30 {
+            count_notice_down(&mut fast, &mut carry, game_time_of(false, 1. / firered_native_prototype::TICK_HZ, 2.), false);
+        }
+        assert!(fast.is_none(), "30 frames at speed 2 are 60 game frames");
+        // A replay feeds one frame per update whatever the game speed (main.rs gives its ticks the same): 59 updates at speed 2 leave the line, the 60th takes it.
+        let (mut replayed, mut carry) = (Some(("x".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for n in 1..=59 {
+            count_notice_down(&mut replayed, &mut carry, game_time_of(true, 0.5, 2.), false);
+            assert!(replayed.is_some(), "after {n} replay updates at speed 2");
+        }
+        count_notice_down(&mut replayed, &mut carry, game_time_of(true, 0.5, 2.), false);
+        assert!(replayed.is_none(), "after the 60th replay update");
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
@@ -1146,6 +1243,104 @@ pub(crate) mod tests {
             assert!(session.error.is_empty(), "{name}: {}", session.error);
             assert!(!session.state.party.is_empty(), "{name}: the team");
             assert!(world.maps.iter().any(|m| m.id == game.map), "{name}: the position");
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    /// The saves on the owner's PC written before 0.17.5 (D-922, D-923): then the two Alolan traders stood in the Cerulean Center, so the
+    /// saves hold a template for each (ids 210 and 211 in `cerulean_center`), and from 0.17.5 they stand in the badge house
+    /// (`cerulean_house1`, 469a72a97). A saved person the map no longer has is left out at load; v0.19.2 refused the whole save for it
+    /// ("Invalid saved actor template"): SAVE 2, SAVE 3 and the AUTOSAVE showed CAN'T BE READ. Each: its card (place, badges, time).
+    const OWNER_SAVES: [(&str, &str, usize, u64); 4] = [
+        ("pre-0.18.0-owner-save-1-format-2.json", "Pallet Town", 0, 0),
+        ("pre-0.18.0-owner-save-2.json", "Vermilion City", 3, 40671),
+        ("pre-0.18.0-owner-save-3.json", "S.S. Anne 1F Corridor", 2, 35063),
+        ("pre-0.18.0-owner-autosave.json", "Vermilion City", 3, 41011),
+    ];
+
+    #[test]
+    fn the_owners_saves_from_before_0_18_0_load_and_give_their_cards() {
+        let (world, data) = (world(), Data::source());
+        for (name, place, badges, seconds) in OWNER_SAVES {
+            let file = Path::new("tests/fixtures").join(name);
+            let card = read_summary(&file, &data, &world).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!((card.place.as_str(), card.badges, card.play_seconds), (place, badges, seconds), "{name}: its card");
+            let copy = std::env::temp_dir().join(format!("fr3d-owner-{}-{name}", std::process::id()));
+            std::fs::copy(&file, &copy).unwrap();
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
+            let _ = std::fs::remove_file(copy);
+        }
+    }
+
+    /// Only the two traders' templates are left out of save 3 (and only because their objects are not in the Cerulean Center); every
+    /// other saved person stays, with the cell and movement it was saved with.
+    #[test]
+    fn a_saved_person_the_map_no_longer_has_is_left_out_and_nothing_else_is() {
+        let (world, data) = (world(), Data::source());
+        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let loaded = read_save(file, &data, &world).unwrap();
+        for (map, templates) in raw["actors"].as_object().unwrap() {
+            let kept: Vec<u64> = loaded.actors[map].iter().map(|t| u64::from(t.local_id)).collect();
+            let was: Vec<u64> = templates.as_array().unwrap().iter().map(|t| t["local_id"].as_u64().unwrap()).collect();
+            let gone: Vec<u64> = was.iter().copied().filter(|id| !kept.contains(id)).collect();
+            if map == "cerulean_center" {
+                assert_eq!(gone, [210, 211], "the two Alolan traders, now in the badge house");
+            } else {
+                assert!(gone.is_empty(), "{map}: nothing else is left out, not {gone:?}");
+            }
+            for t in &loaded.actors[map] {
+                let saved = templates.as_array().unwrap().iter().find(|s| s["local_id"] == t.local_id).unwrap();
+                assert_eq!((saved["at"][0].as_i64().unwrap(), saved["at"][1].as_i64().unwrap(), saved["movement"].as_u64().unwrap()), (i64::from(t.at.0), i64::from(t.at.1), u64::from(t.movement)), "{map} {}", t.local_id);
+            }
+        }
+    }
+
+    /// The check stays for a saved person whose object the map has: a wrong cell, a wrong movement, or the same person twice refuses the save.
+    #[test]
+    fn a_wrong_template_for_an_object_the_map_has_still_refuses_the_save() {
+        let (world, data) = (world(), Data::source());
+        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let cases: [(&str, fn(&mut Vec<serde_json::Value>)); 4] = [
+            ("a cell beyond the map", |t| t[0]["at"] = serde_json::json!([-1, 0])),
+            ("a movement no one has", |t| t[0]["movement"] = serde_json::json!(0x51)),
+            ("the same person twice", |t| t.push(t[0].clone())),
+            ("a cell past the map's far edge", |t| t[0]["at"] = serde_json::json!([9999, 9999])),
+        ];
+        for (what, change) in cases {
+            let mut json = raw.clone();
+            change(json["actors"]["cerulean_center"].as_array_mut().unwrap());
+            let copy = std::env::temp_dir().join(format!("fr3d-wrong-{}-{}.json", std::process::id(), what.len()));
+            std::fs::write(&copy, serde_json::to_vec(&json).unwrap()).unwrap();
+            let refused = read_summary(&copy, &data, &world);
+            let _ = std::fs::remove_file(&copy);
+            assert_eq!(refused.err().as_deref(), Some("Invalid saved actor template"), "{what}");
+        }
+    }
+
+    /// The standing rule (D-923): every saved game kept in tests/fixtures (one per released minor version, and the owner's own) loads at
+    /// the tip, whichever version wrote it. A release adds the save its own build writes (tests/fixtures/v<version>-save-*.json).
+    #[test]
+    fn every_saved_game_kept_in_the_fixtures_loads() {
+        let world = world();
+        let mut names: Vec<String> = std::fs::read_dir("tests/fixtures")
+            .unwrap()
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| n.contains("save") && n.ends_with(".json"))
+            .collect();
+        names.sort();
+        assert!(names.len() >= 11, "the kept saves: {names:?}");
+        for name in names {
+            let copy = std::env::temp_dir().join(format!("fr3d-kept-{}-{name}", std::process::id()));
+            std::fs::copy(Path::new("tests/fixtures").join(&name), &copy).unwrap();
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            assert!(session.error.is_empty(), "{name}: {}", session.error);
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
             let _ = std::fs::remove_file(copy);
         }
     }

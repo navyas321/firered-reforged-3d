@@ -27,7 +27,7 @@ function Invoke-Make([string]$root, [switch]$Fetched) {
             $dirty = @(git -C (Join-Path $root "reference\$r") status --porcelain)
             if ($dirty.Count) { throw "reference\$r has $($dirty.Count) changed or untracked paths (first: $($dirty[0])); the data would not be what GitHub makes" }
         }
-        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat') {
+        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille') {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
         }
@@ -58,7 +58,9 @@ $lines = @(foreach ($f in $tracked) { "$f " + (Get-FileHash -Algorithm SHA256 -L
 function Get-ToolLine($name, [scriptblock]$ask) { try { $v = @(& $ask 2>$null | Select-Object -First 1); "tool $name " + $(if ($v.Count -and $v[0]) { "$($v[0])" } else { 'none' }) } catch { "tool $name none" } }
 $lines += Get-ToolLine 'python' { python -I --version }
 $lines += Get-ToolLine 'pillow' { python -I -c 'import PIL; print(PIL.__version__)' }
-$lines += Get-ToolLine 'gcc' { gcc --version }
+# The gcc the importers run is the one at this path (import_field.py calls it by it), not whichever gcc the shell's PATH finds first: a PATH with MSYS2 first
+# (a builder's env file) and one without (new-wt.ps1's) must hash the same tree the same.
+$lines += Get-ToolLine 'gcc' { & 'C:/msys64/mingw64/bin/gcc.exe' --version }
 $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))
 $h = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLower().Substring(0, 16)
 $out = Join-Path $Store $h

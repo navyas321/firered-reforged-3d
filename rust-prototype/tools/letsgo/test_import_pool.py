@@ -144,12 +144,23 @@ def test_the_gate_counts_what_running_workers_may_still_take():
 V1 = ('route5', 'vermilion', 'route6', 'route11')
 
 
-def test_the_parts_are_the_parts_they_always_were():
-    order = ['viridian', 'route22', 'route25', 'route5', 'vermilion', 'route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rock_tunnel_1f']
-    assert field_parts.partition(order, V1) == [['viridian', 'route22', 'route25'], ['route5', 'vermilion'],
-                                                ['route9', 'route10', 'lavender', 'route8'], ['route7', 'celadon', 'rock_tunnel_1f']]
-    assert field_parts.partition(['route9', 'route10'], V1) == [['route9', 'route10']], 'with no Route 25 everything is the first part'
-    assert field_parts.partition([], V1) == []
+ORDER = ['viridian', 'route22', 'route25', 'route5', 'vermilion', 'route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rock_tunnel_1f']
+
+
+def test_the_older_cut_is_still_there_for_a_byte_comparison_with_size_four():
+    assert field_parts.partition(ORDER, V1, 4) == [['viridian', 'route22', 'route25'], ['route5', 'vermilion'],
+                                                  ['route9', 'route10', 'lavender', 'route8'], ['route7', 'celadon', 'rock_tunnel_1f']]
+    assert field_parts.partition(['route9', 'route10'], V1, 4) == [['route9', 'route10']], 'with no Route 25 everything is the first part'
+    assert field_parts.partition([], V1, 4) == []
+
+
+def test_every_map_is_a_part_of_its_own_in_the_order_the_parts_always_held_them():
+    parts = field_parts.partition(ORDER, V1)
+    assert all(len(p) == 1 for p in parts), 'no part holds two maps'
+    old = [m for p in field_parts.partition(ORDER, V1, 4) for m in p]
+    assert [p[0] for p in parts] == old, 'the same maps in the same order as the older cut (the manifest and the waits follow it)'
+    assert sorted(old) == sorted(ORDER)
+    assert field_parts.partition(['route9', 'route10'], V1) == [['route9'], ['route10']] and field_parts.partition([], V1) == []
 
 
 NEIGHBOURS = {'a1': {'a2', 'z0'}, 'a2': {'a1'}, 'b1': {'a2'}, 'b2': {'c1'}, 'c1': {'b2', 'd1'}, 'd1': {'c1'}, 'e1': set()}
@@ -235,6 +246,33 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     # Setup's progress lines: numbered by the maps begun so far, of all of them
     numbered = [l for l in lines_together if l.startswith('field: ')]
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
+
+
+def test_with_one_map_a_part_the_files_are_those_of_parts_of_several_and_a_map_starts_after_every_earlier_map_it_reads():
+    order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
+    several = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]
+    single = field_parts.partition(order, ())
+    assert single == [[m] for m in order]
+    free_commit = par.free_commit
+    par.free_commit = lambda: 1 << 50
+    try:
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as many:
+            files_several, _ = run_fake(several, 1, one)
+            files_single, lines = run_fake(single, 4, many)
+    finally:
+        par.free_commit = free_commit
+    assert files_single == files_several, 'one map a part makes the files a run of parts of several makes'
+    # the schedule: a map starts only after every map it reads that comes before it in the order has been written (its "field memory" line follows its files)
+    position = {}
+    for i, l in enumerate(lines):
+        if l.startswith('field: '):
+            position[('start', l.split(' ')[1])] = i
+        elif l.startswith('field memory: '):
+            position[('end', l.split(' ')[2])] = i
+    for m in order:
+        for n in NEIGHBOURS[m]:
+            if n in order[:order.index(m)]:
+                assert position[('start', m)] > position[('end', n)], '%s started before %s was written: %s' % (m, n, lines)
 
 
 def test_the_first_part_runs_alone_until_one_of_its_maps_is_made():
