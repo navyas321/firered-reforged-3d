@@ -126,6 +126,8 @@ pub struct Facts {
     pub played_seconds: f64,
     /// The progress file says "done".
     pub finished: bool,
+    /// How the run ended when it was not "done": the progress file's `ended` ("fault: ..." where the run stopped on its own fault).
+    pub ended: Option<String>,
     pub samples: Vec<Sample>,
     pub slow: Vec<Slow>,
     pub maps: BTreeSet<String>,
@@ -156,7 +158,10 @@ pub fn verdict(f: &Facts) -> Verdict {
         bad.push(format!("softlock: {l}"));
     }
     if !f.finished {
-        bad.push(format!("the run ended at {minutes:.1} of {} minutes without finishing (a crash, a kill or a fault ended it)", f.target_minutes));
+        match &f.ended {
+            Some(e) => bad.push(format!("the run ended at {minutes:.1} of {} minutes on its own {e}", f.target_minutes)),
+            None => bad.push(format!("the run ended at {minutes:.1} of {} minutes without finishing (a crash, a kill or a fault ended it)", f.target_minutes)),
+        }
     }
     let expected = (f.played_seconds / SAMPLE_EVERY_S).floor() as usize;
     if f.samples.len() < expected {
@@ -264,12 +269,16 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
         target_minutes: number(&v, "target_minutes")? as u64,
         played_seconds: number(&v, "seconds")?,
         finished: v["ended"].as_str() == Some("done"),
+        ended: v["ended"].as_str().filter(|e| *e != "done").map(str::to_string),
         maps: v["maps"].as_array().ok_or("long-run-progress.json has no maps list")?.iter().map(|m| m.as_str().map(str::to_string).ok_or("a map in long-run-progress.json is not text")).collect::<Result<_, _>>()?,
         saves: number(&v, "saves")? as u32,
         loads: number(&v, "loads")? as u32,
         battles: number(&v, "battles")? as u32,
         menus: number(&v, "menus")? as u32,
-        last: format!("{} cell {} walking to {}", v["map"].as_str().ok_or("long-run-progress.json has no map")?, v["cell"], v["goal"].as_str().ok_or("long-run-progress.json has no goal")?),
+        last: format!("{} cell {} walking to {}", v["map"].as_str().ok_or("long-run-progress.json has no map")?, v["cell"], match &v["goal"] {
+            serde_json::Value::Null => "no leg yet",
+            g => g.as_str().ok_or("long-run-progress.json: the goal is not text")?,
+        }),
         skipped: v["skipped"].as_array().ok_or("long-run-progress.json has no skipped list")?.iter().map(|k| k.as_str().map(str::to_string).ok_or("a skipped leg is not text")).collect::<Result<_, _>>()?,
         ..Default::default()
     };
@@ -379,20 +388,22 @@ impl LongRun {
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
         let Some(dir) = after("--long-run").map(PathBuf::from) else { return Self::default() };
         let idle = args.iter().any(|a| a == "--long-idle");
-        // A flag with a value that is not a number is an error that ends the run at its start, never a quiet default.
+        // A flag with a value that is not what it asks for is an error that ends the run at its start, never a quiet default: the minutes are a
+        // number above 0, the seed a whole number from 0 to 4294967295.
         let mut bad = None;
-        let mut number = |flag: &str, default: f64| -> f64 {
-            match after(flag).map(|v| v.parse::<f64>()) {
-                None => default,
-                Some(Ok(n)) => n,
-                Some(Err(_)) => {
-                    bad = Some(format!("{flag} wants a number, not `{}`", after(flag).map_or("", String::as_str)));
-                    default
-                }
+        let mut value = |flag: &str, ok: &dyn Fn(&str) -> bool, what: &str| -> Option<String> {
+            let v = after(flag)?;
+            if ok(v) {
+                Some(v.clone())
+            } else {
+                bad = Some(format!("{flag} wants {what}, not `{v}`"));
+                None
             }
         };
-        let minutes = number("--long-minutes", if idle { 60. } else { 120. });
-        let seed = number("--long-seed", f64::from(DEFAULT_SEED)) as u32;
+        let minutes = value("--long-minutes", &|v| v.parse::<f64>().is_ok_and(|n| n.is_finite() && n > 0.), "a number of minutes above 0")
+            .and_then(|v| v.parse::<f64>().ok())
+            .unwrap_or(if idle { 60. } else { 120. });
+        let seed = value("--long-seed", &|v| v.parse::<u32>().is_ok(), "a whole number from 0 to 4294967295").and_then(|v| v.parse::<u32>().ok()).unwrap_or(DEFAULT_SEED);
         Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, bad_args: bad, ..default() }
     }
     pub fn active(&self) -> bool {
@@ -671,6 +682,7 @@ mod tests {
             target_minutes: 120,
             played_seconds: 7200.,
             finished: true,
+            ended: None,
             samples: (1..=120).map(|m| Sample { minute: m, working_mb: 1500. + (m % 3) as f64, private_mb: 1400. }).collect(),
             slow: vec![Slow { seconds: 20., ms: 900., map: "pallet".into(), map_seconds: 5., changing: false }],
             maps: (0..44).map(|i| format!("map{i}")).collect(),
@@ -709,6 +721,10 @@ mod tests {
         let mut f = facts();
         f.finished = false;
         wrong(&f, "without finishing");
+        let mut f = facts();
+        f.finished = false;
+        f.ended = Some("fault: the save at 10.0 minutes failed: disk full".into());
+        wrong(&f, "on its own fault: the save at 10.0 minutes failed: disk full");
         let mut f = facts();
         f.samples.last_mut().unwrap().working_mb = 1500. * 1.11;
         wrong(&f, "percent from the");
@@ -897,8 +913,14 @@ mod tests {
         assert!((l.target_s - 7200.).abs() < f64::EPSILON && !l.idle && l.seed == DEFAULT_SEED);
         let i = a(&["x", "--long-run", "D", "--long-idle", "--long-seed", "9"]);
         assert!((i.target_s - 3600.).abs() < f64::EPSILON && i.idle && i.seed == 9);
-        assert_eq!(a(&["x", "--long-run", "D", "--long-minutes", "soon"]).bad_args.as_deref(), Some("--long-minutes wants a number, not `soon`"));
-        assert_eq!(a(&["x", "--long-run", "D", "--long-seed", "-"]).bad_args.as_deref(), Some("--long-seed wants a number, not `-`"));
+        assert_eq!(a(&["x", "--long-run", "D", "--long-minutes", "soon"]).bad_args.as_deref(), Some("--long-minutes wants a number of minutes above 0, not `soon`"));
+        assert_eq!(a(&["x", "--long-run", "D", "--long-seed", "-"]).bad_args.as_deref(), Some("--long-seed wants a whole number from 0 to 4294967295, not `-`"));
+        for v in ["0", "-5", "NaN", "inf"] {
+            assert!(a(&["x", "--long-run", "D", "--long-minutes", v]).bad_args.is_some(), "minutes {v}");
+        }
+        for v in ["1.5", "-3", "NaN", "4294967296"] {
+            assert!(a(&["x", "--long-run", "D", "--long-seed", v]).bad_args.is_some(), "seed {v}");
+        }
         let m = a(&["x", "--long-run", "D", "--long-minutes", "12"]);
         assert!((m.target_s - 720.).abs() < f64::EPSILON);
     }
