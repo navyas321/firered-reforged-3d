@@ -1981,22 +1981,81 @@
     -79.5
    ],
    "sharpness": 0.326
+  },
+  {
+   "map": "safari_zone_east",
+   "area": "gogo_park",
+   "model": "gogo_park_00",
+   "root": [
+    -4.25,
+    -8.0
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    54,
+    0,
+    35
+   ],
+   "cave": false,
+   "score": 0.418,
+   "registration": [
+    -4.25,
+    -8.0
+   ],
+   "sharpness": 0.011,
+   "note": "Donor row from gogo_park_00 (the GO Park), as safari_zone_center's: registration score 0.418, sharpness 0.011; no cutoff, same tool (D-1009, D-1012). The look is judged on the import's pictures; a map that looks wrong drops this row and keeps FireRed's block scenery."
+  },
+  {
+   "map": "safari_zone_north",
+   "area": "gogo_park",
+   "model": "gogo_park_00",
+   "root": [
+    -18.25,
+    -9.25
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    57,
+    0,
+    40
+   ],
+   "cave": false,
+   "score": 0.393,
+   "registration": [
+    -18.25,
+    -9.25
+   ],
+   "sharpness": 0.017,
+   "note": "Donor row from gogo_park_00 (the GO Park), as safari_zone_center's: registration score 0.393, sharpness 0.017; no cutoff, same tool (D-1009, D-1012). The look is judged on the import's pictures; a map that looks wrong drops this row and keeps FireRed's block scenery."
+  },
+  {
+   "map": "safari_zone_west",
+   "area": "gogo_park",
+   "model": "gogo_park_00",
+   "root": [
+    -25.25,
+    -6.0
+   ],
+   "how": "registration",
+   "band": [
+    0,
+    48,
+    0,
+    36
+   ],
+   "cave": false,
+   "score": 0.435,
+   "registration": [
+    -25.25,
+    -6.0
+   ],
+   "sharpness": 0.02,
+   "note": "Donor row from gogo_park_00 (the GO Park), as safari_zone_center's: registration score 0.435, sharpness 0.02; no cutoff, same tool (D-1009, D-1012). The look is judged on the import's pictures; a map that looks wrong drops this row and keeps FireRed's block scenery."
   }
  ],
  "pending": [],
  "pending_note": "0.18.0 (look of stretches 4 and 5): rows named from the folders of a Let's Go RomFS (bin/archive/field/<area>/) but not yet placed: `python register_areas.py <RomFS root>` gives each its root, band and score beside the rows above (which it never moves) and moves them to `models`. Rock Tunnel's two floors (area r010d01, the caves of Route 10) and the Safari Zone's centre (GO Park, a candidate to confirm: see `todo`) are in it too. The town numbers are read from which roads share a folder, not from a file: town005 (Lavender: roads 8, 10, 12 to 15 in area08), town007 (Celadon: roads 7 and 16 in area06) and town008 (Fuchsia: roads 15, 18 and 19 in area02); a low score or sharpness for one of them says the number is another town's.",
- "todo": [
-  {
-   "map": "safari_zone_east",
-   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
-  },
-  {
-   "map": "safari_zone_north",
-   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
-  },
-  {
-   "map": "safari_zone_west",
-   "why": "TODO (the import run fills in): Let's Go has no Safari Zone, so no model of its is known by name; field/gogo_park/gogo_park_00 (the GO Park) is the candidate row of Safari Zone Center only. This part of the Safari Zone may be drawn by the same park model (a second row, band by the registration run) or keep its stand-in: decide from the Center's score. Until a row is written the map keeps its stand-in look; it is in MAPS so the importer takes it up as soon as the table has its row."
-  }
- ]
+ "todo": []
 }
