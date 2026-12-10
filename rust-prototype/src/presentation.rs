@@ -2921,16 +2921,57 @@ impl Quads {
             }
         }
     }
-    fn spawn(self, c: &mut Commands, meshes: &mut Assets<Mesh>, material: Handle<StandardMaterial>) {
+    fn spawn(self, c: &mut Commands, meshes: &mut Assets<Mesh>, material: Handle<StandardMaterial>) -> Option<Entity> {
         if self.idx.is_empty() {
-            return;
+            return None;
         }
         let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, self.pos)
             .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, self.nrm)
             .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, self.uv)
             .with_inserted_indices(Indices::U32(self.idx));
-        c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin())));
+        Some(c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(material), Transform::from_translation(origin()))).id())
+    }
+}
+/// D-861 (#828): a wall of a built room that the camera cuts away while it stands between the eye and RED (`cut_walls`): `rect` is its
+/// footprint in the world's frame (x, z).
+#[derive(Component)]
+pub(super) struct CutWall {
+    rect: firered_native_prototype::rooms::Rect,
+}
+/// Which of `walls` (footprints in the world's frame) the line from the eye to RED's head crosses on the floor plan: the wall rows between
+/// the camera and him, which fade instead of the camera going overhead (the orbit and the pitch stay, D-861).
+pub(super) fn cut_walls(walls: &[firered_native_prototype::rooms::Rect], eye: Vec3, head: Vec3) -> Vec<bool> {
+    walls.iter().map(|r| {
+        // The segment (eye to head) against the rectangle on the floor plan, by slabs.
+        let (from, to) = ([eye.x, eye.z], [head.x, head.z]);
+        let (mut lo, mut hi) = (0f32, 1f32);
+        for axis in 0..2 {
+            let d = to[axis] - from[axis];
+            if d == 0. {
+                if from[axis] < r.lo[axis] || from[axis] > r.hi[axis] {
+                    return false;
+                }
+                continue;
+            }
+            let (a, b) = ((r.lo[axis] - from[axis]) / d, (r.hi[axis] - from[axis]) / d);
+            lo = lo.max(a.min(b));
+            hi = hi.min(a.max(b));
+        }
+        lo <= hi
+    }).collect()
+}
+/// D-861: each frame the walls of a built room the line from the camera to RED crosses are hidden, the others shown.
+pub(super) fn cut_wall_view(p: Res<Preferences>, s: Res<Simulation>, camera: Query<&GlobalTransform, With<SceneCamera>>, mut walls: Query<(&CutWall, &mut Visibility)>) {
+    let Some(eye) = camera.iter().next().map(|t| t.translation()) else { return };
+    let head = s.displayed + Vec3::Y * 1.15;
+    let rects: Vec<_> = walls.iter().map(|(w, _)| w.rect).collect();
+    let cut = if p.third_person { cut_walls(&rects, eye, head) } else { vec![false; rects.len()] };
+    for ((_, mut v), hide) in walls.iter_mut().zip(cut) {
+        let want = if hide { Visibility::Hidden } else { Visibility::Inherited };
+        if *v != want {
+            *v = want;
+        }
     }
 }
 /// RC-11b: one scale on all three axes, the one that fits the piece in its cells, never more than a quarter up or
@@ -2964,7 +3005,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let mut edges = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, 1.);
+            surface.floor(r, -DEPTH, look.water.as_ref().map_or(1., |w| w.1));
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -2977,7 +3018,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
                 edges.quad([lo, hi, hi + up, lo + up], n, [[0., 0.], [1., 0.], [1., 0.3], [0., 0.3]]);
             }
         }
-        surface.spawn(c, meshes, a.colors[WATER].clone());
+        // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
+        // has no `water` in its rooms.json and keeps the field's water colour.
+        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.0.clone()));
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -3021,7 +3064,16 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     let mut walls = Quads { rows: look.wall_rows, ..Default::default() };
     let drawn = firered_native_prototype::rooms::drawn_walls(m, &plan);
     for b in &drawn {
-        walls.block(b.rect, b.height, look.wall.1);
+        if b.height == WALL_HIGH {
+            // D-861: a full-height wall is its own piece, cut away while it stands between the camera and RED (`CutWall`).
+            let mut own = Quads { rows: look.wall_rows, ..Default::default() };
+            own.block(b.rect, b.height, look.wall.1);
+            if let Some(e) = own.spawn(c, meshes, look.wall.0.clone()) {
+                c.entity(e).insert(CutWall { rect: Rect { lo: [b.rect.lo[0] + origin().x, b.rect.lo[1] + origin().z], hi: [b.rect.hi[0] + origin().x, b.rect.hi[1] + origin().z] } });
+            }
+        } else {
+            walls.block(b.rect, b.height, look.wall.1);
+        }
     }
     // 0.17.2: a cell that blocks the player is never drawn as open floor. A blocking cell its piece leaves open (a counter shorter than
     // its group, the corner of a reception counter, a desk of legs) is covered by the room's own piece of that kind: a counter's run is
@@ -3032,9 +3084,18 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     // The wall's second picture (a cabin's wood frame), over the sides of the wall runs that reach the band: its end strips stand at
     // the ends of a run of wall, not at every cell's edge (rooms::wall_runs; the Vermilion Center's striped wall).
     if let Some(trim) = &look.trim {
+        // The runs that reach the cut-away wall height each carry their own cut (a run of trim goes with its wall); the others are one mesh (the line's batching).
         let mut frame = Quads::default();
-        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH) - 0.01) {
-            frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+        for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
+            if b.height == WALL_HIGH {
+                let mut own = Quads::default();
+                own.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+                if let Some(e) = own.spawn(c, meshes, trim.material.clone()) {
+                    c.entity(e).insert(CutWall { rect: Rect { lo: [b.rect.lo[0] + origin().x, b.rect.lo[1] + origin().z], hi: [b.rect.hi[0] + origin().x, b.rect.hi[1] + origin().z] } });
+                }
+            } else {
+                frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+            }
         }
         frame.spawn(c, meshes, trim.material.clone());
     }
@@ -3289,6 +3350,7 @@ impl Slow {
 impl Drop for Slow {
     fn drop(&mut self) {
         let ms = self.1.elapsed().as_secs_f32() * 1000.;
+        super::title_gate::system_time(self.0, ms);
         if ms > 3. {
             eprintln!("[SLOW] t={:.3} {} {ms:.1} ms", super::stutter_smoke::seconds(), self.0);
         }
@@ -4318,6 +4380,11 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let m = world.map(map);
     let around = if m.indoor { vec![(map.to_string(), Vec3::ZERO)] } else { neighbourhood(world, map, 1) };
     let mut distance = longest;
+    // D-861 (owner: "keep orbit everywhere"): in a room the game builds in Let's Go's things the wall rows between the eye and RED are cut
+    // away (`CutWall`, `cut_walls`), so the back wall stops no boom: the camera keeps its pitch and orbit and the wall fades instead.
+    let cut_back = letsgo && m.indoor && firered_native_prototype::rooms::built(m);
+    // D-862: the Let's Go building the player himself stands under (its eaves over a door) is not one the boom is kept out of.
+    let own = if letsgo && !m.indoor { building_over(world, &around, scenery, target.x, target.z).map(|b| (b.0, b.1)) } else { None };
     for step in 3..((longest * 10.).ceil() as i32 + 1) {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
@@ -4340,7 +4407,7 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         let tree = m.in_bounds(cell) && super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
         let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !tree;
         let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
-        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high;
+        let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2);
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
         // and the camera keeps its distance.
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
@@ -4355,12 +4422,28 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
             let f = b.footprint();
             px >= f[0] && px <= f[2] && pz >= f[1] && pz <= f[3] && point.y < b.top
         });
-        if hull || ((building || solid) && !faded) {
+        // D-862 (#828, owner: "Yes solid"): a Let's Go building is solid for the boom, whatever fades, up to its roof (the import's
+        // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
+        let lg_building = letsgo && !m.indoor
+            && building_over(world, &around, scenery, point.x, point.z).is_some_and(|(id, i, top)| Some((id, i)) != own && point.y < top);
+        if hull || lg_building || ((building || solid) && !faded) {
             distance = (t - 0.25).max(0.25);
             break;
         }
     }
     distance
+}
+
+/// The Let's Go building over the point (x, z) of the current map's frame (the point on whichever map of `near` it falls on): its map, its
+/// number in that map's `Heights::buildings` and its roof as drawn there (`Scenery::building_top`). None on a map not drawn from Let's Go scenery.
+pub(super) fn building_over(world: &firered_native_prototype::World, near: &[(String, Vec3)], scenery: &models::Scenery, x: f32, z: f32) -> Option<(String, usize, f32)> {
+    let (m, _, o) = cell_anywhere(world, near, x, z)?;
+    if !scenery.scenes.contains_key(m.id.as_str()) {
+        return None;
+    }
+    let (px, pz) = (x - o.x, z - o.z);
+    let i = scenery.heights.get(m.id.as_str())?.buildings.iter().position(|b| px >= b[0] && px <= b[1] && pz >= b[2] && pz <= b[3])?;
+    Some((m.id.clone(), i, scenery.building_top(&m.id, i, px, pz)))
 }
 
 /// A person's head (1.15 above the feet) at map position `at`, on the DRAWN ground there: Let's Go's terrain stands above or below
@@ -5295,6 +5378,112 @@ mod tests {
         // His eye is over his head, always.
         let eye = eye_of(target, direction, MIN_BOOM, |_, _| 5.);
         assert!(eye.y >= target.y + EYE_ABOVE_HEAD, "{eye:?}");
+    }
+
+    /// D-862 (#828): Viridian City's Pokemon Center (its door is the warp at (26, 26), the building FireRed's blocking cells x 24 to 28, rows 23
+    /// to 26) drawn as a Let's Go building (its footprint with eaves, every cell covered, so the old rule faded it and kept the boom long) is
+    /// SOLID for the boom up to its roof: with the camera turned north at the player just out of the door (26, 27) the boom ends before the
+    /// footprint, clear_view lifts the camera until the eye is over the roof (or out of the footprint) with RED whole; a building lower than
+    /// the player's head stops nothing; and with the camera behind him (south) the building changes nothing.
+    #[test]
+    fn a_lets_go_building_is_solid_for_the_boom_and_the_eye_lifts_over_its_roof() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian");
+        let door = m.warps.iter().find(|w| w.map == "viridian_center").expect("Viridian City's warp into its Pokemon Center").at;
+        assert_eq!(door, Cell(26, 26));
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let footprint = [23.5, 28.5, 22.5, 26.5];
+        let scenery_with = |buildings: Vec<([f32; 4], f32)>| {
+            let mut scenery = models::Scenery::default();
+            scenery.scenes.insert("viridian".into(), vec!["viridian.glb".into()]);
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = vec![1.; w * h];
+            heights.tops = buildings.iter().map(|b| b.1).collect();
+            heights.buildings = buildings.into_iter().map(|b| b.0).collect();
+            scenery.heights.insert("viridian".into(), heights);
+            scenery
+        };
+        let roof = 3.0;
+        let (scenery, bare) = (scenery_with(vec![(footprint, roof)]), scenery_with(vec![]));
+        let inside = |eye: Vec3| eye.x >= footprint[0] && eye.x <= footprint[1] && eye.z >= footprint[2] && eye.z <= footprint[3];
+        let target = Vec3::new(26., 1.15, 27.);
+        let north = std::f32::consts::PI;
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        // With no building known the faded cells let the boom end inside the Center.
+        let old = clear_boom(&world, "viridian", &bare, true, target, boom_direction(north, 0.42));
+        assert!(inside(target + boom_direction(north, 0.42) * old), "the old boom {old} ends outside the Center");
+        // At his own pitch the boom ends before the footprint, 0.5 north of him.
+        let boom = clear_boom(&world, "viridian", &scenery, true, target, boom_direction(north, 0.42));
+        assert!(!inside(target + boom_direction(north, 0.42) * boom) && boom < MIN_BOOM, "boom {boom}");
+        // The view is lifted over him until the boom is MIN_BOOM long, the eye over the roof where it is over the footprint.
+        let (pitch, boom) = clear_view(&world, "viridian", &scenery, true, target, north, 0.42, longest);
+        let eye = target + boom_direction(north, pitch) * boom;
+        assert!(boom >= MIN_BOOM && pitch > 0.42 && pitch <= PITCH_MOST + 1e-5, "pitch {pitch} boom {boom} eye {eye:?}");
+        assert!(!inside(eye) || eye.y >= roof, "the eye {eye:?} is inside the building under its roof {roof}");
+        // The roof decides: a building lower than his head (0.8) is no wall for the boom.
+        let low = scenery_with(vec![(footprint, 0.8)]);
+        assert_eq!(
+            clear_view(&world, "viridian", &low, true, target, north, 0.42, longest),
+            clear_view(&world, "viridian", &bare, true, target, north, 0.42, longest)
+        );
+        // Behind him (south, the camera's own way) the building is not on the boom: the same view as with no building.
+        assert_eq!(
+            clear_view(&world, "viridian", &scenery, true, target, 0., 0.42, longest),
+            clear_view(&world, "viridian", &bare, true, target, 0., 0.42, longest)
+        );
+        // The building he stands under (eaves over the door) is never the boom's wall.
+        let under = Vec3::new(26., 1.15, 25.);
+        assert_eq!(
+            clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
+            clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
+        );
+    }
+
+    /// D-861 (owner: "keep orbit everywhere"), a small built room: the gate house of Route 12 (Route12_NorthEntrance_1F), RED a few rows below
+    /// the back wall, the camera turned north. The back wall stops no boom: the pitch stays the player's own and the boom its full 4.6
+    /// (without Let's Go's room, the old rule lifted the camera over the wall); the full-height wall boxes the line from the eye to his head
+    /// crosses are cut away (`cut_walls`), all of them on the back rows, and the ones off the line are not.
+    #[test]
+    fn a_small_rooms_back_wall_is_cut_away_and_the_orbit_stays() {
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.maps.iter().find(|m| m.source == "Route12_NorthEntrance_1F").expect("the Route 12 gate house");
+        assert!(rooms::built(m), "the gate house is a built room");
+        let plan = rooms::plan(m);
+        let first_row = plan.floor.iter().map(|c| c.1).min().unwrap();
+        let mut row: Vec<Cell> = plan.floor.iter().copied().filter(|c| c.1 == first_row + 2).collect();
+        // A column whose cell on the first floor row is wall: the door's column has no wall there for the old rule to lift over.
+        row.retain(|c| !m.terrain_walkable(Cell(c.0, first_row)));
+        row.sort_by_key(|c| c.0);
+        let at = row[row.len() / 2];
+        let target = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        let north = std::f32::consts::PI;
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let scenery = models::Scenery::default();
+        // Not drawn from Let's Go's things: the back wall is solid, the camera goes overhead (the old way).
+        let (old_pitch, _) = clear_view(&world, &m.id, &scenery, false, target, north, 0.42, longest);
+        assert!(old_pitch > 0.42, "without the room's cut the wall lifts the camera: {old_pitch}");
+        // Built in Let's Go's things: orbit and pitch stay.
+        let (pitch, boom) = clear_view(&world, &m.id, &scenery, true, target, north, 0.42, longest);
+        assert_eq!((pitch, boom), (0.42, longest), "the pitch and the boom stay");
+        let eye = target + boom_direction(north, pitch) * boom;
+        let walls: Vec<rooms::Rect> = rooms::drawn_walls(m, &plan).iter().filter(|b| b.height == rooms::WALL_HIGH).map(|b| b.rect).collect();
+        let cut = cut_walls(&walls, eye, target);
+        let crossed: Vec<&rooms::Rect> = walls.iter().zip(&cut).filter(|(_, c)| **c).map(|(r, _)| r).collect();
+        assert!(!crossed.is_empty(), "the eye {eye:?} is behind the back wall: the line to RED crosses it");
+        assert!(crossed.iter().all(|r| r.hi[1] <= first_row as f32 + 0.5), "only wall on the back rows is crossed: {crossed:?}");
+        assert!(cut.iter().any(|c| !c), "the wall off the line stays");
+    }
+
+    /// The cut's line test on a made-up plan: a wall the segment from the eye to the head crosses is cut, one beside it, one behind the
+    /// head and one behind the eye are not.
+    #[test]
+    fn the_cut_takes_exactly_the_walls_the_line_crosses() {
+        use firered_native_prototype::rooms::Rect;
+        let wall = |x: f32, z: f32| Rect { lo: [x - 0.5, z - 0.1], hi: [x + 0.5, z + 0.1] };
+        let (eye, head) = (Vec3::new(5., 3., -4.), Vec3::new(5., 1.15, 4.));
+        let walls = [wall(5., 0.), wall(7., 0.), wall(5., 6.), wall(5., -6.), wall(4.6, 1.)];
+        assert_eq!(cut_walls(&walls, eye, head), vec![true, false, false, false, true]);
     }
 
     /// A trainer's sighting on ground that stands above FireRed's flat height (Route 3 is lifted by Let's Go's terrain) and on a flat map:

@@ -6,15 +6,18 @@ usage: python -I tools/test_trainer_tower_rules.py   (needs data/trainer_tower.j
 """
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 REF = ROOT / 'reference' / 'pokefirered'
 rust = (ROOT / 'src/trainer_tower.rs').read_text(encoding='utf-8')
 consts_h = (REF / 'include/constants/trainer_tower.h').read_text(encoding='utf-8')
 tower_c = (REF / 'src/trainer_tower.c').read_text(encoding='utf-8')
-d = json.loads((ROOT / 'data/trainer_tower.json').read_text(encoding='utf-8'))
+d = json.loads(Path(game_data.data_file('trainer_tower.json', ROOT)).read_text(encoding='utf-8'))
 
 
 def rust_consts(text):
@@ -82,7 +85,7 @@ class Scripts(unittest.TestCase):
         self.assertLessEqual(used, theirs)
         for name in theirs:
             self.assertIn(f'func::{name} =>', rust, name)
-        field = json.loads((ROOT / 'data/field.json').read_text(encoding='utf-8'))
+        field = json.loads(Path(game_data.data_file('field.json', ROOT)).read_text(encoding='utf-8'))
         self.assertTrue([k for k in field['labels'] if k.startswith('TrainerTower_')], 'the Tower scripts are in data/field.json')
 
     def test_the_prize_list_is_firered_s(self):

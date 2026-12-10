@@ -50,6 +50,13 @@ fn due(t: f32) -> u32 {
     }
 }
 
+impl MenuRepeat {
+    /// The key the game holds as a list's repeat key (it repeats it after REPEAT_AFTER of holding).
+    pub(super) fn holds(&self, key: KeyCode) -> bool {
+        self.key == Some(key)
+    }
+}
+
 /// How many times to press again when a hold goes from `before` to `after` seconds.
 pub(super) fn repeats(before: f32, after: f32) -> u32 {
     due(after).saturating_sub(due(before))

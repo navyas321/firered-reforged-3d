@@ -540,7 +540,7 @@ jobs:
         if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms') {
+          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms', 'test_room_kinds_generator') {
             python -I "tools/$t.py"
             if ($LASTEXITCODE) { throw "$t failed" }
           }
@@ -601,6 +601,9 @@ jobs:
           # The bicycle's own look (RD-7): its parts cut by rule, its motions, and the rider's two-bone limbs, on made-up meshes.
           python -I tools/letsgo/test_bike_rule.py
           if ($LASTEXITCODE) { throw 'bike_rule.py tests failed' }
+          # D-862 (#828): the importer's roof height per building box and its mark on leaves, on made-up triangles.
+          python -I tools/letsgo/test_building_tops_and_foliage.py
+          if ($LASTEXITCODE) { throw 'test_building_tops_and_foliage.py failed' }
           # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
           python -I tools/test_import_sound.py
           if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }

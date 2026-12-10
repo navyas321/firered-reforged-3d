@@ -10,7 +10,9 @@ import os
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORLD = os.path.join(os.path.dirname(HERE), 'data', 'world.json')
+sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+import game_data  # noqa: E402
+WORLD = game_data.data_file('world.json', os.path.dirname(HERE))
 RECORD = os.path.join(HERE, 'walkable-sets.json')
 
 
