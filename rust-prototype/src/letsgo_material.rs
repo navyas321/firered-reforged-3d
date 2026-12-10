@@ -285,6 +285,11 @@ impl MaterialExtension for LgExt {
 #[derive(Component)]
 pub(super) struct LgSeen;
 
+/// A Let's Go mesh with no scene file above it: its pictures have nowhere to be read from, so `swap` can never take it (logged once as an
+/// error; a smoke run names it and stops, gpu_uploads::loading).
+#[derive(Component)]
+pub(super) struct LgUnswappable;
+
 /// Images that must clamp (light ramps / toon tables) and the ones already given mips.
 #[derive(Resource, Default)]
 pub(super) struct LgImages {
@@ -606,7 +611,7 @@ fn v4(v: &serde_json::Value, w: f32) -> Vec4 {
 
 pub(super) fn swap(
     mut c: Commands,
-    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), Without<LgSeen>>,
+    meshes: Query<(Entity, &MeshMaterial3d<StandardMaterial>, &GltfMaterialExtras, Option<&bevy::gltf::GltfMaterialName>), (Without<LgSeen>, Without<LgUnswappable>)>,
     parents: Query<&ChildOf>,
     roots: Query<&SceneRoot>,
     standard: Res<Assets<StandardMaterial>>,
@@ -660,7 +665,12 @@ pub(super) fn swap(
                 Err(_) => break,
             }
         }
-        let (Some(path), Some(base)) = (path, standard.get(&material.0)) else { continue };
+        let Some(path) = path else {
+            error!("Let's Go mesh {entity}: no scene file above it, so its material can never be swapped");
+            c.entity(entity).insert(LgUnswappable);
+            continue;
+        };
+        let Some(base) = standard.get(&material.0) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
         // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it.

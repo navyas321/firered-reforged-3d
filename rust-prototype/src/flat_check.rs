@@ -234,7 +234,11 @@ pub fn release_shots(
             p.waited += 1;
             continue;
         }
-        assert!(!busy, "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is still uploading (or a mip chain is still being built): the run fails here", p.file.display());
+        assert!(
+            !busy,
+            "the still {} was held {UPLOAD_HANG_GUARD} frames and the render side is not done (mip chains being built: {mips}; uploads {now:?}: busy = the budget used up, unprepared = materials waiting for a picture, unmade = views with a pipeline not made, failed = things shown that can never be drawn): the run fails here",
+            p.file.display()
+        );
         if let Some(take) = p.take.take() {
             take(&mut c);
         }
@@ -320,7 +324,7 @@ pub(crate) mod tests {
     fn a_still_waits_for_the_report_that_saw_its_frames_assets() {
         use super::super::gpu_uploads::GpuUploads;
         let mut app = App::new();
-        app.insert_resource(GpuUploads { render_side: true, extracts: 5, busy: false, unprepared: 0, held_back: 0 }).add_systems(Last, release_shots);
+        app.insert_resource(GpuUploads { render_side: true, extracts: 5, ..default() }).add_systems(Last, release_shots);
         shoot(&mut app.world_mut().commands(), "a-still-test.png");
         app.world_mut().flush();
         let asked = |app: &mut App| app.world_mut().query::<&PendingShot>().iter(app.world()).count();
