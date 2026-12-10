@@ -1543,9 +1543,10 @@ function Invoke-Round {
                 # A waiting proof plays its own build (its exe, worktree and assets): that build is checked here, and a miss refuses this job only.
                 $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
                 if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
-                # Every job is checked here before it is started: a job started inside this round shares the round's heavy slot, so run-smoke.ps1 does not check for it.
-                # No pause before the check (it came after a fixed 8 s) and no one-minute limit: the check's own bounded wait applies (20 min, then a named stop).
-                if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
+                if ($i -gt 0) {
+                    Start-Sleep -Seconds 8
+                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
+                } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
                 }
                 $timeout = if ($j.probe_seconds) { [int]$j.probe_seconds } else { $RunTimeout }
