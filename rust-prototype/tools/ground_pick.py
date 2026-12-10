@@ -6,6 +6,11 @@ ObjectEventUpdateElevation). A walkable-looking cell no entry reaches (the S.S. 
 import collections
 
 SIDE = {"up": (0, -1), "down": (0, 1), "left": (-1, 0), "right": (1, 0)}
+OPPOSITE = {"up": "down", "down": "up", "left": "right", "right": "left"}
+# include/constants/metatile_behaviors.h: MB_IMPASSABLE_* (0x30-0x37) block the sides they name (metatile_behavior.c MetatileBehavior_Is*Blocked),
+# MB_JUMP_EAST/WEST/NORTH/SOUTH (0x38-0x3B) are the ledges.
+BLOCKS = {"right": (0x30, 0x34, 0x36), "left": (0x31, 0x35, 0x37), "up": (0x32, 0x34, 0x35), "down": (0x33, 0x36, 0x37)}
+LEDGE = {"right": 0x38, "left": 0x39, "up": 0x3A, "down": 0x3B}
 
 
 def entry_cells(width, height, spawn, warps, dynamic_warps, connections):
@@ -14,8 +19,8 @@ def entry_cells(width, height, spawn, warps, dynamic_warps, connections):
     out = []
     if spawn:
         out.append(tuple(spawn))
-    out += [tuple(w["at"]) for w in warps if "at" in w]
-    out += [tuple(w["at"]) for w in dynamic_warps if "at" in w]
+    out += [tuple(w["at"]) for w in warps]
+    out += [tuple(c) for c in dynamic_warps]
     for c in connections:
         dx, dz = SIDE[c["direction"]]
         edge = [(x, 0 if dz < 0 else height - 1) for x in range(width)] if dz else [(0 if dx < 0 else width - 1, z) for z in range(height)]
@@ -23,39 +28,55 @@ def entry_cells(width, height, spawn, warps, dynamic_warps, connections):
     return out
 
 
-def reachable(cells, width, entries):
+def reachable(cells, behaviors, width, entries):
     """The set of cell indexes a player on foot can stand on, starting from `entries` (x, z). `cells` are the map's cell words (metatile in
-    the low 10 bits, collision in bits 10-11, elevation in bits 12-15). A step to a neighbour needs its collision 0 and no elevation
-    mismatch: the player's elevation 0 never mismatches, a cell elevation 0 or 15 never does, else the two must be equal; after a step
-    the player takes the cell's elevation unless the cell he left or the one he enters is 15 (ObjectEventUpdateElevation).
+    the low 10 bits, collision in bits 10-11, elevation in bits 12-15), `behaviors` each cell's metatile behaviour. The game's own rules
+    (src/field_player_avatar.c CheckForPlayerAvatarCollision, src/event_object_movement.c):
+    - a step needs the next cell's collision 0 and no elevation mismatch (IsElevationMismatchAt: the player's elevation 0 never mismatches,
+      a cell elevation of 0 or 15 never does, else they must be equal); after a step the player takes the cell's elevation unless the cell he
+      left or enters is 15 (ObjectEventUpdateElevation); he arrives with elevation 0, so on a 15 cell he has 0;
+    - a side is shut by a MB_IMPASSABLE_* behaviour on the cell he leaves (that side) or the cell he enters (the side he comes in by) (IsMetatileDirectionallyImpassable);
+    - a ledge cell (MB_JUMP_*, collision 1) entered in its own direction is jumped: he lands two cells on (ShouldJumpLedge, GetLedgeJumpDirection).
     An entry cell with collision bits is no place to stand and starts nothing. Raises ValueError when no entry is a cell one can stand on."""
     height = len(cells) // width
     elev = lambda i: cells[i] >> 12
+    start = lambda i: 0 if elev(i) == 15 else elev(i)
     seen, todo = set(), []
     for x, z in entries:
         i = z * width + x
-        if 0 <= x < width and 0 <= z < height and not (cells[i] >> 10) & 3 and (i, elev(i)) not in seen:
-            seen.add((i, elev(i)))
-            todo.append((i, elev(i)))
+        if 0 <= x < width and 0 <= z < height and not (cells[i] >> 10) & 3 and (i, start(i)) not in seen:
+            seen.add((i, start(i)))
+            todo.append((i, start(i)))
     if not todo:
         raise ValueError("no entry cell of the map is a cell the player can stand on")
+    def settle(i, e, n):
+        """His elevation after a move from cell i to n."""
+        return e if elev(i) == 15 or elev(n) == 15 else elev(n)
     while todo:
         i, e = todo.pop()
         x, z = i % width, i // width
-        for dx, dz in SIDE.values():
+        for d, (dx, dz) in SIDE.items():
             nx, nz = x + dx, z + dz
             if not (0 <= nx < width and 0 <= nz < height):
                 continue
             n = nz * width + nx
+            if behaviors[i] in BLOCKS[d] or behaviors[n] in BLOCKS[OPPOSITE[d]]:
+                continue
             if (cells[n] >> 10) & 3:
-                continue
-            ne = elev(n)
-            if e != 0 and ne not in (0, 15) and ne != e:
-                continue
-            state = (n, e if elev(i) == 15 or ne == 15 else ne)
-            if state not in seen:
-                seen.add(state)
-                todo.append(state)
+                if behaviors[n] != LEDGE[d]:
+                    continue
+                lx, lz = nx + dx, nz + dz
+                if not (0 <= lx < width and 0 <= lz < height):
+                    continue
+                n, e2 = lz * width + lx, settle(i, e, lz * width + lx)
+            else:
+                ne = elev(n)
+                if e != 0 and ne not in (0, 15) and ne != e:
+                    continue
+                e2 = settle(i, e, n)
+            if (n, e2) not in seen:
+                seen.add((n, e2))
+                todo.append((n, e2))
     return {i for i, _ in seen}
 
 
@@ -66,11 +87,9 @@ def counter(cells, behaviors, drawn, reach):
     tiers = (
         lambda i, v: i in reach and behaviors[i] == 0 and drawn[v & 1023],
         lambda i, v: i in reach and drawn[v & 1023],
-        lambda i, v: drawn[v & 1023],
-        lambda i, v: True,
     )
     for keep in tiers:
         c = collections.Counter(v & 1023 for i, v in enumerate(cells) if keep(i, v))
         if c:
             return c
-    return collections.Counter()
+    raise ValueError("no cell the player can reach on foot has a metatile with anything drawn")
