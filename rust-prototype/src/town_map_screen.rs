@@ -33,7 +33,8 @@ pub(super) struct TownMapScreen {
     pub just_closed: bool,
     /// The party slot whose FLY this is; None for a wall map.
     pub fly: Option<usize>,
-    pub cursor: (i32, i32),
+    /// The page shown, the cursor on it, the START snap and the switch menu (town_map::Nav).
+    pub nav: town_map::Nav,
     root: Option<Entity>,
     drawn: Option<String>,
 }
@@ -65,9 +66,9 @@ pub(super) fn controls(
     if !screen.open {
         if field.town_map == 1 {
             let fly = field.town_map_fly.take();
-            let (start, has_map) = match s.world.town_map.as_ref() {
-                Some(t) => (town_map::section_of(&s.world, &s.game.map).and_then(|sec| t.cell_of(sec)).unwrap_or((0, 0)), true),
-                None => ((0, 0), false),
+            let (nav, has_map) = match s.world.town_map.as_ref() {
+                Some(t) => (town_map::Nav::open(t, town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE)), true),
+                None => (town_map::Nav::default(), false),
             };
             if !has_map {
                 // Nothing imported to show: the script goes on, a FLY is not used.
@@ -79,7 +80,7 @@ pub(super) fn controls(
             }
             screen.open = true;
             screen.fly = fly;
-            screen.cursor = start;
+            screen.nav = nav;
             field.town_map = 2;
         }
         return;
@@ -101,9 +102,30 @@ pub(super) fn controls(
     if pressed(&[KeyCode::ArrowDown, KeyCode::KeyS]) {
         dy += 1;
     }
+    let flag = |f: u16| session.state.events.flag_get(f);
+    // The switch menu (Task_SwitchMapMenu): up and down pick a page, A keeps it, B goes back to the player's page.
+    if screen.nav.menu.is_some() {
+        if dy != 0 {
+            screen.nav.menu_step(dy > 0);
+            hand.by_key();
+        } else if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+            screen.nav.menu_ok();
+            hand.by_key();
+        } else if pressed(&[KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape]) {
+            screen.nav.menu_back();
+            hand.by_key();
+        }
+        return;
+    }
     if dx != 0 || dy != 0 {
-        let (w, h) = s.world.town_map.as_ref().map_or((1, 1), |t| (t.width(), t.height()));
-        screen.cursor = ((screen.cursor.0 + dx).clamp(0, w - 1), (screen.cursor.1 + dy).clamp(0, h - 1));
+        screen.nav.step(dx, dy);
+        hand.by_key();
+        return;
+    }
+    // START (SnapToIconOrButton): the cursor to the player's icon, the switch button, the cancel button.
+    if pressed(&[KeyCode::KeyX]) {
+        let has_switch = s.world.town_map.as_ref().is_some_and(|t| t.has_switch(flag));
+        screen.nav.snap(has_switch);
         hand.by_key();
         return;
     }
@@ -117,13 +139,32 @@ pub(super) fn controls(
         return;
     }
     if pressed(&[KeyCode::Space, KeyCode::Enter]) {
+        let Some(t) = s.world.town_map.as_ref() else { return };
+        // A on the buttons (HandleRegionMapInput 2788-2806): the cancel button closes the map, the switch button opens its menu.
+        match screen.nav.press_a(t, flag) {
+            town_map::Pressed::Nothing => {
+                hand.by_key();
+                return;
+            }
+            town_map::Pressed::Cancel => {
+                if screen.fly.is_some() {
+                    // As B does: back to the party menu (FreeFlyMap).
+                    s.game.script_locked = false;
+                    if let Some(slot) = screen.fly {
+                        team.reopen_at(slot);
+                    }
+                }
+                close(&mut screen, &mut field, &mut hand);
+                return;
+            }
+            town_map::Pressed::Choose => {}
+        }
         let Some(slot) = screen.fly else {
             // A wall map: the script goes on.
             close(&mut screen, &mut field, &mut hand);
             return;
         };
-        let Some(t) = s.world.town_map.as_ref() else { return };
-        let section = t.section(screen.cursor.0, screen.cursor.1).to_string();
+        let section = screen.nav.section(t, flag).to_string();
         let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE).to_string();
         match town_map::fly_destination(&s.world, &standing, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
@@ -189,19 +230,22 @@ pub(super) fn draw(
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let Some(map) = s.world.town_map.as_ref() else { return };
     let fly = screen.fly.is_some();
-    let kinds: Vec<Vec<Kind>> = map.grid().iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
+    let page = screen.nav.page;
+    let grid = map.pages.get(page).map_or(&[][..], |p| p.grid.as_slice());
+    let kinds: Vec<Vec<Kind>> = grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
     let here = town_map::section_of(&s.world, &s.game.map).map(str::to_string);
     let pad_ui = pad.shows_pad();
     // FL-19: the sections whose sky is open to him are tinted (only while he has FLY).
     let sky = firered_native_prototype::flight::open_sections(&s.world, &s.game.sky_pass);
     let mut sky_list: Vec<&String> = sky.iter().collect();
     sky_list.sort();
-    let picture = has_picture();
+    // The picture is FireRed's Kanto page; a Sevii page is drawn as the plain blocks of its own grid until its pictures are imported.
+    let picture = has_picture() && page == 0;
     // The cursor's two frames, 20 game frames each (sAnim_MapCursor).
     let blink = if picture { (time.elapsed_secs() * 3.) as u32 % 2 } else { 0 };
     // The fly icon's two pictures (sAnim_FlyIcon: 30 frames, then 60).
     let flap = if picture && fly { town_map::fly_icon_frame((time.elapsed_secs() * 60.) as u32) } else { 0 };
-    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink} {flap} {sky_list:?}", screen.cursor);
+    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink} {flap} {sky_list:?}", screen.nav);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -209,8 +253,9 @@ pub(super) fn draw(
         c.entity(root).despawn();
     }
     screen.drawn = Some(state);
-    let (cx, cy) = screen.cursor;
-    let under = map.section(cx, cy);
+    let (cx, cy) = screen.nav.cursor;
+    let under = screen.nav.section(map, |f| session.state.events.flag_get(f));
+    let nav = screen.nav.clone();
     let kind = kinds.get(cy as usize).and_then(|r| r.get(cx as usize)).copied().unwrap_or(Kind::None);
     let line = match (map.name(under), kind) {
         ("", _) => String::new(),
@@ -237,7 +282,7 @@ pub(super) fn draw(
                     let at = |x: i32, y: i32| (px((8. * x as f32 + 28.) * SCALE), px((8. * y as f32 + 28.) * SCALE));
                     body.spawn((ImageNode::new(server.load(PICTURE)), Node { width: px(240. * SCALE), height: px(160. * SCALE), ..default() })).with_children(|p| {
                         // FL-19: a light tint over each cell of an open sky, under the icons.
-                        for (y, row) in map.grid().iter().enumerate() {
+                        for (y, row) in grid.iter().enumerate() {
                             for (x, sec) in row.iter().enumerate() {
                                 if sky.contains(sec) {
                                     p.spawn((Node { position_type: PositionType::Absolute, left: px((8. * x as f32 + 32.) * SCALE), top: px((8. * y as f32 + 32.) * SCALE), width: px(8. * SCALE), height: px(8. * SCALE), ..default() }, BackgroundColor(Color::srgba(1., 1., 0.7, 0.35))));
@@ -245,12 +290,13 @@ pub(super) fn draw(
                             }
                         }
                         // CreateFlyIcons: on FLY's map an icon on every visited town's cell, under the player's icon and the cursor.
-                        for (ix, iy) in map.fly_icons(fly, |f| session.state.events.flag_get(f)) {
+                        for (ix, iy) in map.fly_icons_on(page, fly, |f| session.state.events.flag_get(f)) {
                             let (left, top) = at(ix, iy);
                             p.spawn((ImageNode::new(server.load(format!("battle/town_map_fly_{flap}.png"))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
                         }
-                        if let Some(sec) = here.as_deref() {
-                            if let Some((hx, hy)) = map.cell_of(sec) {
+                        if here.is_some() && page == nav.players_page {
+                            {
+                                let (hx, hy) = nav.icon;
                                 let (left, top) = at(hx, hy);
                                 p.spawn((ImageNode::new(server.load("battle/town_map_player_red.png")), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
                             }
@@ -260,14 +306,18 @@ pub(super) fn draw(
                     });
                 } else {
                 parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, ..default() }, |p| {
-                    for (y, row) in map.grid().iter().enumerate() {
+                    for (y, row) in grid.iter().enumerate() {
                         p.spawn(Node { flex_direction: FlexDirection::Row, ..default() }).with_children(|r| {
                             for (x, sec) in row.iter().enumerate() {
                                 let mut cell = r.spawn((Node { width: px(CELL), height: px(CELL), ..default() }, BackgroundColor(if sky.contains(sec) { Color::srgb_u8(0xF3, 0xF0, 0xA8) } else { colour(kinds[y][x]) })));
                                 if (x as i32, y as i32) == (cx, cy) {
                                     cell.insert(Outline::new(px(3), Val::ZERO, t::INK));
-                                } else if here.as_deref() == Some(sec.as_str()) {
+                                } else if (x as i32, y as i32) == nav.icon && page == nav.players_page && here.is_some() {
                                     cell.insert(Outline::new(px(3), Val::ZERO, accent.main()));
+                                } else if (x as i32, y as i32) == town_map::SWITCH_CELL && map.has_switch(|f| session.state.events.flag_get(f)) {
+                                    cell.insert(BackgroundColor(accent.main()));
+                                } else if (x as i32, y as i32) == town_map::CANCEL_CELL {
+                                    cell.insert(BackgroundColor(t::INK));
                                 }
                             }
                         });
@@ -275,6 +325,17 @@ pub(super) fn draw(
                 });
                 }
             });
+            if let Some(menu) = nav.menu {
+                // Task_SwitchMapMenu: the list of pages the flags open, the cursor on one; the map behind it shows that page.
+                parts::panel(root, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, align_self: AlignSelf::Center, ..default() }, |p| {
+                    for (i, name) in ["KANTO", "SEVII ISLANDS 1 2 3", "SEVII ISLANDS 4 5", "SEVII ISLANDS 6 7"].iter().enumerate().take(menu.max + 1) {
+                        let mut row = p.spawn((Node { padding: UiRect::all(px(6.)), ..default() }, BackgroundColor(if i == menu.selection { accent.main() } else { Color::NONE })));
+                        row.with_children(|r| {
+                            r.spawn(kit.text(t::BODY, *name, t::INK));
+                        });
+                    }
+                });
+            }
             parts::help_line(root, &kit, &line);
             let mut items = vec![(back, "BACK")];
             if fly {

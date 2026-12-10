@@ -176,7 +176,11 @@ impl TownMap {
     }
     /// The first cell (row by row) of a section on the Kanto page.
     pub fn cell_of(&self, section: &str) -> Option<(i32, i32)> {
-        self.grid().iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (x as i32, y as i32)))
+        self.cell_of_on(0, section)
+    }
+    /// The first cell (row by row) of a section on a page.
+    pub fn cell_of_on(&self, page: usize, section: &str) -> Option<(i32, i32)> {
+        self.pages.get(page).map_or(&[][..], |p| p.grid.as_slice()).iter().enumerate().find_map(|(y, row)| row.iter().position(|s| s == section).map(|x| (x as i32, y as i32)))
     }
 }
 
@@ -220,6 +224,144 @@ pub fn fly_destination(world: &World, standing: &str, section: &str, flag: impl 
         return Err(Refusal::NowhereToGo);
     }
     Ok(Destination { map: name.clone(), cell })
+}
+
+/// The cells of the buttons on a page (region_map.c 23-27): the switch button and the cancel button, in the grid's own cells.
+pub const SWITCH_CELL: (i32, i32) = (21, 11);
+pub const CANCEL_CELL: (i32, i32) = (21, 13);
+/// MAP_WIDTH and MAP_HEIGHT (region_map.c 20-21): every page is this many cells.
+pub const MAP_W: i32 = 22;
+pub const MAP_H: i32 = 15;
+
+/// The switch menu (InitSwitchMapMenu 1553-1588, HandleSwitchMapInput 1786-1830): a list of pages, the cursor on one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Menu {
+    /// currentSelection: the page the cursor is on (and the page shown behind the menu).
+    pub selection: usize,
+    /// maxSelection: 3 with FLAG_SYS_SEVII_MAP_4567, 1 with FLAG_SYS_SEVII_MAP_123, else 0.
+    pub max: usize,
+}
+
+/// What A did on the map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressed {
+    /// The switch button's menu opened, or nothing happened.
+    Nothing,
+    /// A on the cancel button (MAP_INPUT_CANCEL): the map closes.
+    Cancel,
+    /// A on any other cell: the section under the cursor is chosen (FLY's Task_FlyMap case 3, the wall map's dungeon preview).
+    Choose,
+}
+
+/// The map as the player drives it: the page shown, the cursor on it, the START snap and the switch menu (region_map.c Task_RegionMap,
+/// HandleRegionMapInput, SnapToIconOrButton, Task_SwitchMapMenu). The rules only: the screen draws it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Nav {
+    /// sRegionMap->selectedRegion: the page shown.
+    pub page: usize,
+    /// sRegionMap->playersRegion: the page the player stands on.
+    pub players_page: usize,
+    /// The cursor's cell on the page.
+    pub cursor: (i32, i32),
+    /// Where the player's icon sits on its page.
+    pub icon: (i32, i32),
+    /// sMapCursor->snapId: which stop START last snapped the cursor to.
+    pub snap: u8,
+    pub menu: Option<Menu>,
+}
+
+impl Nav {
+    /// The map opens (InitRegionMapType 1007-1050) on the page of the player's section, the cursor on the player's icon.
+    pub fn open(map: &TownMap, standing: &str) -> Nav {
+        let page = map.start_page(standing);
+        let icon = map.cell_of_on(page, standing).unwrap_or((0, 0));
+        Nav { page, players_page: page, cursor: icon, icon, snap: 0, menu: None }
+    }
+    /// A step of the d-pad, one cell, stopped at the page's edge (HandleRegionMapInput 2753-2780: not past x 0 and MAP_WIDTH - 1, y 0 and
+    /// MAP_HEIGHT - 1). A step that lands resets the snap (MAP_INPUT_MOVE_END: ResetCursorSnap).
+    pub fn step(&mut self, dx: i32, dy: i32) {
+        if self.menu.is_some() {
+            return;
+        }
+        let to = ((self.cursor.0 + dx).clamp(0, MAP_W - 1), (self.cursor.1 + dy).clamp(0, MAP_H - 1));
+        if to != self.cursor {
+            self.cursor = to;
+            self.snap = 0;
+        }
+    }
+    /// START (SnapToIconOrButton 2863-2910): the cursor goes to the player's icon, the switch button (only with the switch button), the cancel
+    /// button, and round again. The player's icon is skipped on a page the player is not on.
+    pub fn snap(&mut self, has_switch: bool) {
+        if self.menu.is_some() {
+            return;
+        }
+        if has_switch {
+            self.snap = (self.snap + 1) % 3;
+            if self.snap == 0 && self.page != self.players_page {
+                self.snap += 1;
+            }
+            self.cursor = match self.snap {
+                0 => self.icon,
+                1 => SWITCH_CELL,
+                _ => CANCEL_CELL,
+            };
+        } else {
+            self.snap = (self.snap + 1) % 2;
+            self.cursor = if self.snap == 0 { self.icon } else { CANCEL_CELL };
+        }
+    }
+    /// A on the map (HandleRegionMapInput 2788-2806): on the cancel button it closes the map; on the switch button, when the map has one, it
+    /// opens the switch menu on the page shown; anywhere else the section under the cursor is chosen.
+    pub fn press_a(&mut self, map: &TownMap, flag: impl Fn(u16) -> bool) -> Pressed {
+        if self.menu.is_some() {
+            return Pressed::Nothing;
+        }
+        if self.cursor == CANCEL_CELL {
+            return Pressed::Cancel;
+        }
+        if self.cursor == SWITCH_CELL && map.has_switch(&flag) {
+            let max = if flag(map.unlock.sevii_4567) {
+                3
+            } else if flag(map.unlock.sevii_123) {
+                1
+            } else {
+                0
+            };
+            self.menu = Some(Menu { selection: self.page, max });
+            return Pressed::Nothing;
+        }
+        Pressed::Choose
+    }
+    /// Up and down in the switch menu (HandleSwitchMapInput 1794-1805): one page, stopped at the first and at maxSelection. The map behind
+    /// it shows the page the cursor is on at once (BufferRegionMapBg).
+    pub fn menu_step(&mut self, down: bool) {
+        if let Some(m) = self.menu.as_mut() {
+            if down && m.selection < m.max {
+                m.selection += 1;
+            }
+            if !down && m.selection > 0 {
+                m.selection -= 1;
+            }
+            self.page = m.selection;
+        }
+    }
+    /// A in the switch menu (1806-1811): the page the cursor is on is the page shown; the map cursor stays where it was (SetSelectedRegionMap).
+    pub fn menu_ok(&mut self) {
+        if let Some(m) = self.menu.take() {
+            self.page = m.selection;
+        }
+    }
+    /// B in the switch menu (1812-1820): the selection goes back to chosenRegion, which InitSwitchMapMenu sets to the player's page (1585), and that
+    /// page is shown; the menu closes.
+    pub fn menu_back(&mut self) {
+        if self.menu.take().is_some() {
+            self.page = self.players_page;
+        }
+    }
+    /// The section under the cursor on the page shown, as the cursor sees it (GetMapsecUnderCursor).
+    pub fn section<'a>(&self, map: &'a TownMap, flag: impl Fn(u16) -> bool) -> &'a str {
+        map.under_cursor(map.section_on(self.page, self.cursor.0, self.cursor.1), flag)
+    }
 }
 
 #[cfg(test)]
@@ -364,5 +506,133 @@ mod tests {
         assert_eq!(t.under_cursor("MAPSEC_BIRTH_ISLAND", with([])), NONE);
         assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel])), "MAPSEC_NAVEL_ROCK");
         assert_eq!(t.under_cursor("MAPSEC_BIRTH_ISLAND", with([navel])), "MAPSEC_BIRTH_ISLAND", "both wait for the one flag (region_map.c 2932)");
+    }
+
+    fn real() -> (World, TownMap) {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let t = world.town_map.clone().expect("the import wrote the town map");
+        (world, t)
+    }
+
+    /// InitRegionMapType: the map opens on the page of the player's section, the cursor on the player's icon (his section's first cell on that page).
+    #[test]
+    fn the_map_opens_on_the_players_page_with_the_cursor_on_his_icon() {
+        let (_, t) = real();
+        let kanto = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        assert_eq!((kanto.page, kanto.players_page, kanto.cursor, kanto.icon, kanto.menu), (0, 0, (4, 11), (4, 11), None));
+        let sevii = Nav::open(&t, "MAPSEC_ONE_ISLAND");
+        assert_eq!((sevii.page, sevii.players_page), (1, 1));
+        assert_eq!(sevii.cursor, t.cell_of_on(1, "MAPSEC_ONE_ISLAND").unwrap());
+        assert_eq!(t.section_on(1, sevii.cursor.0, sevii.cursor.1), "MAPSEC_ONE_ISLAND");
+        assert_eq!((Nav::open(&t, "MAPSEC_NAVEL_ROCK").page, Nav::open(&t, "MAPSEC_BIRTH_ISLAND").page), (2, 3), "sSeviiMapsecs: Navel Rock is on the 4-5 list, Birth Island on the 6-7 list");
+    }
+
+    /// The cursor stops at the page's edge (x 0 and 21, y 0 and 14); a step that moves it resets the START snap.
+    #[test]
+    fn the_cursor_stops_at_the_pages_edge() {
+        let (_, t) = real();
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = (0, 0);
+        n.step(-1, -1);
+        assert_eq!(n.cursor, (0, 0));
+        n.cursor = (MAP_W - 1, MAP_H - 1);
+        n.step(1, 1);
+        assert_eq!(n.cursor, (21, 14));
+        n.snap = 2;
+        n.step(0, 0);
+        assert_eq!(n.snap, 2, "a step that goes nowhere is no move");
+        n.step(-1, 0);
+        assert_eq!((n.cursor, n.snap), ((20, 14), 0));
+    }
+
+    /// START: the player's icon, the switch button, the cancel button, round again; without the switch button the icon and the cancel button;
+    /// the player's icon is skipped on a page the player is not on (SnapToIconOrButton).
+    #[test]
+    fn start_snaps_the_cursor_to_the_icon_the_switch_button_and_the_cancel_button() {
+        let (_, t) = real();
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        let seen: Vec<(i32, i32)> = (0..4).map(|_| { n.snap(true); n.cursor }).collect();
+        assert_eq!(seen, vec![SWITCH_CELL, CANCEL_CELL, (4, 11), SWITCH_CELL]);
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        let seen: Vec<(i32, i32)> = (0..4).map(|_| { n.snap(false); n.cursor }).collect();
+        assert_eq!(seen, vec![CANCEL_CELL, (4, 11), CANCEL_CELL, (4, 11)]);
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.page = 2;
+        let seen: Vec<(i32, i32)> = (0..4).map(|_| { n.snap(true); n.cursor }).collect();
+        assert_eq!(seen, vec![SWITCH_CELL, CANCEL_CELL, SWITCH_CELL, CANCEL_CELL], "no icon on a page the player is not on");
+    }
+
+    /// A: on the cancel button the map closes; on the switch button the menu opens when the map has one (FLAG_SYS_SEVII_MAP_123), with the last
+    /// page the flags open (maxSelection 1 or 3); anywhere else a section is chosen. Without the flag the switch cell is a cell like any other.
+    #[test]
+    fn a_on_the_buttons_cancels_or_opens_the_switch_menu() {
+        let (_, t) = real();
+        let (f123, f4567) = (t.unlock.sevii_123, t.unlock.sevii_4567);
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = CANCEL_CELL;
+        assert_eq!(n.press_a(&t, |_| false), Pressed::Cancel);
+        n.cursor = SWITCH_CELL;
+        assert_eq!((n.press_a(&t, |_| false), n.menu), (Pressed::Choose, None));
+        assert_eq!((n.press_a(&t, |f| f == f123), n.menu), (Pressed::Nothing, Some(Menu { selection: 0, max: 1 })));
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = SWITCH_CELL;
+        assert_eq!((n.press_a(&t, |f| f == f123 || f == f4567), n.menu), (Pressed::Nothing, Some(Menu { selection: 0, max: 3 })));
+        n.cursor = (4, 11);
+        assert_eq!(n.press_a(&t, |_| true), Pressed::Nothing, "the open menu takes the buttons");
+    }
+
+    /// The switch menu: up and down one page, stopped at the first and at maxSelection, the map behind it showing the page the cursor is on; A keeps
+    /// that page and the map cursor where it was; B shows the player's own page (chosenRegion, 1585).
+    #[test]
+    fn the_switch_menu_picks_a_page_and_b_goes_back_to_the_players() {
+        let (_, t) = real();
+        let both = |f: u16| f == t.unlock.sevii_123 || f == t.unlock.sevii_4567;
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = SWITCH_CELL;
+        n.press_a(&t, both);
+        n.menu_step(false);
+        assert_eq!((n.page, n.menu.unwrap().selection), (0, 0), "stopped at the first");
+        n.menu_step(true);
+        n.menu_step(true);
+        assert_eq!((n.page, n.menu.unwrap().selection), (2, 2), "the page behind the menu follows the cursor");
+        n.menu_ok();
+        assert_eq!((n.page, n.menu, n.cursor), (2, None, SWITCH_CELL));
+        n.press_a(&t, both);
+        for _ in 0..5 {
+            n.menu_step(true);
+        }
+        assert_eq!(n.page, 3, "stopped at maxSelection 3");
+        n.menu_back();
+        assert_eq!((n.page, n.menu), (0, None), "B shows the player's page");
+        let mut one = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        one.cursor = SWITCH_CELL;
+        one.press_a(&t, |f| f == t.unlock.sevii_123);
+        for _ in 0..5 {
+            one.menu_step(true);
+        }
+        assert_eq!(one.page, 1, "with only the first flag the list ends at Sevii 1-2-3");
+    }
+
+    /// FLY from a Sevii page: with the first flag the cursor on One Island, visited, goes to One Island's heal spot; not visited, or on a page
+    /// the flags do not open, it is refused.
+    #[test]
+    fn fly_on_a_sevii_page_lands_on_the_islands_heal_spot() {
+        let (world, t) = real();
+        let one = t.visited_flag["MAPSEC_ONE_ISLAND"];
+        let flags = |f: u16| f == t.unlock.sevii_123 || f == one;
+        let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN");
+        n.cursor = SWITCH_CELL;
+        n.press_a(&t, flags);
+        n.menu_step(true);
+        n.menu_ok();
+        assert_eq!(n.page, 1);
+        n.cursor = t.cell_of_on(1, "MAPSEC_ONE_ISLAND").unwrap();
+        let section = n.section(&t, flags).to_string();
+        assert_eq!(section, "MAPSEC_ONE_ISLAND");
+        let to = fly_destination(&world, NONE, &section, flags).expect("One Island is visited");
+        let heal = &world.respawns[usize::from(t.fly["MAPSEC_ONE_ISLAND"]) - 1];
+        assert_eq!((Some(to.map.as_str()), to.cell), (heal.fly_map.as_deref(), Cell(heal.fly_x, heal.fly_y)));
+        assert_eq!(fly_destination(&world, NONE, &section, |f| f == t.unlock.sevii_123), Err(Refusal::NotVisited), "not visited");
+        assert_eq!(fly_destination(&world, NONE, &section, |f| f == one), Err(Refusal::NotVisited), "the page is not open without its flag");
     }
 }
