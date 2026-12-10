@@ -53,8 +53,6 @@ PROTO = os.path.dirname(os.path.dirname(HERE))
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
-# 0.12.0: a piece of a twin part this near its mirror plane (Let's Go units) is a tube joining the twins, not part of either.
-TWIN_JOIN = 60.0
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
@@ -710,9 +708,9 @@ class Model:
         """The triangles of the twin on `side` ("left": smaller x) of x = `cut` in the part `bone` (or in `via`, another
         part cut at the same x), keeping only the materials named in `only` or leaving those named in `leave`."""
         out = []
-        for g, cx, _, _ in self.pieces_of(bone if via is None else via):
-            if (cx < cut) != (side == "left") or abs(cx - cut) < TWIN_JOIN:
-                continue    # (the other twin's, or a tube that joins the two, left to the cable)
+        for g, cx, lo, hi in self.pieces_of(bone if via is None else via):
+            if (cx < cut) != (side == "left") or lo <= cut <= hi:
+                continue    # (the other twin's, or a tube that crosses the plane and joins the two, left to the cable)
             for t in g:
                 mat = self.m["materials"][t[0]]["name"]
                 if (only and mat not in only) or mat in leave:
@@ -733,7 +731,7 @@ class Model:
         """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
         counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
         'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
-        mirror plane (none on it, none of the tubes BILL's machine joins its twins with), and the two sides hold the same
+        mirror plane, except the tubes BILL's machine joins its twins with (they cross the plane and lie between the twins: neither twin's), and the two sides hold the same
         number of triangles over an outline of the same width, height and depth."""
         key = ("twins", bone)
         if key not in self.splits:
@@ -742,9 +740,17 @@ class Model:
             if not [g for g, _, _, _ in pieces if len(g) >= 4]:
                 return []   # no piece twin_cut counts: nothing to cut
             cut = self.twin_cut(bone)
-            if all(hi < cut or lo > cut for _, _, lo, hi in pieces) and all(abs(cx - cut) >= TWIN_JOIN for _, cx, _, _ in pieces):
-                left = sum(len(g) for g, cx, _, _ in pieces if cx < cut)
-                right = sum(len(g) for g, cx, _, _ in pieces if cx > cut)
+            # A piece that crosses the plane is a tube that joins the twins (BILL's machine): neither twin's, as `half` leaves it out. Every
+            # other piece lies wholly on one side of it.
+            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if hi < cut or lo > cut]
+            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi]
+            lefts = [hi for _, _, lo, hi in twin_pieces if hi < cut]
+            rights = [lo for _, _, lo, hi in twin_pieces if lo > cut]
+            # ...and a tube must lie BETWEEN the twins (right of the left twin's far edge, left of the right twin's near edge): one that reaches
+            # into either twin's extent is a body, not a joint. A side with no piece has no twin.
+            if lefts and rights and all(lo >= max(lefts) and hi <= min(rights) for lo, hi in tubes):
+                left = sum(len(g) for g, cx, _, _ in twin_pieces if cx < cut)
+                right = sum(len(g) for g, cx, _, _ in twin_pieces if cx > cut)
                 if left and left == right:
                     ids = [self.half_object(bone, "left"), self.half_object(bone, "right")]
                     (lx0, lx1), ly, lz = self.extent([ids[0]])
