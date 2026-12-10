@@ -3037,8 +3037,8 @@ mod tests {
 
     /// 0.20.0 rooms-kanto-rest: FireRed's collision decides wall or floor, not the metatile's picture. In every built room, an open cell the
     /// kind table calls wall or void is floor with no wall box, and a blocked cell it calls floor is a wall box. Only the Power Plant (MB_CAVE:
-    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose ten unclear cells are named
-    /// gate (the quiz gates), keeps its stand-in until a gate opens with its quiz.
+    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose quiz gates are named
+    /// gate and drawn by gym_gates from the cells now, is a room.
     #[test]
     fn firereds_collision_decides_wall_or_floor() {
         const OPEN_WALL: [(i32, i32); 22] = [
@@ -3082,7 +3082,8 @@ mod tests {
         for (x, z) in [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17)] {
             assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
         }
-        assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
+        // The gates are drawn by gym_gates from the cells now (a gate opens with its quiz), so the room has no unclear cell and is listed.
+        assert!(plan(gym).complete() && room(gym).is_some(), "Cinnabar's Gym is a room: its gates are drawn by gym_gates (missing {:?}, unclear {:?})", plan(gym).missing, plan(gym).unclear);
     }
 
     #[test]

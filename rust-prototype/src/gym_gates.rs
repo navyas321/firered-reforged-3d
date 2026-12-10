@@ -1,0 +1,57 @@
+//! The quiz gates of the Cinnabar Gym (BLAINE's quiz): red and grey striped panels FireRed's map.bin has shut, that each quiz script opens
+//! with `setmetatile` (CinnabarIsland_Gym_EventScript_OpenDoor1 to 6: a quiz answered right, or its trainer beaten, and the map's OnLoad
+//! for each flag set). What is on show is read from the map's cells now, never from a second copy of the quiz's state: a gate cell (the
+//! room's kind `gate`, named by its shipped metatile) that FireRed blocks now is a shut panel; once the script has set the cell open it is
+//! floor. The room builder lays a gate cell as floor (`rooms::plan`: the kind is no piece and no wall); `presentation.rs` draws the panel.
+use crate::rooms::{cell_kind, CellKind};
+use crate::{Cell, Map};
+
+/// The map the gates belong to.
+pub const MAP: &str = "cinnabar_gym";
+
+/// The gate cells the map shows shut now: a cell of the room's kind `gate` that FireRed's collision blocks, row by row.
+pub fn shut(map: &Map) -> Vec<Cell> {
+    if map.id != MAP {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for z in 0..map.height() as i32 {
+        for x in 0..map.width() as i32 {
+            let c = Cell(x, z);
+            if matches!(cell_kind(map, c), CellKind::Kind(ref k) if k == "gate") && !map.terrain_walkable(c) {
+                out.push(c);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At entry every gate is shut: the 15 gate cells of the map, exactly (each quiz's two cells in a row of the wall, and the three
+    /// cells of the way to BLAINE). A script that opens a gate (the cell set open, as OpenDoor1 sets (26, 9) and (27, 9)) takes its cells
+    /// out and no other.
+    #[test]
+    fn a_gate_is_drawn_while_it_is_shut_and_is_floor_once_opened() {
+        let world = crate::World::load(&crate::game_data("world.json")).unwrap();
+        let mut map = world.map(MAP).clone();
+        let key = |c: &Cell| (c.1, c.0);
+        let mut shut_now = shut(&map);
+        shut_now.sort_by_key(key);
+        let mut expected: Vec<Cell> = [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17), (10, 20), (12, 20), (11, 21), (11, 22), (11, 23)]
+            .iter()
+            .map(|(x, z)| Cell(*x, *z))
+            .collect();
+        expected.sort_by_key(key);
+        assert_eq!(shut_now, expected, "the gates shut at entry");
+        // OpenDoor1: METATILE_CinnabarGym_Floor_WallLeftEdge 0x2CF and _WallRightEdge 0x2CE, passable.
+        map.set_metatile(Cell(26, 9), 0x2CF, false);
+        map.set_metatile(Cell(27, 9), 0x2CE, false);
+        let mut after = shut(&map);
+        after.sort_by_key(key);
+        expected.retain(|c| *c != Cell(26, 9) && *c != Cell(27, 9));
+        assert_eq!(after, expected, "the opened gate's cells are floor and every other gate stays shut");
+    }
+}
