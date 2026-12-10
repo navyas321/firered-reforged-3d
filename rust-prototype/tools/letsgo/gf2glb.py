@@ -721,6 +721,24 @@ def _keep_side(poly, xz, f):
     return out
 
 
+def cut_piece_triangles(tri3, pos, squares, mix):
+    """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
+    (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
+    covers any area of comes back whole, as `[tri3]`."""
+    near = [sq for sq in squares if sq[0] < max(pos[v][0] for v in tri3) and sq[1] > min(pos[v][0] for v in tri3)
+            and sq[2] < max(pos[v][2] for v in tri3) and sq[3] > min(pos[v][2] for v in tri3)]
+    if not near:
+        return [tri3]
+    parts, changed = cut_outside_squares([(pos[v][0], pos[v][2]) for v in tri3], near)
+    if not changed:
+        return [tri3]
+    got = []
+    for part in parts:
+        ids = [mix(tri3, ws) for ws in part]
+        got.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+    return got
+
+
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
     `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
@@ -991,6 +1009,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         # The opening of a ladder that left its place (open_cut, squares in model units): the model's ground is cut along that shape exactly, the
         # corners of the pieces new vertices (position, normal, soil weight, pictures and colour taken between the three corners by the weights).
         opened = {}
+        flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
         if open_cut and cut_ground is not None:
             def _mix(tri, ws):
                 for q in range(3):
@@ -1033,7 +1052,14 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     # A ground face the game's own rules re-cut or re-dress (the soil split, rock turned to ground) is drawn by its own branch below,
                     # which knows nothing of an opening: where an opening lies on one the import stops by name, never draws it uncut.
                     if (pi, t) in flagged or (pi, t) in cuts:
-                        raise ValueError(f"open_cut: a ground face of {mat_name!r} (polygon {pi}, face {t}) that the import re-cuts or re-dresses lies under a moved opening")
+                        # A face the import re-cuts (soil split: `cuts`, each piece with its side) or re-dresses (`flagged`: new ground vertices) is drawn by
+                        # its own branch below: the opening is cut out of each of ITS pieces, never out of the model's face it replaced.
+                        _cut_piece = lambda tri3: cut_piece_triangles(tri3, pos, open_cut, lambda tr, ws: _mix(tr, ws))
+                        if (pi, t) in cuts:
+                            cuts[(pi, t)] = [(piece, side) for (tri3, side) in cuts[(pi, t)] for piece in _cut_piece(tri3)]
+                        else:
+                            flag_cut[(pi, t)] = _cut_piece(flagged[(pi, t)][0])
+                        continue
                     out_tris = []
                     for piece in pieces:
                         ids = [_mix(tri, ws) for ws in piece]
@@ -1108,21 +1134,24 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         s, uvt = choose(shader_t, mat_t, m, 1.0, side)
                         prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
                     continue
+                drawn = [(a, b2, c)]
                 if (pi, t) in flagged:
                     (a, b2, c), near = flagged[(pi, t)]
+                    drawn = flag_cut.get((pi, t), [(a, b2, c)])
                     if near:
                         # S-16: the face turned into ground wears the ground's own material, soil or grass as the ground beside it
                         mi_t = near[0]
                         mat_t = m['materials'][mi_t]
                         shader_t = mat_t['shader'] or ''
-                tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
-                tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
-                s, uvt = choose(shader_t, mat_t, m, tn, tc)
-                if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
-                    s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
-                    if max(colr[a], colr[b2], colr[c]) > 0.02:
-                        soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
-                prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
+                for a, b2, c in drawn:
+                    tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
+                    tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
+                    s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                    if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
+                        s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
+                        if max(colr[a], colr[b2], colr[c]) > 0.02:
+                            soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
+                    prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
         pieces = []

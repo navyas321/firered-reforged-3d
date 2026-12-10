@@ -135,3 +135,30 @@ def test_a_ladder_is_set_in_the_opening_it_stands_nearest():
     # a ladder on the cell between the two runs: the 3x3 reaches both; it is set in the nearer one
     assert a.opening_samples((1.9, 1.0), runs, res) == {(2, 2), (3, 2)}
     assert a.opening_samples((2.1, 1.0), runs, res) == {(6, 2), (7, 2)}
+
+
+def test_a_re_cut_face_under_an_opening_is_cut_out_piece_by_piece_and_a_face_no_opening_touches_stays_whole():
+    # Victory Road 3F: a ground face the import re-cuts (soil split) or re-dresses lies under a moved opening. Its pieces are cut, the opening's
+    # square stays empty, and what is left is exactly the face minus the square, standing on the face's own corners and new corners.
+    pos = [(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (0.0, 0.0, 4.0)]
+    made = []
+
+    def mix(tri, ws):
+        for q in range(3):
+            if ws[q] == 1.0:
+                return tri[q]
+        pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
+        made.append(len(pos) - 1)
+        return len(pos) - 1
+
+    whole = (0, 1, 2)
+    assert gf2glb.cut_piece_triangles(whole, pos, [(9.0, 10.0, 9.0, 10.0)], mix) == [whole] and not made
+    pieces = gf2glb.cut_piece_triangles(whole, pos, [(0.0, 1.0, 0.0, 1.0)], mix)
+    assert made and len(pieces) > 1 and whole not in pieces
+    got = sum(area([(pos[v][0], pos[v][2]) for v in tr]) for tr in pieces)
+    assert got == 8.0 - 1.0, got
+    for tr in pieces:
+        xs = [pos[v][0] for v in tr]; zs = [pos[v][2] for v in tr]
+        cx, cz = sum(xs) / 3, sum(zs) / 3
+        assert not (0.0 < cx < 1.0 and 0.0 < cz < 1.0), 'a piece stands in the opening'
+
