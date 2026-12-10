@@ -74,6 +74,7 @@ mod script_music;
 mod sound_device;
 mod billboard;
 mod models;
+mod door_panels;
 mod files;
 mod imports;
 mod launcher;
@@ -597,6 +598,11 @@ fn main() {
         game.facing = Cell(1, -1);
     }
     let mut prefs = Preferences::load(base.join("config.ini"));
+    // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
+    // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
+    if prefs.letsgo_scenery {
+        game.door_cells = models::door_cells_of_install();
+    }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
@@ -1330,6 +1336,7 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
             // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
             let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
@@ -1517,6 +1524,7 @@ fn main() {
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
+        .add_systems(Update, fade::tell_the_game.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
@@ -2035,6 +2043,8 @@ fn input(
         }
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
+            // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
             s.dirty = true;
             p.save();
         }

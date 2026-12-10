@@ -710,6 +710,9 @@ pub(super) struct Scenery {
     /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
     /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
     pub berths: HashMap<String, Berth>,
+    /// The importer's record of each door panel of a map (scenery.json fit.door_panels.doors) and which scene of the map holds the panels: what
+    /// the door sequence and the panels' opening are made from. A map the manifest has no records for is not in here (and its doors do not open).
+    pub door_panels: HashMap<String, DoorPanels>,
     /// Set each frame by ss_anne_screen: the berth's ship is not drawn (her hide flag is set after she sails, or the scenery is off), so
     /// her hull stops the camera's boom no more (presentation::clear_boom_up_to).
     pub hull_gone: std::sync::atomic::AtomicBool,
@@ -1275,6 +1278,51 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
+/// One door panel as the importer wrote it (door_panels.py door_panel_entry): the door's cell, the step out of it, whether it slides, the
+/// panel's place among its scene's top nodes (`root`) and its box on the map (`lo`, `hi`: x, height, z in cells).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct DoorRecord {
+    pub cell: (i32, i32),
+    pub facing: (i32, i32),
+    pub sliding: bool,
+    pub root: usize,
+    #[serde(rename = "box")]
+    pub box_: DoorBox,
+}
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+pub struct DoorBox {
+    pub lo: [f32; 3],
+    pub hi: [f32; 3],
+}
+/// A map's door records and the number of the scene (as `LetsGoScene` counts them) that holds its door panels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DoorPanels {
+    pub scene: usize,
+    pub records: Vec<DoorRecord>,
+}
+impl DoorRecord {
+    /// The panel's box on the map as door_anim wants it: its middle and half size along x and z.
+    pub fn panel_box(&self) -> firered_native_prototype::door_anim::PanelBox {
+        let (lo, hi) = (self.box_.lo, self.box_.hi);
+        firered_native_prototype::door_anim::PanelBox { centre: ((lo[0] + hi[0]) / 2.0, (lo[2] + hi[2]) / 2.0), half: ((hi[0] - lo[0]) / 2.0, (hi[2] - lo[2]) / 2.0) }
+    }
+}
+impl Scenery {
+    /// The doors that open before the step into them, by map (`Game::door_cells`): one per record, with the sound its door table row gives.
+    pub fn door_cells(&self) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+        self.door_panels
+            .iter()
+            .map(|(m, d)| {
+                let cells = d.records.iter().map(|r| {
+                    let sound = if r.sliding { firered_native_prototype::door_anim::DoorSound::Sliding } else { firered_native_prototype::door_anim::DoorSound::Normal };
+                    (firered_native_prototype::Cell(r.cell.0, r.cell.1), sound)
+                });
+                (m.clone(), cells.collect())
+            })
+            .collect()
+    }
+}
+
 /// The ship of a map's scenery at its berth (the manifest's `berth`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Berth {
@@ -1958,6 +2006,10 @@ pub(super) fn give_meshes(
     uploads.held_back = hand.waiting.iter().filter(|(_, m, _)| held.now.contains(m)).count();
 }
 
+/// `Game::door_cells` of the install in the assets folder (its scenery manifest's door records).
+pub(super) fn door_cells_of_install() -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
+    load_scenery().door_cells()
+}
 fn load_scenery() -> Scenery {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
     let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/scenery.json");
@@ -2010,6 +2062,19 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             })
             .collect();
         out.scenes.insert(map.clone(), scenes);
+        // The door panels' records (the importer, fit.door_panels.doors): a map with none keeps its doors as they were. The scene that holds
+        // the panels is the one the manifest marks `doors`, counted as the scenes with a path are (LetsGoScene's number).
+        if let Some(records) = entry["fit"]["door_panels"]["doors"].as_array().filter(|r| !r.is_empty()) {
+            let scene = entry["scenes"].as_array().into_iter().flatten().filter(|e| e["path"].as_str().is_some()).position(|e| e["doors"].as_bool() == Some(true));
+            let parsed: Result<Vec<DoorRecord>, _> = records.iter().cloned().map(serde_json::from_value).collect();
+            match (scene, parsed) {
+                (Some(scene), Ok(records)) => {
+                    out.door_panels.insert(map.clone(), DoorPanels { scene, records });
+                }
+                (None, _) => panic!("Let's Go scenery manifest: {map} has door records but no scene of door panels"),
+                (_, Err(e)) => panic!("Let's Go scenery manifest: a door record of {map} is wrong: {e}"),
+            }
+        }
         for e in entry["scenes"].as_array().into_iter().flatten() {
             if let Some(p) = e["leaving"]["path"].as_str() {
                 out.leaving_ships.insert(p.to_owned());
@@ -2669,7 +2734,7 @@ pub(super) fn update(
                 transform.rotation = if root.previous.is_none() { goal }
                     else { transform.rotation.slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
                 // Not drawn while the camera is pushed right up to him (presentation (MIN_BOOM: it never is)).
-                p.red_model && !close.0 && !field.warp_hidden() && !(battle.active && battle_stage::world_battle())
+                p.red_model && !close.0 && !field.warp_hidden() && !s.game.door_hidden && !(battle.active && battle_stage::world_battle())
             }
             Role::FieldMove => {
                 let Some(fx) = field.fx.as_ref() else {
@@ -4227,6 +4292,61 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<Assets<Scene>>().len(), 3, "a left the set: its 2 scenes are gone, b's 3 stay");
         assert!(held.handles["b"].iter().all(|h| app.world().resource::<Assets<Scene>>().contains(h)));
+    }
+    /// Row door-opening-animation: the door records of a made manifest through the loader the game uses: the map that has them gets its records, the
+    /// scene that holds the panels and its doors' cells with their sounds; a map with none (an install made before the records) has no door open.
+    #[test]
+    fn the_door_records_of_a_made_manifest_are_read_and_a_map_without_them_has_none() {
+        use super::scenery_from;
+        use firered_native_prototype::{Cell, door_anim::DoorSound};
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        for f in ["a_0.glb", "a_doors.glb", "b_0.glb", "b_doors.glb"] {
+            std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
+        }
+        let record = |cell: [i32; 2], sliding: bool, root: usize| serde_json::json!({"cell": cell, "facing": [0, 1], "sliding": sliding, "node": 2 * root + 1, "root": root,
+            "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
+        let manifest = serde_json::json!({
+            "a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}],
+                  "fit": {"door_panels": {"paired": 2, "doors": [record([3, 4], false, 0), record([8, 4], true, 1)]}}},
+            "b": {"scenes": [{"path": "letsgo/b_0.glb"}, {"path": "letsgo/b_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": []}}},
+        });
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let a = &sc.door_panels["a"];
+        assert_eq!(a.scene, 1, "the scene the manifest marks `doors`");
+        assert_eq!(a.records.iter().map(|r| (r.cell, r.facing, r.sliding, r.root)).collect::<Vec<_>>(), [((3, 4), (0, 1), false, 0), ((8, 4), (0, 1), true, 1)]);
+        let pb = a.records[0].panel_box();
+        assert_eq!((pb.centre, pb.half), ((10.0, 5.0), (0.5, 0.25)), "the box's middle and half size along x and z");
+        assert!(!sc.door_panels.contains_key("b"), "records of b are empty: its doors stay as they were");
+        let cells = sc.door_cells();
+        assert_eq!(cells["a"], [(Cell(3, 4), DoorSound::Normal), (Cell(8, 4), DoorSound::Sliding)]);
+        assert!(!cells.contains_key("b"));
+    }
+    /// A manifest with door records and no scene of door panels, or a door record the game cannot read, stops the game naming the map.
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: a has door records but no scene of door panels")]
+    fn door_records_with_no_door_scene_stop_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-none-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        std::fs::write(dir.join("letsgo/a_0.glb"), b"glb").unwrap();
+        let record = serde_json::json!({"cell": [3, 4], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}], "fit": {"door_panels": {"paired": 1, "doors": [record]}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: a door record of a is wrong")]
+    fn a_door_record_the_game_cannot_read_stops_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-bad-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        for f in ["a_0.glb", "a_doors.glb"] {
+            std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
+        }
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [{"cell": [3, 4]}]}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
     }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
