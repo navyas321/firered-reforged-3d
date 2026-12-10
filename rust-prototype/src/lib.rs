@@ -59,6 +59,7 @@ pub mod league;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
+pub mod door_anim;
 pub mod doors;
 pub mod engine;
 pub mod engine_items;
