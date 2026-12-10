@@ -312,7 +312,19 @@ def fit(e, quarter, want):
 # recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
 # before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
 # rooms-drawn-piece-first-changes-six-shipped-picks).
-DRAWN_FIRST = tuple(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))["drawn_first"])
+# rooms-drawn-piece-first-changes-six-ship: the stills' answer for the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF): five picks are right, a
+# piece drawn at its own size in place of one scaled to nothing (Game Corner's slot machine, Silph Co's 1F fountain and plant, 3F plant, 4F boxes, 8F
+# computer, 2F plant); the 2F stairs turning into the flat kaidan_frame1 is not, a frame is no way up. So the rule takes a way up only when it is one
+# (`way_ok`, the 0.17.2 test: it reaches the height it leads to and its body stands over half its cells), and these rooms take the rule too.
+_RULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))
+DRAWN_FIRST = tuple(_RULES["drawn_first"])
+DRAWN_FIRST_SHIPPED = tuple(_RULES["drawn_first_shipped"])
+
+
+def is_drawn_first(name, way_ok, drawn):
+    """Whether a candidate counts as "a piece the room draws" for the pick: the room takes the rule, the piece is a way up when the kind is one
+    (a flat frame is not a way up, however it is scaled), and the room does not leave it out (`draws`)."""
+    return (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) and way_ok and drawn
 # RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
 # it the room draws it, even when it covers under half its cells (that is logged, not left out); a way up below it is drawn too when scaled whole to
 # STAIRS_BOUND (see `draws`). One name for the bound the pick already used.
@@ -2464,8 +2476,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             item = (cost, mdl, bone, ext, under, joins, scale)
                             # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
                             # draws (`draws`: not left out by the fallback below) before one it leaves out. Every other room keeps the plain nearest as shipped.
-                            drawn = name in DRAWN_FIRST and draws(item)
-                            if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if name in DRAWN_FIRST else (cost < nearest[0][0]))):
+                            drawn = is_drawn_first(name, way_ok, draws(item))
+                            if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) else (cost < nearest[0][0]))):
                                 nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
