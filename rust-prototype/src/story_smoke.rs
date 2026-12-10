@@ -877,7 +877,7 @@ pub(super) fn drive(
     // A picture asked for is taken only once the render side has the screen on the GPU (flat_check::release_shots), which can be many frames
     // later: the run holds still until it is taken, so the beat after it does not start, no key is pressed and the run does not end while the
     // picture is still to be taken. The picture shows the state it was asked for on, and the beat's clock does not run while it waits.
-    if hold_for_stills(!stills.is_empty()) {
+    if hold_for_stills(!stills.is_empty(), &sm.shots, path.parent().unwrap_or(std::path::Path::new("")), crate::flat_check::capture_recorded) {
         return;
     }
     // The story's moments, one picture each the first time it has stood on screen a few frames: Oak's welcome with
@@ -1066,6 +1066,7 @@ pub(super) fn drive(
         if sm.tm_frames >= 10 {
             sm.tm_shot = true;
             crate::flat_check::shoot(&mut c, path.with_file_name("story-town-map.png"));
+            sm.still_states.push(StillState::of("story-town-map", &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
             sm.shots.push("story-town-map.png".into());
             sm.note("the TOWN MAP is open (story-town-map.png)".into());
         }
@@ -1098,7 +1099,7 @@ pub(super) fn drive(
     if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
-        sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(menu.open, bag.open, team.open, town.blocks_field())));
+        sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
         sm.shots.push(shot);
         sm.still_beat = Some(sm.beat);
     }
@@ -1160,6 +1161,7 @@ pub(super) fn drive(
         let held_by = if field.script_label.is_empty() { act.clone() } else { field.script_label.clone() };
         sm.raise("beat-timeout", format!("beat-timeout|{}|{held_by}", s.game.map), format!("{}: {why}", beat.name), true);
         crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
+        sm.still_states.push(StillState::of(&format!("stopped at {}", beat.name), &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
         sm.shots.push("story-stopped.png".into());
         sm.finish_at = Some(sm.frames + 30);
         return;
@@ -1949,8 +1951,10 @@ impl StillState {
 }
 
 /// The screen that is up over the field, by the game's own flags.
-fn picture_screen(menu: bool, bag: bool, team: bool, town_map: bool) -> &'static str {
-    if town_map {
+fn picture_screen(battle: bool, dialogue: bool, menu: bool, bag: bool, team: bool, town_map: bool) -> &'static str {
+    if battle {
+        "battle"
+    } else if town_map {
         "town map"
     } else if bag {
         "bag"
@@ -1958,14 +1962,17 @@ fn picture_screen(menu: bool, bag: bool, team: bool, town_map: bool) -> &'static
         "team"
     } else if menu {
         "start menu"
+    } else if dialogue {
+        "dialogue"
     } else {
         "field"
     }
 }
 
-/// The run holds still while a picture it asked for waits to be taken.
-fn hold_for_stills(pending: bool) -> bool {
-    pending
+/// The run holds still while a picture it asked for waits to be taken, and then until the render side has handed each picture back and its file
+/// is written (`recorded`): the run is never ended with a picture in flight.
+fn hold_for_stills(pending: bool, shots: &[String], dir: &std::path::Path, recorded: impl Fn(&std::path::Path) -> bool) -> bool {
+    pending || shots.iter().any(|f| !recorded(&dir.join(f)))
 }
 
 /// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
@@ -2234,21 +2241,24 @@ mod tests {
         assert_eq!(level, 21);
     }
 
-    /// stills14-k02-story-wrong-scene: a beat's picture is asked for on the state the game says is up, and the run holds still until each picture
-    /// is taken, so the next beat's walk cannot change the scene under a picture that waits for the render side.
+    /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
+    /// pending AND until each picture asked for has been handed back by the render side and written (`recorded`), so no run ends with a picture in flight.
     #[test]
-    fn a_beats_picture_is_recorded_on_its_own_map_and_screen_and_the_run_holds_while_it_waits() {
-        let beats = [("Route 22 rival", "route22", false, false, false, false, "field"), ("TOWN MAP from the BAG", "pallet_town", false, true, false, true, "town map"), ("the old man", "viridian_city", false, false, false, false, "field")];
-        let mut recorded = Vec::new();
-        for (beat, map, menu, bag, team, town, _) in beats {
-            recorded.push(super::StillState::of(beat, map, super::picture_screen(menu, bag, team, town)));
-        }
-        for (r, b) in recorded.iter().zip(beats) {
-            assert_eq!((r.beat.as_str(), r.map.as_str(), r.screen), (b.0, b.1, b.6), "the picture of {} is asked for on its own map and screen", b.0);
-        }
-        assert!(super::hold_for_stills(true), "a picture still to be taken holds the run");
-        assert!(!super::hold_for_stills(false), "no picture waiting: the run goes on");
-        assert_eq!(super::picture_screen(true, false, false, false), "start menu");
-        assert_eq!(super::picture_screen(false, false, true, false), "team");
+    fn a_picture_is_recorded_on_the_screen_up_and_the_run_holds_until_every_picture_is_written() {
+        use std::path::Path;
+        assert_eq!(super::picture_screen(false, false, false, false, false, false), "field");
+        assert_eq!(super::picture_screen(false, true, false, false, false, false), "dialogue");
+        assert_eq!(super::picture_screen(true, true, false, false, false, false), "battle");
+        assert_eq!(super::picture_screen(false, false, false, true, false, true), "town map", "the town map over the bag is the town map");
+        assert_eq!(super::picture_screen(false, false, true, false, false, false), "start menu");
+        let dir = Path::new("run");
+        let shots = vec!["story-01.png".to_string(), "story-02.png".to_string()];
+        let written: std::cell::RefCell<Vec<&str>> = std::cell::RefCell::new(vec!["story-01.png"]);
+        let recorded = |f: &Path| written.borrow().iter().any(|w| f == dir.join(w));
+        assert!(super::hold_for_stills(true, &[], dir, recorded), "a picture still to be taken holds the run");
+        assert!(super::hold_for_stills(false, &shots, dir, recorded), "story-02 is taken but not yet handed back: the run holds, and cannot finish");
+        written.borrow_mut().push("story-02.png");
+        assert!(!super::hold_for_stills(false, &shots, dir, recorded), "every picture is written: the run goes on");
+        assert!(!super::hold_for_stills(false, &[], dir, recorded), "no picture asked for: the run goes on");
     }
 }
