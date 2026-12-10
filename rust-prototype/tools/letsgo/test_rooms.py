@@ -840,6 +840,28 @@ class Rules(unittest.TestCase):
         self.assertEqual([mdl.name(o) for _, o, _ in found], ["kaidan_set_2", "stairsup_1", "stairsdown_1"])
         self.assertEqual({mdl.name(o) for o in mdl.flights}, {"stairsup_1", "stairsdown_1"})
 
+    def test_a_flight_of_the_rooms_own_set_skips_the_height_ask_and_never_the_cover_ask(self):
+        # D-1023: way_up_whole(reach=False) is for a single flight of the room's own stair set (1.8 cells high, not STAIRS_REACH): the
+        # height ask is dropped, the half-cover ask stays. made, turned and raster_cover are the stand-ins for one part of a given height
+        # and a given cover; way_up_whole's own logic runs.
+        R = self.R
+        cells = {(0, 0), (1, 0)}
+        tri = [(0, (0, 1, 2), {0: [(0.0, 0.0, 0.0), (100.0, 0.0, 100.0), (100.0, 1.0, 100.0)]}, [(0.0, 1.0, 0.0)] * 3)]
+        saved = (R.made, R.turned, R.raster_cover)
+        try:
+            for height, cover, reach, want in [(R.STAIRS_REACH * 0.7, 1.0, True, False), (R.STAIRS_REACH * 0.7, 1.0, False, True),
+                                               (R.STAIRS_REACH * 0.7, 0.3, False, False), (R.STAIRS_REACH, 1.0, True, True),
+                                               (R.STAIRS_REACH, 0.3, True, False)]:
+                R.made = lambda mdl, bones, stairs, *a, h=height: (tri, ((0, 100), (0, h), (0, 100)), 0, None)
+                R.turned = lambda tris, q, centre: tris
+                def fake_cover(tris, cx, cz, bx, bz, group, c=cover):
+                    return {cell: c for cell in group}
+                R.raster_cover = fake_cover
+                got = R.way_up_whole(None, 0, "stairs up", (1.0, 1.0), "south", cells, reach=reach)
+                self.assertEqual(got, want, (height, cover, reach))
+        finally:
+            R.made, R.turned, R.raster_cover = saved
+
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
         # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two

@@ -1236,12 +1236,14 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
-def way_up_whole(mdl, bone, kind, sq, side, group):
+def way_up_whole(mdl, bone, kind, sq, side, group, reach=True):
     """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
     its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
-    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)"""
+    landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)
+    D-1023: `reach=False` is for a single flight of the room's own stair set, which rises 1.8 cells to its landing by Let's Go's own
+    design, not the 2.52 of STAIRS_REACH: it is still asked to stand over half of its cells."""
     tris, e, q, _ = made(mdl, [bone], True)
-    if e is None or e[1][1] - e[1][0] < STAIRS_REACH or not group:
+    if e is None or (reach and e[1][1] - e[1][0] < STAIRS_REACH) or not group:
         return False
     centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
     tris = turned(tris, q, centre)
@@ -2568,8 +2570,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
-                            if stairs and not kind.endswith("down") and not kind.startswith("escalator") and bone not in mdl.flights:   # a flight of the room's own stair set is its way up by Let's Go's own design (the set's up flight rises 1.8 cells to the landing, not the 2.52 of STAIRS_REACH), so it is not asked to reach
-                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):   # a flight of the room's own stair set rises 1.8 cells to its landing by Let's Go's own design, not the 2.52 of STAIRS_REACH: it skips the height ask only (reach=False), never the half-cover ask
+                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len), reach=bone not in mdl.flights)
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.
