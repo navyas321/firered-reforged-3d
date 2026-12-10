@@ -1,0 +1,10 @@
+{
+  "id": "vermilion-jagged-dirt-gap-in-path",
+  "areas": [
+    "vermilion",
+    "ssanne_exterior"
+  ],
+  "changes": "A harbour map's walkable cell that lost any part of its Let's Go ground to the water gets the walk surface's own quad, not only a cell that lost more than half: no more jagged bare-dirt gap cut into Vermilion's tiled quay",
+  "gains": "the harbour's quay paving whole along the water, without the jagged bare gaps",
+  "at": "0.20.0"
+}
