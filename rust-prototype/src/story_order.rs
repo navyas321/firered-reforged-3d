@@ -24,17 +24,34 @@ mod tests {
         value: u16,
         cond: u8,
         target: u32,
+        /// Where a result variable (0x800D) the gate reads comes from, as the command just before the compare.
+        made: Made,
+    }
+
+    /// What the command just before a gate on a result variable (VAR_RESULT, 0x800D) was.
+    #[derive(Clone, Copy)]
+    enum Made {
+        /// Not a result variable.
+        NoResult,
+        /// The player's own answer or gender, the bag having room, or a battle just fought in the script (`specialvar ..., GetBattleOutcome`): no state.
+        Inside,
+        /// `checkitem item, count`: the bag holds the item.
+        Item(u16),
+        /// A special's result (the number is the SPECIAL_ constant of field.json) or a command whose result is not read.
+        Other(&'static str),
     }
 
     /// What a branch needs: a flag set, a variable equal to a value, or a variable at least a value.
     enum Want {
         Free,
-        Unread,
+        Unread(&'static str),
         State(Need),
     }
 
     #[derive(Clone, PartialEq, Eq, Debug)]
     enum Need {
+        /// The bag holds the item: some script of an earlier beat gives it (additem).
+        Item(u16),
         Flag(u16),
         Var(u16, u16),
         VarFrom(u16, u16),
@@ -133,12 +150,35 @@ mod tests {
             let h = |j: usize| u16::from_le_bytes([b[j], b[j + 1]]);
             let w = |j: usize| u32::from_le_bytes(b[j..j + 4].try_into().unwrap());
             let mut out = Vec::new();
+            let made_before = |i: usize, n: u16| -> Made {
+                if n != 0x800D {
+                    return Made::Other("a temporary variable that is no result");
+                }
+                let at = |back: usize, name: &str| i >= back && b[i - back] == self.op(name);
+                if at(5, "specialvar") && h(i - 4) == 0x800D {
+                    // SPECIAL_GetBattleOutcome (field.json constants 180): the battle the script just ran.
+                    return if h(i - 2) == 180 { Made::Inside } else { Made::Other("a special's result (specialvar)") };
+                }
+                if at(5, "checkitem") {
+                    return Made::Item(h(i - 4));
+                }
+                if at(3, "yesnobox") || at(5, "multichoice") || at(6, "multichoicedefault") || at(1, "checkplayergender") || at(5, "checkitemspace") {
+                    return Made::Inside;
+                }
+                if at(3, "checkpartymove") {
+                    return Made::Other("a party check (checkpartymove)");
+                }
+                if at(1, "getpartysize") {
+                    return Made::Other("a party check (getpartysize)");
+                }
+                Made::Other("a result whose command is not read")
+            };
             for i in 0..b.len() {
                 if i + 11 <= b.len() && b[i] == cmp && (b[i + 5] == goto_if || b[i + 5] == call_if) && self.is_start(w(i + 7)) {
-                    out.push(Gate { flag: false, what: h(i + 1), value: h(i + 3), cond: b[i + 6], target: w(i + 7) });
+                    out.push(Gate { flag: false, what: h(i + 1), value: h(i + 3), cond: b[i + 6], target: w(i + 7), made: if h(i + 1) >= 0x8000 { made_before(i, h(i + 1)) } else { Made::NoResult } });
                 }
                 if i + 9 <= b.len() && b[i] == cf && (b[i + 3] == goto_if || b[i + 3] == call_if) && self.is_start(w(i + 5)) {
-                    out.push(Gate { flag: true, what: h(i + 1), value: 0, cond: b[i + 4], target: w(i + 5) });
+                    out.push(Gate { flag: true, what: h(i + 1), value: 0, cond: b[i + 4], target: w(i + 5), made: Made::NoResult });
                 }
             }
             out
@@ -150,7 +190,11 @@ mod tests {
                 return if g.cond == 1 { Want::State(Need::Flag(g.what)) } else { Want::Free };
             }
             if g.what >= 0x8000 {
-                return Want::Unread;
+                return match g.made {
+                    Made::Inside | Made::NoResult => Want::Free,
+                    Made::Item(item) => if g.cond == 1 && g.value == 1 { Want::State(Need::Item(item)) } else { Want::Free },
+                    Made::Other(why) => Want::Unread(why),
+                };
             }
             match g.cond {
                 1 if g.value != 0 => Want::State(Need::Var(g.what, g.value)),
@@ -166,6 +210,7 @@ mod tests {
             let mut out = BTreeSet::new();
             for i in 0..self.b.len().saturating_sub(4) {
                 let hit = match n {
+                    Need::Item(x) => self.b[i] == self.op("additem") && self.h(i + 1) == *x,
                     Need::Flag(f) => self.b[i] == setflag && self.h(i + 1) == *f,
                     Need::Var(v, x) => self.b[i] == setvar && self.h(i + 1) == *v && self.h(i + 3) == *x,
                     Need::VarFrom(v, x) => self.b[i] == setvar && self.h(i + 1) == *v && self.h(i + 3) >= *x,
@@ -241,8 +286,23 @@ mod tests {
 
     /// The beats that run a person's, a sign's or a ferry sailor's script: (the beat, its name, the map, the one who, the script address or why not).
     fn script_beats(a: &Archive, labels: &HashMap<String, u32>, world: &World) -> Vec<(usize, &'static str, String, String, Result<u32, String>)> {
+        fn norm(s: &str) -> String {
+            s.chars().filter(|c| *c != '_').flat_map(char::to_lowercase).collect()
+        }
         let mut out = Vec::new();
         let mut here = "";
+        // The game's own people: (map, id, what shows them), from own-scenes.json.
+        let own_scenes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("own-scenes.json")).unwrap()).unwrap();
+        let own: Vec<(String, String, String)> = own_scenes["people"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| {
+                let when = p["when"].as_array().map(|w| w.iter().map(|c| c["flag"].as_str().map_or_else(|| format!("by the rule {}", c["rule"]), |f| format!("when {f} is {}", c["set"]))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                let game_clear = if when.contains("FLAG_SYS_GAME_CLEAR") { " (FLAG_SYS_GAME_CLEAR is set by the EnterHallOfFame special, field_screen.rs)" } else { "" };
+                (p["map"].as_str().unwrap().to_string(), p["id"].as_str().unwrap().to_string(), format!("{when}{game_clear}"))
+            })
+            .collect();
         for (n, beat) in chain().into_iter().enumerate() {
             for act in beat.acts {
                 let (map, who, signs_first) = match *act {
@@ -250,8 +310,18 @@ mod tests {
                         here = map;
                         continue;
                     }
-                    Act::Talk(map, who) | Act::Meet(map, who) => (map, who, false),
-                    Act::Read(map, who) => (map, who, true),
+                    Act::Talk(map, who) | Act::Meet(map, who) => {
+                        here = map;
+                        (map, who, false)
+                    }
+                    Act::Read(map, who) => {
+                        here = map;
+                        (map, who, true)
+                    }
+                    Act::Unlock(_, _, map, _) => {
+                        here = map;
+                        continue;
+                    }
                     Act::Ferry(map, who, _) => {
                         // The ferry takes the player off the map: a Take that follows names no map until a Go does.
                         here = "";
@@ -278,6 +348,15 @@ mod tests {
                     }
                     Some(s) => Err(format!("{} scripts on {map} end with {who}", s.len())),
                 };
+                // A Take of a ball that is no object of the map (GIOVANNI's SILPH SCOPE comes from his own script) is judged through the person
+                // the same beat talks to; a Take with nobody else in its beat stays listed.
+                if matches!(act, Act::Take(_)) && script.is_err() && out.iter().any(|o: &(usize, &'static str, String, String, Result<u32, String>)| o.0 == n && o.4.is_ok()) {
+                    continue;
+                }
+                let script = script.map_err(|why| match own.iter().find(|p| p.0 == map && norm(&p.1) == norm(who)) {
+                    Some(p) => format!("{why}; {who} is the game's own person {} (own-scenes.json), shown {}, its script is read from own_scenes.rs, not FireRed's", p.1, p.2),
+                    None => why,
+                });
                 out.push((n, beat.name, map.to_string(), who.to_string(), script));
             }
         }
@@ -319,10 +398,10 @@ mod tests {
             let results: Vec<Result<Met, Want>> = needs.into_iter().map(|w| if let Want::State(nd) = w { Ok(met(&a, &nd, *n, &reached, &mut Vec::new())) } else { Err(w) }).collect();
             if results.iter().any(|r| matches!(r, Err(Want::Free) | Ok(Met::Earlier(_)) | Ok(Met::InThisBeat))) {
                 checked += 1;
-            } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
+            } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread(_)))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
                 out_of_order.push(format!("{name} ({map}, {who}) needs a state that only beat {j}'s script sets, and that beat comes later"));
             } else {
-                not_checked.push(format!("{name} ({map}, {who}): {:?}", results.iter().map(|r| match r { Ok(m) => m.says(), Err(_) => "a gate on a result variable (bag or party), not read".to_string() }).collect::<Vec<_>>()));
+                not_checked.push(format!("{name} ({map}, {who}): {:?}", results.iter().map(|r| match r { Ok(m) => m.says(), Err(Want::Unread(why)) => (*why).to_string(), Err(_) => "no state".to_string() }).collect::<Vec<_>>()));
             }
         }
         println!("story order: {} beats run a script; {checked} reach a branch that an earlier beat enables or that needs no state, {free} have no gated branch, {} out of order, {} not checked", found.len(), out_of_order.len(), not_checked.len());
