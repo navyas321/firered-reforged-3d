@@ -68,9 +68,11 @@ fn bevy_shader_files() -> Vec<(String, String)> {
 /// What the validator is given in place of the game's device: a desktop one (no optional feature, every downlevel capability).
 fn load_module(_: &(), source: ShaderCacheSource, _: &ValidateShader) -> Result<(), PipelineCacheError> {
     if let ShaderCacheSource::Naga(module) = source {
-        let caps = naga::valid::Capabilities::empty();
+        // wgpu-core's `create_validator` (device/mod.rs): with no optional feature, a device's capabilities are the ones its downlevel flags
+        // give; a desktop device has both (the cube-array textures of the shadow maps are one).
+        let caps = naga::valid::Capabilities::CUBE_ARRAY_TEXTURES | naga::valid::Capabilities::MULTISAMPLED_SHADING;
         let mut validator = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), caps);
-        validator.validate(&module).map(|_| ()).map_err(|e| PipelineCacheError::CreateShaderModule(e.into_inner().to_string()))?;
+        validator.validate(&module).map(|_| ()).map_err(|e| PipelineCacheError::CreateShaderModule(format!("{:?}", e.into_inner())))?;
     }
     Ok(())
 }
