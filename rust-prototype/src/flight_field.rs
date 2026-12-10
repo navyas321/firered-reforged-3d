@@ -207,6 +207,11 @@ fn unit(seed: u64, k: u64) -> f32 {
 /// The bank over a map of `w` by `h` cells (FL-9), laid by a fixed rule from the map's id: a grid of `SPACING` cells, in three layers
 /// (on the ground, in the middle of the band, at its top), one puff to a place, moved within its place by numbers drawn from the id.
 /// A puff is large in the middle of the footprint and small at its edge, and lies wholly inside the footprint and the band.
+/// Where in place `i` of `n` equal places over `extent` (0 at the place's near edge, below 1 at its far edge) a puff stands.
+fn place_at(i: u32, n: u32, extent: f32, unit: f32) -> f32 {
+    (i as f32 + unit) * (extent / n as f32)
+}
+
 pub(super) fn bank(id: &str, w: f32, h: f32) -> Vec<Puff> {
     let seed = id_seed(id);
     let (nx, nz) = ((w / SPACING).ceil() as u32, (h / SPACING).ceil() as u32);
@@ -218,7 +223,7 @@ pub(super) fn bank(id: &str, w: f32, h: f32) -> Vec<Puff> {
                 let (ux, uz, uy) = (unit(seed, k), unit(seed, k + 1), unit(seed, k + 2));
                 k += 3;
                 // The footprint is divided into `nx` by `nz` equal places (at most SPACING wide), one puff to a place, so no place falls past the footprint.
-                let (x, z) = ((i as f32 + ux) * (w / nx as f32), (j as f32 + uz) * (h / nz as f32));
+                let (x, z) = (place_at(i, nx, w, ux), place_at(j, nz, h, uz));
                 let edge = ((x - w / 2.).abs() / (w / 2.)).max((z - h / 2.).abs() / (h / 2.));
                 let r = size_at(edge).min(w / 2.).min(h / 2.);
                 let ry = r * FLAT;
@@ -330,6 +335,19 @@ mod tests {
         assert_eq!(a, bank("route1", 20., 30.));
         assert_ne!(a, bank("route2", 20., 30.));
         assert!(!a.is_empty());
+    }
+
+    /// A puff drawn for place `i` of `n` stands inside that place, whatever the number drawn (20 wide: three places of 20/3 each; none past the
+    /// far edge, where a fixed 8-cell step would put the last one).
+    #[test]
+    fn a_puff_stands_inside_its_own_place() {
+        for (i, n, extent) in [(0u32, 3u32, 20f32), (1, 3, 20.), (2, 3, 20.), (4, 5, 33.)] {
+            let (lo, hi) = (i as f32 * extent / n as f32, (i + 1) as f32 * extent / n as f32);
+            for u in [0., 0.25, 0.5, 0.75, 0.999] {
+                let x = place_at(i, n, extent, u);
+                assert!(x >= lo && x < hi, "place {i} of {n} over {extent}: {x} outside {lo}..{hi}");
+            }
+        }
     }
 
     /// A footprint that is no multiple of SPACING (20 by 20: three places a side) puts one puff to every place: the places' centres are all
