@@ -38,6 +38,7 @@ from collections.abc import Mapping, Sequence
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
 import gf2glb  # noqa: E402
+import material_anim  # noqa: E402
 import gfbmdl  # noqa: E402
 import game_data  # noqa: E402
 import piece_tops  # noqa: E402
@@ -361,6 +362,19 @@ def kit_model(romfs, name):
             if m["bones"] and m["bones"][0]["name"] == name:
                 return m
     raise KeyError("no kit model " + name)
+
+
+def kit_model_names(romfs):
+    """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
+    return {gfbmdl.load(d)["bones"][0]["name"] for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")) if d[:4] == b"\x20\x00\x00\x00"}
+
+
+def model_anim_file(romfs, mdl):
+    """The animation file of the model a piece was cut from: a room's or area's own file beside it; a kit model's file in model/anm only when its
+    stem is exactly the model's name (an ambient file; suffix clips are events and are never read here). None when there is none."""
+    folder, name = mdl.key.split("/")
+    path = os.path.join(romfs, "bin", "field", "model", "anm" if folder == KIT else folder, name + ".gfbanm")
+    return path if os.path.isfile(path) else None
 
 
 class Columns(Mapping):
@@ -1967,6 +1981,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    anim = material_anim.write_sidecar(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbanm"), dst, log)
     whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
     shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
@@ -1997,6 +2012,8 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
         "pieces": {},
         "deck_pieces": pieces,
     }
+    if anim:
+        entry["scene"]["anim"] = {"path": "letsgo/rooms/" + os.path.basename(anim), "sha256": hashlib.sha256(open(anim, "rb").read()).hexdigest()}
     if ground:
         entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
     return entry
@@ -2688,6 +2705,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            # LOOK-scenery-animations, built rooms: the piece's own sidecar with the tracks of the materials that came from its source model
+            # (the source decides, never the name alone); the mirror uses the same one (same materials).
+            sidecar_path = material_anim.write_piece_sidecar(os.path.join(dest, file), [(model_anim_file(romfs, mdl), {m["name"] for m in mdl.m["materials"]})], log, f"{name}: {kind}")
             if stairs and not str(place).startswith("pinned"):
                 # 0.17.2: a way up that is new (not a released room's pinned part, which keeps its look) reads as stairs from the way one walks
                 # up: no baked-black casing, and the casing's end wall at the foot of the flight cut away so the treads show.
@@ -2714,6 +2734,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if level is not None:
                     item["rest"] = level
                     item["tops"] = piece_tops.tops(surface)
+            if sidecar_path:
+                item["anim"] = {"path": "letsgo/rooms/" + os.path.basename(sidecar_path), "sha256": hashlib.sha256(open(sidecar_path, "rb").read()).hexdigest()}
             item["side"] = sides.get(kind, "south")
             if (name, kind) in unbound:
                 item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the game leaves it out (its cells show blocks) unless the room is released
@@ -2817,6 +2839,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     as each room begins (one core) or is made."""
     import par
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
+    material_anim.survey(romfs, log)
     work = os.path.join(HERE, "work")
     dest = os.path.join(out, "rooms")
     os.makedirs(dest, exist_ok=True)
@@ -2864,6 +2887,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: pieces below the squeeze bound (RC-19; the game leaves each out, its cells show blocks, and builds the rest of its room; a released room keeps it): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
+    with_anim = {n: [k for k, p in r.get("pieces", {}).items() if p.get("anim")] for n, r in manifest["rooms"].items()}
+    with_anim = {n: ks for n, ks in with_anim.items() if ks}
+    log(f"rooms: pieces with their own material animation: {sum(len(ks) for ks in with_anim.values())} piece(s) in {len(with_anim)} of {built} rooms")
+    material_anim.pack_files(romfs, kit_model_names(romfs), log)
     # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and
     # the parts and sizes of this import are written into room-plans-released.json (then flag them "released" in rooms.json).
     wanted = [n for n in os.environ.get("FR3D_WRITE_RELEASED_PLANS", "").split(",") if n]

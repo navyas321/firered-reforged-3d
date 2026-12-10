@@ -1,0 +1,7 @@
+{
+  "id": "ssanne-deck-sea-motion",
+  "areas": ["ssanne_deck"],
+  "changes": "The S.S. Anne's deck scene is made with the sliding motion of its sea (and its cafe juice) read from Let's Go's own animation file, saved beside the deck as a small file the game plays",
+  "gains": "a deck whose sea moves instead of standing still",
+  "at": "0.20.0"
+}

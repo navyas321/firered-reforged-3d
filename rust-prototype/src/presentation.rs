@@ -3028,6 +3028,13 @@ pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) ->
 /// Let's Go's floor and wall laid on FireRed's floor and walls (RC-14: back and side walls full height, closed at the
 /// corners, the near wall low), one mat across each doorway (RC-16), and each piece standing on its cells, facing its
 /// side (RC-12), at one scale (RC-11). What stands over a cell FireRed leaves open is printed (RC-11a).
+/// A cut piece with its own material animation plays it (`scene_anim::play`, the deck's player). Every drawing of a piece shares its glTF material
+/// instances, so all of them read one clock (start 0) and cannot pull a shared screen two ways.
+fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
+    if let Some(d) = &art.anim {
+        piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: Some(0.) });
+    }
+}
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
     use firered_native_prototype::rooms::{Class, Rect, Side, WALL_HIGH};
     let mut floor = Quads::default();
@@ -3302,12 +3309,15 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             for ix in 0..nw {
                 for iz in 0..nd {
                     let local = Vec3::new((ix as f32 + 0.5) * cw - want_w / 2., 0., (iz as f32 + 0.5) * cd - used_d / 2.);
-                    c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
+                    let mut piece = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(at + rotation * local + origin()).with_rotation(rotation).with_scale(scale)));
+                    animate_piece(&mut piece, art);
                 }
             }
             continue;
         }
-        let id = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale))).id();
+        let mut piece = c.spawn((geo(), SceneRoot(scene), Transform::from_translation(at + origin()).with_rotation(rotation).with_scale(scale)));
+        animate_piece(&mut piece, art);
+        let id = piece.id();
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
         // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
         if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
@@ -3901,7 +3911,10 @@ fn spawn_scenery(
         // A room drawn as one whole Let's Go scene (the S.S. Anne's deck) stands in place of the builder and the blocks.
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
-            c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            let mut root = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            if let Some(d) = rooms.anims.get(&map.source) {
+                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: None });
+            }
             // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
             for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
                 c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
@@ -6372,6 +6385,39 @@ mod keep_scenes_tests {
         let (now, kept, ids) = held(&app);
         assert_eq!(now, home, "scenery on again inside: the room is drawn");
         assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
+    }
+}
+
+#[cfg(test)]
+mod piece_animation_tests {
+    use super::*;
+
+    fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }
+    }
+
+    /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that
+    /// clip and start 0; a piece with none gets nothing.
+    #[test]
+    fn a_drawing_of_a_piece_with_a_clip_plays_it_from_zero_and_one_without_stays_still() {
+        let clip = std::sync::Arc::new(
+            super::super::scene_anim::parse(r#"{"frames":100,"fps":30,"materials":{"pc02":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#).unwrap(),
+        );
+        let mut world = bevy::ecs::world::World::new();
+        let (moving, still) = {
+            let mut commands = world.commands();
+            let mut a = commands.spawn_empty();
+            animate_piece(&mut a, &piece(Some(clip.clone())));
+            let a = a.id();
+            let mut b = commands.spawn_empty();
+            animate_piece(&mut b, &piece(None));
+            (a, b.id())
+        };
+        world.flush();
+        let root = world.get::<super::super::scene_anim::SceneAnimRoot>(moving).expect("the piece with a clip plays it");
+        assert_eq!(*root.data, *clip);
+        assert_eq!(root.start, Some(0.));
+        assert!(world.get::<super::super::scene_anim::SceneAnimRoot>(still).is_none());
     }
 }
 
