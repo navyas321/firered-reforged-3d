@@ -7346,10 +7346,11 @@ pub(crate) mod tests {
             .any(|line| line == "It's super effective!"));
     }
 
-    /// OAK speaks in the first rival battle only (FireRed: the first-battle gates are set for trainers 326..328 only): a matchup says nothing of its
-    /// own, and a battle that is not the first one never has him say a line, while the first one has him teach the foe's HP bar once.
+    /// OAK's lines are not the engine's to write in a world battle (FireRed: the first-battle gates are set for trainers 326..328 only, and the world's
+    /// first rival battle gets them from battle_director::oak_first_battle_start): a matchup, the first battle's or a later one's, logs nothing of OAK
+    /// however many turns are played; only the practice rival battle (`Battle::new`, the tests' and tools' pair) carries his one line.
     #[test]
-    fn only_the_first_battle_has_oak_say_anything() {
+    fn only_the_practice_rival_battle_has_oak_in_the_engines_log() {
         let data = Data::source();
         let build = |first: bool| {
             let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
@@ -7359,8 +7360,8 @@ pub(crate) mod tests {
             b
         };
         let mut later = build(false);
-        assert!(later.log.is_empty(), "a matchup says nothing of its own: {:?}", later.log);
         let mut first = build(true);
+        assert!(later.log.is_empty() && first.log.is_empty(), "a matchup says nothing of its own: {:?} {:?}", later.log, first.log);
         for b in [&mut later, &mut first] {
             for _ in 0..3 {
                 if b.winner.is_none() {
@@ -7370,7 +7371,9 @@ pub(crate) mod tests {
         }
         let oak = |b: &Battle| b.log.iter().filter(|l| l.starts_with("OAK:")).count();
         assert_eq!(oak(&later), 0, "a later battle: {:?}", later.log);
-        assert_eq!(oak(&first), 1, "the first battle: OAK teaches the HP bar once: {:?}", first.log);
+        assert_eq!(oak(&first), 0, "the first battle's lines are the director's, not the engine's: {:?}", first.log);
+        let practice = Battle::new(&data, 5);
+        assert_eq!(practice.log.iter().filter(|l| l.starts_with("OAK:")).count(), 1, "the practice rival battle teaches the HP bar once: {:?}", practice.log);
     }
 
     /// A kind of the released data by name, at a level, with these moves.
