@@ -1395,6 +1395,23 @@ def water_texture(model, texdir):
     return base_texture(model, texdir, bone, sampler=gf2glb.SLOTS[gf2glb.KIND_WATER][0])
 
 
+def water_colors(model):
+    """look-cerulean-gym-pool-water-black: the colours of the room's own water material (the one water_texture found): its flat body colour
+    (Base_Color2, the colour gf2glb writes as the material's colour: "flat Base_Color reads correctly") and the colour of the net map laid over
+    it (WaterNetTex01_Color). A water material that lacks either stops the import by name: the game never draws the net alone (black)."""
+    bone = model.surface("water")
+    for mi, _, _, _ in model.triangles([bone]):
+        mat = model.m["materials"][mi]
+        if not scenery_kinds.is_water(mat["name"] or ""):
+            continue
+        have = mat["colors"]
+        lacks = [k for k in ("Base_Color2", "WaterNetTex01_Color") if k not in have]
+        if lacks:
+            raise SystemExit(f"rooms: {model.key}: the water material {mat['name']} has no {lacks}: the pool cannot be coloured (stop and ask)")
+        return [round(float(v), 4) for v in have["Base_Color2"][:3]], [round(float(v), 4) for v in have["WaterNetTex01_Color"][:3]]
+    raise SystemExit(f"rooms: {model.key}: the water part has no water material to colour")
+
+
 def repeat_by_size(path, cells):
     if cells is None or cells <= MAX_REPEAT:
         return cells
@@ -2218,9 +2235,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
-            entry["water"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(own.surface('water'))}"}
-            if tint_of(own, t):
-                entry["water"]["tint"] = tint_of(own, t)
+            body, net = water_colors(own)
+            entry["water"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "color": body, "net_color": net,
+                              "source": f"{room['letsgo']}:{own.name(own.surface('water'))}"}
         # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
         for pkind in ("spin arrow", "stop pad"):
             word = table["kinds"][pkind].get("panel")
