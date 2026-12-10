@@ -2348,6 +2348,17 @@ fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String 
     }
 }
 
+/// The battle text with a prompt under it, or the prompt alone (`alone`: FireRed's window is cleared for it).
+fn prompt_in_box(shown: &str, prompt: &str, alone: bool) -> String {
+    if alone { prompt.to_string() } else { format!("{shown}\n{prompt}") }
+}
+
+/// The bag's controls, in the hint pill under its question (they were the message's third line).
+fn bag_help(ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", pad.name(Gb::South), pad.name(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() }
+}
+
 /// The YES/NO question's controls (FireRed's yes/no box: the cursor starts on YES, A answers the lit one, B is NO).
 fn next_help(ui: bool, pad: &super::gamepad::Pad) -> String {
     use bevy::input::gamepad::GamepadButton as Gb;
@@ -2365,7 +2376,7 @@ pub(super) fn chooser_hint(
 ) {
     let open = screen.active && screen.integrated && director.choosing();
     let want = if open {
-        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad)))
+        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad))).or_else(|| screen.bag.as_ref().map(|_| bag_help(pad.shows_pad(), &pad)))
     } else {
         None
     };
@@ -2754,10 +2765,12 @@ pub(super) fn draw(
         format!("{}   {help}", words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" }))
     });
     let bag_prompt = bagging.as_ref().filter(|_| picking.is_none()).map(|b| {
-        let help = if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() };
+        // The question alone (look-c04-lesson-trade-evolution): its controls are `chooser_hint`'s pill (`bag_help`), never in the message, where
+        // the old man's "What will the / old man do?" and a third line of keys pushed the first line out of the two-line box.
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
-        format!("{}   {}   {help}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
+        format!("{}   {}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
     });
+    let bag_alone = bag_prompt.clone();
     let stats = screen.summary_of.filter(|_| picking.is_some()).and_then(|slot| session.state.party.get(slot)).map(|m| {
         let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
         format!("{}   {back}", summary_text(&session.data, m))
@@ -2799,12 +2812,9 @@ pub(super) fn draw(
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
             // "Forget which move?" stands alone too: the lines before it ("... can't learn more than four moves.") are said.
             let command = command || (learning.is_some() && moving.is_none() && stats_none && forget_alone.as_deref() == Some(p.as_str()));
-            if command {
-                text.0.clear();
-                text.0.push_str(p);
-            } else {
-                text.0.push_str(&format!("\n{p}"));
-            }
+            // The bag's question stands alone too: the line before it ("What will the old man do?") goes when the bag opens.
+            let command = command || (bagging.is_some() && bag_alone.as_deref() == Some(p.as_str()));
+            text.0 = prompt_in_box(&text.0, p, command);
         }
         if !screen.error.is_empty() {
             text.0.push_str(&format!("\n{}", screen.error));
@@ -4686,6 +4696,20 @@ mod tests {
     /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
     /// its pocket exactly when its decomp `battleUsage` is set (the SAFARI BALL aside), none of the key items without one
     /// shows, and a POKe BALL thrown from the filtered list among unusable items still catches.
+    /// look-c04-lesson-trade-evolution: the bag's question stands alone in the two-line message box. Under the old man's "What will the / old man
+    /// do?" it was a third and a fourth line (the pocket, the question and the keys), and the box showed "old man do?" on top. The keys are the pill's.
+    #[test]
+    fn the_bag_question_stands_alone_and_its_keys_are_the_pills() {
+        let asked = "What will the\nold man do?";
+        let bag = "BALLS   Use which item?";
+        assert_eq!(super::prompt_in_box(asked, bag, true), bag, "the bag's question is the whole message");
+        assert_eq!(super::prompt_in_box(asked, "Who will you send in?", false), format!("{asked}\nWho will you send in?"), "other prompts still go under the line");
+        let pad = super::super::gamepad::Pad::default();
+        let keys = super::bag_help(false, &pad);
+        assert!(keys.contains("Pocket") && keys.contains("Use") && keys.contains("Back"), "{keys}");
+        assert!(!bag.contains("Space") && !bag.contains("Pocket"), "no keys in the question");
+    }
+
     #[test]
     fn the_battle_bag_lists_only_items_with_a_battle_use() {
         let mut s = session(Some(0));
