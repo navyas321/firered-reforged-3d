@@ -1343,7 +1343,7 @@ impl Game {
             self.previous = (std::mem::replace(&mut self.map, m.target_map), m.from);
             self.position = m.to;
             self.step_ended_at = self.ticks;
-            self.apply_elevation(world);
+            self.settle_elevation(world);
             self.arrive(world);
         }
     }
@@ -1501,6 +1501,14 @@ impl Game {
         if current != 0 {
             self.elevation = current;
         }
+    }
+    /// The step is over: UpdateMovementNormal's ShiftStillObjectEventCoords (event_object_movement.c 5343) makes previousCoords the current ones
+    /// again, and the next frame's update (no previous cell of 15 now) takes the cell's elevation: `apply_elevation` for the frames of the step,
+    /// then this for the one after it.
+    pub(crate) fn settle_elevation(&mut self, world: &World) {
+        self.apply_elevation(world);
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
     }
     /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
     /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
@@ -2479,6 +2487,21 @@ mod tests {
             complete(&mut g, &w, EAST, false);
             assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(4, 2), level, level), "{over}: off the 15 cell");
         }
+        // The cell after the 15 cell one height lower (4, 15, 3): the elevation he kept on the 15 cell (4) meets the 3 as a mismatch, so he stays on the 15 cell.
+        let mut w = world();
+        let width = w.map("pallet").width();
+        let m = w.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        for (x, e) in [(2usize, 4u16), (3, 15), (4, 3)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(2, 2);
+        g.elevation = 4;
+        g.previous = ("pallet".into(), g.position);
+        complete(&mut g, &w, EAST, false);
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
     }
     /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
     /// Town's south shore: the water (8, 17), the land (8, 16).

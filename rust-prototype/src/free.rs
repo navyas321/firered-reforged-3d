@@ -794,7 +794,7 @@ impl Controller {
                         }
                         self.position = next;
                         game.position = q;
-                        game.apply_elevation(world);
+                        game.settle_elevation(world);
                     }
                     continue;
                 }
@@ -889,7 +889,7 @@ impl Controller {
                     self.position = next;
                     let entered = game.position != q;
                     game.position = q;
-                    game.apply_elevation(world);
+                    game.settle_elevation(world);
                     // A step on to a spinner tile or a stopping tile begins or ends the spin (Game::entered_cell).
                     if entered {
                         game.entered_cell(world);
