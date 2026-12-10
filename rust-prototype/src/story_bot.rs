@@ -80,7 +80,7 @@ fn dir_cell(d: &str) -> Option<firered_native_prototype::Cell> {
 /// person and at 0 in the classic view, diagonals only in third person with them on): after `camera <radians>` the down arrow is not south.
 /// An error, named, when no arrow gives that way.
 fn arrow_for(want: firered_native_prototype::Cell, p: &Preferences) -> Result<KeyCode, String> {
-    arrow_at(want, if p.third_person { p.angle } else { 0. }, p.third_person && p.diagonal)
+    arrow_at(want, if p.third_person { p.angle } else { 0. }, firered_native_prototype::free::diagonal_on(p.third_person, p.diagonal))
 }
 
 fn arrow_at(want: firered_native_prototype::Cell, angle: f32, diagonal: bool) -> Result<KeyCode, String> {

@@ -1036,7 +1036,7 @@ fn main() {
             went_through: false,
             free,
             free_vector: [0., 0.],
-            free_active: prefs.free_move && prefs.third_person,
+            free_active: firered_native_prototype::free::active(prefs.free_move, prefs.third_person),
             free_prev: None,
             world,
             game,
@@ -1770,6 +1770,7 @@ fn input(
         }
     }
     if p.menu {
+        option_screen::set_movement(p.free_move, p.third_person);
         s.controls = Input::default();
         // OPTION's row changed this frame (option_screen; the gamepad module reads the keys).
         let pick = pad.option_pick;
@@ -1784,6 +1785,7 @@ fn input(
         if pick == Some(KeyCode::Digit3) {
             p.third_person = !p.third_person;
             p.captured = true;
+            option_screen::set_movement(p.free_move, p.third_person);
             p.save();
         }
         if pick == Some(KeyCode::Digit4) {
@@ -1792,6 +1794,7 @@ fn input(
         }
         if pick == Some(KeyCode::Digit5) {
             p.free_move = !p.free_move;
+            option_screen::set_movement(p.free_move, p.third_person);
             p.save();
         }
         if pick == Some(KeyCode::Digit6) {
@@ -2114,9 +2117,9 @@ fn input(
         x,
         z,
         if p.third_person { p.angle } else { 0. },
-        p.third_person && p.diagonal,
+        firered_native_prototype::free::diagonal_on(p.third_person, p.diagonal),
     );
-    s.game.allow_diagonal = p.third_person && p.diagonal;
+    s.game.allow_diagonal = firered_native_prototype::free::diagonal_on(p.third_person, p.diagonal);
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
 /// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
@@ -2200,7 +2203,7 @@ fn advance(
     if up.0 || battle.active {
         return;
     }
-    let free_mode = p.free_move && p.third_person;
+    let free_mode = firered_native_prototype::free::active(p.free_move, p.third_person);
     if free_mode != s.free_active && !s.game.busy() {
         s.free = firered_native_prototype::free::Controller::new(&s.game);
         s.free_active = free_mode;

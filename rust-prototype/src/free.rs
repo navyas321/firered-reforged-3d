@@ -43,6 +43,28 @@ fn overlaps(at: [f32; 2], c: [f32; 2]) -> bool {
 /// the mover already overlaps at the start of the step does not block it at all, however the overlap arose (a scripted walk
 /// never checks the player, as in FireRed; a load; a warp): he walks out, and the moment he is clear that body is solid again
 /// from every direction. Nobody is ever boxed in, and nothing is pushed.
+/// Whether the player moves freely (the PC controller of this file) and not tile by tile: MOVE FREELY on, in third person. The one
+/// predicate main.rs moves by and OPTION lists its rows by.
+pub fn active(free_move: bool, third_person: bool) -> bool {
+    free_move && third_person
+}
+
+/// Whether a tile step may go diagonally: third person with DIAGONAL STEPS on.
+pub fn diagonal_on(third_person: bool, diagonal: bool) -> bool {
+    third_person && diagonal
+}
+
+/// Whether OPTION lists DIAGONAL STEPS: only where switching it changes how the player moves (tile movement, and a diagonal that
+/// differs with it).
+pub fn diagonal_row_shown(free_move: bool, third_person: bool) -> bool {
+    !active(free_move, third_person) && diagonal_on(third_person, true) != diagonal_on(third_person, false)
+}
+
+/// Whether OPTION lists SMOOTH MOVEMENT: it glides between tiles, so only where the player moves tile by tile.
+pub fn smooth_row_shown(free_move: bool, third_person: bool) -> bool {
+    !active(free_move, third_person)
+}
+
 pub fn may_move(from: [f32; 2], to: [f32; 2], solids: &[[f32; 2]]) -> bool {
     solids.iter().all(|&c| overlaps(from, c) || path_distance(from, to, c) >= CLAIM)
 }
