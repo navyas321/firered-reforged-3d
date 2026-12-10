@@ -1236,9 +1236,8 @@ pub fn plan(map: &Map) -> Plan {
         broken_wall(&mut out);
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
-    if map.source.starts_with("SSAnne_") {
-        ship_doors(map, &mut out);
-    }
+    // (the ship's warps nothing reaches: they get no mat below)
+    let dead_warps = if map.source.starts_with("SSAnne_") { ship_doors(map, &mut out) } else { Vec::new() };
     // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
     // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
     // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
@@ -1246,7 +1245,7 @@ pub fn plan(map: &Map) -> Plan {
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
     for c in ways_out(map) {
-        if !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
+        if dead_warps.contains(&c) || !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
             continue;
         }
         let near = |list: &[Cell]| list.iter().any(|o| (o.0 - c.0).abs() + (o.1 - c.1).abs() <= 1);
@@ -1302,7 +1301,9 @@ fn edge_piece(kind: &str, wall: Cell, room: Cell) -> Piece {
 /// How far along a wall (in cells) a way through makes the wall a partition for the portholes beside it (S4).
 const PORTHOLE_REACH: i32 = 3;
 
-fn ship_doors(map: &Map, out: &mut Plan) {
+/// Returns the cells of the warps nothing reaches (a dead warp: its cell is wall and no open cell lies beside it); they get no mat.
+/// A mat of the ship stands only where a live warp is walked through: the warp's own cell, or the open cell beside a door's blocked cell.
+fn ship_doors(map: &Map, out: &mut Plan) -> Vec<Cell> {
     let near = [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)];
     let reach = reachable_floor(map, out);
     // S7: an open cell nothing reaches (the kitchen's row 13, the 1F corridor's corners) is not room: wall mass, full height, not a pen.
@@ -1344,7 +1345,10 @@ fn ship_doors(map: &Map, out: &mut Plan) {
         }
         let full = out.walls.iter().find(|b| b.rect == Rect::of_cell(wall)).is_some_and(|b| b.height > WALL_LOW + 0.01);
         let door = behavior == 0x69;
-        if door || full {
+        // A way to ANOTHER ROOM (the destination map is indoor in FireRed's data) is a door, never an opening with the daylight of the outdoors
+        // (D-562's exit light is for a way out to the open): the made door stands on the edge, as on a full wall.
+        let to_room = w.to_indoor == Some(true);
+        if door || full || to_room {
             // The wall cell stands full height where the door is (never a ledge), and the hung door that was laid by the wall's own picture goes.
             for b in out.walls.iter_mut().filter(|b| b.rect == Rect::of_cell(wall)) {
                 b.height = WALL_HIGH;
@@ -1379,6 +1383,29 @@ fn ship_doors(map: &Map, out: &mut Plan) {
         out.door_mats.push(vec![room]);
         out.doors.push(Door { row: vec![wall], mat: vec![room], toward: Cell(-toward.0, -toward.1), framed: false });
     }
+    // A mat only on a live warp: the cell of a warp that is walked through (an arrow's own cell, the open cell beside a door's), never the
+    // dead twin's side of an opening (FireRed's 1F corridor has a live exterior door at (19, 1) and a dead twin at (20, 0)).
+    let mut live: HashSet<Cell> = HashSet::new();
+    let mut dead: Vec<Cell> = Vec::new();
+    for w in map.warps.iter().filter(|w| w.source_index != LANE) {
+        let beside: Vec<Cell> = near.iter().map(|d| w.at.offset(*d)).filter(|c| reach.contains(c)).collect();
+        if reach.contains(&w.at) {
+            live.insert(w.at);
+        } else if beside.is_empty() {
+            dead.push(w.at);
+        } else {
+            live.extend(beside);
+        }
+    }
+    for m in out.door_mats.iter_mut() {
+        m.retain(|c| live.contains(c));
+    }
+    out.door_mats.retain(|m| !m.is_empty());
+    for d in out.doors.iter_mut() {
+        d.mat.retain(|c| live.contains(c));
+    }
+    out.doors.retain(|d| !d.mat.is_empty());
+    dead
 }
 
 /// The cells of the room reached by walking from a live warp over cells the map shipped open (S7): read as shipped like the rest of the plan, so a
@@ -2875,6 +2902,58 @@ mod tests {
         println!("rooms: ship live warps {warps}, drawn on their face {doors}, bare {}: {bare:?}", bare.len());
         assert!(doors >= 20, "{doors} doors drawn");
         assert!(bare.is_empty(), "warps of the ship with no door drawn on their face: {bare:#?}");
+    }
+
+    /// Doors of the ship (owner 12-10, v0.19.4: every cabin door was a flat slab of the outdoors' light, and the 1F corridor's far end had a mat with no
+    /// warp): (1) a live arrow warp whose destination map is indoor in FireRed's data (`Warp::to_indoor`, set by `World::load`) is a made cabin door on
+    /// the wall edge it is pushed into, never an opening (an opening is drawn with the exit light of the outdoors); (2) every mat of a ship room lies on
+    /// a live warp: the warp's own cell, or the open cell beside a door's blocked cell, so a dead warp (nothing reaches it) has none.
+    #[test]
+    fn a_way_to_another_room_is_a_door_and_a_mat_stands_only_on_a_live_warp() {
+        let w = world();
+        let (mut to_room, mut with_door, mut openings_left, mut mats, mut dead_seen) = (0, 0, Vec::new(), 0, Vec::new());
+        for m in built_maps(&w).into_iter().filter(|m| m.source.starts_with("SSAnne_")) {
+            let p = plan(m);
+            let reach = reachable_floor(m, &p);
+            let beside = |c: Cell| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().map(|d| c.offset(*d)).filter(|x| reach.contains(x)).collect::<Vec<Cell>>();
+            let mut live: Vec<Cell> = Vec::new();
+            for wp in m.warps.iter().filter(|x| x.source_index != LANE) {
+                if reach.contains(&wp.at) {
+                    live.push(wp.at);
+                } else if beside(wp.at).is_empty() {
+                    dead_seen.push(format!("{} {:?}", m.source, wp.at));
+                } else {
+                    live.extend(beside(wp.at));
+                }
+                let d = match m.behavior(wp.at) {
+                    0x62 => Cell(1, 0),
+                    0x63 => Cell(-1, 0),
+                    0x64 => Cell(0, -1),
+                    0x65 => Cell(0, 1),
+                    _ => continue,
+                };
+                if wp.to_indoor != Some(true) || !reach.contains(&wp.at) {
+                    continue;
+                }
+                to_room += 1;
+                let wall = wp.at.offset(d);
+                if p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells == vec![wall] && reach.contains(&q.cells[0].offset(q.front.step()))) {
+                    with_door += 1;
+                }
+                if p.openings.contains(&wall) {
+                    openings_left.push(format!("{} {:?}", m.source, wp.at));
+                }
+            }
+            for c in p.door_mats.iter().flatten() {
+                mats += 1;
+                assert!(live.contains(c), "{}: a mat on {c:?}, where no live warp is walked through", m.source);
+            }
+        }
+        println!("rooms: ship arrows to another room {to_room}, each with its made door {with_door}, still an opening {}, mats {mats}, dead warps {}: {dead_seen:?}", openings_left.len(), dead_seen.len());
+        assert!(to_room >= 20, "{to_room} arrows to another room");
+        assert_eq!(with_door, to_room, "every arrow to another room has its made cabin door");
+        assert!(openings_left.is_empty(), "an arrow to another room is drawn as an opening: {openings_left:?}");
+        assert!(dead_seen.iter().any(|d| d.starts_with("SSAnne_1F_Corridor") && d.ends_with("Cell(20, 0)")), "the corridor's dead twin at (20, 0) is a dead warp: {dead_seen:?}");
     }
 
     /// S5: a stair's foot is its warp. The Captain's way up from the 2F corridor (30, 2) is entered from the west, the Captain's office's way down
