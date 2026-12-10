@@ -1920,9 +1920,6 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
     false
 }
 
-/// CUT taught to the lead from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
-/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first), and A goes on
-/// through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT and every menu is shut.
 /// FireRed's repel counter (VAR_REPEL_STEP_COUNT): above 0 a REPEL is active.
 const VAR_REPEL_STEP_COUNT: u16 = 0x4020;
 
@@ -2017,6 +2014,10 @@ fn able_card(verdicts: &[Option<&str>]) -> Option<usize> {
     verdicts.iter().position(|v| *v == Some("ABLE"))
 }
 
+/// CUT taught from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
+/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first card the chooser marks
+/// ABLE, D-1029), and A goes on through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT
+/// and every menu is shut.
 fn teach(
     sm: &mut StorySmoke,
     session: &persistence::Session,
@@ -2358,13 +2359,27 @@ mod tests {
         assert!(goal_met(21, 21) && goal_met(100, 21) && !goal_met(20, 21));
     }
 
-    /// D-1029: the move is taught to the first card the party screen marks ABLE, never to the lead because it is first: NOT ABLE and LEARNED cards
-    /// are passed, and no ABLE card is None (the smoke stops with a line, it does not press A on a card that cannot learn).
+    /// D-1029: the move is taught to the first card the party screen marks ABLE, never to the lead because it is first: the verdicts are the real
+    /// `pokemon_screen::verdict` of a TM chooser over a real party on the game's data (a PIKACHU cannot learn CUT, a BULBASAUR can, a SQUIRTLE can,
+    /// a BULBASAUR that knows it is LEARNED); no ABLE card is None (the smoke then notes it once and closes the chooser, it does not press A on a card that cannot learn).
     #[test]
     fn the_teaching_goes_to_the_first_card_marked_able() {
         use super::able_card;
-        assert_eq!(able_card(&[Some("NOT ABLE"), Some("LEARNED"), Some("ABLE"), Some("ABLE")]), Some(2));
-        assert_eq!(able_card(&[Some("NOT ABLE"), Some("LEARNED")]), None);
+        use firered_native_prototype::core::{self, Pokemon};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str| Pokemon::create(&d, &mut rng, d.ids[name], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let (pikachu, bulbasaur, squirtle) = (mon("SPECIES_PIKACHU"), mon("SPECIES_BULBASAUR"), mon("SPECIES_SQUIRTLE"));
+        let mut knows = bulbasaur.clone();
+        knows.moves = [d.ids["MOVE_CUT"], 0, 0, 0];
+        let mut team = crate::team_screen::Team::default();
+        team.open_for_item(d.ids["ITEM_HM01"]);
+        let rules = core::Rules::firered();
+        let verdicts = |party: &[Pokemon]| -> Vec<Option<&'static str>> { party.iter().map(|p| crate::pokemon_screen::verdict(&team, &d, p, rules)).collect() };
+        let party = [pikachu.clone(), knows.clone(), squirtle.clone(), bulbasaur.clone()];
+        assert_eq!(verdicts(&party), [Some("NOT ABLE"), Some("LEARNED"), Some("ABLE"), Some("ABLE")]);
+        assert_eq!(able_card(&verdicts(&party)), Some(2));
+        assert_eq!(able_card(&verdicts(&[pikachu, knows])), None);
     }
 
     /// stills7-brock-badge-dark: a beat met while the field fades in from a battle (Brock's BOULDERBADGE, set by the gym's script as the

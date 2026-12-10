@@ -926,6 +926,7 @@ mod tests {
         }
     }
 
+    /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
     /// flags say the game has been played to the warden's HM04 and no further, the team and the bag are what the story gives, the player
     /// stands where the recipe puts him, and the marker says it is made. The state in never being written, a made state is made again
     /// the same, and the game's own save names are refused.
