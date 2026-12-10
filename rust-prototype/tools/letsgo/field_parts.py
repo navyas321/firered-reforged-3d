@@ -79,8 +79,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     lock = threading.Lock()
     begun = [0]
     # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
-    # ran, and for the whole run how long a part waited, by the one reason that held it: all workers busy (capacity), the memory gate said no
-    # (memory), or the parts it reads of were not done (dependencies). Said through `say` as "field timing:" lines; no file depends on any of it.
+    # ran, and for the whole run how long parts waited, each moment counted once under the one reason no pending part could start: none was ready,
+    # its parts it reads of not done (dependencies); else all workers busy (capacity); else the memory gate said no (memory). Said through `say` as "field timing:" lines; no file depends on any of it.
     clock = time.monotonic
     t_begin = clock()
     began, ran = {}, {}
@@ -207,8 +207,9 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     look()
     elapsed = clock() - t_begin
     say('field timing: %d part(s) in %.0f s, %.2f parts running on average; a part was held %.0f s for a free worker, %.0f s by the memory gate, '
-        '%.0f s for the parts it reads of (the scheduler counts each moment once, by the reason it held the earliest part)'
-        % (len(parts), elapsed, busy_seconds[0] / elapsed if elapsed else 0.0, held_for['capacity'], held_for['memory'], held_for['dependencies']))
+        '%.0f s for the parts it reads of (each moment counts once, under the one reason no pending part could start: none was ready = the parts it reads of; '
+    'else a free worker, else the memory gate)'
+        % (len(parts), elapsed, busy_seconds[0] / elapsed, held_for['capacity'], held_for['memory'], held_for['dependencies']))
     longest = sorted(ran, key=lambda k: -ran[k])[:8]
     say('field timing: the longest parts: ' + '; '.join('%s %.0f s' % (' '.join(parts[k]), ran[k]) for k in longest))
     manifest = dict(base_entries)
