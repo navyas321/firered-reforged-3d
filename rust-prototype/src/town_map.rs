@@ -458,7 +458,9 @@ mod tests {
     /// Sevii 1-2-3; the second adds the other two. Each flag opens exactly its pages.
     #[test]
     fn each_unlock_flag_opens_exactly_its_pages() {
-        let t = TownMap { pages: vec![Page::default(); 4], unlock: Unlock { sevii_123: 10, sevii_4567: 11 }, ..Default::default() };
+        let mut pages = vec![Page::default(); 4];
+        pages[2].sections = vec!["MAPSEC_NAVEL_ROCK".into()]; // sSeviiMapsecs: Navel Rock is on the Sevii 4-5 list
+        let t = TownMap { pages, unlock: Unlock { sevii_123: 10, sevii_4567: 11 }, ..Default::default() };
         assert_eq!(t.open_pages(NONE, |_| false), vec![0], "a save without the flags shows Kanto only");
         assert!(!t.has_switch(|_| false));
         assert_eq!(t.open_pages(NONE, |f| f == 10), vec![0, 1]);
