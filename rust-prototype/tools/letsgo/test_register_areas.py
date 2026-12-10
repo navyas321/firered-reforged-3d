@@ -1,7 +1,7 @@
 """SF-2: the roots table (letsgo_roots.json) is what register_areas.py finds.
 
 test_the_tool_gives_the_table reads your own Let's Go files (FIRERED_LETSGO_ROMFS) and FireRed's world.json
-(data/world.json, or FIRERED_WORLD_JSON) and is skipped without them; it registers every model again and fails
+(FR3D_GAME_DATA's world.json, else data/world.json) and is skipped without them; it registers every model again and fails
 when a root moves more than a quarter cell from the table's, or a band changes. The other tests run anywhere.
 usage: python test_register_areas.py   (or pytest)
 """
@@ -86,7 +86,7 @@ def test_cerulean_chains_from_route4_in_the_area04_frame():
     assert rows[('route4', 'road004_2_00')]['root'] == [26.0, 0.0] and rows[('route4', 'road004_2_00')]['how'] == 'released'
     c = rows[('cerulean', 'town004_00')]
     assert (c['map'], c['area']) == ('cerulean', 'area04') and c['how'].startswith('chain from route4')
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if os.path.exists(world):
         maps = register_areas.world()
         start = register_areas.chain(maps, tuple(rows[('route4', 'road004_2_00')]['root']), 'route4', 'cerulean')
@@ -107,7 +107,7 @@ def test_route24_and_route25_chain_from_cerulean_in_the_same_frame():
     assert a['chain_start'] == b['chain_start'] and a['how'].startswith('chain from cerulean') and c['how'].startswith('chain from route24')
     # the bands of Route 24's two models meet or overlap (SF-3) and the town model holds the south end
     assert a['band'][2] == 0 and b['band'][3] == 40 and b['band'][2] <= a['band'][3] and b['band'][2] >= 28
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if os.path.exists(world):
         maps = register_areas.world()
         s24 = register_areas.chain(maps, tuple(rows[('cerulean', 'town004_00')]['root']), 'cerulean', 'route24')
@@ -223,7 +223,7 @@ def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
 
 
 def test_the_tool_gives_the_table():
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
         if skip("FIRERED_LETSGO_ROMFS is not set or no data/world.json: needs your own Let's Go files and FireRed data"):
             return
@@ -291,7 +291,7 @@ def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rule
 
 def test_a_rows_cave_is_firereds_underground_map():
     """SF-10 (scenery-kanto-rest): register_areas.is_cave reads FireRed's own map header, MAP_TYPE_UNDERGROUND, and every row of the table
-    agrees with it on the real world.json (data/world.json, or FIRERED_WORLD_JSON; skipped without it)."""
+    agrees with it on the real world.json (FR3D_GAME_DATA's world.json, else data/world.json; skipped without it)."""
     try:
         maps = register_areas.world()
     except FileNotFoundError as e:

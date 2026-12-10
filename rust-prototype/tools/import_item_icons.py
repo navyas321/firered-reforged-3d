@@ -17,6 +17,8 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__import__('os').environ.get('FR3D_ROOT', Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 SCALE = 4
 SIDE = 24
 REVISIONS = {'41cb23d8dccc8ebd7c649cd8fbb58eeace6e2fdc': 'firered.tsv', 'dd5945db9b930750cb39d00c84da8571feebf417': 'firered_rev1.tsv'}
@@ -124,7 +126,7 @@ def main():
         f = line.split('\t')
         if len(f) >= 3 and not line.startswith('#'):
             symbols.setdefault(f[-1], int(f[0], 16) - 0x08000000)
-    items = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))['items']
+    items = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))['items']
     run(rom, symbols, items, ROOT / 'assets/items/icons')
 
 
