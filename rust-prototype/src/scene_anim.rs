@@ -1,0 +1,360 @@
+//! LOOK-scenery-animations, part 2: a Let's Go scene's own material animation (the S.S. Anne deck's sea). The importer
+//! (`tools/letsgo/material_anim.py`) writes `<scene>.anim.json` beside the made scene with only the tracks that move, and names it in
+//! rooms.json (`scene.anim`). Here the sidecar is read, and one system plays it: time = seconds since the scene instance was ready (`SceneInstanceReady`), at the
+//! file's fps, wrapped at its frame count; a texture-slot-1 UV translate (`TexNN_Translate_U/V`, `tex01_U/V`) is written to the
+//! animated material's `uv_transform` (the first texture is the one the field material draws from the glTF's base colour).
+//! Played: those tracks. Listed in the log and not played: tracks of another texture slot, `Transparent`, `Emissive_Intensity`, rotate, scale and colour.
+
+use bevy::gltf::GltfMaterialName;
+use bevy::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::letsgo_material::{FieldMaterial, LgSeen, LgUnswappable};
+
+/// One moving track as the file gives it: kind 2 one value per frame, kind 3 keys (frame, value) read as a straight line between keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub kind: u8,
+    pub keys: Vec<(u32, f32)>,
+}
+
+impl Track {
+    /// The value at `frame` (0 up to the clip's frame count): the file's own value at a key, a per-frame track at its frame, and the straight
+    /// line between two keys of a framed one; before the first key the first value, after the last key the last.
+    pub fn value(&self, frame: f32) -> f32 {
+        let (first, last) = (self.keys[0], self.keys[self.keys.len() - 1]);
+        if self.kind == 2 {
+            return self.keys[(frame.floor().max(0.) as usize).min(self.keys.len() - 1)].1;
+        }
+        if frame <= first.0 as f32 {
+            return first.1;
+        }
+        if frame >= last.0 as f32 {
+            return last.1;
+        }
+        let i = self.keys.windows(2).position(|w| frame >= w[0].0 as f32 && frame < w[1].0 as f32).expect("a frame inside the keys");
+        let (a, b) = (self.keys[i], self.keys[i + 1]);
+        a.1 + (b.1 - a.1) * (frame - a.0 as f32) / (b.0 - a.0) as f32
+    }
+}
+
+/// The slot-1 UV translate of one material.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MatAnim {
+    pub u: Option<Track>,
+    pub v: Option<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneAnimData {
+    pub frames: u32,
+    pub fps: u32,
+    pub materials: HashMap<String, MatAnim>,
+    /// (material, track) pairs of the file that are not played (another slot, alpha, glow, rotate, scale, colour).
+    pub unplayed: Vec<(String, String)>,
+}
+
+impl SceneAnimData {
+    /// The UV offset of a material at `seconds` since the scene instance was ready; None when the file has nothing of that material.
+    pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
+        let m = self.materials.get(material)?;
+        let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        // An axis the file has no track for is not moved (the identity offset 0); a fixed track of the file is in the sidecar as one key.
+        Some(Vec2::new(m.u.as_ref().map_or(0., |t| t.value(frame)), m.v.as_ref().map_or(0., |t| t.value(frame))))
+    }
+}
+
+/// Which UV axis of texture slot 1 a track name moves: `Tex01_Translate_U`, `tex01_V` ...; None for every other name.
+fn slot_one_uv(name: &str) -> Option<char> {
+    let n = name.to_ascii_lowercase();
+    let rest = n.strip_prefix("tex01_")?;
+    let axis = rest.strip_prefix("translate_").unwrap_or(rest);
+    match axis {
+        "u" => Some('U'),
+        "v" => Some('V'),
+        _ => None,
+    }
+}
+
+/// Reads a sidecar. A file that is not in the layout the importer writes is an error that names the problem.
+pub fn parse(text: &str) -> Result<SceneAnimData, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let frames = v["frames"].as_u64().filter(|&f| f > 0).ok_or("no frame count")? as u32;
+    let fps = v["fps"].as_u64().filter(|&f| f > 0).ok_or("no fps")? as u32;
+    let mats = v["materials"].as_object().ok_or("no materials")?;
+    let mut out = SceneAnimData { frames, fps, materials: HashMap::new(), unplayed: Vec::new() };
+    for (m, tracks) in mats {
+        for (name, t) in tracks.as_object().ok_or_else(|| format!("{m}: tracks are not an object"))? {
+            let kind = t["kind"].as_u64().filter(|k| (2..=3).contains(k)).ok_or_else(|| format!("{m} {name}: kind {}", t["kind"]))? as u8;
+            let Some(axis) = slot_one_uv(name) else {
+                out.unplayed.push((m.clone(), name.clone()));
+                continue;
+            };
+            let mut keys = Vec::new();
+            for k in t["keys"].as_array().ok_or_else(|| format!("{m} {name}: no keys"))? {
+                let (f, x) = (k[0].as_u64().ok_or_else(|| format!("{m} {name}: a key without a frame"))?, k[1].as_f64().ok_or_else(|| format!("{m} {name}: a key without a value"))?);
+                keys.push((f as u32, x as f32));
+            }
+            if keys.is_empty() {
+                return Err(format!("{m} {name}: no keys"));
+            }
+            if keys.windows(2).any(|w| w[1].0 < w[0].0) || keys.last().is_some_and(|k| k.0 >= frames) {
+                return Err(format!("{m} {name}: keys go back or past the clip's {frames} frames"));
+            }
+            if kind == 2 && (keys.len() != frames as usize || keys.iter().enumerate().any(|(i, k)| k.0 as usize != i)) {
+                return Err(format!("{m} {name}: {} values in a clip of {frames} frames, or a frame not at its place", keys.len()));
+            }
+            let entry = out.materials.entry(m.clone()).or_default();
+            *(if axis == 'U' { &mut entry.u } else { &mut entry.v }) = Some(Track { kind, keys });
+        }
+    }
+    Ok(out)
+}
+
+/// On a scene's root: the clip, and once the scene instance is ready what it is bound to.
+#[derive(Component)]
+pub(super) struct SceneAnimRoot {
+    pub data: Arc<SceneAnimData>,
+    pub bound: Option<Bound>,
+}
+
+/// What `ready` bound: the time the instance became ready (the clip's frame 0) and every mesh entity of the instance whose glTF material the
+/// clip names, with that material's name.
+pub(super) struct Bound {
+    pub start: f64,
+    pub targets: Vec<(Entity, String)>,
+}
+
+/// Binds a clip to the glTF materials of one scene instance (the (entity, material name) pairs of its meshes): every mesh whose material the
+/// clip names is a target, and a material the clip names that no mesh has is an error that names it, the clip's frame count and the
+/// instance's own material names. Called only once the instance is complete (`ready`), so a missing material is the data's fault.
+pub fn bind<'a>(data: &SceneAnimData, meshes: impl Iterator<Item = (Entity, &'a str)>) -> Result<Vec<(Entity, String)>, String> {
+    let mut all: Vec<(Entity, &str)> = meshes.collect();
+    let targets: Vec<(Entity, String)> = all.iter().filter(|(_, n)| data.materials.contains_key(*n)).map(|(e, n)| (*e, n.to_string())).collect();
+    let mut missing: Vec<&String> = data.materials.keys().filter(|m| !targets.iter().any(|(_, n)| n == *m)).collect();
+    missing.sort();
+    if let Some(m) = missing.first() {
+        all.sort_by(|a, b| a.1.cmp(b.1));
+        let mut have: Vec<&str> = all.iter().map(|(_, n)| *n).collect();
+        have.dedup();
+        return Err(format!("the clip moves material {m} and no mesh of the scene instance has it (its meshes' materials: {})", have.join(", ")));
+    }
+    Ok(targets)
+}
+
+/// The scene instance is complete: every node of it exists (`SceneSpawner::instance_is_ready`, bevy_scene 0.17.3 scene_spawner.rs, the moment
+/// `SceneInstanceReady` is triggered on the root; the same signal `presentation::settle_scene` and `models::scene_ready` wait for). This is
+/// where the clip is bound, and the clip's time starts. A material the clip names that the instance does not have stops the game by name.
+pub(super) fn ready(
+    event: On<bevy::scene::SceneInstanceReady>,
+    time: Res<Time>,
+    mut roots: Query<&mut SceneAnimRoot>,
+    children: Query<&Children>,
+    names: Query<&GltfMaterialName>,
+) {
+    let root = event.entity;
+    let mut r = roots.get_mut(root).unwrap_or_else(|_| panic!("scene animation: SceneInstanceReady on {root:?}, which has no SceneAnimRoot"));
+    let meshes = children.iter_descendants(root).filter_map(|e| names.get(e).ok().map(|n| (e, n.0.as_str())));
+    let targets = bind(&r.data, meshes).unwrap_or_else(|e| panic!("scene animation {root:?}: {e}"));
+    r.bound = Some(Bound { start: time.elapsed_secs_f64(), targets });
+}
+
+/// Where one bound mesh stands: its field material is there, the loader (`letsgo_material::swap`) has not finished it yet, or it finished
+/// without making one (it has already logged why).
+#[derive(Debug, PartialEq)]
+enum Target {
+    Play,
+    Pending,
+    NotField,
+}
+
+fn target(has_field_material: bool, loader_done: bool) -> Target {   // loader_done: marked by the loader, or a mesh the loader never reads (no glTF extras)
+    match (has_field_material, loader_done) {
+        (true, _) => Target::Play,
+        (false, false) => Target::Pending,
+        (false, true) => Target::NotField,
+    }
+}
+
+/// One system for every bound scene: each target mesh gets the clip's UV offset at the scene's time written to its field material's
+/// `uv_transform`. A target whose field material the loader has not made yet is left for the next frame (the loader marks every mesh it is done
+/// with: `LgSeen` or `LgUnswappable`); one it finished without a field material stops the game by name.
+pub(super) fn play(
+    time: Res<Time>,
+    roots: Query<&SceneAnimRoot>,
+    meshes: Query<(Option<&MeshMaterial3d<FieldMaterial>>, Has<LgSeen>, Has<LgUnswappable>, Has<bevy::gltf::GltfMaterialExtras>)>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+) {
+    let now = time.elapsed_secs_f64();
+    for r in &roots {
+        let Some(b) = &r.bound else { continue };
+        for (entity, name) in &b.targets {
+            let (material, seen, unswappable, has_extras) = meshes.get(*entity).unwrap_or_else(|_| panic!("scene animation: the mesh {entity:?} of material {name} is gone from its scene"));
+            match target(material.is_some(), seen || unswappable || !has_extras) {   // `letsgo_material::swap` reads only meshes with extras: one without is never marked
+                Target::Pending => continue,
+                Target::NotField => panic!("scene animation: the mesh {entity:?} of material {name} was finished by the loader without a field material (see its error above)"),
+                Target::Play => {}
+            }
+            let handle = &material.expect("a Play target has its field material").0;
+            let offset = r.data.offset(name, now - b.start).unwrap_or_else(|| panic!("scene animation: material {name} is bound but not in the clip"));
+            let want = bevy::math::Affine2::from_translation(offset);
+            let current = field.get(handle).unwrap_or_else(|| panic!("scene animation: the field material of {name} on {entity:?} is not in Assets<FieldMaterial>"));
+            if current.base.uv_transform != want {
+                field.get_mut(handle).expect("the material was just read").base.uv_transform = want;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = r#"{"frames":100,"fps":30,"materials":{
+        "wave_com":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[50,1.0],[99,2.0]]},
+                    "Tex02_Translate_U":{"kind":3,"keys":[[0,0.0],[99,1.0]]},"Transparent":{"kind":3,"keys":[[0,0.0],[99,1.0]]}}}}"#;
+
+    fn data() -> SceneAnimData {
+        parse(TEXT).unwrap()
+    }
+
+    #[test]
+    fn only_slot_one_uv_tracks_are_played_and_the_rest_are_listed() {
+        let d = data();
+        assert_eq!(d.materials["wave_com"].u.as_ref().unwrap().keys, vec![(0, 0.0), (50, 1.0), (99, 2.0)]);
+        assert!(d.materials["wave_com"].v.is_none());
+        let mut un = d.unplayed.clone();
+        un.sort();
+        assert_eq!(un, vec![("wave_com".to_string(), "Tex02_Translate_U".to_string()), ("wave_com".to_string(), "Transparent".to_string())]);
+    }
+
+    #[test]
+    fn the_plain_texture_names_of_the_sea_are_slot_one_too() {
+        assert_eq!(slot_one_uv("tex01_U"), Some('U'));
+        assert_eq!(slot_one_uv("Tex01_Translate_V"), Some('V'));
+        assert_eq!(slot_one_uv("tex02_U"), None);
+        assert_eq!(slot_one_uv("Tex01_Rotate"), None);
+    }
+
+    #[test]
+    fn a_key_gives_the_files_own_value_and_between_keys_the_straight_line() {
+        let t = data().materials["wave_com"].u.clone().unwrap();
+        assert_eq!(t.value(0.), 0.);
+        assert_eq!(t.value(50.), 1.);
+        assert_eq!(t.value(25.), 0.5);
+        assert_eq!(t.value(74.5), 1.5);
+        assert_eq!(t.value(99.), 2.);
+    }
+
+    #[test]
+    fn a_v_track_moves_the_second_axis_and_an_absent_axis_stays_at_zero() {
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"sea":{"tex01_V":{"kind":3,"keys":[[0,-3.0],[3,0.0]]}}}}"#).unwrap();
+        assert_eq!(d.offset("sea", 0.).unwrap(), Vec2::new(0., -3.));
+        assert_eq!(d.offset("sea", 0.25).unwrap(), Vec2::new(0., -2.));
+    }
+
+    #[test]
+    fn a_per_frame_track_gives_its_value_at_the_frame() {
+        let t = Track { kind: 2, keys: vec![(0, 5.), (1, 6.), (2, 7.)] };
+        assert_eq!((t.value(0.), t.value(1.9), t.value(2.)), (5., 6., 7.));
+    }
+
+    #[test]
+    fn the_clip_wraps_to_frame_zero() {
+        let d = data();
+        // 100 frames at 30 fps: 100 / 30 seconds is the wrap
+        assert_eq!(d.offset("wave_com", 0.).unwrap(), Vec2::ZERO);
+        assert_eq!(d.offset("wave_com", 100. / 30.).unwrap(), d.offset("wave_com", 0.).unwrap());
+        assert_eq!(d.offset("wave_com", 50. / 30. + 100. / 30.).unwrap(), d.offset("wave_com", 50. / 30.).unwrap());
+        assert!(d.offset("hull", 1.).is_none());
+    }
+
+    #[test]
+    fn a_file_off_the_layout_is_named() {
+        assert!(parse("{").unwrap_err().starts_with("not JSON"));
+        assert_eq!(parse(r#"{"fps":30,"materials":{}}"#).unwrap_err(), "no frame count");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":1,"keys":[[0,1.0]]}}}}"#).unwrap_err(), "a Tex01_Translate_U: kind 1");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":3,"keys":[[0,1.0],[10,2.0]]}}}}"#).unwrap_err(),
+            "a Tex01_Translate_U: keys go back or past the clip's 10 frames");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":2,"keys":[[0,1.0],[1,2.0]]}}}}"#).unwrap_err(),
+            "a Tex01_Translate_U: 2 values in a clip of 10 frames, or a frame not at its place");
+    }
+
+    #[test]
+    fn a_clip_binds_to_the_meshes_that_have_its_materials() {
+        let d = data();
+        let (a, b, c) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap(), Entity::from_raw_u32(3).unwrap());
+        let got = bind(&d, [(a, "hull"), (b, "wave_com"), (c, "wave_com")].into_iter()).unwrap();
+        assert_eq!(got, vec![(b, "wave_com".to_string()), (c, "wave_com".to_string())]);
+    }
+
+    #[test]
+    fn a_clip_material_no_mesh_has_is_named_with_the_instances_own_materials() {
+        let d = data();
+        let (a, b) = (Entity::from_raw_u32(1).unwrap(), Entity::from_raw_u32(2).unwrap());
+        assert_eq!(
+            bind(&d, [(a, "hull"), (b, "deck")].into_iter()).unwrap_err(),
+            "the clip moves material wave_com and no mesh of the scene instance has it (its meshes' materials: deck, hull)"
+        );
+    }
+
+    /// `play` as the game runs it: a world with the time, the field materials, a scene root with its bound mesh.
+    fn world_with(has_field_material: bool, extras: bool, seen: bool) -> (World, Entity, Handle<FieldMaterial>) {
+        use bevy::gltf::GltfMaterialExtras;
+        let mut world = World::new();
+        let mut time = Time::<()>::default();
+        time.advance_by(std::time::Duration::from_millis(250));
+        world.insert_resource(time);
+        let mut assets = Assets::<FieldMaterial>::default();
+        let handle = assets.add(FieldMaterial { base: StandardMaterial::default(), extension: Default::default() });
+        world.insert_resource(assets);
+        let mut mesh = world.spawn_empty();
+        if has_field_material {
+            mesh.insert(MeshMaterial3d(handle.clone()));
+        }
+        if extras {
+            mesh.insert(GltfMaterialExtras { value: "{}".into() });
+        }
+        if seen {
+            mesh.insert(LgSeen);
+        }
+        let mesh = mesh.id();
+        let d = parse(r#"{"frames":4,"fps":4,"materials":{"sea":{"tex01_V":{"kind":3,"keys":[[0,-3.0],[3,0.0]]}}}}"#).unwrap();
+        world.spawn(SceneAnimRoot { data: Arc::new(d), bound: Some(Bound { start: 0., targets: vec![(mesh, "sea".to_string())] }) });
+        (world, mesh, handle)
+    }
+
+    fn run_play(world: &mut World) {
+        use bevy::ecs::system::RunSystemOnce;
+        world.run_system_once(play).unwrap();
+    }
+
+    #[test]
+    fn play_writes_the_clips_offset_to_the_bound_meshs_field_material() {
+        let (mut world, _, handle) = world_with(true, true, true);
+        run_play(&mut world);
+        assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&handle).unwrap().base.uv_transform, bevy::math::Affine2::from_translation(Vec2::new(0., -2.)));
+    }
+
+    #[test]
+    fn a_mesh_the_loader_has_not_finished_is_left_for_the_next_frame() {
+        let (mut world, _, handle) = world_with(false, true, false);
+        run_play(&mut world);
+        assert_eq!(world.resource::<Assets<FieldMaterial>>().get(&handle).unwrap().base.uv_transform, StandardMaterial::default().uv_transform);
+    }
+
+    #[test]
+    #[should_panic(expected = "was finished by the loader without a field material")]
+    fn a_mesh_the_loader_finished_without_a_field_material_stops_by_name() {
+        let (mut world, _, _) = world_with(false, true, true);
+        run_play(&mut world);
+    }
+
+    #[test]
+    #[should_panic(expected = "was finished by the loader without a field material")]
+    fn a_bound_mesh_with_no_gltf_extras_has_no_field_material_and_stops_by_name() {
+        let (mut world, _, _) = world_with(false, false, false);
+        run_play(&mut world);
+    }
+}
