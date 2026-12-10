@@ -4,6 +4,7 @@ from fractions import Fraction
 import math
 import os
 import random
+import pytest
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -125,16 +126,19 @@ def test_hole_sample_runs_and_the_opening_a_ladder_is_set_in():
     assert a.opening_samples((5.0, 0.0), runs, res) is None
 
 
-def test_a_ladder_is_set_in_the_opening_it_stands_nearest():
+def test_a_ladder_touching_two_openings_is_not_pairable_and_no_pick_by_distance_is_made():
     res = 2
     holes = [[False] * 12 for _ in range(12)]
     for i, j in ((2, 2), (3, 2), (6, 2), (7, 2)):
         holes[j][i] = True
     runs = a.hole_sample_runs(holes, res)
     assert len(runs) == 2
-    # a ladder on the cell between the two runs: the 3x3 reaches both; it is set in the nearer one
-    assert a.opening_samples((1.9, 1.0), runs, res) == {(2, 2), (3, 2)}
-    assert a.opening_samples((2.1, 1.0), runs, res) == {(6, 2), (7, 2)}
+    # a ladder on the cell between the two runs: the 3x3 reaches both: two candidates, so no opening (whichever side it leans to)
+    assert len(a.opening_candidates((1.9, 1.0), runs, res)) == 2
+    assert a.opening_samples((1.9, 1.0), runs, res) is None
+    assert a.opening_samples((2.1, 1.0), runs, res) is None
+    # a ladder that reaches one run only is set in it
+    assert a.opening_samples((0.0, 1.0), runs, res) == {(2, 2), (3, 2)}
 
 
 def test_a_re_cut_face_under_an_opening_is_cut_out_piece_by_piece_and_a_face_no_opening_touches_stays_whole():
@@ -178,3 +182,46 @@ def test_a_vertex_mixed_from_corners_that_were_themselves_added_takes_their_pict
     assert uv_ext[3][1] == (0.0, 0.5) and uv_ext[4][1] == (0.0, 0.5)
     assert col_ext[1] == (0.5, 0.0, 0.5, 1.0)
     assert colr[3] == 0.5
+
+
+def _made_cave(feet):
+    """A made cave floor as the importer holds it: a model with one opening (samples (2,2) (3,2) (2,3) (3,3) at two samples a tile, the tile (1,1)), and a
+    ladder standing in it at `feet[0]` (and one more per further foot, each with its own part)."""
+    holes = [[False] * 24 for _ in range(24)]
+    for i, j in ((2, 2), (3, 2), (2, 3), (3, 3)):
+        holes[j][i] = True
+    md = dict(res=2, holes=holes, root=(3.0, -2.0), shift={}, row={'model': 'made_cave'})
+    lads = [dict(centre=f, parts=[dict(key=('ladder', k))]) for k, f in enumerate(feet)]
+    return md, lads
+
+
+def test_the_importers_own_path_moves_a_ladder_with_its_opening_in_a_made_cave():
+    importer = pytest.importorskip('import_letsgo_field')
+    md, lads = _made_cave([(1.0, 1.0)])
+    warps = [((6, 5), 'made_cave_b1f')]
+    moves, none = a.ladder_moves(lads, warps)
+    assert moves == {0: ((6, 5), (5.0, 4.0))} and none == []
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    keep, kept, open_cells, ladder_cells, logs = set(), [], set(), set(), []
+    importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, logs.append, keep, kept, open_cells, ladder_cells, {'checked': False})
+    # the ladder moves by exactly the warp's offset, in the model's own units
+    assert md['shift'] == {('ladder', 0): (5.0 / importer.SCALE, 4.0 / importer.SCALE)} and keep == {('ladder', 0)}
+    # the opening went with it: the four samples moved by ten and eight samples are holes, and the cut squares are the opening's shape moved
+    assert {(i, j) for j in range(24) for i in range(24) if md['holes'][j][i]} >= {(12, 10), (13, 10), (12, 11), (13, 11)}
+    assert len(md['open_cut']) == 4 and open_cells == {(6, 5)}
+    assert kept == [dict(warp=[6, 5], to='made_cave_b1f', move=[5.0, 4.0], model='made_cave', opening_moved=True)]
+    assert ladder_cells == set()   # the ring round the old cells is not kept: the ladder left its opening and took it along
+
+
+def test_two_ladders_in_one_opening_stop_the_import_by_name_in_a_made_cave():
+    importer = pytest.importorskip('import_letsgo_field')
+    md, lads = _made_cave([(1.0, 1.0), (1.0, 1.25)])
+    warps = [((6, 5), 'made_cave_b1f'), ((8, 8), 'made_cave_b2f')]
+    moves, _ = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    try:
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': False})
+    except ValueError as e:
+        assert 'both stand in one opening' in str(e)
+    else:
+        raise AssertionError('two ladders in one opening moved')

@@ -119,18 +119,19 @@ def hole_runs(holes, res):
     return [{(i // res, j // res) for i, j in run} for run in hole_sample_runs(holes, res)]
 
 
-def opening_samples(foot, runs, res):
-    """G4: the run of samples (hole_sample_runs) a ladder at `foot` is set in: of the runs that hold a sample in the ladder's own cell or one of the
-    eight round it, the one with the sample nearest the foot (the ladder is set in the opening it stands closest to; the first of two at the same
-    distance in `runs`' own order); None for a ladder with no opening under it."""
+def opening_candidates(foot, runs, res):
+    """G4: the runs of samples (hole_sample_runs) that hold a sample in the cell of a ladder at `foot` or in one of the eight round it: the openings the
+    ladder could be set in. The one fact every G4 rule reads."""
     c = cell_of(*foot)
     near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-    best = None
-    for k, r in enumerate(runs):
-        d = [(sample_centre(i, j, res)[0] - foot[0]) ** 2 + (sample_centre(i, j, res)[1] - foot[1]) ** 2 for i, j in r if (i // res, j // res) in near]
-        if d and (best is None or min(d) < best[0]):
-            best = (min(d), k)
-    return None if best is None else runs[best[1]]
+    return [r for r in runs if any((i // res, j // res) in near for i, j in r)]
+
+
+def opening_samples(foot, runs, res):
+    """G4: the opening a ladder at `foot` is set in: the one run of `opening_candidates`; None when there is none (a way up, no opening under it) or
+    when there are two or more (not pairable: no pick by distance is made, the caller says so)."""
+    found = opening_candidates(foot, runs, res)
+    return found[0] if len(found) == 1 else None
 
 
 def sample_centre(i, j, res):
@@ -179,11 +180,11 @@ def ladder_opening(foot, runs):
     return next((r for r in runs if r & near), None)
 
 
-def left_its_opening(foot, warp_cell, runs):
+def left_its_opening(run, warp_cell, res):
     """G4 under D-890: whether a ladder moved onto `warp_cell` has left the opening it was set in (True), or stands in it still (False; a ladder set in
-    no opening has not left one)."""
-    run = ladder_opening(foot, runs)
-    return run is not None and tuple(warp_cell) not in run
+    no opening has not left one). `run` is the ladder's opening (`opening_samples`, one run of hole samples at `res` per tile), or None: the one fact
+    both this and the move of the opening read."""
+    return run is not None and tuple(warp_cell) not in {(i // res, j // res) for i, j in run}
 
 
 class LadderOpeningError(Exception):

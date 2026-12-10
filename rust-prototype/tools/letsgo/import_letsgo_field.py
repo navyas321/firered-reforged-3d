@@ -1791,6 +1791,57 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     return report
 
 
+def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, listed):
+    """MC-3 and G4 (D-890): each ladder of `lads` is moved onto its warp cell (`moves`); a ladder that was set in an opening of the model's ground takes the
+    opening with it (the one rule: area_rules.opening_samples), the old place is floor again; every ladder that was in an opening is in one after, or is
+    listed (`listed`: cave_ladders_left.json). Changes `md` (shift, holes, open_cut) and the sets and lists it is given."""
+    lefts, had_opening, claimed, moved_to = [], [], {}, {}
+    mres_, mtx, mtz = md['res'], md['root'][0], md['root'][1]
+    for i, (cell, (dx, dz)) in sorted(moves.items()):
+        for p in lads[i]['parts']:
+            md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
+            ladder_keep.add(p['key'])
+        to = next(m2 for c2, m2 in cave_warps if c2 == cell)
+        # G4: a ladder is set in an opening of the model's ground. Moved onto its warp cell, a ladder that was in one takes the opening with it:
+        # the model's ground is cut along the opening's own shape moved by the ladder's move (exact geometry, gf2glb.cut_outside_squares), the
+        # samples whose middle lies in that moved shape are hole samples, and the old place is floor again like any other hole (plan_walk).
+        # ONE rule, one fact: the opening a ladder is in is the one run of hole samples that holds a sample in its cell or the eight round it
+        # (area_rules.opening_samples). Two such runs: the ladder is not pairable with an opening, and it is said here.
+        if len(area_rules.opening_candidates(lads[i]['centre'], sruns, mres_)) > 1:
+            log(f'{mid}: G4 ladder {list(cell)} touches more than one opening of the model: not pairable, no opening moves with it')
+        run = area_rules.opening_samples(lads[i]['centre'], sruns, mres_)
+        left = area_rules.left_its_opening(run, cell, mres_)
+        had_opening.append((i, cell, run is not None))
+        ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], opening_moved=left))
+        if left:
+            # One opening goes with one ladder: a second ladder that stands in the same run would cut the same shape again at another move.
+            if id(run) in claimed:
+                raise ValueError(f'{mid}: the ladders at {list(claimed[id(run)])} and {list(cell)} both stand in one opening of the model: it cannot move with both')
+            claimed[id(run)] = cell
+            squares = area_rules.shifted_squares(run, mres_, dx, dz)
+            # The cut is made in the model's own units: tile = model * SCALE + root (the exact values of those floats).
+            fs, fx, fz = Fraction(SCALE), Fraction(mtx), Fraction(mtz)
+            md.setdefault('open_cut', []).extend(((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in squares)
+            inside = area_rules.samples_inside(squares, mres_, w, h)
+            for si, sj in inside:
+                md['holes'][sj][si] = True
+                open_cells.add((si // mres_, sj // mres_))
+            moved_to[cell] = inside
+            log(f'{mid}: G4 OPENING MOVED WITH ITS LADDER: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f}), {len(squares)} sample(s) of opening')
+        else:
+            ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+        log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
+    # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
+    nruns = area_rules.hole_sample_runs(md['holes'], mres_)
+    for i, cell, had in had_opening:
+        # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
+        now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
+        if had and (now is None or (cell in moved_to and (not moved_to[cell] or not moved_to[cell] <= set(now)))):
+            lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0))
+    log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
+    area_rules.check_left_openings(mid, lefts, LADDERS_LEFT)
+
+
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
     """Import one map. SF-6 fills a blocking cell in RC-3's order from what the map's own models keep standing, then from what
     its neighbours' files say they kept (`fill_sources`, `read_kept`), then from the other models of its own Let's Go area
@@ -2233,49 +2284,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # cell; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
             moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
-            runs = area_rules.hole_runs(md['holes'], md['res'])
             sruns = area_rules.hole_sample_runs(md['holes'], md['res'])
-            lefts, had_opening, claimed, moved_to = [], [], {}, {}
-            mres_, mtx, mtz = md['res'], md['root'][0], md['root'][1]
-            for i, (cell, (dx, dz)) in sorted(moves.items()):
-                for p in lads[i]['parts']:
-                    md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
-                    ladder_keep.add(p['key'])
-                to = next(m2 for c2, m2 in cave_warps if c2 == cell)
-                # G4: a ladder is set in an opening of the model's ground. Moved onto its warp cell, a ladder that was in one takes the opening with it:
-                # the model's ground is cut along the opening's own shape moved by the ladder's move (exact geometry, gf2glb.cut_outside_squares), the
-                # samples whose middle lies in that moved shape are hole samples, and the old place is floor again like any other hole (plan_walk).
-                left = area_rules.left_its_opening(lads[i]['centre'], cell, runs)
-                had_opening.append((i, cell, area_rules.opening_samples(lads[i]['centre'], sruns, mres_) is not None))
-                ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], opening_moved=left))
-                if left:
-                    run = area_rules.opening_samples(lads[i]['centre'], sruns, mres_)
-                    # One opening goes with one ladder: a second ladder that stands in the same run would cut the same shape again at another move.
-                    if id(run) in claimed:
-                        raise ValueError(f'{mid}: the ladders at {list(claimed[id(run)])} and {list(cell)} both stand in one opening of the model: it cannot move with both')
-                    claimed[id(run)] = cell
-                    squares = area_rules.shifted_squares(run, mres_, dx, dz)
-                    # The cut is made in the model's own units: tile = model * SCALE + root (the exact values of those floats).
-                    fs, fx, fz = Fraction(SCALE), Fraction(mtx), Fraction(mtz)
-                    md.setdefault('open_cut', []).extend(((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in squares)
-                    inside = area_rules.samples_inside(squares, mres_, w, h)
-                    for si, sj in inside:
-                        md['holes'][sj][si] = True
-                        open_cells.add((si // mres_, sj // mres_))
-                    moved_to[cell] = inside
-                    log(f'{mid}: G4 OPENING MOVED WITH ITS LADDER: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f}), {len(squares)} sample(s) of opening')
-                else:
-                    ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-                log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
-            # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
-            nruns = area_rules.hole_sample_runs(md['holes'], mres_)
-            for i, cell, had in had_opening:
-                # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
-                now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
-                if had and (now is None or (cell in moved_to and (not moved_to[cell] or not moved_to[cell] <= set(now)))):
-                    lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0))
-            log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
-            area_rules.check_left_openings(mid, lefts, LADDERS_LEFT)
+            move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, LADDERS_LEFT)
             log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.

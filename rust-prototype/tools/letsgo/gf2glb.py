@@ -731,7 +731,9 @@ def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
     i = len(pos)
     pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
     nv = tuple(sum(ws[q] * nrm[tri[q]][r] for q in range(3)) for r in range(3))
-    ln = math.sqrt(sum(x * x for x in nv)) or 1.0
+    ln = math.sqrt(sum(x * x for x in nv))
+    if ln == 0.0:
+        raise ValueError(f"a vertex mixed from corners {tri} has no normal: the corners' normals cancel")
     nrm.append(tuple(x / ln for x in nv))
     colr.append(sum(ws[q] * colr[tri[q]] for q in range(3)))
     for k in uv_ext:
@@ -740,13 +742,15 @@ def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
             uvs = [tab[v] if v < n_old else uv_ext[k][v - n_old] for v in tri]
             uv_ext[k].append(tuple(sum(ws[q] * uvs[q][r] for q in range(3)) for r in range(2)))
         else:
-            uv_ext[k].append((0.0, 0.0))
+            # the mesh has no such set of pictures: its slot holds None (nothing reads it; the set is not written), never a made-up (0, 0)
+            uv_ext[k].append(None)
     if src_cols[7]:
         # (the stored colours of added vertices are already 0..1; the mesh's own are 0..255)
         cs = [tuple(x / 255.0 for x in src_cols[7][v]) if v < n_old else col_ext[v - n_old] for v in tri]
         col_ext.append(tuple(sum(ws[q] * cs[q][r] for q in range(3)) for r in range(4)))
     else:
-        col_ext.append((1.0, 1.0, 1.0, 1.0))
+        # the mesh has no stored colours: None, as for a missing set of pictures
+        col_ext.append(None)
     return i
 
 
@@ -1059,8 +1063,6 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     pieces, changed = cut_outside_squares(xz, near)
                     if not changed:
                         continue
-                    # A ground face the game's own rules re-cut or re-dress (the soil split, rock turned to ground) is drawn by its own branch below,
-                    # which knows nothing of an opening: where an opening lies on one the import stops by name, never draws it uncut.
                     if (pi, t) in flagged or (pi, t) in cuts:
                         # A face the import re-cuts (soil split: `cuts`, each piece with its side) or re-dresses (`flagged`: new ground vertices) is drawn by
                         # its own branch below: the opening is cut out of each of ITS pieces, never out of the model's face it replaced.
