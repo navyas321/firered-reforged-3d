@@ -2689,14 +2689,14 @@ mod tests {
         assert!(faults.is_empty(), "{} cells: {faults:#?}", faults.len());
     }
 
-    /// D-1024: where the player stands on coming up the stairs of Silph Co. 2F and 4F, 8F and the S.S. Anne's 1F corridor was a riser (a lane warp
+    /// D-1024: where the player stands on coming down the stairs of Silph Co. 3F, 5F and 9F and the S.S. Anne's 1F corridor was a riser (a lane warp
     /// drawn as a step). The real warp beside it still warps and is the stairs' step; the arrival cell is plain walkable floor with no warp;
     /// the stairs of the other rooms keep their lane warps.
     #[test]
     fn the_arrival_cell_beside_a_real_stairs_warp_is_plain_floor_and_the_real_warp_warps() {
         let w = world();
         let arrivals = w.arrival_cells();
-        for (source, warp, arrival) in [("SilphCo_2F", Cell(28, 2), Cell(28, 3)), ("SilphCo_4F", Cell(28, 2), Cell(28, 3)), ("SilphCo_8F", Cell(16, 2), Cell(16, 3)), ("SSAnne_1F_Corridor", Cell(3, 8), Cell(3, 9))] {
+        for (source, warp, arrival) in [("SilphCo_3F", Cell(28, 2), Cell(28, 3)), ("SilphCo_5F", Cell(28, 2), Cell(28, 3)), ("SilphCo_9F", Cell(16, 2), Cell(16, 3)), ("SSAnne_1F_Corridor", Cell(28, 17), Cell(28, 18))] {
             let m = w.maps.iter().find(|m| m.source == source).unwrap();
             assert!(arrivals[&m.id].contains(&arrival), "{source}: {arrival:?} is where a warp lands");
             assert!(m.warps.iter().any(|x| x.at == warp && x.source_index != LANE), "{source}: the real warp {warp:?} is still a FireRed warp");
