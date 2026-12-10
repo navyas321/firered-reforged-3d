@@ -451,19 +451,19 @@ mod tests {
         // Task_BarnDoorWipe (field_screen_effect.c 275-310): frame 0 state 0, frame 1 state 1 makes the child, the child runs from that frame
         // (priority 80, after the parent in the pass), the parent sees it gone on the frame after its last and ends on the next.
         // Task_BarnDoorWipeChild (330-349), outward (tDirection 1): lhs = 120 - offset; the task ends on the run that sees lhs < 0; otherwise
-        // the offset grows by 4 while lhs < 90 does not hold and by 2 when it does.
+        // the offset grows by 4 while lhs < 90 and by 2 otherwise (field_screen_effect.c 345-348).
         let (mut offset, mut child_frames) = (0i32, 0u32);
         loop {
             child_frames += 1;
             if 120 - offset < 0 {
                 break;
             }
-            offset += if 120 - offset < 90 { 2 } else { 4 };
+            offset += if 120 - offset < 90 { 4 } else { 2 };
         }
-        assert_eq!(child_frames, 54, "the child ends on its 54th run");
-        // The child's first run is frame 1, its last frame 54; the parent's state 2 sees it gone on frame 55, state 3 ends it on 56.
+        assert_eq!(child_frames, 40, "the child ends on its 40th run");
+        // The child's first run is frame 1, its last frame 40; the parent's state 2 sees it gone on frame 41, state 3 ends it on 42.
         let wipe_ends = 1 + (child_frames - 1) + 2;
-        assert_eq!(wipe_ends, 56);
+        assert_eq!(wipe_ends, 42);
         assert!(wipe_ends < 79, "the wipe is over before the door is shut at frame 79");
     }
 

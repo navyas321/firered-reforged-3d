@@ -87,6 +87,47 @@ mod tests {
         DoorRecord { cell: (3, 4), facing, sliding, root: 0, box_: DoorBox { lo, hi } }
     }
 
+    /// The system itself, on a scene the importer's record describes: the first frame keeps the panel's shut pose, the next poses it by the
+    /// held step of a picture's door (the real `amount`), and a panel of another record stays as it was made.
+    #[test]
+    fn the_system_keeps_the_shut_pose_and_then_poses_the_panel_of_its_record_by_root() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        });
+        let mut shots = crate::world_shots::WorldShots::default();
+        shots.held_door = Some(("m".to_string(), Cell(3, 4), 3));
+        let mut scenery = models::Scenery::default();
+        scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1])] });
+        app.insert_resource(shots).insert_resource(scenery).add_systems(Update, animate);
+        let shut = Transform::from_xyz(10.5, 0.5, 5.0);
+        let other = Transform::from_xyz(1.0, 2.0, 3.0);
+        let panel = app.world_mut().spawn(shut).id();
+        let neighbour = app.world_mut().spawn(other).id();
+        app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel, neighbour]);
+        app.update();
+        assert_eq!(*app.world().get::<Transform>(panel).unwrap(), shut, "the first frame only keeps the shut pose");
+        app.update();
+        // step 3 of 4 is the open door: a sliding door's full width to the west
+        assert_eq!(app.world().get::<Transform>(panel).unwrap().translation, Vec3::new(9.5, 0.5, 5.0));
+        assert_eq!(*app.world().get::<Transform>(neighbour).unwrap(), other, "a node no record names stays as it was");
+    }
+
     fn near(a: Vec3, b: Vec3) {
         assert!(a.distance(b) < 1e-5, "{a:?} is not {b:?}");
     }
