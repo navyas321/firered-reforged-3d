@@ -66,8 +66,9 @@ pub(super) fn controls(
     if !screen.open {
         if field.town_map == 1 {
             let fly = field.town_map_fly.take();
+            let ty = if fly.is_some() { town_map::MapType::Fly } else if field.town_map_item { town_map::MapType::Item } else { town_map::MapType::Wall };
             let (nav, has_map) = match s.world.town_map.as_ref() {
-                Some(t) => (town_map::Nav::open(t, town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE)), true),
+                Some(t) => (town_map::Nav::open(t, town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE), ty), true),
                 None => (town_map::Nav::default(), false),
             };
             if !has_map {
@@ -124,8 +125,9 @@ pub(super) fn controls(
     }
     // START (SnapToIconOrButton): the cursor to the player's icon, the switch button, the cancel button.
     if pressed(&[KeyCode::KeyX]) {
-        let has_switch = s.world.town_map.as_ref().is_some_and(|t| t.has_switch(flag));
-        screen.nav.snap(has_switch);
+        if let Some(t) = s.world.town_map.as_ref() {
+            screen.nav.snap(t, flag);
+        }
         hand.by_key();
         return;
     }
@@ -231,7 +233,7 @@ pub(super) fn draw(
     let Some(map) = s.world.town_map.as_ref() else { return };
     let fly = screen.fly.is_some();
     let page = screen.nav.page;
-    let grid = map.pages.get(page).map_or(&[][..], |p| p.grid.as_slice());
+    let grid = map.pages.get(page).unwrap_or_else(|| panic!("the town map has no page {page}")).grid.as_slice();
     let kinds: Vec<Vec<Kind>> = grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
     let here = town_map::section_of(&s.world, &s.game.map).map(str::to_string);
     let pad_ui = pad.shows_pad();
@@ -260,7 +262,7 @@ pub(super) fn draw(
     // The top bar's words by the button under the cursor (Task_RegionMap 1243-1262: AButtonSwitch, AButtonCancel).
     let line = match (map.name(under), kind) {
         _ if (cx, cy) == town_map::CANCEL_CELL => "CANCEL: A to close the map".to_string(),
-        _ if (cx, cy) == town_map::SWITCH_CELL && map.has_switch(|f| session.state.events.flag_get(f)) => "SWITCH: A to change the map".to_string(),
+        _ if (cx, cy) == town_map::SWITCH_CELL && map.has_switch(screen.nav.ty, |f| session.state.events.flag_get(f)) => "SWITCH: A to change the map".to_string(),
         ("", _) => String::new(),
         (name, Kind::Visited) if fly => format!("{name}: A to FLY here"),
         (name, Kind::NotVisited) => format!("{name}: not visited yet"),
@@ -317,7 +319,7 @@ pub(super) fn draw(
                                     cell.insert(Outline::new(px(3), Val::ZERO, t::INK));
                                 } else if (x as i32, y as i32) == nav.icon && page == nav.players_page && here.is_some() {
                                     cell.insert(Outline::new(px(3), Val::ZERO, accent.main()));
-                                } else if (x as i32, y as i32) == town_map::SWITCH_CELL && map.has_switch(|f| session.state.events.flag_get(f)) {
+                                } else if (x as i32, y as i32) == town_map::SWITCH_CELL && map.has_switch(screen.nav.ty, |f| session.state.events.flag_get(f)) {
                                     cell.insert(BackgroundColor(accent.main()));
                                 } else if (x as i32, y as i32) == town_map::CANCEL_CELL {
                                     cell.insert(BackgroundColor(t::INK));
