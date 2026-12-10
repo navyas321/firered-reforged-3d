@@ -5134,14 +5134,16 @@ mod foe_hiding_tests {
         let data = Data::source();
         let girl = data.maps["celadon"].objects.iter().find(|o| o.local_id == 4).expect("the Little Girl");
         assert_eq!((girl.at, girl.range), (Cell(11, 18), [4, 4]));
+        // The ring's last step lands on her own home cell, which her own record claims in this world (an NPC collision, whatever the blocks are):
+        // the walk is checked up to the cell beside it.
         let mut at = girl.at;
-        for d in [Cell(1, 0), Cell(0, 1), Cell(-1, 0), Cell(0, -1)] {
-            for _ in 0..4 {
+        for (d, steps) in [(Cell(1, 0), 4), (Cell(0, 1), 4), (Cell(-1, 0), 4), (Cell(0, -1), 3)] {
+            for _ in 0..steps {
                 assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, at, d, &|_| false), Meets::Nothing, "{at:?} {d:?}");
                 at = at.offset(d);
             }
         }
-        assert_eq!(at, girl.at);
+        assert_eq!(at, girl.at.offset(Cell(0, 1)));
         assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
         // With the scenery off again the cells are FireRed's own.
         for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
