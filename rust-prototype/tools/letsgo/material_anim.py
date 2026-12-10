@@ -11,6 +11,7 @@ every moving track the last value equals the first, or (a UV translate) the last
 `write_sidecar` writes `<model>.anim.json` beside the made glb when the clip repeats; else it logs the failing tracks and writes none.
 """
 import json
+import math
 import os
 import re
 import struct
@@ -24,7 +25,14 @@ from gfbmdl import T  # noqa: E402
 # decoded and listed when they move, but the game plays none of them yet.
 UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
 PLAYED = (UV_TRANSLATE, re.compile(r'^Transparent$'), re.compile(r'^Emissive_Intensity$'))
-TOLERANCE = 1e-4          # float32 keys: far above their rounding (about 1e-6), far below anything seen as a jump; the file's own wrap, not a game threshold
+
+
+def half_ulp32(x):
+    """Half the spacing of float32 values at x: the most a float32 key can differ from the exact number it stands for (round to nearest).
+    The bound is derived from the format, not chosen."""
+    if x == 0.0:
+        return 2.0 ** -150
+    return 2.0 ** (math.frexp(abs(x))[1] - 25)
 
 
 class MaterialAnimError(Exception):
@@ -102,9 +110,9 @@ def failing(decoded):
     for m, tr in decoded['materials'].items():
         for t, d in tr.items():
             a, b = _first_last(d['keys'])
-            if all(abs(x - y) <= TOLERANCE for x, y in zip(a, b)):
+            if all(x == y for x, y in zip(a, b)):   # the keys are float32 values read from the file: the same number is the same value
                 continue
-            if UV_TRANSLATE.match(t) and abs(b[0] - a[0] - round(b[0] - a[0])) <= TOLERANCE:
+            if UV_TRANSLATE.match(t) and abs(b[0] - a[0] - round(b[0] - a[0])) <= half_ulp32(a[0]) + half_ulp32(b[0]):   # a whole number of repeats, within what float32 can hold of each key
                 continue
             bad.append((m, t))
     return bad

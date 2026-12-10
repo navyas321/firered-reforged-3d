@@ -126,6 +126,15 @@ def test_seamless_when_last_equals_first_or_a_uv_translate_moves_whole_repeats()
     assert ma.failing(d) == []
 
 
+def test_the_wrap_bound_is_what_float32_can_hold_not_a_chosen_number():
+    # 0.1 and 1.1 are float32 values whose difference is one repeat only up to float32 rounding: seamless. One float32 step more is not.
+    d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1], [0, 99])], [])]))
+    assert ma.failing(d) == []
+    d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1000001], [0, 99])], [])]))
+    assert ma.failing(d) == [('a', 'Tex01_Translate_U')]
+    assert ma.half_ulp32(0.0) == 2.0 ** -150 and ma.half_ulp32(1.0) == 2.0 ** -24
+
+
 def test_a_clip_that_ends_elsewhere_fails_and_is_named():
     d = ma.decode(clip([('a', [track('Tex01_Translate_V', 3, [0.0, 0.5], [0, 99]), track('Transparent', 3, [0.0, 1.0], [0, 99]),
                                track('Tex01_Translate_U', 3, [0.0, 2.0], [0, 99])], [])]))
