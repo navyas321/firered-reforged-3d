@@ -29,7 +29,7 @@ def camera_path(still):
 
 
 def horizon_rows(cam, width, height):
-    """Per column, the picture row (float, 0 at the top edge) of the horizon, or None where the camera has no level direction there."""
+    """Per column, the picture row (float, 0 at the top edge) of the horizon; None for the whole picture when the camera is turned over (its up has no upward part: no level direction)."""
     right, up, fwd = cam["right"], cam["up"], cam["forward"]
     t = math.tan(cam["fov_y"] / 2.0)
     aspect = cam["aspect"]

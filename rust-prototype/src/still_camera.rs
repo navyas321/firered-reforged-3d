@@ -98,11 +98,23 @@ mod tests {
     }
 
     #[test]
-    fn an_orthographic_view_says_its_kind_and_a_second_still_replaces_the_line() {
+    fn an_orthographic_view_says_its_kind_and_its_scale_near_and_far() {
         let still = dir("ortho").join("a.png");
+        let ortho = OrthographicProjection::default_3d();
+        let mut w = world_with(Projection::Orthographic(ortho.clone()), Transform::from_xyz(0., 24., 22.).looking_at(Vec3::ZERO, Vec3::Y));
+        write(&mut w, &still);
+        let got = read(&still);
+        assert_eq!(got["kind"], "orthographic");
+        let one = |k: &str| got[k].as_f64().unwrap() as f32;
+        assert_eq!((one("scale"), one("near"), one("far")), (ortho.scale, ortho.near, ortho.far));
+    }
+
+    #[test]
+    fn a_still_with_no_active_scene_camera_removes_the_old_line_of_that_name() {
+        let still = dir("ortho_gone").join("a.png");
         let mut w = world_with(Projection::Orthographic(OrthographicProjection::default_3d()), Transform::from_xyz(0., 24., 22.).looking_at(Vec3::ZERO, Vec3::Y));
         write(&mut w, &still);
-        assert_eq!(read(&still)["kind"], "orthographic");
+        assert!(still.with_extension("camera.json").exists());
         // No active scene camera (a menu): the old line is gone, not left for the next picture of that name.
         let mut none = bevy::ecs::world::World::new();
         write(&mut none, &still);

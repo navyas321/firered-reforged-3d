@@ -44,9 +44,13 @@ class SkyBand(unittest.TestCase):
         rows = S.horizon_rows(camera(0.0), W, H)
         self.assertEqual(list(rows), [H / 2.0] * W)
 
-    def test_the_horizon_of_a_camera_looking_down_is_above_the_middle_and_inside_the_picture(self):
-        rows = S.horizon_rows(camera(0.42), W, H)
-        self.assertTrue(all(0 < r < H / 2.0 for r in rows), "looking down puts the horizon above the middle row, inside the picture")
+    def test_the_horizon_row_of_a_camera_looking_down_by_a_pitch_is_the_pinhole_row_exactly(self):
+        # A level ray is tan(pitch) above the view axis (in units of the view plane's half height); the picture row is (1 - tan(pitch) / tan(fov_y / 2)) / 2 of the height.
+        pitch = 0.42
+        rows = S.horizon_rows(camera(pitch), W, H)
+        want = (1.0 - math.tan(pitch) / math.tan(math.radians(60.0) / 2.0)) / 2.0 * H
+        for r in rows:
+            self.assertAlmostEqual(r, want, places=9)
 
     def test_a_still_with_ground_below_and_sky_above_passes(self):
         cam = camera()
@@ -78,7 +82,15 @@ class SkyBand(unittest.TestCase):
     def test_a_rolled_camera_judges_pixels_above_its_own_slanted_horizon(self):
         cam = camera(roll=0.08)
         rows = S.horizon_rows(cam, W, H)
-        self.assertGreater(abs(rows[0] - rows[-1]), 2, "the horizon is slanted")
+        # Rolled by r about the view axis: right.y = cos(p) sin(r), up.y = cos(p) cos(r), forward.y = -sin(p); the row of column x follows from the level ray's height.
+        p, r, t = 0.42, 0.08, math.tan(math.radians(60.0) / 2.0)
+        def row(x):
+            a = (2.0 * (x + 0.5) / W - 1.0) * t * (W / H)
+            b = -(math.cos(p) * math.sin(r) * a - math.sin(p)) / (math.cos(p) * math.cos(r))
+            return (1.0 - b / t) / 2.0 * H
+        self.assertAlmostEqual(rows[0], row(0), places=9)
+        self.assertAlmostEqual(rows[-1], row(W - 1), places=9)
+        self.assertNotEqual(rows[0], rows[-1], "the horizon is slanted")
         self.assertEqual(S.check_image(picture(cam), cam)[0], S.PASSED)
         self.assertEqual(S.check_image(picture(cam, [(0, W - 1, -2)]), cam)[0], S.FAILED)
 
@@ -86,14 +98,14 @@ class SkyBand(unittest.TestCase):
         cam = camera()
         img = picture(cam)
         self.assertEqual(S.check_image(img, None), (S.NOT_CHECKED, "no camera line beside the still"))
-        self.assertEqual(S.check_image(img, camera(kind="orthographic"))[0], S.NOT_CHECKED)
-        self.assertEqual(S.check_image(img, camera(size=(80, 45)))[0], S.NOT_CHECKED)
+        self.assertEqual(S.check_image(img, camera(kind="orthographic")), (S.NOT_CHECKED, "the camera is orthographic: no horizon"))
+        self.assertEqual(S.check_image(img, camera(size=(80, 45))), (S.NOT_CHECKED, "the camera line is for a picture of [80, 45], the still is 160x90"))
 
     def test_a_picture_with_no_sky_or_no_ground_is_not_checked(self):
         steep = camera(pitch=1.2)
-        self.assertEqual(S.check_image(picture(steep), steep)[0], S.NOT_CHECKED, "looking steeply down: the horizon is above the top edge")
+        self.assertEqual(S.check_image(picture(steep), steep), (S.NOT_CHECKED, "no sky in the picture (the horizon is above its top edge)"))
         level_up = camera(pitch=-1.2)
-        self.assertEqual(S.check_image(np.full((H, W, 3), 9, dtype=np.uint8), level_up)[0], S.NOT_CHECKED)
+        self.assertEqual(S.check_image(np.full((H, W, 3), 9, dtype=np.uint8), level_up), (S.NOT_CHECKED, "no ground in the picture (the horizon is below its bottom edge)"))
 
     def test_the_command_reads_the_camera_line_beside_the_still(self):
         cam = camera()
