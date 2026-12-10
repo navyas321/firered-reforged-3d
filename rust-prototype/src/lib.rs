@@ -32,6 +32,8 @@ pub mod pokedex_area_tables;
 pub mod legend;
 pub mod mew_truck;
 pub mod lift;
+pub mod map_name;
+pub mod map_section_names;
 pub mod seagallop;
 pub mod easy_chat;
 pub mod easy_chat_flow;

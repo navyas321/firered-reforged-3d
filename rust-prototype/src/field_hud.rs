@@ -252,7 +252,7 @@ pub(super) fn draw(
     let shown = Shown {
         visible,
         list: field.choice().is_some(),
-        place: super::start_menu::place(&s),
+        place: super::start_menu::place_chip(&s),
         prompts: match speaking {
             Some(items) => items,
             None if visible && free => {

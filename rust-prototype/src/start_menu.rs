@@ -718,6 +718,15 @@ pub(super) fn place(s: &Simulation) -> String {
     s.world.maps.iter().find(|m| m.id == s.game.map).map_or_else(|| s.game.map.to_uppercase(), |m| m.name.to_uppercase())
 }
 
+/// The place chip's text: what FireRed's map name popup prints for the map (its section's name and the floor, map_name.rs), so a basement
+/// reads "ROCKET HIDEOUT B1F" from the map's own floor number. A map the world does not hold keeps its id in capitals.
+pub(super) fn place_chip(s: &Simulation) -> String {
+    match s.world.maps.iter().find(|m| m.id == s.game.map) {
+        Some(m) => firered_native_prototype::map_name::popup_text(m).unwrap_or_else(|| panic!("map {}: FireRed's section {} has no name to print", m.id, m.region_section)),
+        None => s.game.map.to_uppercase(),
+    }
+}
+
 /// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -748,7 +757,7 @@ pub(super) fn draw(
         session.manual(),
         session.state.money,
         session.state.play_seconds / 60,
-        place(&s),
+        place_chip(&s),
         portraits.done,
         session.state.party.iter().map(|m| format!("{}:{}:{}:{}", m.species, m.level, m.hp, m.status)).collect::<Vec<_>>().join(","),
         (session.state.safari_steps, session.state.safari_balls)
@@ -819,7 +828,7 @@ pub(super) fn draw(
         .with_children(|root| {
             parts::dim(root);
             root.spawn(Node { position_type: PositionType::Absolute, left: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
-                .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &place(&s), Some(&time)));
+                .with_children(|x| parts::info_chip(x, &kit, Icon::Place, &place_chip(&s), Some(&time)));
             root.spawn(Node { position_type: PositionType::Absolute, right: px(t::MARGIN), top: px(t::CHIP_TOP), ..default() })
                 .with_children(|x| parts::info_chip(x, &kit, Icon::Coin, &money, None));
             // The Safari Zone game's window (DrawSafariZoneStatsWindow, gText_MenuSafariStats): the steps and the balls left.
