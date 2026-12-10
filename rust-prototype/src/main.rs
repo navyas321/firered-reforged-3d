@@ -186,6 +186,7 @@ mod exhibit_smoke;
 mod smoke_report;
 mod flat_check;
 mod sky_band;
+mod still_camera;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
