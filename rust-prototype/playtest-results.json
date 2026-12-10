@@ -5,9 +5,23 @@
                  {
                      "id":  "K01",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  false,
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_POKEDEX_GET",
+                                        "number":  "0x829"
+                                    },
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB",
+                                        "number":  "0x4055",
+                                        "value":  6
+                                    }
+                                ]
                  },
                  {
                      "id":  "K02",
@@ -32,16 +46,42 @@
                  {
                      "id":  "K03",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "bug",
+                     "made_start":  false,
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
+                     "proofs":  [
+                                    {
+                                        "kind":  "any",
+                                        "flags":  [
+                                                      {
+                                                          "name":  "FLAG_GOT_DOME_FOSSIL",
+                                                          "number":  "0x272"
+                                                      },
+                                                      {
+                                                          "name":  "FLAG_GOT_HELIX_FOSSIL",
+                                                          "number":  "0x273"
+                                                      }
+                                                  ]
+                                    }
+                                ],
+                     "bug":  "BUG-74870235",
+                     "cause":  "nothing changed in 7200 frames: map mt_moon_1f (35, 12), act 2 of 2 (Take(\"DomeFossil\")), script running false [MtMoon_1F_OnTransition], locked false, battle..."
                  },
                  {
                      "id":  "K04",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE02_GET",
+                                        "number":  "0x821"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K05",
