@@ -3023,6 +3023,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     for cell in &plan.floor {
         floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
     }
+    // A wall one cell thick drawn as one centred partition leaves the rest of its cell bare: floor under it (the Cinnabar Gym's long ledge).
+    for cell in &firered_native_prototype::rooms::partition_floor(m, plan) {
+        floor.floor(Rect::of_cell(*cell), 0., look.floor.1);
+    }
     floor.spawn(c, meshes, look.floor.0.clone());
     // RC-27: a pool (Misty's gym) is water below the walkways: the water's surface under each of its cells, and the walkways'
     // edges (in the floor's own picture) going down to it.

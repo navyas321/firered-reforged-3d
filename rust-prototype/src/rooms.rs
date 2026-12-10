@@ -303,6 +303,32 @@ pub fn thin_walls(map: &Map) -> bool {
     room(map).is_some() && !NOT_BUILDINGS.iter().any(|p| map.source.starts_with(p))
 }
 
+/// The cells of a wall one cell thick that `drawn_walls` draws as ONE partition centred on the cell (a ledge between two open runs of
+/// floor): the rest of such a cell is neither wall nor floor (the plan lays no floor on a wall cell), so the room's background shows
+/// along the partition's foot (the Cinnabar Gym's long ledge, `look-cinnabar-gym-black-gap-under-left-l`). The room lays floor there.
+/// Read from the drawn walls themselves: a whole cell of `plan.walls` whose only drawn wall is a `PARTITION` across it.
+pub fn partition_floor(map: &Map, plan: &Plan) -> Vec<Cell> {
+    let drawn = drawn_walls(map, plan);
+    let mut out = Vec::new();
+    for b in &plan.walls {
+        let [w, d] = b.rect.size();
+        if b.height == LEDGE || (w - 1.).abs() >= 0.01 || (d - 1.).abs() >= 0.01 {
+            continue;
+        }
+        let [x, z] = b.rect.centre();
+        let inside: Vec<&WallBox> = drawn.iter().filter(|p| p.rect.lo[0] >= x - 0.5 - 0.01 && p.rect.hi[0] <= x + 0.5 + 0.01 && p.rect.lo[1] >= z - 0.5 - 0.01 && p.rect.hi[1] <= z + 0.5 + 0.01).collect();
+        if let [only] = inside.as_slice() {
+            let [pw, pd] = only.rect.size();
+            let [px, pz] = only.rect.centre();
+            let across = ((pw - 1.).abs() < 0.01 && (pd - PARTITION).abs() < 0.01) || ((pd - 1.).abs() < 0.01 && (pw - PARTITION).abs() < 0.01);
+            if across && (px - x).abs() < 0.01 && (pz - z).abs() < 0.01 {
+                out.push(Cell(x.round() as i32, z.round() as i32));
+            }
+        }
+    }
+    out
+}
+
 /// The walls as drawn. A building's walls (every room rooms.json builds but the tunnel) are thin partitions (`PARTITION`): on each edge
 /// of a wall cell that faces the room, standing on the plane the whole cell's face stood on (what hangs on a wall stays put); a cell
 /// that is one cell thick with room on both opposite sides is ONE partition centred on it (no slot between two), or stays whole where
@@ -2899,6 +2925,30 @@ mod tests {
         assert_eq!(shipped["rooms"].as_object().unwrap().len(), released.len(), "the pinned file names exactly the released rooms");
         for m in released {
             assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
+        }
+    }
+
+    /// `look-cinnabar-gym-black-gap-under-left-l`: the Cinnabar Gym's long ledge (the one-cell wall column x=21, y 5 to 23) is drawn as one
+    /// centred partition, so the cell's rest needs floor: every cell of that column is in `partition_floor`, and no cell that is open floor,
+    /// a wall drawn whole or a wall with room on one side only is.
+    #[test]
+    fn a_wall_drawn_as_one_partition_has_floor_under_the_rest_of_its_cell() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "CinnabarIsland_Gym").unwrap();
+        let p = plan(m);
+        let under = partition_floor(m, &p);
+        // The ledge column: a whole wall cell of x=21 with floor on its west and east (the two runs the ledge parts).
+        let between: Vec<Cell> = (0..m.height() as i32)
+            .map(|z| Cell(21, z))
+            .filter(|c| p.walls.iter().any(|b| b.rect == Rect::of_cell(*c)) && p.floor.contains(&Cell(c.0 - 1, c.1)) && p.floor.contains(&Cell(c.0 + 1, c.1)))
+            .collect();
+        assert!(between.len() >= 10, "the ledge has many cells between two runs of floor: {between:?}");
+        for c in &between {
+            assert!(under.contains(c), "{c:?}: the ledge's cell has floor under its partition");
+        }
+        for c in &under {
+            assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(*c)), "{c:?}: only a wall cell");
+            assert!(!p.floor.contains(c), "{c:?}: not already floor");
         }
     }
 
