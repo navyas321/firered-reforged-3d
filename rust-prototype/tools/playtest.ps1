@@ -1749,7 +1749,13 @@ function Invoke-ProveCheck($Found, $Rr) {
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
-    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
+    $ranOn = ''
+    if ($isTest) {
+        try { $ranOn = Get-WorktreeCommit }
+        catch { Say "PROVE $($rec.id): NOT DECIDED, $($_.Exception.Message); the record stays"; return }
+    } else { $ranOn = Get-BuildStamp $buildExe }
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = $ranOn; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
     # The check did not run to its end: nothing is proved either way, and the record stays as it is.
     if ($o.lost) { Say "PROVE $($rec.id): NOT DECIDED, the graphics device was lost ($($o.record)); the record stays"; return }
