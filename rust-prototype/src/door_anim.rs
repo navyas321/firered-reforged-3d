@@ -460,7 +460,7 @@ mod tests {
 
     #[test]
     fn a_sliding_door_goes_along_the_wall_by_its_full_width_towards_the_left_of_each_facing() {
-        let want = [((0, 1), (-2.0, 0.0)), ((0, -1), (2.0, 0.0)), ((1, 0), (0.0, -2.0)), ((-1, 0), (0.0, 2.0))];
+        let want = [((0, 1), (-2.0, 0.0)), ((0, -1), (2.0, 0.0)), ((1, 0), (0.0, 2.0)), ((-1, 0), (0.0, -2.0))];
         for (out, by) in want {
             let p = panel_for(out);
             assert_eq!(slide(out, &p, 1.0), by, "facing {out:?}: its whole width, along the wall");
