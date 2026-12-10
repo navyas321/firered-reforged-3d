@@ -43,6 +43,20 @@ def last_import():
     raise unittest.SkipTest("no room import here")
 
 
+def rc19_below_bound(rooms, status):
+    """RC-19: the pieces whose worst squeeze is below the bound (0.5; stairs and escalators 0.45) that are not marked unbound (left out) and whose
+    room has no status in rooms.json (not built) and was not released (RC-24)."""
+    return [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
+            if not status.get(n) and i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) and "unbound" not in i]
+
+
+def rc19_stairs_below_bound(rooms, status, bound):
+    """RC-19 (ii): a staircase of a built, unreleased room that is not marked unbound is squeezed no further than `bound` (an unbound one is
+    scaled whole and left out, whatever its number)."""
+    return [(n, k) for n, room in rooms.items() for k, i in room["pieces"].items()
+            if k.startswith(("stairs", "escalator")) and not status.get(n) and "unbound" not in i and i.get("worst", 1.0) < bound]
+
+
 class KindTable(unittest.TestCase):
     def test_every_row_exists_and_has_a_class(self):
         t = load("room-kinds.json")
@@ -591,9 +605,7 @@ class Rules(unittest.TestCase):
         # RC-24: a room released as built keeps its pieces whatever the bound says; its squeeze is listed as a fault.
         listed = load("rooms.json")["rooms"]
         status = {r["map"]: r.get("status") or r.get("released") for r in listed}
-        bad = [(n, k, i.get("worst"), i.get("unbound")) for n, room in rooms.items() for k, i in room["pieces"].items()
-               if not status.get(n) and i.get("worst", 1.0) < (0.45 if k.startswith(("stairs", "escalator")) else 0.5) and "unbound" not in i]
-        self.assertEqual(bad, [])
+        self.assertEqual(rc19_below_bound(rooms, status), [])
 
     def test_rc22_a_part_that_floats_over_the_rest_of_its_piece_and_a_loose_chip_are_left_off(self):
         R = self.R
@@ -655,10 +667,48 @@ class Rules(unittest.TestCase):
         import import_letsgo_rooms as R
         self.assertEqual(R.STAIRS_BOUND, 0.45)
         status = {r["map"]: r.get("status") or r.get("released") for r in load("rooms.json")["rooms"]}
-        for name, room in last_import().items():
-            for kind, item in room["pieces"].items():
-                if kind.startswith(("stairs", "escalator")) and not status.get(name):
-                    self.assertGreaterEqual(item.get("worst", 1.0), R.STAIRS_BOUND, (name, kind))
+        self.assertEqual(rc19_stairs_below_bound(last_import(), status, R.STAIRS_BOUND), [])
+
+    def test_rc19_the_two_import_checks_run_on_a_made_room_list(self):
+        # The two checks above need a real import (skipped on CI); the same functions on a made rooms.json list run everywhere.
+        import import_letsgo_rooms as R
+        rooms = {
+            "Made_Kitchen": {"pieces": {"food": {"worst": 0.272}, "cupboard": {"worst": 0.6}}},
+            "Made_Cellar": {"pieces": {"cupboard": {"worst": 0.321, "unbound": 0.321}, "stairs up": {"worst": 0.339, "unbound": 0.339}}},
+            "Made_Stairs": {"pieces": {"stairs up": {"worst": 0.44}, "stairs down": {"worst": 0.45}}},
+            "Made_Released": {"pieces": {"table": {"worst": 0.1}}},
+        }
+        status = {"Made_Released": "released"}
+        self.assertEqual(rc19_below_bound(rooms, status), [("Made_Kitchen", "food", 0.272, None), ("Made_Stairs", "stairs up", 0.44, None)])
+        self.assertEqual(rc19_stairs_below_bound(rooms, status, R.STAIRS_BOUND), [("Made_Stairs", "stairs up")])
+
+    def test_rc19_a_kind_is_within_the_bound_on_every_piece_size_the_plan_lays_not_the_largest_only(self):
+        # The four Safari rest houses' cupboard: 5.243 wide, 2.866 deep, laid as a 3.92 x 1.92 group box (the largest) and a 1.92 x 0.92 piece. On the
+        # box it squeezes to (0.748, 0.67), a fit; on the piece to (0.366, 0.321): below the bound, so the pick must not take it (it was taken, and
+        # drawn at worst 0.321 with no `unbound`).
+        import import_letsgo_rooms as R
+        e = ([0, 524.3], [0, 70], [0, 286.6])
+        self.assertTrue(R.squeeze(e, 0, (3.92, 1.92))[2])
+        sx, sz, fits = R.squeeze_every(e, 0, (3.92, 1.92), [(1.92, 0.92)])
+        self.assertEqual((round(sx, 3), round(sz, 3), fits), (0.366, 0.321, False))
+        # the same part on pieces that all fit stays a fit
+        self.assertTrue(R.squeeze_every(e, 0, (3.92, 1.92), [(3.92, 1.92)])[2])
+
+    def test_rc19_a_joined_piece_is_counted_on_the_cells_of_every_touching_pair(self):
+        # SS Anne's kitchen food joins the counter (RC-13): the pick checks it on the touching cells of each pair, and so does its counted squeeze.
+        import import_letsgo_rooms as R
+        # two foods, each touching a counter: a pair 3 x 2 and a smaller pair 1 x 2
+        groups = {"food": [{(0, 0), (1, 0)}, {(8, 0)}], "counter": [{(0, 1), (1, 1), (2, 1)}, {(8, 1)}], "stove": [{(5, 5)}]}
+        self.assertEqual(R.touching_pairs(groups, "food", "counter"), [(3, 2), (1, 2)])
+        self.assertEqual(R.neighbours(groups, "food", "counter"), (3, 2))
+        e = ([0, 200], [0, 80], [0, 200])   # 2.0 x 2.0 cells of part
+        sx, sz, fits = R.squeeze_pairs(e, 0, groups, "food", "counter")
+        self.assertEqual((round(sx, 3), round(sz, 3), fits), (0.5, 1.0, True))
+        e = ([0, 300], [0, 80], [0, 200])   # 3.0 wide: the 1 x 2 pair squeezes it to 0.333: not a fit, though it fits the first pair whole
+        self.assertTrue(R.squeeze(e, 0, (3, 2))[2])
+        self.assertEqual(R.squeeze_pairs(e, 0, groups, "food", "counter")[2], False)
+        with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
+            R.squeeze_pairs(e, 0, groups, "food", "stove")
 
     def test_the_pinned_rooms_are_the_released_rooms(self):
         # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,

@@ -136,7 +136,7 @@ mod tests {
         std::fs::write(dir.join(UPDATING), now.to_string()).unwrap();
         assert!(updating(&dir, now));
         assert!(!stop_if_updating(&dir, true), "a test run goes on");
-        let setup = std::fs::read_to_string("../installer/src/system.rs").unwrap();
+        let setup = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::REPO_ROOT).join("installer/src/system.rs")).unwrap();
         assert!(setup.contains(&format!("pub const UPDATING: &str = \"{UPDATING}\";")), "the same name as Setup's");
         let _ = std::fs::remove_dir_all(&dir);
     }

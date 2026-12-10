@@ -497,7 +497,7 @@ jobs:
           # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
           $failed = $false
-          cargo clean --release -p firered-native-prototype
+          cargo clean --release -p firered-native-prototype -p fr3d-core -p fr3d-app-base
           if ($LASTEXITCODE) { $failed = $true }
           Push-Location ../installer
           cargo clean --release -p firered-setup

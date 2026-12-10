@@ -1,0 +1,723 @@
+[
+  {
+    "beat": "You choose your first Pokémon",
+    "map": "lab",
+    "result": "not checked",
+    "who": "BulbasaurBall",
+    "why": "a setter that is no beat's script"
+  },
+  {
+    "beat": "Oak's POKéDEX",
+    "map": "lab",
+    "result": "in order on a branch not proven taken",
+    "who": "ProfOak",
+    "why": "set by this beat's own script; set by this beat's own script, on a branch not proven taken; the other branches: a setter that is no beat's script; no script sets it; a setter that is no beat's script"
+  },
+  {
+    "beat": "DAISY's TOWN MAP",
+    "map": "rival_home",
+    "result": "in order",
+    "who": "Daisy",
+    "why": "set by the beat \"Oak's POKéDEX\""
+  },
+  {
+    "beat": "Brock's BOULDERBADGE",
+    "map": "pewter_gym",
+    "result": "in order",
+    "who": "Brock",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "A fossil from Mt. Moon",
+    "map": "mt_moon_b2f",
+    "result": "no gated branch",
+    "who": "DomeFossil",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "MISTY's CASCADEBADGE",
+    "map": "cerulean_gym",
+    "result": "in order",
+    "who": "Misty",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "BILL asks for help and steps into the machine",
+    "map": "route25_sea_cottage",
+    "result": "in order on a branch not proven taken",
+    "who": "Bill",
+    "why": "a branch that does something needs no state; a branch that does something needs no state, on a branch not proven taken; the other branches: only the beat \"The cell separator runs\" sets it"
+  },
+  {
+    "beat": "The cell separator runs",
+    "map": "route25_sea_cottage",
+    "result": "in order",
+    "who": "Computer",
+    "why": "set by the beat \"Oak's POKéDEX\""
+  },
+  {
+    "beat": "BILL's S.S. TICKET",
+    "map": "route25_sea_cottage",
+    "result": "in order",
+    "who": "Bill",
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state; a branch that does something needs no state"
+  },
+  {
+    "beat": "BILL's LINKING CORD",
+    "map": "route25_sea_cottage",
+    "result": "in order",
+    "who": "Bill",
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state; a branch that does something needs no state"
+  },
+  {
+    "beat": "The Rocket behind the robbed house and TM28",
+    "map": "cerulean",
+    "result": "no gated branch",
+    "who": "Grunt",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The captain's HM01",
+    "map": "ssanne_captains_office",
+    "result": "in order",
+    "who": "Captain",
+    "why": "set by this beat's own script"
+  },
+  {
+    "beat": "The ship has left",
+    "map": "vermilion",
+    "result": "no gated branch",
+    "who": "OldMan1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Cut tree cut",
+    "map": "vermilion",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LT. SURGE's THUNDERBADGE and TM34",
+    "map": "vermilion_gym",
+    "result": "in order",
+    "who": "LtSurge",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "Vermilion's Cut tree cut again",
+    "map": "vermilion",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Route 9's Cut tree cut",
+    "map": "route9",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "A second Pokemon: EEVEE from the roof room",
+    "map": "celadon_condo_roof_room",
+    "result": "not checked",
+    "who": "EeveeBall",
+    "why": "a result whose command is not read; a result whose command is not read"
+  },
+  {
+    "beat": "The switch behind the poster",
+    "map": "celadon_game_corner",
+    "result": "no gated branch",
+    "who": "Poster",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The LIFT KEY",
+    "map": "rocket_hideout_b4f",
+    "result": "no gated branch",
+    "who": "Grunt1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The LIFT KEY",
+    "map": "rocket_hideout_b4f",
+    "result": "no gated branch",
+    "who": "LiftKey",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "GIOVANNI's SILPH SCOPE",
+    "map": "rocket_hideout_b4f",
+    "result": "no gated branch",
+    "who": "Giovanni",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "GIOVANNI's SILPH SCOPE",
+    "map": "rocket_hideout_b4f",
+    "result": "no gated branch",
+    "who": "SilphScope",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The gym's three trees cut",
+    "map": "celadon_gym",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The gym's three trees cut",
+    "map": "celadon_gym",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The gym's three trees cut",
+    "map": "celadon_gym",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "ERIKA's RAINBOWBADGE and TM19",
+    "map": "celadon_gym",
+    "result": "in order",
+    "who": "Erika",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "MR. FUJI is rescued and brings the player home",
+    "map": "pokemon_tower_7f",
+    "result": "no gated branch",
+    "who": "MrFuji",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "MR. FUJI's POKe FLUTE",
+    "map": "lavender_volunteer_house",
+    "result": "no gated branch",
+    "who": "MrFuji",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Route 12's SNORLAX woken and beaten",
+    "map": "route12",
+    "result": "no gated branch",
+    "who": "Snorlax",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Route 16's SNORLAX woken and beaten",
+    "map": "route16",
+    "result": "no gated branch",
+    "who": "CutTree",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "Route 16's SNORLAX woken and beaten",
+    "map": "route16",
+    "result": "no gated branch",
+    "who": "Snorlax",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "KOGA's SOULBADGE and TM06",
+    "map": "fuchsia_gym",
+    "result": "in order",
+    "who": "Koga",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The GOLD TEETH on the ground",
+    "map": "safari_zone_west",
+    "result": "no gated branch",
+    "who": "ItemGoldTeeth",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Secret House's HM03 (SURF)",
+    "map": "safari_secret_house",
+    "result": "no gated branch",
+    "who": "Attendant",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The warden's HM04 (STRENGTH) for the GOLD TEETH",
+    "map": "safari_wardens_house",
+    "result": "not checked",
+    "who": "Warden",
+    "why": "no script sets it"
+  },
+  {
+    "beat": "The TEA from the Condominiums' woman",
+    "map": "celadon_condo_1f",
+    "result": "not checked",
+    "who": "TeaWoman",
+    "why": "no script sets it"
+  },
+  {
+    "beat": "HITMONLEE or HITMONCHAN from the Dojo (one of the two)",
+    "map": "saffron_dojo",
+    "result": "not checked",
+    "who": "HitmonleeBall",
+    "why": "a result whose command is not read"
+  },
+  {
+    "beat": "MR. PSYCHIC's TM29",
+    "map": "saffron_mr_psychic",
+    "result": "no gated branch",
+    "who": "MrPsychic",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The CARD KEY on 5F",
+    "map": "silph_co_5f",
+    "result": "no gated branch",
+    "who": "ItemCardKey",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The rival on 7F",
+    "map": "silph_co_7f",
+    "result": "no gated branch",
+    "who": "Door1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The rival on 7F",
+    "map": "silph_co_7f",
+    "result": "no gated branch",
+    "who": "Door2",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The rival on 7F",
+    "map": "silph_co_7f",
+    "result": "no gated branch",
+    "who": "Door3",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LAPRAS from Silph Co.",
+    "map": "silph_co_7f",
+    "result": "not checked",
+    "who": "LaprasGuy",
+    "why": "a result whose command is not read; a result whose command is not read"
+  },
+  {
+    "beat": "GIOVANNI on 11F",
+    "map": "silph_co_11f",
+    "result": "no gated branch",
+    "who": "Door",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The president's MASTER BALL",
+    "map": "silph_co_11f",
+    "result": "no gated branch",
+    "who": "President",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "SABRINA's MARSHBADGE and TM04",
+    "map": "saffron_gym",
+    "result": "in order",
+    "who": "Sabrina",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The two ELECTRODE",
+    "map": "power_plant",
+    "result": "in order",
+    "who": "Electrode1",
+    "why": "a branch that does something needs no state; a branch that does something needs no state; a branch that does something needs no state"
+  },
+  {
+    "beat": "The two ELECTRODE",
+    "map": "power_plant",
+    "result": "in order",
+    "who": "Electrode2",
+    "why": "a branch that does something needs no state; a branch that does something needs no state; a branch that does something needs no state"
+  },
+  {
+    "beat": "ZAPDOS at level 50",
+    "map": "power_plant",
+    "result": "in order",
+    "who": "Zapdos",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "ARTICUNO fought on B4F",
+    "map": "seafoam_islands_b4f",
+    "result": "in order",
+    "who": "Articuno",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The Mansion's SECRET KEY",
+    "map": "pokemon_mansion_b1f",
+    "result": "no gated branch",
+    "who": "ItemSecretKey",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The DOME FOSSIL handed to the Lab",
+    "map": "cinnabar_lab_experiment_room",
+    "result": "no gated branch",
+    "who": "FossilScientist",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "KABUTO given back by the Lab",
+    "map": "cinnabar_lab_experiment_room",
+    "result": "no gated branch",
+    "who": "FossilScientist",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "BLAINE's VOLCANOBADGE and TM38 (his CHARIZARD Mega Evolves)",
+    "map": "cinnabar_gym",
+    "result": "in order",
+    "who": "Blaine",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The ferry from Vermilion City to One Island",
+    "map": "vermilion",
+    "result": "in order",
+    "who": "FerrySailor",
+    "why": "set by the beat \"The captain's HM01\""
+  },
+  {
+    "beat": "One Island's Pokemon Center: the METEORITE and the TRI-PASS",
+    "map": "one_island_center",
+    "result": "not checked",
+    "who": "Celio",
+    "why": "a setter that is no beat's script; only the beat \"The Ruby Path's RUBY\" sets it; a special's result (specialvar)"
+  },
+  {
+    "beat": "The ferry from One Island to Two Island",
+    "map": "one_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Two Island to Three Island",
+    "map": "two_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LOSTELLE met in the Berry Forest, her HYPNO fought",
+    "map": "berry_forest",
+    "result": "no gated branch",
+    "who": "Lostelle",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The METEORITE handed to the Joyful Game Corner's owner",
+    "map": "two_island_game_corner",
+    "result": "in order",
+    "who": "LostellesDaddy",
+    "why": "set by the beat \"LOSTELLE met in the Berry Forest, her HYPNO fought\""
+  },
+  {
+    "beat": "The MOON STONE from the Joyful Game Corner's owner",
+    "map": "two_island_game_corner",
+    "result": "in order",
+    "who": "LostellesDaddy",
+    "why": "set by the beat \"LOSTELLE met in the Berry Forest, her HYPNO fought\""
+  },
+  {
+    "beat": "The ferry from Two Island to One Island again",
+    "map": "two_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "MOLTRES fought on Mt. Ember's summit",
+    "map": "mt_ember_summit",
+    "result": "in order",
+    "who": "Moltres",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The Ember Spa's HM06",
+    "map": "kindle_road_ember_spa",
+    "result": "no gated branch",
+    "who": "RockSmashMan",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry home to Vermilion City",
+    "map": "one_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
+    "map": "viridian_gym",
+    "result": "in order",
+    "who": "Giovanni",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "LORELEI beaten",
+    "map": "league_lorelei",
+    "result": "no gated branch",
+    "who": "Lorelei",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "BRUNO beaten (his PINSIR Mega Evolves)",
+    "map": "league_bruno",
+    "result": "no gated branch",
+    "who": "Bruno",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "AGATHA beaten",
+    "map": "league_agatha",
+    "result": "no gated branch",
+    "who": "Agatha",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LANCE beaten (one of his three Megas)",
+    "map": "league_lance",
+    "result": "no gated branch",
+    "who": "Lance",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "OAK's lab after the credits: the POKeDEX upgraded",
+    "map": "lab",
+    "result": "in order on a branch not proven taken",
+    "who": "ProfOak",
+    "why": "set by the beat \"Oak's POKéDEX\"; set by the beat \"Oak's POKéDEX\", on a branch not proven taken; the other branches: a setter that is no beat's script; no script sets it; a setter that is no beat's script"
+  },
+  {
+    "beat": "The ferry from Vermilion City to One Island after the League",
+    "map": "vermilion",
+    "result": "in order",
+    "who": "FerrySailor",
+    "why": "set by the beat \"The captain's HM01\""
+  },
+  {
+    "beat": "CELIO asks for the gemstone",
+    "map": "one_island_center",
+    "result": "not checked",
+    "who": "Celio",
+    "why": "a setter that is no beat's script; only the beat \"The Ruby Path's RUBY\" sets it; a special's result (specialvar)"
+  },
+  {
+    "beat": "The Ruby Path's RUBY",
+    "map": "mt_ember_ruby_path_b5f",
+    "result": "no gated branch",
+    "who": "Ruby",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The RAINBOW PASS from CELIO",
+    "map": "one_island_center",
+    "result": "in order on a branch not proven taken",
+    "who": "Celio",
+    "why": "set by the beat \"The Ruby Path's RUBY\", on a branch not proven taken; the other branches: a setter that is no beat's script; a special's result (specialvar)"
+  },
+  {
+    "beat": "The ferry from One Island to Four Island",
+    "map": "one_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LORELEI's HM07 (WATERFALL)",
+    "map": "icefall_cave_back",
+    "result": "no gated branch",
+    "who": "Lorelei",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Four Island to Six Island",
+    "map": "four_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)",
+    "map": "dotted_hole_sapphire_room",
+    "result": "no gated branch",
+    "who": "Sapphire",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Six Island to Five Island",
+    "map": "six_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Rocket Warehouse of Five Island",
+    "map": "five_isle_meadow",
+    "result": "no gated branch",
+    "who": "Rocket1",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Warehouse's Rockets beaten and the SAPPHIRE recovered",
+    "map": "rocket_warehouse",
+    "result": "no gated branch",
+    "who": "Gideon",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The Water Labyrinth's EGG",
+    "map": "water_labyrinth",
+    "result": "in order on a branch not proven taken",
+    "who": "EggGentleman",
+    "why": "set by this beat's own script, on a branch not proven taken; the other branches: a special's result (specialvar)"
+  },
+  {
+    "beat": "The ferry from Five Island to Seven Island",
+    "map": "five_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Seven Island to One Island",
+    "map": "seven_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The SAPPHIRE handed to CELIO",
+    "map": "one_island_center",
+    "result": "in order on a branch not proven taken",
+    "who": "Celio",
+    "why": "set by the beat \"The Ruby Path's RUBY\", on a branch not proven taken; the other branches: a setter that is no beat's script; a special's result (specialvar)"
+  },
+  {
+    "beat": "The ferry from One Island to Vermilion City after CELIO",
+    "map": "one_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "MEWTWO fought (Cerulean Cave's three floors)",
+    "map": "cerulean_cave_b1f",
+    "result": "in order",
+    "who": "Mewtwo",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "LORELEI beaten again",
+    "map": "league_lorelei",
+    "result": "no gated branch",
+    "who": "Lorelei",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "BRUNO beaten again",
+    "map": "league_bruno",
+    "result": "no gated branch",
+    "who": "Bruno",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "AGATHA beaten again",
+    "map": "league_agatha",
+    "result": "no gated branch",
+    "who": "Agatha",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "LANCE beaten again",
+    "map": "league_lance",
+    "result": "no gated branch",
+    "who": "Lance",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Vermilion City to Seven Island",
+    "map": "vermilion",
+    "result": "in order",
+    "who": "FerrySailor",
+    "why": "set by the beat \"The captain's HM01\""
+  },
+  {
+    "beat": "The ferry from Seven Island to Vermilion City",
+    "map": "seven_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "ARTICUNO fought in the Seafoam Islands",
+    "map": "seafoam_islands_b4f",
+    "result": "in order",
+    "who": "Articuno",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The ferry from Vermilion City to Navel Rock",
+    "map": "vermilion",
+    "result": "in order",
+    "who": "FerrySailor",
+    "why": "set by the beat \"The captain's HM01\""
+  },
+  {
+    "beat": "LUGIA fought at Navel Rock's base",
+    "map": "navel_rock_base",
+    "result": "in order",
+    "who": "Lugia",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The ferry from Navel Rock to Vermilion City",
+    "map": "navel_rock_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "The ferry from Vermilion City to Birth Island",
+    "map": "vermilion",
+    "result": "in order",
+    "who": "FerrySailor",
+    "why": "set by the beat \"The captain's HM01\""
+  },
+  {
+    "beat": "The ferry from Birth Island to Vermilion City",
+    "map": "birth_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
+    "beat": "One Master Trainer beaten (the game's own, master_trainers.rs)",
+    "map": "route4",
+    "result": "not checked",
+    "who": "Master_001",
+    "why": "0 scripts on route4 end with Master_001; Master_001 is the game's own person MASTER_001 (own-scenes.json), shown when FLAG_SYS_GAME_CLEAR is true, by {\"rule\":\"master_trainers\",\"set\":true} (FLAG_SYS_GAME_CLEAR is set by the EnterHallOfFame special, field_screen.rs), its script is read from own_scenes.rs, not FireRed's"
+  },
+  {
+    "beat": "MELTAN met (PR #458)",
+    "map": "route10",
+    "result": "not checked",
+    "who": "PowerPlantMeltan",
+    "why": "0 scripts on route10 end with PowerPlantMeltan"
+  }
+]

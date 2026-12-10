@@ -1,0 +1,10 @@
+[package]
+name = "fr3d-app-base"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+# The simulation (the package fr3d-core at the workspace root); its lib is still called firered_native_prototype.
+firered_native_prototype = { package = "fr3d-core", path = ".." }
+# Only what the shared types name: the ECS derives, Vec3 and Color (the game's own feature list stays in app/Cargo.toml; Cargo builds one bevy for both).
+bevy = { version = "=0.17.2", default-features = false, features = ["std", "bevy_color"] }
