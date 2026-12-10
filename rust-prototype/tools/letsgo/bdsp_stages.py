@@ -201,7 +201,10 @@ def hit_frames(rows):
         frames = {}
         for col in TIMING_MOTIONS:
             v = field(r, col, 'MotionTimingData')      # a renamed or absent column is an error, not a motion without a hit
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                # a column that holds no number (a text, an empty cell) is a table that was not read right, not a motion without a hit
+                raise TableError('MotionTimingData: %s of MonsNo %s FormNo %s Sex %s holds %r, not a number' % (col, r['MonsNo'], r['FormNo'], r['Sex'], v))
+            if v >= 0:
                 frames[col.lower()] = int(v)
         if frames:
             out[(int(r['MonsNo']), int(r['FormNo']), int(r['Sex']))] = frames

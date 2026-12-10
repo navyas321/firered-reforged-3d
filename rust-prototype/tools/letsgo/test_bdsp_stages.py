@@ -89,6 +89,27 @@ def test_a_missing_attack_column_is_an_error_not_a_motion_without_a_hit():
     assert 'Peck' in str(e.value)
 
 
+def test_a_timing_column_that_holds_no_number_is_an_error_not_a_motion_without_a_hit():
+    for bad in ('12', None, '', True):
+        with pytest.raises(st.TableError) as e:
+            st.hit_frames([timing(152, Kick=bad)])
+        assert 'Kick' in str(e.value) and 'not a number' in str(e.value)
+    assert st.hit_frames([timing(152, Kick=-1, Peck=0)]) == {(152, 0, 0): {'peck': 0}}, 'a negative number is no hit; a zero is one'
+
+
+def test_a_kind_the_tables_do_not_hold_leaves_no_files_and_keeps_no_older_entry_of_it(tmp_path):
+    """The tables are checked before a kind's files are written: a kind with no hit row fails with its folder never made, and the manifest of an
+    earlier run keeps no entry whose files this run changed (a rerun into the same folder never meets a sha256 that is another run's)."""
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    bu.read_motion_timing = lambda romfs: [timing(153, 0, Buturi01=7)]
+    cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153)), info(row(153, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 1
+    failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
+    assert 'bd0152' in failed and 'bd0153' not in failed
+    assert not (tmp_path / 'models' / 'bd0152').exists(), 'a kind the tables fail has no folder and no .glb written'
+    assert (tmp_path / 'models' / 'bd0153').is_dir()
+
+
 def test_a_clip_speed_the_importer_could_not_measure_is_an_error():
     v = st.choose_variants([row(152)])[0]
     with pytest.raises(KeyError):
