@@ -157,6 +157,12 @@ mod tests {
                 if n != 0x800D {
                     return Made::Other("a temporary variable that is no result");
                 }
+                // A chain of compares of the same result (compare, goto_if / call_if, compare, goto_if ...) reads the result one command made, before
+                // the first of them: step back over each pair (5 and 6 bytes) of the chain.
+                let mut i = i;
+                while i >= 11 && b[i - 11] == cmp && (b[i - 6] == goto_if || b[i - 6] == call_if) && h(i - 10) == n {
+                    i -= 11;
+                }
                 let at = |back: usize, name: &str| i >= back && b[i - back] == self.op(name);
                 if at(5, "specialvar") && h(i - 4) == 0x800D {
                     // SPECIAL_GetBattleOutcome (field.json constants 180): the battle the script just ran.
@@ -216,7 +222,19 @@ mod tests {
             let mut out = BTreeSet::new();
             for i in 0..self.b.len().saturating_sub(4) {
                 let hit = match n {
-                    Need::Item(x) => self.b[i] == self.op("additem") && self.h(i + 1) == *x,
+                    // An item is given by additem, or by giveitem / finditem: setorcopyvar VAR_0x8000 item, setorcopyvar VAR_0x8001 count,
+                    // callstd (STD_OBTAIN_ITEM 0 or STD_FIND_ITEM 1), the three commands those macros are.
+                    Need::Item(x) => {
+                        (self.b[i] == self.op("additem") && self.h(i + 1) == *x)
+                            || (i + 12 <= self.b.len()
+                                && self.b[i] == self.op("setorcopyvar")
+                                && self.h(i + 1) == 0x8000
+                                && self.h(i + 3) == *x
+                                && self.b[i + 5] == self.op("setorcopyvar")
+                                && self.h(i + 6) == 0x8001
+                                && self.b[i + 10] == self.op("callstd")
+                                && self.b[i + 11] <= 1)
+                    }
                     Need::Flag(f) => self.b[i] == setflag && self.h(i + 1) == *f,
                     Need::Var(v, x) => self.b[i] == setvar && self.h(i + 1) == *v && self.h(i + 3) == *x,
                     Need::VarFrom(v, x) => self.b[i] == setvar && self.h(i + 1) == *v && self.h(i + 3) >= *x,
@@ -482,5 +500,43 @@ mod tests {
         assert_eq!(gates.len(), 1, "a gate whose jump lands inside a script is still a gate, not dropped");
         assert!(!gates[0].lands);
         assert!(matches!(Archive::need(&gates[0]), Want::Unread(_)), "it is unread, so its beat is not checked");
+    }
+
+    fn ops() -> HashMap<&'static str, u8> {
+        let names = ["compare_var_to_value", "checkflag", "goto_if", "call_if", "specialvar", "checkitem", "yesnobox", "multichoice", "multichoicedefault", "checkplayergender", "checkitemspace", "checkpartymove", "getpartysize", "setorcopyvar", "callstd", "additem", "setvar", "setflag", "goto", "call"];
+        names.iter().enumerate().map(|(i, n)| (*n, i as u8 + 1)).collect()
+    }
+
+    /// A chain of compares of VAR_RESULT after a multichoice (compare 0 / goto_if, compare 1 / goto_if): the second gate's result is the multichoice's, read
+    /// back over the first pair of the chain, not "a result whose command is not read".
+    #[test]
+    fn a_gate_in_a_chain_of_compares_reads_the_command_that_made_the_result() {
+        let op = ops();
+        let (mc, cmp, gi) = (op["multichoice"], op["compare_var_to_value"], op["goto_if"]);
+        let mut b = vec![mc, 0, 0, 0, 0];
+        for val in [0u8, 1] {
+            b.extend_from_slice(&[cmp, 0x0D, 0x80, val, 0, gi, 1, 40, 0, 0, 0]);
+        }
+        b.resize(60, 0);
+        let a = Archive { b: &b, starts: vec![0, 40], op };
+        let gates = a.gates(0);
+        assert_eq!(gates.len(), 2);
+        assert!(matches!(gates[0].made, Made::Inside), "the first gate follows the multichoice");
+        assert!(matches!(gates[1].made, Made::Inside), "the second gate of the chain reads the same multichoice back over the first pair");
+    }
+
+    /// An item given by an item ball or giveitem (setorcopyvar VAR_0x8000 item, setorcopyvar VAR_0x8001 count, callstd 0 or 1) is a setter of the item.
+    #[test]
+    fn an_item_given_by_an_item_ball_is_found_as_the_setter_of_the_item() {
+        let op = ops();
+        let (sv, cs) = (op["setorcopyvar"], op["callstd"]);
+        let mut b = vec![0u8; 5];
+        b.extend_from_slice(&[sv, 0, 0x80, 34, 0, sv, 1, 0x80, 1, 0, cs, 1, 2]);
+        let at = b.len();
+        b.extend_from_slice(&[sv, 0, 0x80, 35, 0, sv, 1, 0x80, 1, 0, cs, 1, 2]);
+        b.resize(60, 0);
+        let a = Archive { b: &b, starts: vec![0, at as u32 - 1, 40], op };
+        assert!(!a.setters(&Need::Item(34)).is_empty(), "the item ball of item 34 sets it");
+        assert!(a.setters(&Need::Item(36)).is_empty(), "no script gives item 36");
     }
 }
