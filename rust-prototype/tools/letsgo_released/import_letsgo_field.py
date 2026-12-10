@@ -3,6 +3,9 @@
 # importer (tools/letsgo/import_letsgo_field.py) runs this one for the released maps, then makes the new maps.
 # The test that proves the bytes: tools/letsgo/test_released_importer.py (runs where FIRERED_LETSGO_ROMFS is set).
 # It goes away when Pallet Town and Route 1 are re-fitted by the new importer and their look is accepted.
+# One change since (C39, 0.19.x, the lead's call 12-08): on Route 1 (FireRed's own ground) every tree, hedge and boulder stands on that
+# ground by its foot (gf2glb.convert `stand`, the rule of tools/letsgo/scenery_kinds.py): Route 1's file changed, Pallet Town's did not
+# (tools/letsgo/test_released_importer.py has the new hashes).
 """Import Let's Go field scenery into the Rust slice.
 
 usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir>
@@ -150,6 +153,7 @@ def main(romfs, out, work):
             drop = None
             kept_trees = []
             lift = None
+            stand = None
             shift = None
             holes = None
             if i == 0:
@@ -179,6 +183,8 @@ def main(romfs, out, work):
                 tx, tz, sc = root
                 lift = lambda x, z, old=old, new=new, res=res, tx=tx, tz=tz, sc=sc: (
                     terrain.sample(res, new, x * sc + tx, z * sc + tz) - terrain.sample(res, old, x * sc + tx, z * sc + tz)) / sc
+                # C39: each tree, hedge and boulder by its foot on that ground (the census: tools/letsgo/float_census.py).
+                stand = lambda x, z, new=new, res=res, tx=tx, tz=tz, sc=sc: terrain.sample(res, new, x * sc + tx, z * sc + tz) / sc
                 print(mid, 'ground from FireRed: raised', round(offset, 3), 'south edge', round(new[-1][0], 2), 'north edge', round(new[0][0], 2))
             if i == 0:
                 # Let's Go's trees: on a map whose layout differs only those on FireRed's blocking cells; on every map
@@ -193,7 +199,7 @@ def main(romfs, out, work):
                 if cfg['overlay']:
                     kept_trees = [[round(x * s + tx, 2), round(z * s + tz, 2)] for (x, z), k in zip(trunks, keep) if k]
             dst = os.path.join(out, '%s_%d.glb' % (mid, i))
-            info = gf2glb.convert(tmp, texdir, dst, root=root, clip=clip, drop=drop, lift=lift, shift=shift)
+            info = gf2glb.convert(tmp, texdir, dst, root=root, clip=clip, drop=drop, lift=lift, shift=shift, stand=stand)
             entries.append(dict(path='letsgo/%s_%d.glb' % (mid, i), source='bin/archive/field/%s/%s.gfpak' % (area, name),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
             if i == 0:

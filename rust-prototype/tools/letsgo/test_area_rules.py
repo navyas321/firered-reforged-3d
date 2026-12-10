@@ -50,6 +50,30 @@ def part(kind, centre, mats=('x',), size=0.4, low=0.0):
                 tris=[(m, tri) for m in mats], low=low, path='')
 
 
+def test_a_tree_of_a_batched_mesh_goes_whole_with_its_own_crown_not_the_nearest():
+    # C39 (tree-crown-seat-by-trunk-class): model_parts gives each part of a batched tree mesh its tree (`tree`, from tree_crowns.owners).
+    # Tree A stands on a cell one walks on, tree B on a blocking cell; A's crown card hangs nearer B's trunk than A's. SF-5 takes A
+    # with its own crown and keeps B whole: the crown never stays drawn over a trunk taken away.
+    fm = made_map(['.X.', '...'])
+    a_trunk = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    b_trunk = dict(part('tree', (1, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    a_crown = dict(part('tree', (0.8, 0.1)), tree=(0, 0))
+    b_crown = dict(part('tree', (1.1, 0.2)), tree=(0, 50))
+    gone, kept, n = area_rules.cull([a_trunk, b_trunk, a_crown, b_crown], fm, lambda x, z: 0.0)
+    assert gone == {a_trunk['key'], a_crown['key']}
+    assert [{p['key'] for p in t['parts']} for t in kept] == [{b_trunk['key'], b_crown['key']}]
+    # Two trees of one mesh are never one thing by nearness, even with their trunks closer than TREE_REACH.
+    near = dict(part('tree', (1.3, 0.1), ('area02_tree1_tree_miki',)), tree=(0, 99))
+    groups = sorted(sorted(p['key'] for p in t['parts']) for t in area_rules.things([b_trunk, near, b_crown]))
+    assert groups == sorted([sorted([b_trunk['key'], b_crown['key']]), [near['key']]])
+    # Nor through a trunk between them that no batched mesh names (a trunk-only mesh): it joins one of them, never both.
+    a2 = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    between = part('tree', (0.54, 0), ('area02_tree1_tree_miki',))
+    b2 = dict(part('tree', (1.08, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    for t in area_rules.things([a2, between, b2]):
+        assert len({p['tree'] for p in t['parts'] if p.get('tree')}) <= 1, [p['key'] for p in t['parts']]
+
+
 def test_a_tree_on_a_walkable_cell_goes_and_one_on_a_blocking_cell_stays():
     fm = made_map(['X..', '...'])
     parts = [part('tree', (0, 0), ('area02_tree1_tree_miki',)), part('tree', (0.3, 0.2)),
@@ -191,6 +215,19 @@ def test_the_shore_boulder_is_the_harbours_but_a_wide_fill_is_scaled_to_its_cell
     wide = dict(kind='tree', parts=[part('tree', (5, 5), size=1.4)], centre=(5, 5))
     for m in (fm, dict(fm, id='vermilion')):
         assert area_rules.fill(m, [[0.0, 0.0]], [('own', [wide])], [])[0]['scale'] == 0.54
+
+
+def test_a_trunk_no_mesh_names_joins_the_nearer_named_tree_whatever_the_order():
+    # (terrain.tree_filter's rule: the nearest trunk first.) The unnamed trunk is 0.5 from A's trunk and 0.58 from B's, both within TREE_REACH:
+    # it is A's, in every order the parts come in.
+    a = dict(part('tree', (0, 0), ('area02_tree1_tree_miki',)), tree=(0, 0))
+    between = part('tree', (0.5, 0), ('area02_tree1_tree_miki',))
+    b = dict(part('tree', (1.08, 0), ('area02_tree1_tree_miki',)), tree=(0, 50))
+    want = sorted([sorted([a['key'], between['key']]), [b['key']]])
+    import itertools
+    for order in itertools.permutations([a, between, b]):
+        got = sorted(sorted(p['key'] for p in t['parts']) for t in area_rules.things(list(order)))
+        assert got == want, ([p['key'] for p in order], got)
 
 
 def test_every_firered_way_out_is_open():

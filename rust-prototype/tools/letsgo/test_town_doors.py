@@ -22,7 +22,7 @@ class Models:
     def __init__(self, parts):
         self.parts = parts
 
-    def aparts(self, rec):
+    def aparts(self, rec, trees=True):
         return self.parts
 
     boxes = aparts      # (Models.boxes: building_of and building_area read the boxes of the parts)

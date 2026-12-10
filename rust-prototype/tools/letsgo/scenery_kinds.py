@@ -255,3 +255,148 @@ def row_faults(table, maps):
 def unclassified(materials):
     """The materials of a list that no row covers."""
     return sorted({m for m in materials if kind(m) is None})
+
+# C39: what stands on the ground and the one vertex it stands on, one rule for the importer (gf2glb.convert `stand`, which sets that vertex on
+# FireRed's ground) and the census (float_census.py, which checks it is there), so both measure the same point. Read from the Let's Go
+# material's own name and shader, which the importer has and the made scene keeps (the material's name before '|', `extras.lg.shader`).
+_HEDGE = re.compile(r'plant|hedge', re.I)
+_BOULDER = re.compile(r'(^|[|_])rock\d', re.I)
+
+
+def standing_piece(material):
+    """'tree', 'hedge' or 'boulder' for a Let's Go material (its own name) of a piece that stands on the ground, else None."""
+    k = kind(material)
+    if k == 'tree':
+        return 'tree'
+    if k == 'prop' and _HEDGE.search(material or ''):
+        return 'hedge'
+    if k == 'rock' and _BOULDER.search(material or ''):
+        return 'boulder'
+    return None
+
+
+def is_foot_part(piece, material, shader):
+    """Whether a part (one material) of a standing piece is what it stands on: a tree's trunk (the parts no FieldTreeShader draws: the
+    crown's cards hang from the trunk and touch nothing), a boulder's rock (not the grass blended round it), all of a hedge."""
+    if piece == 'tree':
+        return not (shader or '').startswith('FieldTreeShader')
+    if piece == 'boulder':
+        return kind(material) == 'rock'
+    return True
+
+
+def foot(vertices):
+    """The vertex a piece stands on: its lowest, and of the lowest the one of least x, then z."""
+    return min(vertices, key=lambda v: (v[1], v[0], v[2]))
+
+
+def standing_pieces(tris, place, owner=None):
+    """The standing pieces of one mesh, one rule for the importer (gf2glb: the seam and the seat; a fill's seat) and the census.
+
+    `tris`: [(Let's Go material, shader, (u, v, w))] the mesh's triangles of a standing material (standing_piece not None), as drawn; u, v, w
+    are vertex keys and `place(key)` is a vertex's (x, y, z). A piece is the triangles joined by a shared vertex or a shared place (a trunk
+    split at its picture's seams is one piece). Its foot (`foot` key) is the lowest vertex of its foot parts (is_foot_part; of the lowest the
+    one of least x, then z, then the least key). A tree piece with no foot part is a crown. When the mesh has a trunk, each crown part (crown
+    triangles joined by a shared vertex only: two trees' cards can touch) hangs from the trunk `owner` names (tree_crowns.owners: {crown
+    vertex key: a vertex key of its trunk}, decided from the file's own places): `follows` is that trunk's piece index, and the crown has no
+    foot. With no trunk in the mesh (a small tree drawn by its crown shader alone) any piece without a foot part stands on its own lowest
+    vertex. A crown vertex `owner` does not name, or a trunk not among the pieces, stops with TreeCrownOwner.
+    Returns [dict(kind, foot, verts, follows)] in the order the triangles first meet each piece."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    def crown(material, shader):
+        return standing_piece(material) == 'tree' and not is_foot_part('tree', material, shader)
+    has_trunk = any(standing_piece(m) == 'tree' and not crown(m, s) for m, s, _ in tris)
+    first_at = {}
+    for material, shader, t in tris:
+        if not (has_trunk and crown(material, shader)):
+            for k in t:
+                o = first_at.setdefault(place(k), k)
+                parent[find(k)] = find(o)
+        parent[find(t[1])] = find(t[0])
+        parent[find(t[2])] = find(t[0])
+    groups = {}
+    for material, shader, t in tris:
+        kind = standing_piece(material)
+        g = groups.setdefault(find(t[0]), dict(kind=kind, feet=set(), verts=set()))
+        g['verts'].update(t)
+        if is_foot_part(g['kind'], material, shader):
+            g['feet'].update(t)
+
+    def lowest(keys):
+        return min(keys, key=lambda k: (place(k)[1], place(k)[0], place(k)[2], k))
+    out = [dict(kind=g['kind'], foot=lowest(g['feet']) if g['feet'] else None, verts=g['verts'], follows=None) for g in groups.values()]
+    trunk_at = {}
+    for i, p in enumerate(out):
+        if p['kind'] == 'tree' and p['foot'] is not None:
+            for v in p['verts']:
+                trunk_at[v] = i
+    for p in out:
+        if p['foot'] is not None:
+            continue
+        if p['kind'] == 'tree' and trunk_at:
+            if owner is None:
+                raise TreeCrownOwner(f'a crown of {len(p["verts"])} vertices and no owners (tree_crowns.owners) to hang it from')
+            got = set()
+            for v in p['verts']:
+                if v not in owner:
+                    raise TreeCrownOwner(f'crown vertex {v} has no owner trunk')
+                if owner[v] not in trunk_at:
+                    raise TreeCrownOwner(f'crown vertex {v} hangs from trunk vertex {owner[v]}, which no drawn trunk holds')
+                got.add(trunk_at[owner[v]])
+            if len(got) != 1:
+                raise TreeCrownOwner(f'one crown part (vertex {min(p["verts"])}) hangs from {len(got)} trunks')
+            p['follows'] = got.pop()
+        else:
+            p['foot'] = lowest(p['verts'])
+    return out
+
+
+class TreeCrownOwner(Exception):
+    """A crown that standing_pieces cannot hang from its trunk: no owner, or an owner trunk that is not drawn."""
+
+
+def piece_feet(pieces):
+    """{vertex: the foot vertex its piece stands on} (a crown's: its trunk's foot) for scenery_kinds.standing_pieces' list."""
+    out = {}
+    for p in pieces:
+        f = p['foot'] if p['foot'] is not None else pieces[p['follows']]['foot']
+        for v in p['verts']:
+            out[v] = f
+    return out
+
+
+def standing_seats(pieces, pos, comps, stand):
+    """C39: where the standing pieces of one mesh (scenery_kinds.standing_pieces over its drawn triangles, `pos` their places) are set down:
+    each piece's foot goes onto the ground the game draws, stand(x, z) in model units, and the parts its triangles are in move with it (a
+    crown by its trunk's foot). Returns ({part index: dy}, {vertex: y}, {parts two pieces moved differently}): the vertices of a piece at its
+    foot's height are given stand's own value, so the scene keeps the foot on the ground to the last bit; every other vertex moves by its
+    part's dy."""
+    owner = {}
+    for ci, comp in enumerate(comps):
+        for v in comp:
+            owner[v] = ci
+    seat = {}
+    for i, p in enumerate(pieces):
+        if p['foot'] is not None:
+            x, y, z = pos[p['foot']]
+            g = stand(x, z)
+            seat[i] = (g - y, y, g)
+    dy, exact, clash = {}, {}, set()
+    for i, p in enumerate(pieces):
+        d = seat[i if p['foot'] is not None else p['follows']][0]
+        for v in p['verts']:
+            if dy.setdefault(owner[v], d) != d:
+                clash.add(owner[v])
+        if p['foot'] is not None:
+            _, y, g = seat[i]
+            for v in p['verts']:
+                if pos[v][1] == y:
+                    exact[v] = g
+    return dy, exact, clash
