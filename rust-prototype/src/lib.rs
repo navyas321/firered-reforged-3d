@@ -972,6 +972,14 @@ impl Map {
         }
     }
 }
+/// Task_DoorWarp under way (field_fadetransition.c 743-784): the door's cell, its sequence, and whether his one step into it has begun.
+#[derive(Clone, Debug)]
+pub struct DoorWarp {
+    pub cell: Cell,
+    pub entering: door_anim::Entering,
+    walked: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Collision {
     None,
@@ -1186,6 +1194,12 @@ pub struct Game {
     pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
+    /// Walking north into a warp door runs FireRed's Task_DoorWarp (door_anim.rs): the real game sets this; the tests' games keep the
+    /// step-and-warp they were written for.
+    pub door_sequences: bool,
+    /// The door sequence under way, and whether the player is hidden by it (Task_DoorWarp case 2 hides him as the door closes).
+    pub door_warp: Option<DoorWarp>,
+    pub door_hidden: bool,
     /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
     pub pushing: u8,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
@@ -1287,6 +1301,9 @@ impl Game {
             sky_pass: flight::Pass::default(),
             sky_said: None,
             pending_push: None,
+            door_sequences: false,
+            door_warp: None,
+            door_hidden: false,
             pushing: 0,
             turn_ticks: 0,
             continuous: false,
@@ -1330,6 +1347,11 @@ impl Game {
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
         }
+        // Task_DoorWarp: the door opens, he steps in, it closes and the screen fades before the warp (the task runs before the movement).
+        if self.door_warp.is_some() {
+            self.door_frame(world);
+            return;
+        }
         // A step under way takes the whole frame.
         if self.motion.is_some() {
             self.advance_motion(world);
@@ -1358,7 +1380,33 @@ impl Game {
             self.position = m.to;
             self.step_ended_at = self.ticks;
             self.settle_elevation(world);
-            self.arrive(world);
+            // The warp of a door waits for the door (Task_DoorWarp case 4 begins it).
+            if self.door_warp.is_none() {
+                self.arrive(world);
+            }
+        }
+    }
+    /// One frame of Task_DoorWarp: its events, then the movement of the frame.
+    fn door_frame(&mut self, world: &World) {
+        let Some(mut dw) = self.door_warp.take() else { return };
+        let still = dw.walked && self.motion.is_none();
+        match dw.entering.frame(still) {
+            Some(door_anim::Event::Walk(door_anim::Way::North)) => {
+                // MOVEMENT_ACTION_WALK_NORMAL_UP: one step at the normal pace, whatever he rides.
+                self.motion = Some(Motion { from: self.position, to: dw.cell, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
+                dw.walked = true;
+            }
+            Some(door_anim::Event::Hide) => self.door_hidden = true,
+            Some(door_anim::Event::FadeOutAndWarp) => {
+                self.door_hidden = false;
+                self.arrive(world);
+                return;
+            }
+            _ => {}
+        }
+        self.door_warp = Some(dw);
+        if self.motion.is_some() {
+            self.advance_motion(world);
         }
     }
     /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
@@ -1445,6 +1493,16 @@ impl Game {
             let ahead = world.destination(&self.map, self.position.offset(d));
             if ahead.is_some_and(|(m, c)| riding::bike_tile(world.map(&m).behavior(c)) == riding::BikeTile::Passes) {
                 self.last_collision = Collision::None;
+            }
+        }
+        // TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a warp opens the door first; the step
+        // is the sequence's own, once it has opened.
+        if self.door_sequences && d == NORTH && self.last_collision == Collision::None {
+            let ahead = self.position.offset(NORTH);
+            let m = world.map(&self.map);
+            if door_anim::animates(m.behavior(ahead)) && m.warps.iter().any(|w| w.at == ahead) {
+                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(door_anim::DoorSound::Normal), walked: false });
+                return;
             }
         }
         let distance = if self.last_collision == Collision::Ledge {

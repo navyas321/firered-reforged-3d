@@ -819,6 +819,7 @@ fn main() {
             "pallet"
         },
     );
+    game.door_sequences = true;      // a door opens before the step into it (door_anim.rs)
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
         if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
