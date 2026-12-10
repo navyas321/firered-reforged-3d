@@ -69,10 +69,19 @@ def test_the_sea_over_vermilion_covers_only_its_water_cells_inside_the_map_and_n
     assert not any(c[1] == 14 and 11 <= c[0] <= 15 for c in seen)
 
 
-def test_what_lies_beyond_the_map_is_four_whole_pieces_not_one_per_cell():
+def test_what_lies_beyond_the_map_is_strips_that_end_on_the_cells_lines_not_one_piece_per_cell():
     corners = [(-50.0, -50.0), (150.0, -50.0), (-50.0, 150.0)]
     pieces = tile_clip.clip_to_cells(corners, {(1, 1)}, (4, 4))
-    assert pieces is not None and len(pieces) <= 4 + 1, len(pieces)
+    # the one water cell, west and east of the map one strip per row and one each beyond its first and last rows (2 x 6), north and south one per column (2 x 4)
+    assert pieces is not None and len(pieces) == 1 + 2 * 6 + 2 * 4, len(pieces)
+    at = lambda wt: (sum(w * c[0] for w, c in zip(wt, corners)), sum(w * c[1] for w, c in zip(wt, corners)))
+    # no strip beyond the map has a corner on a cell line along the map's edge that is not also a corner of the strip beside it: every strip
+    # spans exactly one cell's width or height along the edge (or is a corner strip)
+    for poly in pieces[1:]:
+        xs = [at(wt)[0] for wt in poly]
+        zs = [at(wt)[1] for wt in poly]
+        along_edge = (max(xs) - min(xs) <= 1 + 1e-9) or (max(zs) - min(zs) <= 1 + 1e-9) or min(xs) < -0.5 - 1e-9 and min(zs) < -0.5 - 1e-9 or max(xs) > 3.5 + 1e-9 and max(zs) > 3.5 + 1e-9 or max(xs) > 3.5 + 1e-9 and min(zs) < -0.5 - 1e-9 or min(xs) < -0.5 - 1e-9 and max(zs) > 3.5 + 1e-9
+        assert along_edge, (xs, zs)
 
 
 def test_a_face_with_no_area_is_whole_on_the_cells_else_dropped():
@@ -88,7 +97,7 @@ def test_the_cut_is_a_hook_of_convert_and_of_the_sea_kept_by_triangle_on_every_m
     assert cut('grass01', [(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)]) is None, 'only water is cut'
     assert scenery_kinds.kind('sea_com') == 'water'
     pieces = cut('sea_com', [(-500.0, -500.0), (1500.0, -500.0), (-500.0, 1500.0)])
-    assert pieces and len(pieces) == 1 + 4, 'the water cell and the four pieces beyond the map'
+    assert pieces and len(pieces) == 1 + 2 * (2 + 5) + 2 * 5, 'the water cell and the strips beyond the map (a 5 x 5 map)'
     src = inspect.getsource(imp)
     assert 'cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))' in src and 'if mid in HARBOUR_MAPS else None' not in src
 

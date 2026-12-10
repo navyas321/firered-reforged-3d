@@ -55,8 +55,9 @@ def clip_to_cells(corners, cells, extent=None):
     """The parts of the triangle `corners` ((x, z) of its three corners, in cells) that lie inside `cells` (a set of (cx, cz)): None when the
     whole triangle does (nothing to cut), else a list of polygons, each a list of barycentric weights (w0, w1, w2) of the corners, one polygon
     per cell the triangle overlaps inside `cells` ([] when none), so the cut follows the cell edges.
-    `extent` (width, height of the map in cells): when given, everything beyond the map's cells counts as inside, and is cut as four pieces
-    (west, east, north, south of the map), never cell by cell."""
+    `extent` (width, height of the map in cells): when given, everything beyond the map's cells counts as inside. It is cut at the map's edge
+    into pieces that meet the cells' own pieces edge to edge: the strips west and east of the map (one per row, and one each beyond the first
+    and last rows) and north and south of it (one per column), so no vertex of a piece beyond lies on the middle of a cell piece's side."""
     xs = [c[0] for c in corners]
     zs = [c[1] for c in corners]
     first = ((corners[0][0], corners[0][1], (1.0, 0.0, 0.0)), (corners[1][0], corners[1][1], (0.0, 1.0, 0.0)), (corners[2][0], corners[2][1], (0.0, 0.0, 1.0)))
@@ -71,9 +72,13 @@ def clip_to_cells(corners, cells, extent=None):
     if extent is not None:
         w, h = extent
         x0, x1, z0, z1 = max(x0, 0), min(x1, w - 1), max(z0, 0), min(z1, h - 1)
-        # beyond the map: four disjoint pieces, each kept whole
-        for bounds in (((0, -0.5, False),), ((0, w - 0.5, True),), ((0, -0.5, True), (0, w - 0.5, False), (1, -0.5, False)),
-                       ((0, -0.5, True), (0, w - 0.5, False), (1, h - 0.5, True))):
+        # beyond the map: disjoint strips that end on the cells' lines along the map's edge (west and east of the map take the corners)
+        rows = [((1, cz - 0.5, True), (1, cz + 0.5, False)) for cz in range(max(z0, 0), min(z1, h - 1) + 1)]
+        columns = [((0, cx - 0.5, True), (0, cx + 0.5, False)) for cx in range(max(x0, 0), min(x1, w - 1) + 1)]
+        sets = [((0, -0.5, False),) + s for s in [((1, -0.5, False),), ((1, h - 0.5, True),)] + rows]
+        sets += [((0, w - 0.5, True),) + s for s in [((1, -0.5, False),), ((1, h - 0.5, True),)] + rows]
+        sets += [((1, -0.5, False),) + s for s in columns] + [((1, h - 0.5, True),) + s for s in columns]
+        for bounds in sets:
             poly = _clip_polygon(first, bounds)
             if len(poly) >= 3 and _area(poly) > EPS:
                 pieces.append([p[2] for p in poly])

@@ -688,7 +688,9 @@ def pinned_axes():
 
 FIT_SHIFTS = tuple(i * 0.5 for i in range(-4, 5))        # SF-14: a footprint fit moves a building by up to two cells
 FIT_SCALES = (1.0, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15)    # ... and scales it along ONE axis by up to 15%
-WET_BEHAVIOURS = (0x13, 0x16, 0x17)                        # waterfall and shallow water: cells the map's letters call land ('.') where the sea is drawn all the same
+# Every behaviour that is water (lane_fit.SURFABLE: ponds, deep and fast water, waterfall, currents) and shallow and underwater: cells the map's letters
+# may call land ('.') where the sea is drawn all the same, and that the cut therefore keeps the sea over.
+WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x17, 0x1A, 0x1B, 0x50, 0x51, 0x52, 0x53)
 DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell under a building's face is not a fault
 
 
