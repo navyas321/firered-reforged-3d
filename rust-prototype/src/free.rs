@@ -974,3 +974,5 @@ impl Controller {
         }
     }
 }
+
+// proof only (PR #880): a change that touches no shader and no Cargo file
