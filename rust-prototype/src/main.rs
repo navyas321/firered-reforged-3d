@@ -3228,18 +3228,33 @@ mod with_printed_page_tests {
     }
 }
 
-/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question and the amount in a window of its own, and 973 the amount again at
-/// each arrow): an arrow that changes the amount keeps the same message, so the printer goes on from where it was and does not type the question again.
+/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question at once and the amount in a window of its own, and 973 the amount
+/// again at each arrow): the question is shown whole at every amount, the amount apart.
 #[cfg(test)]
 mod item_pc_question_tests {
     use super::item_pc_keyed;
     use firered_native_prototype::item_pc::amount_text;
-    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING, MID_SETTING};
+    use firered_native_prototype::core::{Data, Slot, State, PC_ITEMS_COUNT};
+    use firered_native_prototype::item_pc::{Flow, Out};
+    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING};
 
-    /// The game's own question (item_pc.rs `out`: "Withdraw how many\nPOTION(s)?") and page (field_screen.rs: the question and `amount_text`).
-    const QUESTION: &str = "Withdraw how many\nPOTION(s)?";
+    /// The game's own question: the item PC's flow, from the BAG with five POTIONs, deposit (rows 0, 1, 0), as `Flow::out` gives it.
+    fn game_question() -> String {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            flow.answer(row, &data, &mut state);
+        }
+        let Out::Ask { question, .. } = flow.out(&data, &state) else { panic!("the quantity is asked: {:?}", flow.phase) };
+        question
+    }
+    /// The page field_screen.rs makes of it: the question and `amount_text`.
     fn page(n: u16) -> String {
-        format!("{QUESTION}{}", amount_text(n))
+        format!("{}{}", game_question(), amount_text(n))
     }
 
     #[test]
@@ -3247,7 +3262,7 @@ mod item_pc_question_tests {
         let p = page(2);
         let a = amount_text(2);
         let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
-        assert_eq!((keyed, q, amount), (vec![QUESTION.to_string()], QUESTION.to_string(), "  \u{d7}02".to_string()));
+        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}02".to_string()));
         let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
         assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
     }
@@ -3265,21 +3280,7 @@ mod item_pc_question_tests {
         for n in [1u16, 1, 2, 3, 10] {
             let (pages, question, amount) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
             let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
-            assert_eq!((printed, amount), (QUESTION.to_string(), amount_text(n)), "amount {n}");
-        }
-    }
-
-    /// At TEXT SPEED the question is typed as one message across arrow presses: what is printed after each frame equals what a printer given the
-    /// question alone, with no arrow, prints.
-    #[test]
-    fn an_arrow_that_changes_the_amount_does_not_retype_the_question() {
-        let mut with_arrows = crate::field_hud::BoxPrinter::default();
-        let mut alone = crate::field_hud::BoxPrinter::default();
-        for n in [1u16, 1, 1, 2, 2, 3, 3, 4] {
-            let (pages, question, _) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
-            let typed = with_arrows.print(&pages, 0, &question, FRAME_SECS, MID_SETTING, false, false);
-            let reference = alone.print(&[QUESTION.to_string()], 0, QUESTION, FRAME_SECS, MID_SETTING, false, false);
-            assert_eq!(typed, reference, "amount {n}");
+            assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
         }
     }
 }
