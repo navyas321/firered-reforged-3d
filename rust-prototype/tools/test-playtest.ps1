@@ -638,6 +638,28 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfOut4 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode4 = $LASTEXITCODE
     Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
+    # A check that runs no game names the code it ran on: the worktree's own clean commit (never an exe's stamp, never 'no-exe'); uncommitted changes are refused.
+    # The worktree's recipes.json was changed after the build commit above: it is dirty here.
+    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'recipes\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
+    $pfRow4 = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
+    Check (-not $pfRow4 -or "$($pfRow4.commit)" -ne 'no-exe') "the refused check wrote no 'no-exe' commit on its row"
+    & git -C $pfWt add installer/recipes.json
+    & git @pfGit commit -q -m 'the recipes moved on'
+    $pfHead = (& git -C $pfWt rev-parse HEAD).Trim()
+    $null = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    $pfRow4b = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
+    Check ($pfRow4b -and "$($pfRow4b.commit)" -eq $pfHead -and $pfHead -ne $pfSha) "a check that runs no game records the worktree's clean commit on its row, not an exe's stamp or no-exe ($($pfRow4b.commit) vs $pfHead)"
+    # -Prove of a record of that check (it runs no game either): the same commit rule. A dirty worktree decides nothing, and the record stays where it is.
+    $pfOpen = Join-Path $pfDir 'queue\open'
+    New-Item -ItemType Directory -Force $pfOpen | Out-Null
+    $pfRecPath = Join-Path $pfOpen 'BUG-0pf0c090.json'
+    '{"id":"BUG-0pf0c090","leg":"C09","kind":"check-failed","signature":"check|C09|the made models measured","count":1,"commit":"' + $pfHead + '","text":"planted"}' | Set-Content -Encoding ascii $pfRecPath
+    Add-Content -Encoding ascii (Join-Path $pfWt 'installer/recipes.json') ' '
+    $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
+    & git -C $pfWt checkout -q -- installer/recipes.json
+    $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode5 = $LASTEXITCODE
     Check ($pfCode5 -ne 3 -and $pfOut5 -notmatch 'preflight:') "a round with no -Exe (waiting proofs only) is not refused by the preflight (exit $pfCode5)"

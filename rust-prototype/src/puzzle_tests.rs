@@ -186,20 +186,75 @@ mod boulder_tests {
         assert_eq!(plan.iter().map(|p| p.2).sum::<usize>(), 32, "the pushes of the solution found");
     }
 
+    /// The pushes it takes the player, arriving on the floor `id` by its warp at `way_in`, to reach the warp at `exit` (the boulders pushed as the rules
+    /// allow, the rocks, trees and items cleared on the way), None when no way is open. A warp on a cell nobody can stand on (a cave mouth a story script
+    /// opens, setmetatile) is reached from a cell beside it.
+    fn pushes_to_exit(world: &World, f: &Floor, id: &str, way_in: Cell, exit: Cell) -> Option<usize> {
+        let first = entrance(world, id, way_in);
+        let to = entrance(world, id, exit);
+        let shut = !f.map().terrain_walkable(exit);
+        f.solve(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == exit || *c == to || (shut && [NORTH, SOUTH, EAST, WEST].iter().any(|d| exit.offset(*d) == *c))))
+    }
+
     /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley (data/maps/MtEmber_*, SixIsland_RuinValley; Sevault Canyon's way on is over water, SURF's, not the boulders): with the
-    /// boulders pushed as the rules allow, every warp of the floor can be walked to from the first way in, so no boulder shuts a way for good.
+    /// boulders pushed as the rules allow (and the rocks of the Ruby Path smashed), every warp of the floor can be walked to from the first way in, so no boulder shuts a way for good.
     #[test]
     fn every_exit_of_the_boulder_floors_can_be_reached_with_pushes() {
         let world = world();
         for floor in ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f", "mt_ember_summit", "ruin_valley"] {
             let f = Floor::new(&world, floor);
             assert!(f.boulder_count() > 0, "{floor}: boulders");
-            let in_at = 0;
-            let first = entrance(&world, floor, f.map().warps[in_at].at);
-            for w in f.map().warps.iter().enumerate().filter(|(i, _)| *i != in_at).map(|(_, w)| w) {
-                let (target, to) = (w.at, entrance(&world, floor, w.at));
-                let pushes = f.solve(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == target || *c == to));
-                assert!(pushes.is_some(), "{floor}: the warp at {:?} cannot be reached from the first way in {first:?}", w.at);
+            let warps: Vec<Cell> = f.map().warps.iter().map(|w| w.at).collect();
+            for exit in &warps[1..] {
+                let pushes = pushes_to_exit(&world, &f, floor, warps[0], *exit);
+                assert!(pushes.is_some(), "{floor}: the warp at {exit:?} cannot be reached from the first way in {:?}", warps[0]);
+            }
+        }
+    }
+
+    /// Mt. Ember's exterior (data/maps/MtEmber_Exterior: five boulders, six rocks for ROCK SMASH and three item balls, which are picked up and so gone): from the
+    /// way in at Kindle Road every exit on the lower half of the mountain is open, and from the Summit Path's way out the Summit's. The Rocket grunts of the Ruby Path's
+    /// mouth (FLAG_HIDE_MT_EMBER_EXTERIOR_ROCKETS) are the story's and the game's world leaves them out (it holds the objects always there): the mouth (42,39) is a wall until
+    /// the story's script opens it, when the grunts are gone, and it is reached from the cell beside it. The two halves are not joined by this map: that way is through the Summit Path (the next test).
+    #[test]
+    fn mt_embers_exterior_has_a_way_to_each_exit_by_pushes_smashes_and_pickups() {
+        let world = world();
+        let f = Floor::new(&world, "mt_ember_exterior");
+        assert_eq!((f.boulder_count(), f.breakable_count()), (5, 9), "five boulders; six rocks and three item balls");
+        let (kindle, kindle_2, summit_path, summit_path_out, summit, ruby_path) = (Cell(28, 48), Cell(29, 48), Cell(14, 24), Cell(39, 19), Cell(29, 7), Cell(42, 39));
+        for at in [kindle, kindle_2, summit_path, summit_path_out, summit, ruby_path] {
+            assert!(f.map().warps.iter().any(|w| w.at == at), "the exterior has a warp at {at:?}");
+        }
+        assert!(!f.map().terrain_walkable(ruby_path), "the Ruby Path's mouth is a wall until the story opens it");
+        for exit in [kindle_2, summit_path, ruby_path] {
+            assert!(pushes_to_exit(&world, &f, "mt_ember_exterior", kindle, exit).is_some(), "the warp at {exit:?} cannot be reached from Kindle Road");
+        }
+        assert!(pushes_to_exit(&world, &f, "mt_ember_exterior", kindle, summit_path).unwrap() > 0, "the way to the Summit Path takes boulder pushes");
+        assert!(pushes_to_exit(&world, &f, "mt_ember_exterior", summit_path_out, summit).is_some(), "the Summit cannot be reached from the Summit Path's way out");
+        // The halves are two: the map alone does not take the player from one to the other.
+        assert!(pushes_to_exit(&world, &f, "mt_ember_exterior", kindle, summit_path_out).is_none(), "the lower half does not reach the Summit Path's way out");
+        assert!(pushes_to_exit(&world, &f, "mt_ember_exterior", kindle, summit).is_none(), "the lower half does not reach the Summit");
+    }
+
+    /// The way up Mt. Ember to the Summit: Kindle Road to the Summit Path's 1F, 2F (nine rocks to smash) and 3F, out onto the upper half of the exterior and on to
+    /// the Summit. Each floor's exit is reached from its way in, and each exit is the next floor's way in (the map's own warps).
+    #[test]
+    fn the_way_up_mt_ember_to_the_summit_is_open_floor_by_floor() {
+        let world = world();
+        let legs = [
+            ("mt_ember_exterior", Cell(28, 48), Cell(14, 24)),
+            ("mt_ember_summit_path_1f", Cell(2, 15), Cell(11, 1)),
+            ("mt_ember_summit_path_2f", Cell(8, 39), Cell(39, 6)),
+            ("mt_ember_summit_path_3f", Cell(2, 4), Cell(11, 8)),
+            ("mt_ember_exterior", Cell(39, 19), Cell(29, 7)),
+        ];
+        for (i, (floor, way_in, exit)) in legs.iter().enumerate() {
+            let f = Floor::new(&world, floor);
+            assert!(pushes_to_exit(&world, &f, floor, *way_in, *exit).is_some(), "{floor}: the warp at {exit:?} cannot be reached from the way in {way_in:?}");
+            let warp = f.map().warps.iter().find(|w| w.at == *exit).unwrap_or_else(|| panic!("{floor}: no warp at {exit:?}"));
+            match legs.get(i + 1) {
+                Some((next, next_in, _)) => assert_eq!((warp.map.as_str(), warp.to), (*next, *next_in), "{floor}: the warp at {exit:?} leads on"),
+                None => assert_eq!(warp.map, "mt_ember_summit", "{floor}: the last warp is the Summit's"),
             }
         }
     }

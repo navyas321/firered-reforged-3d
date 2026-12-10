@@ -954,6 +954,20 @@ function Get-BuildStamp([string]$ExePath = '') {
     }
     return $script:Stamps[$ExePath]
 }
+# A check that runs no game has no exe to read a stamp from (and the worktree's release exe, if any, is not the code the check runs): what it ran on is the
+# worktree's own clean commit. A worktree with uncommitted changes to tracked files is refused: the row would name code that is not what ran.
+function Get-WorktreeCommit {
+    $oldErr = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $dirty = @(& git -C $Wt status --porcelain --untracked-files=no 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw "git status in $Wt failed: $($dirty -join ' ')" }
+        $sha = (& git -C $Wt rev-parse HEAD 2>&1 | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $sha -notmatch '^[0-9a-f]{40}$') { throw "git rev-parse HEAD in $Wt failed: $sha" }
+    } finally { $ErrorActionPreference = $oldErr }
+    if ($dirty.Count) { throw "the worktree $Wt has uncommitted changes ($($dirty.Count) tracked file(s), first: $("$($dirty[0])".Trim())); commit them first, so the row names the code it ran on" }
+    return $sha
+}
 # A job names its own worktree, exe and import: a proof of a pull request's build and a leg of the round's build can share a hold.
 function New-Job([hashtable]$H) {
     $job = [pscustomobject]$H
@@ -1745,7 +1759,13 @@ function Invoke-ProveCheck($Found, $Rr) {
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
-    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
+    $ranOn = ''
+    if ($isTest) {
+        try { $ranOn = Get-WorktreeCommit }
+        catch { Say "PROVE $($rec.id): NOT DECIDED, $($_.Exception.Message); the record stays"; return }
+    } else { $ranOn = Get-BuildStamp $buildExe }
+    $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = $ranOn; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $o = Invoke-OneCheck $Rr $build
     # The check did not run to its end: nothing is proved either way, and the record stays as it is.
     if ($o.lost) { Say "PROVE $($rec.id): NOT DECIDED, the graphics device was lost ($($o.record)); the record stays"; return }
@@ -2609,7 +2629,7 @@ function Invoke-Check {
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
     $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = (Get-BuildStamp ''); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }
@@ -2620,7 +2640,18 @@ function Invoke-Check {
             continue
         }
         $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
-        if (-not $isTest) { $build.exe = (Get-ExePath) }
+        if ($isTest) {
+            # No game: the commit it ran on is the worktree's own, clean. A dirty worktree is not a result and the row keeps what it had.
+            $build.exe = ''
+            try { $build.commit = Get-WorktreeCommit }
+            catch {
+                Say "${cid}: NOT A RESULT, $($_.Exception.Message)"
+                continue
+            }
+        } else {
+            $build.exe = (Get-ExePath)
+            $build.commit = Get-BuildStamp $build.exe
+        }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
         $o = $null
         try { $o = Invoke-OneCheck $rr $build }

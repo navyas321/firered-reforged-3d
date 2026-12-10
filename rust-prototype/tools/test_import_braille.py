@@ -1,10 +1,13 @@
 """Tests for tools/import_braille.py (needs the pinned reference checkout and data/braille.json made by it)."""
 import json
 import unittest
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA = json.loads((ROOT / 'data/braille.json').read_text(encoding='utf-8'))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
+DATA = json.loads(Path(game_data.data_file('braille.json', ROOT)).read_text(encoding='utf-8'))
 
 
 class BrailleFont(unittest.TestCase):

@@ -2,7 +2,7 @@
 game ships, from the move's own data. Run by hand when the rules below change; the output is checked in and never edited:
 
     python -I tools/gen_move_looks.py [modern.json] [showdown checkout] [out file]
-    (defaults: data/modern.json, reference/pokemon-showdown, move-looks.json; run from rust-prototype)
+    (defaults: the game's data folder's modern.json (FR3D_GAME_DATA, else data/), reference/pokemon-showdown, move-looks.json; run from rust-prototype)
 
 The moves are the 354 of FireRed's table and the added ones of data/modern.json. Each move's facts that the look needs
 (its category, whether it touches, its target, type, power, multi-hit, two-turn, what it changes) are read from the move's
@@ -21,6 +21,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 import import_modern as im  # the same reader of the pinned source (rows, field)
 
 # The eight recipes of L1 and the sorting that gives every move one of them. Later steps add recipes and re-sort moves.
@@ -690,7 +692,7 @@ def dump(doc):
 
 
 def main(argv):
-    modern_path = Path(argv[1] if len(argv) > 1 else 'data/modern.json')
+    modern_path = Path(argv[1] if len(argv) > 1 else game_data.data_file('modern.json', Path(__file__).resolve().parents[1]))
     src = Path(argv[2] if len(argv) > 2 else 'reference/pokemon-showdown')
     out = Path(argv[3] if len(argv) > 3 else 'move-looks.json')
     modern = json.loads(modern_path.read_text(encoding='utf-8'))

@@ -227,6 +227,17 @@ pub(super) fn fits_pass(frame: Frame, double: bool, ground: &Ground, pass: &Pass
         }
         z += 0.5;
     }
+    // A double's RED stands beside the pair, outside the row's half width (BC-30): his own spot, with his reach, is ground of the row too.
+    if double {
+        let red = super::battle_stage::Layout::red_local(true);
+        let r = super::battle_stage::PERSON_RADIUS;
+        for (dx, dz) in [(0., 0.), (-r, 0.), (r, 0.), (0., -r), (0., r)] {
+            let p = frame.world(red + Vec3::new(dx, 0., dz));
+            if !(ground.walkable)(p.x.round() as i32, p.z.round() as i32) || (ground.solid)(p.x, p.z) || ((ground.height)(p.x, p.z) - frame.origin.y).abs() > level {
+                return false;
+            }
+        }
+    }
     true
 }
 

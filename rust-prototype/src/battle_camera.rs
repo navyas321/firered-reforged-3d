@@ -14,6 +14,8 @@ pub const ARC_LEAST: f32 = 6.;
 pub const ARC_RISE: f32 = 0.3;
 /// The turn never goes faster than this while the game waits (BC-2, D3), degrees a second.
 pub const ARC_MAX_SPEED: f32 = 3.;
+/// The eye never moves faster than this while the game waits (BC-2, BC-29 (3)), metres a second.
+pub const EYE_SPEED_MAX: f32 = 0.4;
 /// A long arc takes this many seconds out (and as many back); a shorter one takes proportionally less, never under `ARC_HALF_LEAST` (BC-2).
 const ARC_HALF_FULL: f32 = 20.;
 const ARC_HALF_LEAST: f32 = 10.;

@@ -1,0 +1,11 @@
+{
+  "id": "letsgo_scenery-46",
+  "was": 46,
+  "areas": [
+    "ssanne_exterior",
+    "vermilion"
+  ],
+  "changes": "The S.S. ANNE dock stands in Vermilion's harbour: the town's waterfront behind its gangway, the dock's place read from its warps",
+  "gains": "the S.S. ANNE dock with Vermilion's harbour behind it",
+  "at": 45
+}
