@@ -67,9 +67,9 @@ def test_import_map_empties_the_map_state_before_anything_else():
 KNOWN = {
     ('import_letsgo_field.py', '_DOOR_MAPS'): 'reset when a map begins (reset_map_state)',
     ('import_letsgo_field.py', '_BUILDINGS'): 'reset when a map begins (reset_map_state) and after each model',
-    ('import_letsgo_field.py', '_THING_TRIS'): 'keyed by the fill thing files of the map in its own work folder; cleared after each map (main)',
-    ('import_letsgo_field.py', '_AREA_GROUND'): 'cache of an area file read: the same for every map',
-    ('import_letsgo_field.py', '_AREA_THINGS'): 'cache of an area model read: the same for every map',
+    ('import_letsgo_field.py', '_THING_TRIS'): 'keyed by the fill thing files of the map in its own work folder; emptied after every map (reset_process_state)',
+    ('import_letsgo_field.py', '_AREA_GROUND'): 'cache of an area file read; emptied after every map (reset_process_state)',
+    ('import_letsgo_field.py', '_AREA_THINGS'): 'cache of an area model read; emptied after every map (reset_process_state)',
     ('import_letsgo_field.py', 'SHIPS'): 'a harbour adds its own entry from the fixed entry it is like; read only for that harbour',
     ('area_rules.py', '_STRICT_FILL'): 'set for one call of fill() and reset in its finally',
     ('world_fit.py', '_lattice'): 'cache of a pure function of its argument',
@@ -114,6 +114,40 @@ def written_module_state(path):
 def test_every_module_level_container_a_function_writes_is_listed_with_why_it_is_no_leak():
     found = {(m, n) for m in MODULES for n in written_module_state(m)}
     assert found == set(KNOWN), 'new or gone: %s' % sorted(found ^ set(KNOWN))
+
+
+def test_the_reset_after_a_map_leaves_nothing_a_lone_run_of_the_next_map_would_not_have(tmp_path):
+    import json
+    import gf2glb
+    models = type('M', (), {'cache': {}})()
+    f._DOOR_MAPS['d'] = 'route16'
+    f._BUILDINGS['b'] = (None, [])
+    f._AREA_THINGS[('area05', 'road017_00', (0, 0))] = ([], [])
+    f._AREA_GROUND['area05'] = (1, 2)
+    f._THING_TRIS['t'] = []
+    models.cache[('area05', 'road017_00', (0, 0, 1.0), None)] = {}
+    gf2glb._FITTED['x.lane-route17.gfbmdl'] = {}
+    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+        cache['k'] = 1
+    # the height file a finished map wrote, and the object the process made: the next map reads the file (its numbers are lists, its keys strings)
+    written = {'res': 4, 'cells': {'1': [(1, 2)]}}
+    (tmp_path / 'route16_height.json').write_text(json.dumps(written), encoding='utf-8')
+    made = {'route16': {'res': 4, 'cells': {1: [(1, 2)]}}}
+    f.reset_process_state(models, made, 'route16', str(tmp_path))
+    for holder in (f._DOOR_MAPS, f._BUILDINGS, f._AREA_THINGS, f._AREA_GROUND, f._THING_TRIS, models.cache, gf2glb._FITTED,
+                   gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+        assert not holder
+    assert made == {'route16': json.loads(json.dumps(written))}
+
+
+def test_main_resets_the_process_after_every_map():
+    tree = ast.parse(open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read())
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
+    loops = [n for n in ast.walk(main) if isinstance(n, ast.For) and any(
+        isinstance(st, ast.Assign) and any(isinstance(c, ast.Call) and getattr(c.func, 'id', None) == 'import_map' for c in ast.walk(st)) for st in n.body)]
+    assert len(loops) == 1
+    calls = [getattr(c.func, 'id', None) for st in loops[0].body for c in ast.walk(st) if isinstance(c, ast.Call)]
+    assert 'reset_process_state' in calls and calls.index('import_map') < calls.index('reset_process_state')
 
 
 if __name__ == '__main__':
