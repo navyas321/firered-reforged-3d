@@ -3408,7 +3408,9 @@ def main(romfs, out, work, only=None, log=print):
         return
     maps = world()
     models = Models(romfs, work)
-    if os.environ.get(DOOR_TABLE_ENV):      # a part of a whole run: the door table its parent made (hand_over_doors)
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None:      # a part of a whole run: the door table its parent made (hand_over_doors)
+        if not os.environ.get(DOOR_TABLE_ENV):
+            raise SystemExit(f'field: a part of a whole run has no {DOOR_TABLE_ENV}: the parent hands its door table to every part (hand_over_doors)')
         models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV])
     path = os.path.join(out, 'scenery.json')
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}

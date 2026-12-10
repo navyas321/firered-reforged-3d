@@ -3,7 +3,7 @@ processes (row field-door-candidates-computed-again-in-every-map-process: the 12
 reading every model of the table again for `candidates`).
 
 A made table of made models (no game file is read): `load` and `aparts` are the made models' own; everything else is the importer's code.
-usage: python -I tools/letsgo/test_door_table_handed.py   (or pytest)
+usage: python -m pytest tools/letsgo/test_door_table_handed.py   (test 5 needs pytest)
 """
 import os
 import pickle
