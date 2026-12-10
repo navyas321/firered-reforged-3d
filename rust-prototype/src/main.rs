@@ -942,6 +942,12 @@ fn main() {
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }
+    // FireRed's own part of Setup never made (no battle pictures, music or item pictures): the player is told, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::never_made(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
