@@ -454,6 +454,7 @@ class Model:
         self.lump_cache = {}   # read-only once made: lumps(), lump_tops() and the centres are shared, never changed
         self.near_cache = {}
         self.cand_cache = {}
+        self.flights = set()   # D-1023: the flights (stairsup_N, stairsdown_N) under a kaidan_set, offered as candidates of a room's own stairs
         self.narrow_pairs = set()
         self.narrow_cache = {}
         self.box = None
@@ -1019,15 +1020,15 @@ class Model:
         out.sort()
         return [j for _, j in out], [d for d, _ in out]
 
-    def candidates(self, words, stairs, names=(), device=False, scene=False):
+    def candidates(self, words, stairs, names=(), device=False, scene=False, flights=False):
         """Parts whose name has one of the words (the topmost bone of each match), or that the kind table names for
         this kind of room, with their extents. Worked out once for a set of words; each caller gets its own list."""
-        key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene))
+        key = (tuple(words), bool(stairs), tuple(names), bool(device), bool(scene), bool(flights))
         if key not in self.cand_cache:
-            self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene)
+            self.cand_cache[key] = self.find_candidates(words, stairs, names, device, scene, flights)
         return list(self.cand_cache[key])
 
-    def find_candidates(self, words, stairs, names=(), device=False, scene=False):
+    def find_candidates(self, words, stairs, names=(), device=False, scene=False, flights=False):
         out = []
         bones = self.m["bones"]
         for i, b in enumerate(bones):
@@ -1050,6 +1051,14 @@ class Model:
             if inside and not name.startswith("bm_"):
                 continue
             tk = tokens(name)
+            # D-1023: a stair set (kaidan_set_N, Silph Co.'s 6 x 3.8 x 7 cells) holds single flights (stairsup_N, stairsdown_N); the `dup` rule
+            # below skips them under the set, so only the whole set was a candidate. In a room's own model (flights=True) each flight is one too.
+            if flights and tk & {"stairsup", "stairsdown"} and b["parent"] >= 0 and "kaidan" in tokens(bones[b["parent"]]["name"]):
+                e = self.extent([i])
+                if e:
+                    out.append((0, i, e))
+                    self.flights.add(i)
+                continue
             hit = [w for w in words if w in tk]
             if not hit:
                 continue
@@ -2422,7 +2431,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
-                        cands = mdl.candidates(words, stairs, names, info.get("device", False))
+                        cands = mdl.candidates(words, stairs, names, info.get("device", False), flights=place == "own room" and kind == "stairs")
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
                         # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
@@ -2471,7 +2480,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             way_ok = True
-                            if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
+                            if stairs and not kind.endswith("down") and not kind.startswith("escalator") and bone not in mdl.flights:
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
@@ -2491,6 +2500,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
                                 sq = squeeze(ext_m, q, cells)
+                            if bone in mdl.flights and not sq[2]:
+                                continue  # D-1023: a flight is taken only where it fits the stairs cells (no scaling): the cells that none fits stay as they were
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)

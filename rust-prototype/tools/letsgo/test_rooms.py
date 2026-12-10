@@ -764,6 +764,34 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_stair_sets_flights_are_candidates_of_the_rooms_own_stairs(self):
+        # D-1023, Silph Co. 2F (t011r04/t011r0402_00): kaidan_set_2 holds stairsup_1 and stairsdown_1; with flights=True each flight is a
+        # candidate under the set (the whole set stays one); without it only the whole set is, as before. Another room's stairs never ask.
+        import tempfile
+        R = self.R
+        names = [("root", -1), ("kaidan_set_2", 0), ("kaidan_wall", 1), ("stairsup_1", 1), ("stairsdown_1", 1)]
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "t011r04"))
+            open(os.path.join(romfs, "bin", "field", "model", "t011r04", "t011r0402_00.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": n, "parent": p} for n, p in names], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "t011r04/t011r0402_00")
+            finally:
+                R.gfbmdl.load = real
+
+        def box(x0, x1, y0, y1, z0, z1):
+            cols = {0: [(x0, y0, z0), (x1, y0, z1), (x1, y1, z1)]}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 3)]
+        parts = {2: box(0, 700, -201, 300, -300, 300), 3: box(359, 700, 0, 180, -290, 275), 4: box(0, 340, -201, 60, -300, 301)}
+        parts[1] = parts[2] + parts[3] + parts[4]
+        mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts.get(b, []))]
+        words = list(R.STAIR_WORDS)
+        self.assertEqual([mdl.name(o) for _, o, _ in mdl.candidates(words, True)], ["kaidan_set_2"])
+        found = mdl.candidates(words, True, flights=True)
+        self.assertEqual([mdl.name(o) for _, o, _ in found], ["kaidan_set_2", "stairsup_1", "stairsdown_1"])
+        self.assertEqual({mdl.name(o) for o in mdl.flights}, {"stairsup_1", "stairsdown_1"})
+
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
         # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
