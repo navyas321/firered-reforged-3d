@@ -270,7 +270,7 @@ Remove-Item $mine -Force
     $said = ''
     try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $keepRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $said = "$($_.Exception.Message)" }
     $keptReal = @(Get-ChildItem -LiteralPath $keepRoot -Directory)
-    $wired = $keptReal.Count -eq 1 -and $said.EndsWith("; and in $($keptReal[0].FullName))") -and $said -cmatch 'failed: '
+    $wired = $keptReal.Count -eq 1 -and $said.EndsWith("; and in $($keptReal[0].FullName))") -and $said -cmatch 'failed: ' -and $keptReal[0].Name.StartsWith('run-keep-real-')
     if ($wired) {
         $own = @(Get-ChildItem -LiteralPath $keepRun -File | Where-Object { $_.Name -notmatch '\.failed-' } | Where-Object { $_.Name -like 'team-smoke*' })
         $copies = @(Get-ChildItem -LiteralPath $keptReal[0].FullName -File)

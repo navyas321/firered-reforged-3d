@@ -173,6 +173,7 @@ if ($InPlace) {
     if (!$RunDir) { throw '-InPlace needs -RunDir' }
     $dir = $RunDir
     $game = $Exe
+    $buildName = Split-Path $RunDir -Leaf      # a run in place has no build folder of its own: its run folder names it
 } else {
     # runs/<first 12 of the stamp>[-<changes hash>]: one folder per build.
     $buildName = Get-StampFolder $Commit
@@ -369,9 +370,10 @@ if (!$NoResult) {
 if ($fail) {
     # A rerun writes the logs anew: keep what the failed run printed, and its result, under the time it failed.
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $copyFailed = ''
     foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
-        Copy-Item -Force $f $kept
+        try { Copy-Item -Force $f $kept } catch { $copyFailed += "; the run's file $f could NOT be kept as $kept ($($_.Exception.Message))" }
     }
     # The same files (and the game's crash log) where the next build's run does not remove them: named by build and stamp.
     $keptAlso = ''
@@ -380,14 +382,14 @@ if ($fail) {
         try {
             $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) $keepRoot $buildName $stamp $Name
             $keptAlso = "; and in $keepDir"
-        } catch { $keptAlso = "; its files could NOT be copied to runs-failed: $($_.Exception.Message)" }   # the run's own failure is still the error thrown below
+        } catch { $keptAlso = "; its files could NOT be copied to ${keepRoot}: $($_.Exception.Message)" }   # the run's own failure is still the error thrown below
     }
     # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
     # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a
     # failed assertion): that is a FAILED run, its log kept.
     $memory = ((Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $commitAtEnd -lt 2
     $said = if ($memory) { 'OUT OF MEMORY, not a result' } else { 'failed' }
-    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir$keptAlso)"
+    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir$keptAlso$copyFailed)"
 }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result
