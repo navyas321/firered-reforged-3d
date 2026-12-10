@@ -47,12 +47,22 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
     return gf2glb.convert(*args, **kwargs)
+
+
+def without_meshes(path, info):
+    """A scene file the drop rule emptied (`info['meshes']` 0) is not a scene: the game never fits a root with no mesh (scenery_fit::fit),
+    so it would wait for it for ever (route18_4.glb, "(not fitted)", scenery_loaded.rs). The file is removed; the caller lists none."""
+    if info['meshes'] != 0:
+        return False
+    os.remove(path)
+    return True
 
 
 SCALE = 0.01
@@ -299,27 +309,87 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
-def blend_edges(fm, grid, res, residuals, rows=3):
-    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
-    nearest it, so no step is left at any seam."""
-    H, W = len(grid), len(grid[0])
+def blend_at(fm, residuals, x, z, rows=3):
+    """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
+    residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
+    from that edge in tiles; nothing at d >= rows. A point past the edge (d < 0: a piece that runs on beyond the map) takes d = 0, the
+    edge's own full residual, so the blend is continuous across the edge. blend_edges adds this to every sample of the height map; D-1016:
+    a ground piece's vertex in the band gets the same number."""
+    total = 0.0
     for c, cells in residuals:
         cells = sorted(cells)
-        def at(k):
-            # The residual along the edge, between the cells' middles (the end cells' beyond them).
-            if k <= cells[0][0]:
-                return cells[0][1]
+        d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
+        if d >= rows:
+            continue
+        k = x if c['direction'] in ('up', 'down') else z
+        # The residual along the edge, between the cells' middles (the end cells' beyond them).
+        if k <= cells[0][0]:
+            r = cells[0][1]
+        else:
+            r = cells[-1][1]
             for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
                 if k <= k1:
-                    return r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
-            return cells[-1][1]
+                    r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
+                    break
+        total += r * (1 - max(d, 0.0) / rows)
+    return total
+
+
+def blend_edges(fm, grid, res, residuals, rows=3):
+    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
+    nearest it, so no step is left at any seam (blend_at, one connection after the other, each rounded as it is added)."""
+    H, W = len(grid), len(grid[0])
+    for c, cells in residuals:
         for j in range(H):
             for i in range(W):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
-                if d < rows:
-                    r = at(x if c['direction'] in ('up', 'down') else z)
-                    grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
+                add = blend_at(fm, [(c, cells)], x, z, rows)
+                if add:
+                    grid[j][i] = round(grid[j][i] + add, 3)
+
+
+def ground_material(name, cave=False):
+    """D-1016: a ground, paving, grass or soil piece (the table of material kinds, letsgo_kinds.json; a cave's own rows first, as everywhere
+    else): not a cliff or rock, not a thing."""
+    return scenery_kinds.kind(name, cave) in ('ground', 'paving')
+
+
+def neighbour_ground_squares(fm, maps, made):
+    """D-1016 (a): where the map that holds a cell draws its ground. The squares (x0, x1, z0, z1; tile units, a cell's middle at a whole
+    number, so every side is a half) of the cells of each neighbour made BEFORE this map (`made`: its height file; R1) that the game draws
+    the ground of (every sample of the cell is a hole of the neighbour's own model, or the neighbour has no `holes`: all its ground is the
+    game's), put in this map's frame by the connection's offset. A neighbour that is not made, or whose cell has any sample of its own
+    model's ground, gives no square there: this map's piece stays, so the cut opens no hole. Cells that touch are joined into rectangles."""
+    wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
+    cells = set()
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        if nb is None:
+            continue
+        wb, hb = len(maps[c['map']]['tiles'][0]), len(maps[c['map']]['tiles'])
+        res, holes, off = nb['res'], nb.get('holes'), c['offset']
+        for zb in range(hb):
+            for xb in range(wb):
+                if holes and not all(holes[zb * res + q][xb * res + p] == '1' for q in range(res) for p in range(res)):
+                    continue
+                cells.add({'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']])
+    rows = {}
+    for x, z in sorted(cells, key=lambda q: (q[1], q[0])):
+        runs = rows.setdefault(z, [])
+        if runs and runs[-1][1] == x - 1:
+            runs[-1][1] = x
+        else:
+            runs.append([x, x])
+    out = []       # (x0, x1, z0, z1) in cells, the last row open to grow
+    for z in sorted(rows):
+        for x0, x1 in rows[z]:
+            for sq in out:
+                if sq[0] == x0 and sq[1] == x1 and sq[3] == z - 1:
+                    sq[3] = z
+                    break
+            else:
+                out.append([x0, x1, z, z])
+    return [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in out]
 
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
@@ -1217,6 +1287,9 @@ class ModelRecord(dict):
     file, the same as the first read made them (the record itself, its doors and its file in the work folder stay)."""
 
     def __missing__(self, key):
+        if key in ('tmp', 'texdir'):      # a record handed over with the door table (Models.stand_in): its file and pictures are made when first asked for
+            self.models.realise(self)
+            return dict.__getitem__(self, key)
         if key not in HEAVY:
             raise KeyError(key)
         if key == 'aparts':
@@ -1233,6 +1306,7 @@ class Models:
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
     @step_clock.startup('texture export')
     def texdir(self, area):
@@ -1255,10 +1329,45 @@ class Models:
             open(rec['tmp'], 'wb').write(mdl)
             rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
             self.cache[key] = rec
-            # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in rec['doors']:
-                d['kind'] = wall_kind(d, self.aparts(rec))
+            self.door_kinds(rec)
         return self.cache[key]
+
+    def door_kinds(self, rec):
+        """A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls."""
+        for d in rec['doors']:
+            d['kind'] = wall_kind(d, self.aparts(rec))
+
+    def doors_of(self, area, name, root):
+        """What `get` then `lighten` leave of a model for a stand-in candidate, made without keeping the model, its file or its pictures:
+        {'doors': the doors with their kinds, 'boxes': the boxes of its parts, None when it has no door}."""
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None)
+        rec.models = self
+        self.load(rec)
+        rec['doors'] = world_fit.doors(rec['wparts'])
+        self.door_kinds(rec)
+        return dict(doors=rec['doors'], boxes=self.boxes(rec) if rec['doors'] else None)
+
+    def stand_in(self, area, name, root):
+        """`get` for a model read only as a stand-in's door (candidates): when the door table was handed over, a record made from it, with
+        no model read; its file and pictures, and its vertices, are made when something asks for them (what a drawn building needs)."""
+        key = (area, name, root, None)
+        if self.handed is None or key in self.cache:
+            return self.get(area, name, root)
+        if key[:3] not in self.handed:
+            raise KeyError('the model %s/%s at %s is not in the door table handed over by this run' % (area, name, root))
+        h = self.handed[key[:3]]
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None, doors=h['doors'])
+        rec.models = self
+        if h['boxes'] is not None:
+            rec['boxes'] = h['boxes']
+        self.cache[key] = rec
+        return rec
+
+    def realise(self, rec):
+        """The file in the work folder and the pictures of a record made by stand_in, as `get` makes them."""
+        rec['tmp'] = os.path.join(self.work, rec['name'] + '.gfbmdl')
+        open(rec['tmp'], 'wb').write(self.load(rec))
+        rec['texdir'] = self.texdir(rec['area'])
 
     def load(self, rec):
         """Read a record's model from the game's file: its m, placed and wparts. Returns the model file's bytes."""
@@ -1333,7 +1442,7 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
             if (r['area'] in areas) == same:
                 ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
                 fresh = ckey not in models.cache
-                rec = models.get(*ckey)
+                rec = models.stand_in(*ckey)
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
                 if fresh:
                     # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
@@ -2045,6 +2154,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
     bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
+    band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     map_offset = 0.0
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset only, never the ground's per-sample change
     if firered:
@@ -2081,6 +2191,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
+        band_residuals = residuals
         soften_edges(fm, grid, res, maps, made, log=log)
         if cave and MAPS.get(mid, {}).get('terraced'):
             snap_wall_foot(fm, grid, res, log=log)      # MC-11
@@ -2367,6 +2478,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
     clock.mark('buildings')
+    edge_squares = neighbour_ground_squares(fm, maps, made)      # D-1016 (a)
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -2524,8 +2636,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
+        # D-1016 (a): the ground pieces of this model are cut exactly at the map's edge over every cell its neighbour draws the ground of (tile
+        # = model * SCALE + root: the cut is made in the model's own units, as a ladder's opening is). (b): its ground pieces in the band take the blend.
+        cuts = list(md.get('open_cut') or [])
+        if not md['cave']:
+            fs, fx, fz = Fraction(SCALE), Fraction(tx), Fraction(tz)
+            cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
+        cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
+                      if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
+        band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
-                              open_cut=md.get('open_cut'), cut_ground=(lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave))) if md.get('open_cut') else None,
+                              open_cut=cuts, cut_ground=cut_ground,
+                              band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
@@ -2549,6 +2671,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                if without_meshes(dst, info):
+                    log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
+                    continue
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
@@ -3427,6 +3552,31 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
+
+
+@step_clock.startup('door table')
+def door_table(models):
+    """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
+    {(area, model, root): Models.doors_of}. One model read at a time."""
+    keys = {(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows}
+    return {k: models.doors_of(*k) for k in sorted(keys)}
+
+
+def hand_over_doors(romfs, work, log=print):
+    """Once per run, before its part processes start: the door table is computed here and written to this run's work folder, and the
+    part processes (which inherit this environment) read it from there. Each part used to read every model of the table for it
+    (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
+    process's environment: no part reads a file an earlier run left."""
+    table = door_table(Models(romfs, work))
+    path = os.path.join(work, 'door-table.bin')
+    door_table_file.write(path, table)
+    os.environ[DOOR_TABLE_ENV] = path
+    log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
+    log(step_clock.startup_line())
+    return path
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -3466,6 +3616,7 @@ def main(romfs, out, work, only=None, log=print):
         # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
         parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
         count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
+        hand_over_doors(romfs, work, log=log)
         if count <= 1:
             done = 0
             for part in parts:
@@ -3490,6 +3641,10 @@ def main(romfs, out, work, only=None, log=print):
         return
     maps = world()
     models = Models(romfs, work)
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None:      # a part of a whole run: the door table its parent made (hand_over_doors)
+        if not os.environ.get(DOOR_TABLE_ENV):
+            raise SystemExit(f'field: a part of a whole run has no {DOOR_TABLE_ENV}: the parent hands its door table to every part (hand_over_doors)')
+        models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV])
     path = os.path.join(out, 'scenery.json')
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
