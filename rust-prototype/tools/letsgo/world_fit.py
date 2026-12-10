@@ -205,6 +205,28 @@ def entries(fm, maps):
     return out
 
 
+# pokefirered include/constants/metatile_behaviors.h:74-77: the arrow warps, each with the step that takes one through it.
+ARROW_WARP_STEP = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
+
+
+def cave_exits(fm, maps, cave_maps):
+    """stills10-diglett-entrances-sealed: a cave's ways out FireRed draws in its own wall: each warp on an arrow-warp cell (MB_*_ARROW_WARP) to a
+    map that is no floor of a cave (`cave_maps`, nor one FireRed calls underground). Each is an entry of kind 'cave' whose cell is the wall cell
+    the arrow walks one into (FireRed's exit tiles: the Diglett's Cave entrances' (4, 7)), so the cave mouth stands in that wall and opens onto
+    the warp cell. Each: dict(at, cells, map, kind, warp)."""
+    w = len(fm['tiles'][0])
+    out = []
+    for wp in fm['warps']:
+        x, z = wp['at']
+        step = ARROW_WARP_STEP.get(fm['behaviors'][z * w + x])
+        to = maps.get(wp['map'], {})
+        if step is None or wp['map'] in cave_maps or to.get('map_type') == 'MAP_TYPE_UNDERGROUND':
+            continue
+        cell = (x + step[0], z + step[1])
+        out.append(dict(at=cell, cells=[cell], map=wp['map'], kind='cave', warp=(x, z)))
+    return out
+
+
 def entry_tiles(fm, maps):
     """Where FireRed's entries are (the middle of each entry's cells)."""
     return [e['at'] for e in entries(fm, maps)]

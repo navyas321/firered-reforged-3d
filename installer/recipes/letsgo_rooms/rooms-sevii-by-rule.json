@@ -1,0 +1,28 @@
+{
+  "id": "rooms-sevii-by-rule",
+  "areas": [
+    "trainer_tower_lobby",
+    "trainer_tower_1f",
+    "trainer_tower_2f",
+    "trainer_tower_3f",
+    "trainer_tower_4f",
+    "trainer_tower_5f",
+    "trainer_tower_6f",
+    "trainer_tower_7f",
+    "trainer_tower_8f",
+    "trainer_tower_roof",
+    "one_island_center",
+    "resort_gorgeous_house",
+    "celadon_game_corner",
+    "celadon_condo_roof",
+    "pokemon_mansion_1f",
+    "pokemon_mansion_2f",
+    "pokemon_mansion_b1f",
+    "pokemon_tower_1f",
+    "rocket_hideout_b3f",
+    "ssanne_1f_corridor"
+  ],
+  "changes": "the Trainer Tower on Seven Island (its lobby, its eight floors and its roof), One Island's Pokémon Center and the Resort Gorgeous house on Five Island with Let's Go's furniture, floor and walls; stairs climbed from the side (the Trainer Tower's, the Celadon Game Corner's and Condominiums roof's, Pokémon Mansion's, the Pokémon Tower 1F's, the Rocket Hideout's and the S.S. ANNE 1F corridor's) face the way FireRed takes them, off the cells one walks on, the cells of their picture that are no step drawn as wall",
+  "gains": "the Trainer Tower, One Island's Pokémon Center and the Resort Gorgeous house as real rooms",
+  "at": 24
+}

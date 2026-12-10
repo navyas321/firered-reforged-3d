@@ -1,0 +1,7 @@
+{
+  "id": "pokedex-area-page",
+  "areas": "all",
+  "changes": "The POKéDEX's AREA map, its markers and its AREA UNKNOWN ellipse, as FireRed draws them",
+  "gains": "the POKéDEX's AREA map",
+  "at": 8
+}

@@ -6918,6 +6918,8 @@ pub(super) struct Replay {
     started: bool,
     path: std::path::PathBuf,
     scene: bool,
+    /// The frames in which nothing was loading: `frame` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
 }
 impl Replay {
     pub fn new(active: bool, path: std::path::PathBuf, scene: bool) -> Self {
@@ -6928,6 +6930,7 @@ impl Replay {
             started: false,
             path,
             scene,
+            clock: Default::default(),
         }
     }
 }
@@ -6938,12 +6941,21 @@ pub(super) fn replay(
     session: Res<Session>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
+    server: Option<Res<AssetServer>>,
+    residency: Option<Res<super::models::SceneResidency>>,
+    roots: Query<&SceneRoot>,
+    people: Query<&super::models::Character>,
 ) {
     if !replay.active {
         return;
     }
-    replay.frame += 1;
     keys.reset_all();
+    // The bounds below count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    let loading = super::smoke_clock::pending(server.as_deref(), residency.as_deref(), &roots, &people);
+    if !replay.clock.counts(loading, "scene files and people") {
+        return;
+    }
+    replay.frame = replay.clock.counted;
     if replay.frame > 600 {
         let _ = crate::smoke_report::write(&replay.path, "{\"passed\":false,\"reason\":\"timeout\"}");
         replay.active = false;
