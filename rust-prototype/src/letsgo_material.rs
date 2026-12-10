@@ -1015,6 +1015,11 @@ pub(super) fn arrived_with_chain(
         if again && !lg_images.from_file.contains(id) {
             continue;
         }
+        // `images` has already given this picture its chain (done, and not from its file): an `Added` read after that is not a chain that
+        // came in the file (a fast task pool gives the chain back in the frame the event is first seen, before this system runs).
+        if !again && lg_images.done.contains(id) && !lg_images.from_file.contains(id) {
+            continue;
+        }
         let from_glb = server.get_path(*id).is_some_and(|p| {
             p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
         });
