@@ -186,7 +186,7 @@
   {"map": "SafariZone_SecretHouse", "letsgo": "s001r01/s001r0101_00", "building": "house", "turned": true, "rule": "tileset:secondary/safari_zone_building"},
   {"map": "SaffronCity_Gym", "letsgo": "t011gym/t011gym01_00", "building": "gym", "turned": true, "rule": "gym"},
   {"map": "SilphCo_Elevator", "letsgo": "t011r04/t011r0401_00", "building": "other", "turned": true, "rule": "lift"},
-  {"map": "CinnabarIsland_Gym", "letsgo": "t009gym/t009gym01_00", "building": "gym", "turned": true, "status": "the quiz gates (kind gate: blocked as shipped, opened by the quiz scripts' setmetatile) need a piece that opens with its quiz, as the Vermilion Gym's beams switch off (find cinnabar-gym-quiz-gates-open-with-the-qu); the stand-in stays", "rule": "gym"},
+  {"map": "CinnabarIsland_Gym", "letsgo": "t009gym/t009gym01_00", "building": "gym", "turned": true, "rule": "gym"},
   {"map": "OneIsland_Harbor", "letsgo": "t011g01/t011g0101_00", "building": "gate", "turned": true, "rule": "tileset:secondary/island_harbor"},
   {"map": "OneIsland_House1", "letsgo": "t006r02/t006r0201_00", "building": "house", "turned": true, "rule": "tileset:secondary/generic_building_2"},
   {"map": "OneIsland_House2", "letsgo": "t006r02/t006r0201_00", "building": "house", "turned": true, "rule": "tileset:secondary/generic_building_2"},
