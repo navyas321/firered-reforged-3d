@@ -112,6 +112,20 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The BIKE VOUCHER from the Fan Club's chairman",
+    "map": "vermilion_fan_club",
+    "result": "in order",
+    "who": "Chairman",
+    "why": "a branch that does something needs no state"
+  },
+  {
+    "beat": "The BICYCLE from Cerulean's bike shop",
+    "map": "cerulean_bike_shop",
+    "result": "in order",
+    "who": "Clerk",
+    "why": "set by the beat \"The BIKE VOUCHER from the Fan Club's chairman\""
+  },
+  {
     "beat": "Route 9's Cut tree cut",
     "map": "route9",
     "result": "no gated branch",
