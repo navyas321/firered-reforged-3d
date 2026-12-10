@@ -2131,6 +2131,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                       row=dict(map=mid, model=donor[1], area=donor[0], root=[sea_root[0], sea_root[1]], band=[0, w, 0, h], cave=False))]
         log(f'{mid}: Sevii island, no model of its own: {donor[0]}/{donor[1]} stands in'
             + (f', on the sea {sea[0]}/{sea[1]} laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-B)' if sea else ', no water (SV-B)'))
+    # Route 19 (stand_in.SEAS): a map with a model of its own whose model draws no sea lies on the sea its SEAS row names, laid where that sea
+    # covers every water cell of the map (sevii_sea, the SV-8 search); the sea is the one water over FireRed's water cells (the beds below).
+    laid_sea = None
+    if mid in stand_in.SEAS and md_list:
+        sea, sea_root = sevii_sea(mid, fm, models, md_list[0]['area'])
+        if sea:
+            laid_sea = sea
+            for k, md in enumerate(md_list):
+                md['seas'] = [sea] if k == 0 else []
+                md['sea_root'] = sea_root
+            log(f'{mid}: no sea in its own model: it lies on the sea {sea[0]}/{sea[1]} laid at ({sea_root[0]:g}, {sea_root[1]:g}) (SV-8)')
     cave = any(md['cave'] for md in md_list)
     closed = set()
     if cave:
@@ -2257,7 +2268,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bridge_cells = set()
     for md in md_list:
         bridge_cells |= bridge_footprint(models.aparts(md['bridge_rec']), md['bridge_skip'])
-    dry = set(W_cells) if not firered or stand else set()
+    dry = set(W_cells) if not firered or stand or laid_sea else set()
     model_wet = set()
     for md in md_list:
         mask = terrain.water_mask([md['rec']['m']], md['root'], w, h, md['res'])
@@ -2270,7 +2281,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     pond_cells = set()
     if dry and not cave and not firered:
         pond_cells = set(dry)
-        for md in md_list:
+        for md in ([] if laid_sea else md_list):      # a laid sea covers every water cell (sevii_sea): all of them are bed cells, none is left to the area's own water
             for name in water_files(models.field, md['area']):
                 rec = models.get(md['area'], name, md['root'])
                 mask = terrain.water_mask([rec['m']], md['root'], w, h, md['res'], keep=drawn_wet)
@@ -2284,7 +2295,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     for i in range(max(0, cx * res_ - 1), min(w * res_, (cx + 1) * res_ + 1)):
                         near[j][i] = True
             reshaped = near if reshaped is None else [[a or b for a, b in zip(ra, rb)] for ra, rb in zip(reshaped, near)]
-        log(f"{mid}: FireRed water cells Let's Go leaves dry become ponds (CE-5): {len(pond_cells)}")
+        log(f"{mid}: FireRed water cells Let's Go leaves dry become " + ('a bed under the laid sea (SV-8)' if laid_sea else 'ponds (CE-5)') + f": {len(pond_cells)}")
     inside = lambda c: -0.5 <= c[0] <= w - 0.5 and -0.5 <= c[1] <= h - 0.5
     ladders_kept, ladder_cells, open_cells = [], set(), set()
     entries_out, report = [], dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[],
@@ -2665,12 +2676,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if dry or under_bridge:
         for md in md_list or stand:
             for area_, name in md['seas'] if 'seas' in md else [(md['area'], n) for n in water_files(models.field, md['area'])]:
-                rec = models.get(area_, name, md['root'])
-                tx, tz = md['root'][0], md['root'][1]
+                root_ = md.get('sea_root', md['root'])      # a laid sea has a root of its own (sevii_sea)
+                rec = models.get(area_, name, root_)
+                tx, tz = root_[0], root_[1]
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
@@ -2680,7 +2692,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 lvl = _sea_level(dst, mid)
                 if lvl is not None:
                     sea_levels.append(lvl)
-    if stand and W_cells:
+    if (stand or laid_sea) and W_cells:
         # SV-8 measured: the sea's own level against FireRed's ground at the map's water cells and on the cells one walks on beside them
         under = [terrain.sample(res, grid, x, z) for x, z in W_cells]
         shore = [terrain.sample(res, grid, x2, z2) for x, z in W_cells for x2, z2 in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1))
@@ -2729,7 +2741,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # sea is the one surface over FireRed's water cells, as a harbour's is: no pond is written and the cells' ground goes down to a bed under
     # the sea's level. (With the ground left at FireRed's level the game's floor, drawn under the height map, lay over the sea: Treasure
     # Beach's sea showed the floor's cliff picture.)
-    on_sea = bool(stand) and bool(stand[0]['seas'])      # (not `sevii_sea`: that local name would hide the function, read above for every island)
+    on_sea = (bool(stand) and bool(stand[0]['seas'])) or bool(laid_sea)      # (not `sevii_sea`: that local name would hide the function, read above for every island)
     has_sea = (not firered) and mid in HARBOUR_MAPS and any(water_files(models.field, md['area']) for md in md_list)      # D-629: the harbour maps' rule only
     pond_count = len(ponds)
     if on_sea:
