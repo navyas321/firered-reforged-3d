@@ -1506,6 +1506,16 @@ impl Side {
     }
 }
 
+/// The kind the plan names a piece by. A stairs the table calls plain "stairs" goes a way (`plan`: FireRed's own directional stair-warp behaviours
+/// leading onto it, D-965), so the plan names it "stairs up" or "stairs down": the importer takes its stairs kinds and groups from the plan and
+/// derives no direction of its own. A room the newest release shipped keeps its plan as shipped (RC-24), so its pieces keep their kind.
+fn plan_kind(p: &Piece, released: bool) -> String {
+    match (p.kind.as_str(), p.stairs) {
+        ("stairs", Some((up, _))) if !released => if up { "stairs up" } else { "stairs down" }.to_string(),
+        _ => p.kind.clone(),
+    }
+}
+
 /// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
 /// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
 /// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
@@ -1532,7 +1542,7 @@ pub fn plans_json(world: &crate::World) -> String {
                     size[1] += steps as f32;
                 }
                 serde_json::json!({
-                    "kind": p.kind,
+                    "kind": plan_kind(p, r.released),
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
                     "side": side.name(),
                     "size": [round(size[0]), round(size[1])],
@@ -3455,6 +3465,32 @@ mod tests {
         }
         assert!(plan(&m).missing.is_empty(), "every set metatile has a row: {:?}", plan(&m).missing);
         assert!(built(&m));
+    }
+
+    /// D-965: the plan names a stairs piece by the way FireRed's directional stair warps onto it go (`plan`), not "stairs": Rocket Hideout B1F's three
+    /// flights are one up (the warp at (12, 2), 0x6D, to the Game Corner) and two down (the warps at (17, 2) and (15, 30), 0x6E, to B2F); a room
+    /// the newest release shipped keeps the kind its pinned plan has.
+    #[test]
+    fn the_plan_names_each_stairs_up_or_down_by_its_warps() {
+        let w = world();
+        let plans: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let stairs = |room: &str| -> Vec<(String, Vec<[i64; 2]>)> {
+            plans["rooms"][room].as_array().unwrap().iter().filter(|p| p["kind"].as_str().unwrap().starts_with("stairs")).map(|p| {
+                (p["kind"].as_str().unwrap().to_string(), p["cells"].as_array().unwrap().iter().map(|c| [c[0].as_i64().unwrap(), c[1].as_i64().unwrap()]).collect())
+            }).collect()
+        };
+        let b1f = stairs("RocketHideout_B1F");
+        let at = |x: i64, z: i64| b1f.iter().find(|(_, cells)| cells.contains(&[x, z])).map(|(k, _)| k.as_str());
+        assert_eq!((at(10, 2), at(18, 2), at(16, 30)), (Some("stairs up"), Some("stairs down"), Some("stairs down")));
+        assert!(b1f.iter().all(|(k, _)| k != "stairs"), "no plain stairs piece is left in B1F: {b1f:?}");
+        let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        assert!(!released.is_empty(), "the newest release shipped rooms as built");
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        for m in released {
+            assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
+            assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
+            assert_eq!(plans["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
+        }
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).

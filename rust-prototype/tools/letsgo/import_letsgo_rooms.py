@@ -96,6 +96,40 @@ def building_of(folder):
 
 # ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
 
+def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
+    """D-965: a stairs the kind table calls plain "stairs" goes a way, and rooms.rs plan() says which (FireRed's own directional stair-warp
+    behaviours leading onto it): the plan names each such piece "stairs up" or "stairs down" (room-plans.json). The room's stairs cells that a
+    directed plan piece stands on become that kind's group; no direction is derived here. A group the plan leaves "stairs" (no stair warp onto
+    it: set dressing) stays. `kinds`, `groups` and `with_tops` are room_kinds' results and are changed in place."""
+    if "stairs" not in groups:
+        return
+    pieces = [(p["kind"], {tuple(c) for c in p["cells"]}, tuple(p["size"])) for p in laid if p["kind"] in ("stairs up", "stairs down")]
+    keep = []
+    for g in groups["stairs"]:
+        ways = {k for k, cells, _ in pieces if cells & g}
+        if len(ways) > 1:
+            raise ValueError(f"stairs: the flight at {sorted(g)[:3]}... is in plan pieces of both {sorted(ways)}")
+        if not ways:
+            keep.append(g)
+            continue
+        k = ways.pop()
+        groups.setdefault(k, []).append(g)
+        # The flight's tops are the cells of its own group and the cells FireRed draws in the row above it: the same rule the box builder
+        # reads (a cell (x, z - 1) above a group cell (x, z) in `with_tops`, "the tops FireRed draws in the wall row above the group").
+        # ("stairs" is in `groups`, so room_kinds' `with_tops` holds its cells too: a missing entry would be a fault of room_kinds, named by the KeyError)
+        with_tops.setdefault(k, set()).update(c for c in with_tops["stairs"] if c in g or (c[0], c[1] + 1) in g)
+    # Each directed kind's size is its plan's: the largest piece the plan lays of that kind (the plan's own size, in its side's frame); tall as the
+    # stairs of the table are.
+    for k in {k for k, _, _ in pieces if k in groups}:
+        w, d = max((size for kk, _, size in pieces if kk == k), key=lambda z: z[0] * z[1])
+        kinds[k] = (w, d, kinds["stairs"][2])
+    if keep:
+        groups["stairs"] = keep
+    else:
+        del groups["stairs"], kinds["stairs"]
+        with_tops.pop("stairs", None)
+
+
 # MB_COUNTER (pokefirered include/constants/metatile_behaviors.h:91; MetatileBehavior_IsCounter, src/metatile_behavior.c:390-396; used by
 # GetInteractedObjectEventScript, src/field_control_avatar.c:432-446): the cell one talks across to the person behind it.
 MB_COUNTER = 0x80
@@ -2318,9 +2352,12 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: not in the game's world import; not built")
             continue
         kinds, missing = room_kinds(fr, table, rooms_data["corrections"])
+        if name not in plans:
+            raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
+        stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
-        laid = plans.get(name, [])
+        laid = plans[name]
         # RC-19: every piece of a kind is squeezed within the bound, not only the largest: the size of each, in its own side's frame.
         wants_of = {}
         for p in laid:
