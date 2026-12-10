@@ -288,11 +288,16 @@ impl Floor {
     }
 }
 
-/// The floor as the game plays it: the world with the floor's boulders back among the map's people (the game moves them as the field's actors do:
-/// a pushed one is on its new cell from the first frame, one that comes to rest on a hole is gone), and the player on `from` with STRENGTH on.
+/// The floor as the game plays it: the people of the floor are the field's own (`Actors`, loaded from the importer's real `Data`, with the floor's boulders
+/// among them); the player is `Game`, with STRENGTH on. A key into a boulder begins the push (`Game::push_boulder`), the field's `Actors::push_boulder`
+/// walks the boulder its stride, `boulders_through_holes` and `advance_falls` take one that rests on a hole, and `Actors::sync` is what the world's
+/// people (the player's collision) are made from, as the field does each frame.
 pub struct Real {
     pub world: World,
     pub game: Game,
+    pub actors: crate::actors::Actors,
+    state: crate::core::State,
+    scripts: crate::field::Data,
     id: String,
 }
 
@@ -313,26 +318,32 @@ fn settle(g: &mut Game, w: &World) {
 
 impl Real {
     pub fn new(floor: &Floor, world: &World, from: Cell) -> Self {
+        use crate::actors::{Actors, Data};
+        let (data, scripts, core) = (Data::source(), crate::field::Data::source(), crate::core::Data::source());
+        let state = crate::core::State::new(&core, 5, 6);
         let mut w = world.clone();
-        let template = world.maps.iter().flat_map(|m| m.npcs.iter()).find(|n| n.script == "EventScript_StrengthBoulder").cloned().expect("a boulder in the world");
-        let m = w.maps.iter_mut().find(|m| m.id == floor.id).unwrap();
-        // The rocks, trees and item balls are the player's to clear with his moves and the scripts (ROCK SMASH, CUT, the pick-up), which are not ticks:
-        // the plan clears each as soon as he can reach it, so here they are out of the way from the start, and the walks and pushes are the game's.
+        // The map's people as the field loads them, then the floor's own boulders in place of the map's: the rocks, trees and item balls are the player's to
+        // clear with his moves and the scripts (ROCK SMASH, CUT, the pick-up), which are not ticks: the plan clears each as soon as he can reach it, so here they
+        // are out of the way from the start, and the walks and pushes are the game's.
+        let mut actors = Actors::default();
+        actors.load(&data, &floor.id, &state, &[]).unwrap_or_else(|e| panic!("{}: the floor's people do not load: {e}", floor.id));
+        let template = data.maps[&floor.id].objects.iter().find(|o| crate::mew_truck::is_pushable_script(&o.script)).cloned().unwrap_or_else(|| panic!("{}: the floor has no boulder", floor.id));
         let gone: Vec<Cell> = floor.breakable.iter().map(|b| b.0).collect();
-        m.npcs.retain(|n| !n.pushable() && !gone.contains(&n.at));
-        for (c, e) in &floor.boulders {
-            let mut n = template.clone();
-            n.at = *c;
-            n.elevation = *e;
-            n.invisible = false;
-            n.leaving = None;
-            m.npcs.push(n);
+        actors.actors.retain(|a| !crate::mew_truck::is_pushable_script(&a.object.script) && !gone.contains(&a.at));
+        let first = actors.actors.iter().map(|a| a.object.local_id).max().unwrap_or(0) + 1;
+        for (i, (c, e)) in floor.boulders.iter().enumerate() {
+            let mut object = template.clone();
+            object.at = *c;
+            object.elevation = *e;
+            object.local_id = first + i as u16;
+            actors.push_actor(object, true, true);
         }
+        actors.sync(&mut w, &state);
         let mut game = Game::new(&w, &floor.id);
         game.position = from;
         game.elevation = floor.start(from).2;
         game.strength = true;
-        Real { world: w, game, id: floor.id.clone() }
+        Real { world: w, game, actors, state, scripts, id: floor.id.clone() }
     }
     /// One key press as the player makes it: a press that only turns him is pressed again.
     fn step(g: &mut Game, w: &World, d: Cell) {
@@ -377,34 +388,49 @@ impl Real {
             self.game.pending_push = None;
         }
     }
-    /// Walks to the cell behind the boulder at `at` and pushes it the way `d`: the key into the boulder starts the push (`Game::push_boulder`), and
-    /// the field's part is done as `Actors::push_boulder` and `boulders_through_holes` do it. Panics with the reason when he cannot.
-    pub fn push(&mut self, at: Cell, d: Cell) {
+    /// Walks to the cell behind the boulder at `at` and pushes it the way `d`: the key into the boulder begins the push (`Game::push_boulder`), the field's
+    /// `Actors::push_boulder` walks the boulder its stride (`PUSH_FRAMES`, each frame the game's and the field's tick), one at rest on a hole falls through
+    /// (`boulders_through_holes`, `advance_falls`), and the world's people are made again from the field's (`Actors::sync`). Returns the cell of the boulder
+    /// that went down a hole, if one did. Panics with the reason when he cannot push, or when the field has no boulder at rest where he pushes.
+    pub fn push(&mut self, at: Cell, d: Cell) -> Option<Cell> {
         let stand = at.offset(Cell(-d.0, -d.1));
         let keys = self.walk(&|g| g.map == self.id && g.position == stand).unwrap_or_else(|| panic!("{}: no way to {stand:?} to push the boulder at {at:?} {d:?}, from {:?}", self.id, self.game.position));
         self.press_keys(&keys);
-        for _ in 0..4 {
-            self.game.tick(&self.world, Input { direction: Some(d), run: false, interact: false });
-            if let Some((cell, way)) = self.game.pending_push.take() {
-                assert_eq!((cell, way), (at, d), "{}: the push begun is not the one planned", self.id);
-                let m = self.world.maps.iter_mut().find(|m| m.id == self.id).unwrap();
-                let to = at.offset(d);
-                let fell = m.behavior(to) == MB_FALL_WARP;
-                let i = m.npcs.iter().position(|n| n.pushable() && n.at == at).expect("the boulder is there");
-                if fell {
-                    m.npcs.remove(i);
-                } else {
-                    m.npcs[i].at = to;
-                }
-                settle(&mut self.game, &self.world);
-                return;
-            }
-            settle(&mut self.game, &self.world);
+        // A key that only turns him toward the boulder (the game's turn on the spot) is one press; the next is the key into it.
+        if self.game.facing != d {
+            press(&mut self.game, &self.world, d);
         }
-        panic!("{}: walking {d:?} at {stand:?} did not push the boulder at {at:?}", self.id);
+        self.game.tick(&self.world, Input { direction: Some(d), run: false, interact: false });
+        let (cell, way) = self.game.pending_push.take().unwrap_or_else(|| panic!("{}: the key {d:?} at {stand:?} did not begin a push of the boulder at {at:?}", self.id));
+        assert_eq!((cell, way), (at, d), "{}: the push begun is not the one planned", self.id);
+        assert!(self.actors.push_boulder(cell, way), "{}: the field has no boulder at rest on {cell:?} to push {way:?}", self.id);
+        let before: Vec<u16> = self.boulder_ids();
+        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+            self.game.tick(&self.world, Input::default());
+            self.actors.tick(&self.scripts, &mut self.game, &crate::actors::Around { world: &self.world, frozen: false, selected: 0 }).unwrap_or_else(|e| panic!("{}: the field's people stopped: {e}", self.id));
+        }
+        self.actors.boulders_through_holes(&self.world);
+        for _ in 0..crate::actors::BOULDER_FALL_FRAMES {
+            self.actors.advance_falls();
+        }
+        self.actors.sync(&mut self.world, &self.state);
+        settle(&mut self.game, &self.world);
+        let after = self.boulder_ids();
+        let gone: Vec<u16> = before.iter().copied().filter(|id| !after.contains(id)).collect();
+        assert!(gone.len() <= 1, "{}: one push takes at most one boulder down", self.id);
+        gone.first().map(|id| self.actors.actors.iter().find(|a| a.object.local_id == *id).expect("the fallen boulder is still among the field's people").at)
+    }
+    fn boulder_ids(&self) -> Vec<u16> {
+        self.actors.actors.iter().filter(|a| a.present && crate::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.object.local_id).collect()
+    }
+    /// The cells the boulders stand on, sorted.
+    pub fn boulder_cells(&self) -> Vec<Cell> {
+        let mut cells: Vec<Cell> = self.actors.actors.iter().filter(|a| a.present && crate::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.at).collect();
+        cells.sort_by_key(|c| (c.1, c.0));
+        cells
     }
     pub fn boulders(&self) -> usize {
-        self.world.map(&self.id).npcs.iter().filter(|n| n.pushable()).count()
+        self.boulder_ids().len()
     }
 }
 

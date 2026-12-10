@@ -275,13 +275,26 @@ mod boulder_tests {
                 assert_eq!(real.boulders(), n, "{floor}: the boulders of the floor");
                 // Only the hole at `h` is open: the last push is the one that puts a boulder on it, and until then every boulder is there.
                 let (last, before) = plan.split_last().unwrap_or_else(|| panic!("{floor}: the plan for the hole at {h:?} has no push"));
+                let sorted = |mut cells: Vec<Cell>| {
+                    cells.sort_by_key(|c| (c.1, c.0));
+                    cells
+                };
                 for (at, d) in before {
-                    real.push(*at, *d);
-                    assert_eq!(real.boulders(), n, "{floor}: a boulder fell before the last push (the hole at {h:?}), at the push {at:?} {d:?}");
+                    // The boulders after the push are the boulders before it with the pushed one a cell on, and none has fallen.
+                    let mut expected = real.boulder_cells();
+                    let i = expected.iter().position(|c| c == at).unwrap_or_else(|| panic!("{floor}: no boulder at {at:?} before the push {d:?}"));
+                    expected[i] = at.offset(*d);
+                    let fell = real.push(*at, *d);
+                    assert_eq!(fell, None, "{floor}: a boulder fell before the last push (the hole at {h:?}), at the push {at:?} {d:?}");
+                    assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: the push {at:?} {d:?} moved the pushed boulder one cell and no other");
                 }
                 assert_eq!(last.0.offset(last.1), *h, "{floor}: the last push puts the boulder on the hole at {h:?}");
-                real.push(last.0, last.1);
-                assert_eq!(real.boulders(), n - 1, "{floor}: the boulder went down the hole at {h:?} after {} pushes", plan.len());
+                let mut expected = real.boulder_cells();
+                let i = expected.iter().position(|c| *c == last.0).unwrap_or_else(|| panic!("{floor}: no boulder at {:?} before the last push", last.0));
+                expected.remove(i);
+                let fell = real.push(last.0, last.1);
+                assert_eq!(fell, Some(*h), "{floor}: the boulder that went down the hole at {h:?} after {} pushes is the one pushed onto it", plan.len());
+                assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: every other boulder stays where it was");
             }
         }
     }
