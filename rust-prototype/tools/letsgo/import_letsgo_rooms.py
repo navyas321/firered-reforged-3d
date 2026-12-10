@@ -1064,6 +1064,29 @@ class Model:
                 e = self.extent([o])
                 if e:
                     out.append((words.index(hit[0]), o, e))
+        # A glass top is a part of its table, not a rival of it: Let's Go names a table's two parts `<stem>_base_<n>` and `<stem>_glass_<n>`
+        # under one parent (the Safari Office's table01), and the pick drew the base alone, leaving the top out. They are one piece.
+        n_bones = len(bones)
+        base_of = {(bones[o]["parent"], bones[o]["name"]): k for k, (_, o, _) in enumerate(out) if o < n_bones}
+        joined, merged_out = set(), {}
+        for k, (_, o, _) in enumerate(out):
+            m = re.fullmatch(r"(.+)_glass_(\d+)", bones[o]["name"]) if o < n_bones else None
+            base_k = base_of.get((bones[o]["parent"], f"{m.group(1)}_base_{m.group(2)}")) if m else None
+            if base_k is not None:
+                joined.add(k)
+                merged_out.setdefault(base_k, []).append(o)
+        if joined:
+            rebuilt = []
+            for k, (rank, o, e) in enumerate(out):
+                if k in joined:
+                    continue
+                if k in merged_out:
+                    ids = [o] + merged_out[k]
+                    i = n_bones + len(self.objects)
+                    self.objects[i] = (o, [t for x in ids for t in self.triangles([x])], ",".join(self.name(x).replace("+", "-").replace(":", "-") for x in ids))
+                    o, e = i, self.extent([i])
+                rebuilt.append((rank, o, e))
+            out = rebuilt
         if device and len(out) > 1:
             # RC-12, RC-13: a device's parts that stand on one support and are unlike are one piece (a console with its
             # Joy-Con on their table).
