@@ -1573,7 +1573,10 @@ impl Game {
             let m = world.map(&self.map);
             let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
             if let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warps.iter().any(|w| w.at == ahead)) {
+                // DoDoorWarp makes Task_DoorWarp in CB1 (the key's frame) and OverworldBasic's RunTasks runs it in that same frame
+                // (overworld.c 1460-1463): case 0, the sound and the door opening, is the key's frame.
                 self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
+                self.door_frame(world);
                 return;
             }
         }
@@ -3034,9 +3037,9 @@ mod tests {
                 ticks += 1;
             }
             assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), ("saffron_center", Cell(7, 7), true, false));
-            // The plain step takes its 16 frames. A door's takes the key's frame, then Task_DoorWarp's: frames 0 to 19 the door opens, 20 to 35 he walks,
-            // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames more, 59 in all.
-            assert_eq!(ticks, if opens { 59 } else { 16 }, "the frames from the key to the arrival");
+            // The plain step takes its 16 frames. A door's key frame is Task_DoorWarp's frame 0: frames 0 to 19 the door opens, 20 to 35 he walks,
+            // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames in all, the key's included.
+            assert_eq!(ticks, if opens { 58 } else { 16 }, "the frames from the key to the arrival");
         }
     }
     /// Row door-arrive-sounds-and-hidden-player, walking in: the door's sound plays as it opens (Task_DoorWarp case 0, PlaySE), the step into it
@@ -3051,9 +3054,8 @@ mod tests {
             g.door_cells.entry("saffron".to_string()).or_default().push((Cell(24, 38), kind));
             g.facing = NORTH;
             g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
-            assert!(g.door_warp.is_some() && g.door_sounds.is_empty(), "{sound}: the sequence begins, its first frame is the next");
-            g.tick(&w, Input::default());
-            assert_eq!(g.door_sounds, [kind], "{sound}: the door's sound on the first frame of the task");
+            assert!(g.door_warp.is_some(), "{sound}: the sequence begins");
+            assert_eq!(g.door_sounds, [kind], "{sound}: the door's sound on the key's frame (case 0 runs in the frame the task is made)");
             assert_eq!(g.position, Cell(24, 39), "{sound}: he has not begun to walk: the door opens first");
             assert!(g.motion.is_none(), "{sound}");
             g.door_sounds.clear();
@@ -3095,13 +3097,20 @@ mod tests {
             for f in 0..=80u32 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
                 let amount = g.door_exit.as_ref().map(|x| x.exiting.door.open_amount());
+                // He is shown at 45 and the 14th count after it, frame 59, makes the closing door task, which runs in that frame: after frame f it has run
+                // f - 58 frames (five to a step, Door::step), twenty in all, so it is shut after frame 78.
+                let open_until_59 = |f: u32| if f < 59 { 1.0 } else { (3 - ((f - 58) / 5).min(3)) as f32 / 3.0 };
                 match f {
                     0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.len()), (true, door, Some(0.0), 0), "frame {f}"),
                     25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "frame {f}: the door's sound"),
-                    26..=44 => assert_eq!((g.door_hidden, g.position), (true, door), "frame {f}: the door is opening, he is not shown"),
+                    26..=44 => {
+                        // The door task is made on frame 25 and runs in it: after frame f it has run f - 24 frames, five to a step (Door::step).
+                        let step = ((f - 24) / 5).min(3);
+                        assert_eq!((g.door_hidden, g.position, amount), (true, door, Some(step as f32 / 3.0)), "frame {f}: the door is opening, he is not shown");
+                    }
                     45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "frame {f}: open, he is shown and walks"),
-                    46..=59 => assert!(g.motion.is_some() || g.position == south, "frame {f}"),
-                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some()), (south, true, true), "frame {f}: out, the door closing, then shut"),
+                    46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "frame {f}: the step south is under way"),
+                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some(), amount), (south, true, true, Some(open_until_59(f))), "frame {f}: out, the door closing, then shut"),
                     _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "frame {f}: the field is his"),
                 }
                 if f != 25 {

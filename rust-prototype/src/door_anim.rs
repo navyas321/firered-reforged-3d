@@ -443,6 +443,30 @@ mod tests {
         );
     }
 
+    /// Task_ExitDoor case 9 also waits for `!FuncIsActiveTask(Task_BarnDoorWipe)` (field_fadetransition.c 369): case 5 starts the outward wipe
+    /// (DoOutwardBarnDoorWipe, field_screen_effect.c 241-245) on the frame 0. Its frames, by the decomp's own numbers, are over long before the door
+    /// is shut (frame 79), so the wait never holds the task: the test counts them.
+    #[test]
+    fn the_barn_door_wipe_of_the_arrival_is_over_before_case_9_can_pass() {
+        // Task_BarnDoorWipe (field_screen_effect.c 275-310): frame 0 state 0, frame 1 state 1 makes the child, the child runs from that frame
+        // (priority 80, after the parent in the pass), the parent sees it gone on the frame after its last and ends on the next.
+        // Task_BarnDoorWipeChild (330-349), outward (tDirection 1): lhs = 120 - offset; the task ends on the run that sees lhs < 0; otherwise
+        // the offset grows by 4 while lhs < 90 does not hold and by 2 when it does.
+        let (mut offset, mut child_frames) = (0i32, 0u32);
+        loop {
+            child_frames += 1;
+            if 120 - offset < 0 {
+                break;
+            }
+            offset += if 120 - offset < 90 { 2 } else { 4 };
+        }
+        assert_eq!(child_frames, 54, "the child ends on its 54th run");
+        // The child's first run is frame 1, its last frame 54; the parent's state 2 sees it gone on frame 55, state 3 ends it on 56.
+        let wipe_ends = 1 + (child_frames - 1) + 2;
+        assert_eq!(wipe_ends, 56);
+        assert!(wipe_ends < 79, "the wipe is over before the door is shut at frame 79");
+    }
+
     const FACINGS: [((i32, i32), &str); 4] = [((0, 1), "south"), ((0, -1), "north"), ((1, 0), "east"), ((-1, 0), "west")];
     // A door 2 wide and 3 deep (a thin slab would hide a wrong axis): its box around (10, 20).
     fn panel_for(out: (i32, i32)) -> PanelBox {
