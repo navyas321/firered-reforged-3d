@@ -1381,7 +1381,7 @@ for name,id in NAMES.items():
         'birth_island_harbor': "Birth Island Harbor",
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),floor_number=original['floor_number'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
@@ -1482,17 +1482,48 @@ def flag_values():
 FLAGS=flag_values()
 region_c=(REF/'src/region_map.c').read_text(encoding='utf-8')
 sections={m['id']:m['name'] for m in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if 'name' in m}
-kanto=(REF/'src/data/region_map/region_map_layout_kanto.h').read_text(encoding='utf-8')
-layer=kanto[kanto.index('[LAYER_MAP]'):kanto.index('[LAYER_DUNGEON]')]
-grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
-assert len(grid)==15 and all(len(r)==22 for r in grid),'the Kanto map is 22 by 15'
-visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):])}
+# The pages of the town map: Kanto's grid, then the three Sevii pages (region_map_layout_sevii_123/45/67.h, LAYER_MAP). `sections` is the page's
+# own list in region_map.c sSeviiMapsecs (which page the player's map section puts him on, InitRegionMapType 1007-1050); the Kanto page has none.
+PAGES=(('kanto','region_map_layout_kanto.h',None),('sevii123','region_map_layout_sevii_123.h','123'),
+       ('sevii45','region_map_layout_sevii_45.h','45'),('sevii67','region_map_layout_sevii_67.h','67'))
+def page_grid(file):
+    text=(REF/'src/data/region_map/'/file).read_text(encoding='utf-8')
+    layer=text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')]
+    grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
+    assert len(grid)==15 and all(len(r)==22 for r in grid),file+': a page of the town map is 22 by 15'
+    return grid
+seviis=region_c[region_c.index('sSeviiMapsecs[3][30]'):]
+seviis=seviis[:seviis.index('};')]
+def sevii_sections(index):
+    body=re.search(r'\[REGIONMAP_SEVII%s - 1\]\s*=\s*\{(.*?)MAPSEC_NONE'%index,seviis,re.S)
+    return re.findall(r'MAPSEC_\w+',body.group(1))
+pages=[dict(id=pid,grid=page_grid(file),sections=sevii_sections(idx) if idx else []) for pid,file,idx in PAGES]
+# InitRegionMapType (region_map.c 1032-1045) looks a section from SEVII_MAPSEC_START (= MAPSEC_ONE_ISLAND, in region_map_sections.json's order) up in
+# sSeviiMapsecs and would run past the array for one in no list: stop on a map whose section is such.
+_all_sections=[e['id'] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections']]
+_sevii_start=_all_sections.index('MAPSEC_ONE_ISLAND')
+_listed={s for pg in pages for s in pg['sections']}
+for _m in maps:
+    _sec=_m['region_section']
+    assert _sec not in _all_sections[_sevii_start:] or _sec in _listed,_m['id']+': section '+_sec+' is from SEVII_MAPSEC_START on and in no sSeviiMapsecs list (region_map.c 1032-1045 would read past the array)'
+grid=pages[0]['grid']
+visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):region_c.index('static u8 GetDungeonMapsecType(u8 mapsec)')])}
 heal_ids=[h['id'] for h in heal]
 fly_to={m.group(1):heal_ids.index(m.group(2))+1 for m in re.finditer(r'\[(MAPSEC_\w+)\s*-\s*KANTO_MAPSEC_START\]\s*=\s*\{MAP\(\w+\),\s*(HEAL_LOCATION_\w+)\}',region_c) if m.group(2)!='HEAL_LOCATION_NONE'}
-used={x for row in grid for x in row if x!='MAPSEC_NONE'}
-town_map=dict(grid=grid,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used})
+used={x for pg in pages for row in pg['grid'] for x in row if x!='MAPSEC_NONE'}
+# The Sevii pages open with FLAG_SYS_SEVII_MAP_123 (the switch button, InitRegionMapType 1028) and FLAG_SYS_SEVII_MAP_4567 (InitSwitchMapMenu 1556-1559);
+# Navel Rock and Birth Island are not there to the cursor until FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR (GetMapsecUnderCursor 2932).
+unlock=dict(sevii_123=FLAGS['FLAG_SYS_SEVII_MAP_123'],sevii_4567=FLAGS['FLAG_SYS_SEVII_MAP_4567'])
+hidden_until=dict(MAPSEC_NAVEL_ROCK=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'],MAPSEC_BIRTH_ISLAND=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'])
+# sMapSectionTopLeftCorners and sMapSectionDimensions (region_map_entries.h, made from region_map_sections.json's x, y, width, height): where each section
+# sits on its page and its size in cells, for GetPlayerPositionOnRegionMap (region_map.c 3096-3171). A section with none of the four has no row (the
+# decomp reads zeros there, and divides by a zero width: the player is never there).
+boxes={e['id']:[e['x'],e['y'],e['width'],e['height']] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if all(k in e for k in ('x','y','width','height'))}
+assert boxes['MAPSEC_PALLET_TOWN']==[4,11,1,1],boxes['MAPSEC_PALLET_TOWN']
+town_map=dict(pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
+assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))

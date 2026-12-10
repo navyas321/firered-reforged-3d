@@ -1015,6 +1015,11 @@ pub(super) fn arrived_with_chain(
         if again && !lg_images.from_file.contains(id) {
             continue;
         }
+        // `images` has already given this picture its chain (done, and not from its file): an `Added` read after that is not a chain that
+        // came in the file (a fast task pool gives the chain back in the frame the event is first seen, before this system runs).
+        if !again && lg_images.done.contains(id) && !lg_images.from_file.contains(id) {
+            continue;
+        }
         let from_glb = server.get_path(*id).is_some_and(|p| {
             p.path().extension().is_some_and(|e| e == "glb") && p.label().is_some_and(|l| l.starts_with("Texture"))
         });
@@ -1392,7 +1397,7 @@ mod tests {
     #[test]
     fn every_blend_the_bd_importer_writes_is_built_and_no_other() {
         use bevy::prelude::AlphaMode;
-        let py = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/letsgo/bdsp_eyes.py")).unwrap();
+        let py = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/letsgo/bdsp_eyes.py")).unwrap();
         let line = py.lines().find(|l| l.starts_with("BLENDS = (")).expect("bdsp_eyes.py has a BLENDS line");
         let names: Vec<&str> = line.split('\'').skip(1).step_by(2).collect();
         assert_eq!(names, ["add", "add_one"]);
@@ -1811,7 +1816,7 @@ mod chain_tests {
         let made = std::process::Command::new("python")
             .args(["-I", "tools/letsgo/test_mips.py", how])
             .arg(dir.join("tree.glb"))
-            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .current_dir(firered_native_prototype::PROJECT_ROOT)
             .output()
             .expect("python runs the importer's writer");
         assert!(made.status.success(), "the importer's writer made the file: {}", String::from_utf8_lossy(&made.stderr));
@@ -2079,6 +2084,26 @@ mod chain_tests {
         assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the ramp is clamped once registered");
         assert_eq!(late.asset_usage, RenderAssetUsages::RENDER_WORLD, "held and clamped, the ramp is the render world's alone");
         assert_eq!(images.get(&leaf).expect("the leaf").asset_usage, RenderAssetUsages::default(), "the leaf, held by nothing, keeps both worlds' usage");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// The order the flaky test above depended on, made by hand: `images` has already given a chainless picture its chain (done, many levels, both
+    /// worlds' usage) when `arrived_with_chain` reads the picture's `Added`: that is no chain that came in the file, so it is left alone.
+    #[test]
+    fn a_picture_images_already_mipped_is_not_taken_for_one_whose_chain_came_in_its_file() {
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", false);
+        {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            let picture = images.get_mut_untracked(&leaf).expect("the leaf arrived");
+            picture.texture_descriptor.mip_level_count = 6;
+        }
+        app.world_mut().resource_mut::<LgImages>().done.insert(leaf.id());
+        app.world_mut().write_message(AssetEvent::Added { id: leaf.id() });
+        app.update();
+        let lg = app.world().resource::<LgImages>();
+        assert!(!lg.from_file.contains(&leaf.id()) && !lg.gpu.contains(&leaf.id()), "a chain `images` built is not one that came in the file");
+        let picture = app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf");
+        assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "it keeps both worlds' usage: no material holds it");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 }

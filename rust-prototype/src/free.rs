@@ -610,12 +610,13 @@ impl Controller {
             .collect();
         candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
-        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
+        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
+        let by_people_and_events = candidates.clone();
         let here = cell(self.position);
         for dy in -2..=2 {
             for dx in -2..=2 {
                 let q = Cell(here.0 + dx, here.1 + dy);
-                if m.behavior(q) == crate::MB_PC {
+                if crate::metatile_scripts::script(m.behavior(q), NORTH).is_some() {
                     candidates.push(q);
                 }
             }
@@ -638,6 +639,16 @@ impl Controller {
             if delta[0] * forward[0] + delta[1] * forward[1] < 0.45 {
                 continue;
             }
+            // A cell that only its tile answers is answered by the tile's behaviour and the way he faces it, toward it (a PC always; the others with the
+            // story's scripts on: GetInteractedMetatileScript, metatile_scripts.rs); a tile that does not answer for him is not a target.
+            let toward = facing(delta);
+            let tile = !by_people_and_events.contains(&q);
+            if tile {
+                let b = m.behavior(q);
+                if !(b == crate::MB_PC || (game.field_scripts && crate::metatile_scripts::script(b, toward).is_some())) {
+                    continue;
+                }
+            }
             let mut visible = true;
             let mut across_counter = false;
             for i in 1..=20 {
@@ -658,6 +669,9 @@ impl Controller {
                 }
             }
             if visible && (dist <= 1.3 || across_counter) {
+                if tile {
+                    game.facing = toward;
+                }
                 game.interact_at(world, q);
                 return;
             }
@@ -830,11 +844,14 @@ impl Controller {
                             }
                             next[0] += (q.0 - next_cell.0) as f32;
                             next[1] += (q.1 - next_cell.1) as f32;
+                            game.previous = (game.map.clone(), game.position);
                             game.map = id;
+                        } else {
+                            game.previous = (game.map.clone(), game.position);
                         }
                         self.position = next;
                         game.position = q;
-                        game.update_elevation(world);
+                        game.settle_elevation(world);
                     }
                     continue;
                 }
@@ -854,7 +871,7 @@ impl Controller {
                 // Ledge jumps stay scripted, but start from an unsnapped approach point.
                 if self.warp_ready
                     && facing(vector) == d
-                    && collision(world, &game.map, game.position, game.elevation, d)
+                    && collision(world, &game.map, game.position, game.collision_elevation(world), d)
                         == Collision::Ledge
                 {
                     let along = if axis == 0 {
@@ -911,15 +928,16 @@ impl Controller {
                 let skim = game.skims()
                     && (world.map(&game.map).water(old_cell) || world.destination(&game.map, next_cell).is_some_and(|(id, c)| world.map(&id).water(c)));
                 if next_cell != old_cell {
-                    let c = collision(world, &game.map, old_cell, game.elevation, d);
+                    let c = collision(world, &game.map, old_cell, game.collision_elevation(world), d);
                     if c != Collision::None && !(skim && c == Collision::Elevation) {
                         continue;
                     }
                 }
-                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.elevation }) {
+                if !clear(world, &game.map, self.position, next, if skim { 0 } else { game.collision_elevation(world) }) {
                     continue;
                 }
                 if let Some((id, q)) = world.destination(&game.map, next_cell) {
+                    game.previous = (game.map.clone(), game.position);
                     if id != game.map {
                         next[0] += (q.0 - next_cell.0) as f32;
                         next[1] += (q.1 - next_cell.1) as f32;
@@ -928,7 +946,7 @@ impl Controller {
                     self.position = next;
                     let entered = game.position != q;
                     game.position = q;
-                    game.update_elevation(world);
+                    game.settle_elevation(world);
                     // A step on to a spinner tile or a stopping tile begins or ends the spin (Game::entered_cell).
                     if entered {
                         game.entered_cell(world);

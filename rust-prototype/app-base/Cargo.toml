@@ -1,0 +1,19 @@
+[package]
+name = "fr3d-app-base"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+# The simulation (the package fr3d-core at the workspace root); its lib is still called firered_native_prototype.
+firered_native_prototype = { package = "fr3d-core", path = ".." }
+# What the shared types and the move kit name: the ECS derives, Vec3, Color, meshes, images, the standard material and the glTF loader (the game's own feature list stays in app/Cargo.toml; Cargo builds one bevy for both).
+bevy = { version = "=0.17.2", default-features = false, features = ["std", "bevy_color", "bevy_asset", "bevy_image", "bevy_mesh", "bevy_render", "bevy_pbr", "bevy_core_pipeline", "bevy_camera", "bevy_light", "bevy_shader", "bevy_gltf", "png"] }
+
+# The game's own graphics memory and its budget (DXGI QueryVideoMemoryInfo) and the game instances running, logged by gpu_watch (moved here with it from app/Cargo.toml)
+# (gpu-device-lost-under-load, 12-08); the version already in the build through wgpu.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Dxgi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory"] }
+
+[dev-dependencies]
+# Tests that read world.json (story_smoke_boulders).
+serde_json = "1"

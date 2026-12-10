@@ -135,3 +135,78 @@ def test_fit_moves_a_made_up_model_onto_the_rails_ground_vertex_by_vertex_and_a_
     near = lambda vs: [tuple(round(c, 9) for c in v) for v in vs]      # the fence's own vertices move by float sums
     assert near(got[0][4:7]) == [(-0.1, 0, 0.5), (0.1, 0, 0.5), (0.0, 0.5, 1.5)]
     assert near(got[0][7:10]) == [(3.9, 0, 0.5), (4.1, 0, 0.5), (4.0, 0.5, 1.5)]
+
+
+def route17_cross_rows():
+    """FireRed's Route 17 as the layout has it (rows 0-8, the east step on row 9, the wide road, the wall on row 137, the narrow road) (a 24-wide map): the east rail steps from x 15 to x 22 on row 9, and
+    row 137 is a wall across with two gaps between the wide road and the narrow one."""
+    wide = 'WX' + '.' * 20 + 'XW'
+    tiles = ['WX' + '.' * 13 + 'X' + 'W' * 8] * 9 + ['WX' + '.' * 13 + 'X' * 8 + 'W'] + [wide] * 127
+    tiles += ['WXXXXXXX...XXX...XXXXXXW'] + ['WWWWWWWX.........XWWWWWW'] * 3
+    assert len(tiles) == 141 and all(len(r) == 24 for r in tiles)
+    return dict(tiles=tiles, behaviors=[0] * (24 * 141))
+
+
+# the rail cells the model's two straight fence lines leave bare: the east step on row 9 and the wall across on row 137
+CROSS = {(x, 9) for x in range(16, 23)} | {(x, 137) for x in list(range(1, 7)) + [11, 12, 13] + list(range(18, 23))}
+
+
+def census_of(filled, fenced=None):
+    """(the REPORT lines lane_census returns, the log lines): a map of its own, with no cell let off by name."""
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    rails = lane_fit.rail_cells(fm, lane_fit.rides)
+    assert CROSS <= rails, sorted(CROSS - rails)
+    fm['rails'] = rails
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    holes = [['0'] * 24 for _ in range(141)]
+    lines = []
+    report = ilf.lane_census('lane_test', fm, {z: (a, b) for z, (a, b) in table.items()}, rails - CROSS if fenced is None else fenced, holes, 1,
+                             lines.append, filled=filled)
+    return report, lines
+
+
+def test_a_rail_cell_the_model_leaves_bare_counts_when_a_fence_fill_is_written_on_it():
+    # Route 17: 21 rail cells (row 9 x 16-22, row 137 x 1-6, 11-13, 18-22) have no fence piece of the model; LOOK-route17-sparse 4.3 gives them
+    # the fence fill, and the census counts what is written
+    report, lines = census_of(filled=set(CROSS))
+    assert report == [] and not any('REPORT' in line for line in lines), lines
+    n = len(lane_fit.rail_cells(route17_cross_rows(), lane_fit.rides))
+    assert f'rail cells {n}, with a fence {n}' in lines[0], lines[0]
+
+
+def test_the_census_stops_and_names_the_faulty_cells():
+    # a rail cell with neither a model fence nor a fence fill is SAID (named, counted, prefixed) and stops the import
+    import pytest
+    with pytest.raises(RuntimeError, match=r"lane_test: the lane census failed: 1 rail cell\(s\) with no fence \[\[16, 9\]\]"):
+        census_of(filled=CROSS - {(16, 9)})
+    with pytest.raises(RuntimeError, match=r"lane_test: the lane census failed: 21 rail cell"):
+        census_of(filled=set())
+    # a lane cell the model has no ground under stops it too, and the fit line prints first
+    import import_letsgo_field as ilf
+    fm = route17_cross_rows()
+    fm['rails'] = lane_fit.rail_cells(fm, lane_fit.rides)
+    table = lane_fit.rail_table(fm, area_rules.walkable)
+    holes = [['0'] * 24 for _ in range(141)]
+    holes[70][11] = '1'
+    log = []
+    with pytest.raises(RuntimeError, match=r"1 lane cell\(s\) with no Let's Go ground \[\[11, 70\]\]"):
+        ilf.lane_census('lane_test', fm, table, fm['rails'], holes, 1, log.append)
+    assert log[0].startswith('lane_test: lane fit:') and log[1].startswith('lane_test: lane census REPORT')
+
+
+def test_route17_names_exactly_the_cells_its_real_files_miss():
+    # v0.19.4's report on the real files: 2 rail cells and 147 lane cells, each let off by name with its reason; a cell named that does not miss is a fault
+    import import_letsgo_field as ilf
+    row = ilf.MAPS['route17']
+    assert sorted(row['lane_no_fence']) == [(6, 137), (18, 137)]
+    ends = {(x, z) for z in range(4) for x in range(2, 15)} | {(x, 158) for x in (8, 9, 10, 11, 13, 14, 15, 16)} | {(x, 159) for x in range(8, 17)}
+    strip = {(x, z) for z in (68, 83) for x in (10, 11)} | {(x, z) for z in (69, 70, 71, 74, 75, 76, 77, 80, 81, 82, 86, 87, 88, 89) for x in (10, 11, 12)}
+    strip |= {(x, z) for z in (72, 73, 78, 79, 84, 85, 90, 91) for x in (10, 11, 12)}
+    x17 = {(17, z) for z in (72, 73, 78, 79, 84, 85, 90, 91)}
+    ground = row['lane_no_ground']
+    assert set(ground) == ends | strip | x17 and (len(ends), len(strip), len(x17)) == (69, 70, 8)
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_END} == ends
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_STRIP} == strip
+    assert {c for c, why in ground.items() if why == ilf._R17_GROUND_X17} == x17
+    assert all(row['lane_no_fence'].values())

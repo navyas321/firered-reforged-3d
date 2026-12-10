@@ -49,6 +49,8 @@ import re
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 import move_sounds as ms  # the same walker, the same decomposition reader, the same pairing
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -591,7 +593,7 @@ def status_labels(text):
 
 def build(decomp, sounds_path, data_dir=None):
     decomp = pathlib.Path(decomp)
-    battle_all = json.loads((pathlib.Path(data_dir or ROOT / 'data') / 'battle_all.json').read_text(encoding='utf-8'))
+    battle_all = json.loads((pathlib.Path(data_dir or game_data.data_dir(ROOT)) / 'battle_all.json').read_text(encoding='utf-8'))
     text = (decomp / 'data/battle_anim_scripts.s').read_text(encoding='utf-8', errors='replace')
     script = TaskScript(text)
     env = TaskEnv(load_defines(decomp))
@@ -709,7 +711,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--decomp', default=str(ROOT / 'reference/pokefirered'))
     ap.add_argument('--sounds', default=str(ROOT / 'data/move-sounds.json'))
-    ap.add_argument('--data', default=str(ROOT / 'data'), help='the folder with battle_all.json (the data steps)')
+    ap.add_argument('--data', default=game_data.data_dir(ROOT), help='the folder with battle_all.json (the data steps: FR3D_GAME_DATA, else data/)')
     ap.add_argument('--out', default=str(ROOT / 'data/move-screen-tasks.json'))
     args = ap.parse_args()
     moves, status, unread, cmds = build(args.decomp, args.sounds, args.data)

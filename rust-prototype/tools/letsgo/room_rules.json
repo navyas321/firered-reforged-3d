@@ -31,7 +31,8 @@
   "secondary/museum": {"letsgo": "t003r01/t003r0101_00", "building": "other"},
   "secondary/silph_co": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
   "secondary/seafoam_islands": {"letsgo": "t006r02/t006r0201_00", "building": "house"},
-  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"}
+  "secondary/trainer_tower": {"letsgo": "t011r04/t011r0401_00", "building": "other"},
+  "secondary/island_harbor": {"letsgo": "t011g01/t011g0101_00", "building": "gate"}
  },
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
