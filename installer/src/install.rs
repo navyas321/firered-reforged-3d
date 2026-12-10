@@ -724,7 +724,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
 }
 
-/// The helper's own progress lines (a stage starting, each scenery area, each Pokemon kind) go into the setup log as they come, with the seconds
+/// The helper's own progress lines (a stage starting and ending, each scenery area as it begins and as it is made, each Pokemon kind) go into the setup log as they come, with the seconds
 /// since setup began, so a slow import and a stuck one look different in it: a long step shows its lines moving, a stuck one shows none. The rest
 /// of its output is logged when it ends (the last 400 lines).
 fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
@@ -1399,8 +1399,8 @@ mod tests {
 
     use super::*;
 
-    /// The setup log shows an importer's progress as it prints it (a stage, each scenery area, each Pokemon kind), each with the seconds since
-    /// setup began; its other lines are not progress. A real helper prints five lines and ends; the log has the three progress lines in order.
+    /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
+    /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
     #[test]
     fn an_importers_progress_lines_reach_the_setup_log_with_their_seconds() {
         let st: Shared = Default::default();
@@ -1411,13 +1411,13 @@ mod tests {
         let path = dir.join("setup-log.txt");
         let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now() };
         let mut cmd = crate::system::hidden("cmd");
-        cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
         drop(cx);
         let log = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         let progress: Vec<&str> = log.lines().filter(|l| l.contains("progress: ")).map(|l| l.split_once("progress: ").unwrap().1).collect();
-        assert_eq!(progress, ["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "pokemon 7/151 squirtle: done"]);
+        assert_eq!(progress, ["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "field memory: pallet_town 5 bytes at most", "pokemon 7/151 squirtle: done"]);
         for l in log.lines().filter(|l| l.contains("progress: ")) {
             assert!(l.starts_with("[") && l.contains(" s] progress: "), "seconds first: {l}");
         }
