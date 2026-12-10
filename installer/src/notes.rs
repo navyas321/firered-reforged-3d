@@ -39,6 +39,9 @@ pub struct Recipe {
     pub needs: Vec<String>,
     /// Every change to what the import makes, oldest first.
     pub rows: Vec<Row>,
+    /// Set by `to_make` for a group it makes only because the table has rows its note lacks, every one of them naming the areas
+    /// it touches: the areas to make again (maps, sorted, no repeats). None: the whole group is made.
+    pub areas: Option<Vec<String>>,
 }
 
 impl Recipe {
@@ -95,6 +98,7 @@ pub fn recipes_of(text: &str) -> Vec<Recipe> {
                     })
                 })
                 .collect(),
+            areas: None,
         })
         .collect()
 }
@@ -504,7 +508,55 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
             make[i] = true;
         }
     }
-    all.into_iter().zip(make).filter_map(|(r, made)| made.then_some(r)).collect()
+    // A group made only for rows its note lacks, all naming areas, is made for those areas alone (SETUP-BY-AREA): the other areas keep
+    // what the game has. A group pulled in by `needs`, or made for any other reason, is made whole.
+    let mut made: Vec<Recipe> = Vec::new();
+    for (mut r, m) in all.into_iter().zip(make) {
+        if m {
+            r.areas = areas_to_make(&r, &notes, dir, &given, again, &key);
+            made.push(r);
+        }
+    }
+    made
+}
+
+/// The groups whose import can be made for some of its areas: the scenery's field importer takes the maps to make
+/// (`FR3D_LETSGO_FIELD_MAPS`) and makes a map as a whole run does (design section 5, R1). The other groups' scripts make their whole group.
+const AREA_GROUPS: [&str; 1] = ["letsgo_scenery"];
+/// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
+const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
+
+/// The areas a group is made for, or None for the whole group: the note exists, was made from these same files, no file of it is missing,
+/// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
+/// never a stage of the group).
+fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)], again: bool, key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Option<Vec<String>> {
+    if again || !AREA_GROUPS.contains(&r.group.as_str()) || files_missing(dir, r) {
+        return None;
+    }
+    // The importer makes some maps over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
+    // leaves it nothing to keep, so the whole group is made (the same rule the item pictures' listings follow).
+    let manifest = std::fs::read_to_string(dir.join("assets").join("letsgo/scenery.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if !manifest.is_some_and(|m| m.is_object()) {
+        return None;
+    }
+    let note = notes.iter().find(|n| n.group == r.group && !n.sources.is_empty() && key(&n.sources) == given)?;
+    if r.lacks_a_row_of(note) {
+        return None;
+    }
+    let missing = r.missing(note);
+    if missing.is_empty() {
+        return None;
+    }
+    let mut areas: Vec<String> = Vec::new();
+    for row in &missing {
+        if row.areas.is_empty() || row.areas.iter().any(|a| a == "all" || STAGE_AREAS.contains(&a.as_str())) {
+            return None;
+        }
+        areas.extend(row.areas.iter().cloned());
+    }
+    areas.sort();
+    areas.dedup();
+    Some(areas)
 }
 
 /// The import scripts for these groups, in the order `all` runs them (the order one whole import uses).
@@ -560,6 +612,7 @@ mod tests {
             stages: Vec::new(),
             needs: Vec::new(),
             rows: vec![Row { id: format!("{group}-{recipe}"), was: Some(recipe), areas: vec!["all".into()], changes: Some(gain.into()), gains: Some(gain.into()) }],
+            areas: None,
         };
         let pokemon = r("letsgo_pokemon", "Let's Go", 2, "all 151 Pokémon");
         let music = r("firered_music", "FireRed", 2, "the missing music");
@@ -998,7 +1051,36 @@ mod tests {
         assert_eq!(stale_line(&status_of(table.clone(), &dir), "Let's Go").as_deref(), Some("Added by an older version. Choose your files again to get Route 24's ledges."));
         // A row for the scenery makes the people too (`needs`), as a raised number did.
         let scenery = table_with_a_row("letsgo_scenery", "look-route-24-ledges", "Route 24's ledges");
-        assert_eq!(names(to_make_of(scenery, &dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
+        assert_eq!(names(to_make_of(scenery.clone(), &dir, "Let's Go", &both, false)), ["letsgo_scenery", "letsgo_people"]);
+        std::fs::create_dir_all(dir.join("assets/letsgo")).unwrap();
+        let manifest = dir.join("assets/letsgo/scenery.json");
+        std::fs::write(&manifest, b"{}").unwrap();
+        // SETUP-BY-AREA: a scenery made only for rows that name their areas is made for those areas alone; the people it pulls in, and a
+        // group whose scripts make the whole group (the rooms), are made whole.
+        let by_area = |rows: &[(&str, serde_json::Value)]| {
+            let mut v: serde_json::Value = serde_json::from_str(RECIPES_JSON).unwrap();
+            let g = v["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_scenery").unwrap();
+            for (id, areas) in rows {
+                g["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": id, "areas": areas, "gains": id}));
+            }
+            recipes_of(&v.to_string())
+        };
+        let areas_of = |table: Vec<Recipe>, group: &str| to_make_of(table, &dir, "Let's Go", &both, false).into_iter().find(|r| r.group == group).map(|r| r.areas);
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(Some(vec!["route24".to_string()])));
+        // The importer keeps the entries of the maps it does not make: a manifest that is gone or cannot be read leaves it none, so the whole group is made.
+        std::fs::remove_file(&manifest).unwrap();
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(None), "no scenery.json: the whole group");
+        std::fs::write(&manifest, b"[").unwrap();
+        assert_eq!(areas_of(scenery.clone(), "letsgo_scenery"), Some(None), "a scenery.json that cannot be read: the whole group");
+        std::fs::write(&manifest, b"{}").unwrap();
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "route24"])), ("row-b", serde_json::json!(["pewter", "route24"]))]), "letsgo_scenery"), Some(Some(vec!["pewter".to_string(), "route24".to_string(), "route3".to_string()])), "the areas of every missing row, sorted, once each");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
+        assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), Some(None), "the people pulled in by the scenery: whole");
+        assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "the rooms' scripts make the whole group");
+        assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &both, true).iter().map(|r| r.areas.clone()).collect::<Vec<_>>(), vec![None; 6], "the player asked for it all again: every group whole");
+        let other = [Source { name: "game.nsp".into(), size: 8, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
+        assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &other, false).iter().find(|r| r.group == "letsgo_scenery").unwrap().areas, None, "other game files: the whole group");
         // Two rows from two branches: the order they were merged in does not matter, and a note that holds one lacks the other.
         let mut one = note("letsgo_rooms", both.to_vec(), "");
         one.rows.push("look-route-24-ledges".into());
