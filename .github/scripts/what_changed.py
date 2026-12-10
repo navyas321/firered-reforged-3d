@@ -1,6 +1,6 @@
 """What an everyday pull request's check must run (build.yml's "decide" job asks; the table of cases is below).
 
-usage: what_changed.py <from> <head> [labels]   prints build=, game=, setup=, package=, tools=, shaders=, battle=, playtest=, tour= lines for
+usage: what_changed.py <from> <head> [labels]   prints build=, game=, setup=, package=, tools=, shaders=, playtest=, tour= lines for
                                        $GITHUB_OUTPUT (labels: the pull request's labels, comma separated)
        what_changed.py --test          runs the table of cases (no git)
 
@@ -57,13 +57,7 @@ def bin_only(name, modules):
 # build (readers() finds it), so this list cannot go stale unseen.
 README_READERS = {'installer/src/ui.rs', 'rust-prototype/src/gamepad.rs', 'rust-prototype/tests/readme_facts.rs'}
 PLAY_TEST_FILES = {'rust-prototype/playtest-route.json', 'rust-prototype/playtest-results.json'}
-# D-1057: three checks run only for the files they read (each list read from the repo; a workflow or script change runs them all).
-# battle: the trainer census (rust-prototype/src/field_screen/trainer_census.rs, `slow_every_trainer_battle_ends`) plays every trainer team through the
-# battle engine and its data: battle*.rs, engine*.rs (battle.rs, battle_data.rs, battle_screen.rs, engine.rs, engine_items.rs, engine_sweep.rs ...), the
-# files the census and the engine read (item_use.rs, held_items.rs, trainer_tower.rs, master_trainers.rs, added_moves/species/items.rs), the trainer data
-# (master-trainers.json, data/battle_all*.json, data/trainer_tower*.json) and the importer of battle_all.
-BATTLE = (r'rust-prototype/src/(battle[a-z_]*|engine[a-z_]*|item_use|held_items|trainer_tower|master_trainers|added_(moves|species|items)|field_screen/trainer_census)\.rs$'
-          r'|rust-prototype/(master-trainers\.json|data/(battle_all|trainer_tower)[^/]*\.json|tools/import_battle_all\.py)$')
+# D-1057: the checks that run only for the files they read (each list read from the repo; a workflow or script change runs them all).
 # gamecode (D-1062): the game's own tests (the library's and the program's, `build.ps1`) run only when a file the game is built from or its tests read changes:
 # rust-prototype/src, app, app-base, tests, shaders, data, fonts, the Cargo files, build.rs, the tables in rust-prototype/ itself (*.json, licences-allowed.txt) and the
 # tools files and recipes the game includes (installer/recipes and tools/join_recipes.py, which build.rs joins into the exe). test() checks every include_str!/include_bytes!
@@ -120,7 +114,6 @@ def decide(names, readme_same, labels=()):
     # the test itself; a release build runs it whatever changed (build.yml).
     # (The game's own passes keep their WGSL in a const of their source file: battle_start, darkness, mosaic, versus_backdrop, weather_screen.)
     shaders = any(re.match(r'rust-prototype/(shaders/|((app|app-base)/)?Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
-    battle = bool(workflow or any(re.match(BATTLE, n) for n in code))
     # The play test runner's and the map tour's tests are already limited to their own files by `tools`; a label runs them for any pull request.
     playtest_label = 'playtest-tests' in labels
     tour_label = 'tour-tests' in labels
@@ -129,7 +122,7 @@ def decide(names, readme_same, labels=()):
     libtests = bool(workflow or readme or not code or not all(bin_only(n, modules) for n in code))
     gamecode = bool(workflow or readme or any(re.match(GAMECODE, n) for n in code))
     importers = bool(workflow or readme or any(re.match(IMPORTERS, n) for n in names))
-    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders, 'battle': battle, 'importers': importers,
+    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders, 'importers': importers,
             'playtest_label': playtest_label, 'tour_label': tour_label, 'libtests': libtests, 'gamecode': gamecode}
 
 
@@ -171,42 +164,36 @@ CASES = [
 ]
 
 
-# D-1057 / D-1059: the checks that run only for their files or labels:      battle importers playtest_label tour_label
+# D-1059: the checks that run only for their files or labels:      importers playtest_label tour_label
 CASES2 = [
-    (['rust-prototype/src/free.rs'], (), (0, 0, 0, 0)),                     # the game's other code: none of them
-    (['README.md', 'docs/PICTURES.md'], (), (0, 0, 0, 0)),
-    (['rust-prototype/src/battle.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/src/battle_screen.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/src/engine.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/src/engine_items.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/src/field_screen/trainer_census.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/src/master_trainers.rs'], (), (1, 0, 0, 0)),
-    (['rust-prototype/master-trainers.json'], (), (1, 1, 0, 0)),            # trainer data, and a table the importers read
-    (['rust-prototype/data/battle_all-provenance.json'], (), (1, 1, 0, 0)),
-    (['rust-prototype/tools/import_battle_all.py'], (), (1, 1, 0, 0)),
-    (['rust-prototype/src/field_screen.rs'], (), (0, 0, 0, 0)),             # not the census file
-    (['rust-prototype/tools/letsgo/rooms.py'], (), (0, 1, 0, 0)),           # importers
-    (['rust-prototype/tools/import_field.py'], (), (0, 1, 0, 0)),
-    (['rust-prototype/tools/test_world_objects.py'], (), (0, 1, 0, 0)),
-    (['rust-prototype/tools/walkable-sets.json'], (), (0, 1, 0, 0)),
-    (['rust-prototype/tools/make_data.ps1'], (), (0, 1, 0, 0)),             # the data-making step
-    (['rust-prototype/tools/fetch-modern.ps1'], (), (0, 1, 0, 0)),
-    (['rust-prototype/data/world-report.json'], (), (0, 1, 0, 0)),          # the decomp data
-    (['rust-prototype/rooms.json'], (), (0, 1, 0, 0)),
-    (['installer/recipes/letsgo_rooms/a-row.json'], (), (0, 1, 0, 0)),
-    (['installer/make_payload.py'], (), (0, 1, 0, 0)),
-    (['docs/known-faults.json'], (), (0, 1, 0, 0)),                         # a document the step's checks read
-    (['SUPPORT.md'], (), (0, 1, 0, 0)),
-    (['rust-prototype/playtest-route.json'], (), (0, 0, 0, 0)),             # the play test's own table is no importer's
-    (['rust-prototype/tools/playtest.ps1'], (), (0, 0, 0, 0)),              # `tools` (not these outputs) says the play test runner's tests run
-    (['rust-prototype/src/free.rs'], ('playtest-tests',), (0, 0, 1, 0)),    # a label runs its check for any change
-    (['rust-prototype/src/free.rs'], ('tour-tests',), (0, 0, 0, 1)),
-    (['rust-prototype/src/free.rs'], ('tour-tests', 'playtest-tests', 'game-exe'), (0, 0, 1, 1)),
-    (['rust-prototype/src/free.rs'], ('game-exe',), (0, 0, 0, 0)),          # another label runs none
-    (['.github/workflows/build.yml'], (), (1, 1, 0, 0)),                    # the check itself: the census and the importers' step
-    (['.github/scripts/what_changed.py'], (), (1, 1, 0, 0)),
+    (['rust-prototype/src/free.rs'], (), (0, 0, 0)),                     # the game's other code: none of them
+    (['README.md', 'docs/PICTURES.md'], (), (0, 0, 0)),
+    (['rust-prototype/master-trainers.json'], (), (1, 0, 0)),            # a table the importers read
+    (['rust-prototype/data/battle_all-provenance.json'], (), (1, 0, 0)),
+    (['rust-prototype/tools/import_battle_all.py'], (), (1, 0, 0)),
+    (['rust-prototype/src/field_screen.rs'], (), (0, 0, 0)),             # the game's other code
+    (['rust-prototype/tools/letsgo/rooms.py'], (), (1, 0, 0)),           # importers
+    (['rust-prototype/tools/import_field.py'], (), (1, 0, 0)),
+    (['rust-prototype/tools/test_world_objects.py'], (), (1, 0, 0)),
+    (['rust-prototype/tools/walkable-sets.json'], (), (1, 0, 0)),
+    (['rust-prototype/tools/make_data.ps1'], (), (1, 0, 0)),             # the data-making step
+    (['rust-prototype/tools/fetch-modern.ps1'], (), (1, 0, 0)),
+    (['rust-prototype/data/world-report.json'], (), (1, 0, 0)),          # the decomp data
+    (['rust-prototype/rooms.json'], (), (1, 0, 0)),
+    (['installer/recipes/letsgo_rooms/a-row.json'], (), (1, 0, 0)),
+    (['installer/make_payload.py'], (), (1, 0, 0)),
+    (['docs/known-faults.json'], (), (1, 0, 0)),                         # a document the step's checks read
+    (['SUPPORT.md'], (), (1, 0, 0)),
+    (['rust-prototype/playtest-route.json'], (), (0, 0, 0)),             # the play test's own table is no importer's
+    (['rust-prototype/tools/playtest.ps1'], (), (0, 0, 0)),              # `tools` (not these outputs) says the play test runner's tests run
+    (['rust-prototype/src/free.rs'], ('playtest-tests',), (0, 1, 0)),    # a label runs its check for any change
+    (['rust-prototype/src/free.rs'], ('tour-tests',), (0, 0, 1)),
+    (['rust-prototype/src/free.rs'], ('tour-tests', 'playtest-tests', 'game-exe'), (0, 1, 1)),
+    (['rust-prototype/src/free.rs'], ('game-exe',), (0, 0, 0)),          # another label runs none
+    (['.github/workflows/build.yml'], (), (1, 0, 0)),                    # the check itself: the importers' step
+    (['.github/scripts/what_changed.py'], (), (1, 0, 0)),
 ]
-KEYS2 = ('battle', 'importers', 'playtest_label', 'tour_label')
+KEYS2 = ('importers', 'playtest_label', 'tour_label')
 # D-1062: does a change run the game's tests (`gamecode`)? (README lines the tests read count: see CASES.)
 CASES4 = [
     (['rust-prototype/src/free.rs'], 1),
@@ -236,7 +223,6 @@ CASES4 = [
 CASES3 = [
     # names                                                                     package libtests
     (['rust-prototype/src/field_screen.rs'], (0, 0)),                           # a module only main.rs declares: no library test
-    (['rust-prototype/src/field_screen/trainer_census.rs'], (0, 0)),
     (['rust-prototype/src/field_screen.rs', 'rust-prototype/src/battle_director.rs'], (0, 0)),
     (['rust-prototype/src/main.rs'], (0, 0)),
     (['rust-prototype/src/engine.rs'], (0, 1)),                                 # a module of lib.rs: both

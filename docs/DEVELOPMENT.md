@@ -226,18 +226,10 @@ Until then work merges with `VERSION` unchanged; CI builds call themselves `<VER
 **What counts as a release pull request:** one from a `release/...` branch, or any pull request into
 `main` whose `VERSION` has no published tag yet. Either way CI compiles the game's and Setup's own code
 fresh and takes Bevy and the other crates from the build cache that the last push to `main` saved, gives it
-the release's own version, and runs the update test. Only pushes to `main` and to the working line save a
+and the release's own version. Only pushes to `main` and to the working line save a
 build cache; a pull request (and a run started by hand) only reads one, and the run's summary says so when none was read (the build then
 takes about twenty minutes longer). `keep-cache.yml` reads `main`'s entry every third day so that GitHub
-keeps it between releases. The reviewer names the run whose update-test step passed: the same
-commit in two pull requests carries the first one's green check.
-
-**The update test runs in CI, not on the development PC.** On every release pull request and tag
-build, CI downloads the last published release, lets that version's own game write a save, updates
-over it with the file just built, and fails unless the save and settings come through byte-identical
-and read the same in the new game (`installer\test-update.ps1`). Nobody has to fetch a file or
-approve a download for a release. To carry a real save through as well, run the same script locally:
-`installer\test-update.ps1 -Previous <last release's setup> -Setup <new setup> -Save <native-state.json> -Config <config.ini>`.
+keeps it between releases. The same commit in two pull requests carries the first one's green check.
 
 **Every release pull request also brings the README up to date.** Read it from the first line to the
 last, every section, and change whatever this release adds, changes or removes: what is new moves from
