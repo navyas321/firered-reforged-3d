@@ -13,6 +13,14 @@ use std::collections::HashMap;
 pub const KANTO: u8 = 0;
 /// The Alolan form.
 pub const ALOLAN: u8 = 1;
+/// What follows the kind's key in an Alolan form's key ("rattata_alola"): the one place it is spelled.
+pub const ALOLAN_SUFFIX: &str = "_alola";
+
+/// A form key reduced to its Kanto kind's (`rattata_alola` -> `rattata`); any other key as it is. FireRed has no picture of an Alolan form, so a look with
+/// no model of it is drawn as its kind's (billboard.rs), as `models::Catalog::entry` does for the model.
+pub fn kanto_key(key: &str) -> &str {
+    key.strip_suffix(ALOLAN_SUFFIX).unwrap_or(key)
+}
 /// The number a form's row is kept under (never a species number of FireRed's: those end at 439).
 const ROW_BASE: u16 = 1000;
 
@@ -237,7 +245,7 @@ pub fn add_to(data: &mut Data) -> Result<(), String> {
             evolutions: base.evolutions.clone(),
         };
         let id = ROW_BASE + index as u16;
-        let key = format!("{}_alola", crate::battle::kind_key_of(kind_name.trim_start_matches("SPECIES_")));
+        let key = format!("{}{ALOLAN_SUFFIX}", crate::battle::kind_key_of(kind_name.trim_start_matches("SPECIES_")));
         forms.by_form.insert((kind, ALOLAN), id);
         forms.rows.insert(id, Row { kind, form: ALOLAN, key, species, types_firered, types_modern });
     }
@@ -278,6 +286,18 @@ impl Data {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_alolan_key_reduces_to_its_kanto_kind_and_no_other_key_changes() {
+        let d = data();
+        for row in d.forms.all() {
+            assert_eq!(kanto_key(&row.key), row.key.strip_suffix(ALOLAN_SUFFIX).unwrap(), "{}", row.key);
+            assert!(!kanto_key(&row.key).ends_with(ALOLAN_SUFFIX));
+        }
+        for key in ["rattata", "unown_b", "castform_rainy", "deoxys_attack", "charizard_mega_x"] {
+            assert_eq!(kanto_key(key), key);
+        }
+    }
 
     fn data() -> Data {
         Data::source()

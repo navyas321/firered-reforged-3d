@@ -1329,7 +1329,7 @@ impl Game {
         }
     }
     /// One frame of the step under way: on its last, he stands on its cell.
-    fn advance_motion(&mut self, world: &World) {
+    pub(crate) fn advance_motion(&mut self, world: &World) {
         let Some(m) = &mut self.motion else {
             return;
         };

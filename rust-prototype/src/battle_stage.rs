@@ -878,12 +878,13 @@ pub(super) fn battle_boards(
     for slot in 0..layout.count().min(screen.battle.mons.len()) {
         let shown = director.player.kind_on(slot, directed, &screen.battle);
         let mon = &screen.battle.mons[slot];
-        // The picture is the kind's own (a Mega's form has none: its plain kind's), the GHOST's is `ghost_board`'s.
-        let key = mon.kind_key();
+        // The picture is the look's own (an UNOWN's letter, CASTFORM's look, DEOXYS's ATTACK Forme; a Mega's form has none: its plain kind's),
+        // the GHOST's is `ghost_board`'s.
+        let key = mon.picture_key();
         let stand = on && key != ghost && shown != ghost && !catalog.has(&shown);
         let shiny = mon.is_shiny();
         let found = stand
-            && b::battle_file(false, |f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
+            && b::battle_file(|f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
         want.push(found.then_some((key, shiny)));
     }
     for (e, board, mut at, mut visible) in &mut boards {
@@ -905,7 +906,7 @@ pub(super) fn battle_boards(
         if boards.iter().any(|(_, board, _, _)| board.slot == slot) {
             continue;
         }
-        let Some(file) = b::battle_file(false, |f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
+        let Some(file) = b::battle_file(|f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
         let (mesh, material) = b::parts(&server, &mut meshes, &mut materials, &file);
         c.spawn((
             BattleBoard { slot, key: key.clone(), shiny: *shiny },

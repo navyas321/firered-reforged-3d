@@ -1563,52 +1563,6 @@
    "sharpness": 0.109
   },
   {
-   "map": "victory_road_2f",
-   "area": "r023d01",
-   "model": "r023d0102_00",
-   "root": [
-    -108.75,
-    -9.0
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    51,
-    0,
-    22
-   ],
-   "cave": true,
-   "score": 0.336,
-   "registration": [
-    -108.75,
-    -9.0
-   ],
-   "sharpness": 0.152
-  },
-  {
-   "map": "victory_road_3f",
-   "area": "r023d01",
-   "model": "r023d0103_00",
-   "root": [
-    -219.25,
-    -3.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    45,
-    0,
-    22
-   ],
-   "cave": true,
-   "score": 0.431,
-   "registration": [
-    -219.25,
-    -3.75
-   ],
-   "sharpness": 0.164
-  },
-  {
    "map": "saffron",
    "area": "area07",
    "model": "town011_00",
@@ -1845,14 +1799,60 @@
    ]
   },
   {
+   "map": "victory_road_2f",
+   "area": "r023d01",
+   "model": "r023d0102_00",
+   "root": [
+    -108.5,
+    -7.5
+   ],
+   "how": "arrival: entrance floor, first ladder pair with a counterpart, door agrees",
+   "band": [
+    0,
+    51,
+    0,
+    22
+   ],
+   "cave": true,
+   "score": 0.318,
+   "registration": [
+    -108.5,
+    -7.5
+   ],
+   "sharpness": 0.135
+  },
+  {
+   "map": "victory_road_3f",
+   "area": "r023d01",
+   "model": "r023d0103_00",
+   "root": [
+    -219.5,
+    -0.5
+   ],
+   "how": "arrival from victory_road_2f by the warp at [3, 3]",
+   "band": [
+    0,
+    45,
+    0,
+    22
+   ],
+   "cave": true,
+   "score": 0.24,
+   "registration": [
+    -219.5,
+    -3.5
+   ],
+   "sharpness": 0.155
+  },
+  {
    "map": "cerulean_cave_1f",
    "area": "t004d01",
    "model": "t004d0101_00",
    "root": [
-    -2.0,
-    -0.75
+    -2.5,
+    -0.5
    ],
-   "how": "registration",
+   "how": "arrival: entrance floor, first ladder pair with a counterpart, door agrees",
    "band": [
     0,
     40,
@@ -1860,22 +1860,22 @@
     23
    ],
    "cave": true,
-   "score": 1.47,
+   "score": 1.409,
    "registration": [
-    -2.0,
-    -0.75
+    -2.5,
+    -0.5
    ],
-   "sharpness": 0.395
+   "sharpness": 0.385
   },
   {
    "map": "cerulean_cave_2f",
    "area": "t004d01",
    "model": "t004d0102_00",
    "root": [
-    -102.0,
-    -0.75
+    -102.5,
+    -0.5
    ],
-   "how": "registration",
+   "how": "arrival from cerulean_cave_1f by the warp at [30, 10]",
    "band": [
     0,
     40,
@@ -1883,45 +1883,22 @@
     23
    ],
    "cave": true,
-   "score": 0.322,
+   "score": 0.311,
    "registration": [
-    -102.0,
-    -0.75
+    -102.5,
+    -0.5
    ],
-   "sharpness": 0.102
-  },
-  {
-   "map": "cerulean_cave_b1f",
-   "area": "t004d01",
-   "model": "t004d0103_00",
-   "root": [
-    -202.25,
-    -0.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    40,
-    0,
-    23
-   ],
-   "cave": true,
-   "score": 1.212,
-   "registration": [
-    -202.25,
-    -0.75
-   ],
-   "sharpness": 0.449
+   "sharpness": 0.099
   },
   {
    "map": "seafoam_islands_1f",
    "area": "r020d01",
    "model": "r020d0101_00",
    "root": [
-    10.25,
-    -1.25
+    -0.5,
+    -0.5
    ],
-   "how": "registration",
+   "how": "arrival: entrance floor, first ladder pair with a counterpart, door agrees",
    "band": [
     0,
     38,
@@ -1929,22 +1906,22 @@
     24
    ],
    "cave": true,
-   "score": 0.286,
+   "score": 0.448,
    "registration": [
-    10.25,
-    -1.25
+    -0.5,
+    -1.5
    ],
-   "sharpness": 0.06
+   "sharpness": 0.126
   },
   {
    "map": "seafoam_islands_b1f",
    "area": "r020d01",
    "model": "r020d0102_00",
    "root": [
-    -88.0,
-    5.25
+    -98.5,
+    -1.5
    ],
-   "how": "registration",
+   "how": "arrival from seafoam_islands_1f by the warp at [10, 6]",
    "band": [
     0,
     38,
@@ -1952,22 +1929,22 @@
     23
    ],
    "cave": true,
-   "score": 0.321,
+   "score": 0.455,
    "registration": [
-    -88.0,
-    5.25
+    -98.5,
+    -1.5
    ],
-   "sharpness": 0.05
+   "sharpness": 0.209
   },
   {
    "map": "seafoam_islands_b2f",
    "area": "r020d01",
    "model": "r020d0103_00",
    "root": [
-    -195.0,
-    4.75
+    -196.5,
+    -2.5
    ],
-   "how": "registration",
+   "how": "arrival from seafoam_islands_b1f by the warp at [32, 14]",
    "band": [
     0,
     38,
@@ -1975,22 +1952,22 @@
     24
    ],
    "cave": true,
-   "score": 0.322,
+   "score": 0.282,
    "registration": [
-    -195.0,
-    4.75
+    -196.5,
+    -1.5
    ],
-   "sharpness": 0.104
+   "sharpness": 0.208
   },
   {
    "map": "seafoam_islands_b3f",
    "area": "r020d01",
    "model": "r020d0104_1_00",
    "root": [
-    4.5,
-    -79.25
+    -1.5,
+    -87.5
    ],
-   "how": "registration",
+   "how": "arrival from seafoam_islands_b2f by the warp at [31, 17]",
    "band": [
     0,
     38,
@@ -1998,35 +1975,12 @@
     24
    ],
    "cave": true,
-   "score": 0.956,
+   "score": 0.428,
    "registration": [
     4.5,
-    -79.25
+    -79.5
    ],
-   "sharpness": 0.336
-  },
-  {
-   "map": "seafoam_islands_b4f",
-   "area": "r020d01",
-   "model": "r020d0105_1_00",
-   "root": [
-    -102.25,
-    -91.75
-   ],
-   "how": "registration",
-   "band": [
-    0,
-    38,
-    0,
-    24
-   ],
-   "cave": true,
-   "score": 0.603,
-   "registration": [
-    -102.25,
-    -91.75
-   ],
-   "sharpness": 0.102
+   "sharpness": 0.326
   }
  ],
  "pending": [],
