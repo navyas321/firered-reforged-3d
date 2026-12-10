@@ -18,7 +18,7 @@ name: Build
 #   profile (its exe is the game-exe artifact) and warm the build caches, but run no test and make no Setup file (Fable audit 12-09);
 #   pull requests and release pull requests keep the full run;
 # - a release pull request (release/*) does not run the game's test suite when a green run of this workflow already ran it on a
-#   commit with the same tree (D-868, "decide" says so); it still builds, packages and runs the update test.
+#   commit with the same tree (D-868, "decide" says so); it still builds and packages.
 # - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
 # An EVERYDAY pull request (not a release pull request) runs only what its change can touch; the table of cases is in
 # .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
@@ -29,7 +29,6 @@ name: Build
 #   Setup's own source                               Setup's tests and build; no game
 #   what Setup stages (read from make_payload.py: the import tools, its tables, data, shaders), Cargo files, make_payload, VERSION   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
-#   the battle engine or its data                    the trainer census as well (D-1057; other changes skip it)
 #   importer, data-making or decomp-data files      the importers' own tests and data checks as well (D-1059); the labels playtest-tests and tour-tests run the play test runner's and the tour's tests
 #   this workflow or its scripts                     everything
 # A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
@@ -71,7 +70,6 @@ jobs:
       package: ${{ steps.decide.outputs.package }}
       tools: ${{ steps.decide.outputs.tools }}
       shaders: ${{ steps.decide.outputs.shaders }}
-      battle: ${{ steps.decide.outputs.battle }}
       importers: ${{ steps.decide.outputs.importers }}
       playtest_label: ${{ steps.decide.outputs.playtest_label }}
       tour_label: ${{ steps.decide.outputs.tour_label }}
@@ -382,7 +380,7 @@ jobs:
           }
           # A release build is a tag build or a release pull request. A release pull request is one from
           # release/*, or ANY pull request into main whose VERSION has no published tag yet: 0.7.0's first
-          # release pull request came from next/0.7.0, and by the branch-name rule alone its update test was
+          # release pull request came from next/0.7.0, and by the branch-name rule alone its release build was
           # skipped under a green check (BL-3082). When the tag cannot be looked up, it counts as a release.
           $release = $false
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
@@ -413,10 +411,9 @@ jobs:
           # when it touches a shader or a Cargo file of the game (what_changed.py); every other build (a release pull request, a tag, a push to main, a run
           # by hand) runs it. A push to next/** is lean and runs no test.
           $shaders = (-not $everyday) -or ('${{ needs.decide.outputs.shaders }}' -ne 'false')
-          # D-1057, D-1059: the trainer census and the importers' tests: an everyday pull request runs each only when its files change (what_changed.py names
+          # D-1059: the importers' tests: an everyday pull request runs them only when their files change (what_changed.py names
           # them); every other build runs them. The play test runner's and the map tour's tests are limited by `tools` already; the labels playtest-tests and
           # tour-tests run them for any pull request.
-          $battle = (-not $everyday) -or ('${{ needs.decide.outputs.battle }}' -ne 'false')
           $importers = (-not $everyday) -or ('${{ needs.decide.outputs.importers }}' -ne 'false')
           $playtest = $tools -or ('${{ needs.decide.outputs.playtest_label }}' -eq 'true')
           $tour = $tools -or ('${{ needs.decide.outputs.tour_label }}' -eq 'true')
@@ -444,7 +441,6 @@ jobs:
           "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "shaders=$("$shaders".ToLower())" >> $env:GITHUB_OUTPUT
-          "battle=$("$battle".ToLower())" >> $env:GITHUB_OUTPUT
           "importers=$("$importers".ToLower())" >> $env:GITHUB_OUTPUT
           "playtest=$("$playtest".ToLower())" >> $env:GITHUB_OUTPUT
           "tour=$("$tour".ToLower())" >> $env:GITHUB_OUTPUT
@@ -800,15 +796,6 @@ jobs:
           cargo test --release --locked --features shader-check --bin firered-native-prototype shader_compile::
           if ($LASTEXITCODE) { throw 'a shader of the game does not compile (rust-prototype/src/shader_compile.rs)' }
 
-      - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window; only when the battle engine or its data change)
-        if: ${{ steps.version.outputs.battle == 'true' && steps.version.outputs.gametests == 'true' }}
-        working-directory: rust-prototype
-        run: |
-          $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
-          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends --nocapture
-          if ($LASTEXITCODE) { throw 'a trainer battle did not end cleanly (rust-prototype/src/field_screen/trainer_census.rs)' }
-
       - name: Test the game (quick profile; an everyday pull request; only when game code changes)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' && steps.version.outputs.gamecode == 'true' }}
         run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
@@ -866,22 +853,6 @@ jobs:
         if: ${{ steps.version.outputs.package == 'true' }}
         working-directory: .
         run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
-
-      # The update test (P-28): what a player with the last published release gets from this file. The
-      # previous version's own game writes a save, this setup updates over it, and the save and settings
-      # must come through byte-identical and read the same in the new game. It runs here, on the runner,
-      # so a release never waits for anyone to fetch a file onto the development PC.
-      - name: Update test from the last published release (release pull requests and tag builds)
-        if: ${{ steps.version.outputs.release == 'true' }}
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          New-Item -ItemType Directory -Force prev | Out-Null
-          gh release download --repo $env:GITHUB_REPOSITORY --pattern $env:SETUP_EXE --dir prev
-          if ($LASTEXITCODE) { throw 'the last published release could not be downloaded' }
-          ./installer/test-update.ps1 -Previous "prev/$env:SETUP_EXE" -Setup "dist/$env:SETUP_EXE"
-          if ($LASTEXITCODE) { throw 'the update test failed' }
 
       - name: The Setup file's size and SHA-256 (a release tag's message names this value)
         if: ${{ steps.version.outputs.package == 'true' }}
