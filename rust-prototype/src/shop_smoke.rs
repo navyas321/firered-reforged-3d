@@ -3,7 +3,10 @@
 //!   list (FireRed's four items at FireRed's prices); BUY two POTIONs through how many and FireRed's question, the
 //!   money box counting down; "You don't have enough money." with too little; SELL them back at half, FireRed's lines;
 //!   SEE YA!, and the script's own "Please come again!";
-//! - a full ITEMS pocket: "You have no more room for this item." and nothing paid;
+//! - a full ITEMS pocket under FireRed's bag (NO BAG LIMIT off): "You have no more room for this item." and nothing paid
+//!   (pokefirered src/shop.c BuyMenuTryMakePurchase: AddBagItem fails, gText_NoMoreRoomForThis, no BuyMenuSubtractMoney).
+//!   The smoke's Story game plays the Modern preset, whose NO BAG LIMIT grows a full pocket instead (core::Bag::free_slot);
+//!   this case sets that one row off for itself and puts the row back after it;
 //! - the five-ball net: a player with no POKe BALLS and no money leaves with five.
 //!
 //! Pictures shop-*.png next to the exe; the result to shop-smoke-result.json; exit 1 on failure.
@@ -47,7 +50,11 @@ pub(super) struct ShopSmoke {
     battle_from: Option<u32>,
     /// The Gym stage: the step it is at, the frame that step began, whether its script has been seen running, the two switch cans.
     gym: (u8, u32, bool, [u16; 2]),
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
+    /// NO BAG LIMIT's own row as the game had it before the full-pocket case set it off (put back after that case).
+    bag_row: Option<bool>,
     talked: bool,
     lines: Vec<String>,
     checks: Vec<serde_json::Value>,
@@ -86,13 +93,18 @@ pub(super) fn drive(
     (mut battle, music): (ResMut<super::battle_screen::Screen>, Res<super::music::Music>),
     mut exit: MessageWriter<AppExit>,
     (screen, draw): (Res<ShopScreen>, Res<ShopDraw>),
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.stage == Stage::Done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ShiftLeft] {
         keys.release(k);
@@ -272,6 +284,12 @@ pub(super) fn drive(
                                 slot.item = rope;
                                 slot.quantity = 1;
                             }
+                            // FireRed's bag: a pocket of fixed size (NO BAG LIMIT off). The bag takes the rule now, not at the next frame.
+                            let mut r = session.state.rules();
+                            sm.bag_row = r.bag_unlimited;
+                            r.bag_unlimited = Some(false);
+                            session.state.rules = Some(r);
+                            session.state.follow_bag_rule();
                             s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
                             sm.next(Stage::Full);
                         }
@@ -287,8 +305,12 @@ pub(super) fn drive(
                     80 => {
                         sm.check(
                             "a full pocket: FireRed's line, nothing paid",
-                            dialog == "You have no more room for this\nitem." && money == 3000 && in_bag(&session.data, &session.state, potion) == 0,
-                            format!("{dialog:?}, money {money}"),
+                            !session.state.bag.unlimited
+                                && session.state.bag.pockets[0].len() == firered_native_prototype::core::Bag::default().pockets[0].len()
+                                && dialog == "You have no more room for this\nitem."
+                                && money == 3000
+                                && in_bag(&session.data, &session.state, potion) == 0,
+                            format!("NO BAG LIMIT {}, ITEMS pocket {} places, {dialog:?}, money {money}", session.state.bag.unlimited, session.state.bag.pockets[0].len()),
                         );
                     }
                     86 => shot(sm, &mut c, "shop-full"),
@@ -301,9 +323,13 @@ pub(super) fn drive(
                                 press(&mut keys, KeyCode::Space);
                             }
                         } else if u > 200 {
-                            // No balls, no money.
+                            // NO BAG LIMIT's row back as it was; no balls, no money.
+                            let mut r = session.state.rules();
+                            r.bag_unlimited = sm.bag_row;
+                            session.state.rules = Some(r);
                             session.state.money = 0;
                             session.state.bag = Default::default();
+                            session.state.follow_bag_rule();
                             s.place("viridian_mart", Cell(4, 3), Some(Cell(-1, 0)));
                             sm.next(Stage::Net);
                         }
@@ -313,6 +339,12 @@ pub(super) fn drive(
                 _ => match u {
                     12 => press(&mut keys, KeyCode::ShiftLeft),
                     24 => {
+                        let rules = session.state.rules();
+                        sm.check(
+                            "NO BAG LIMIT's row is back as it was, and the bag follows it",
+                            rules.bag_unlimited == sm.bag_row && session.state.bag.unlimited == rules.bag_unlimited(),
+                            format!("row {:?} (was {:?}), bag {}", rules.bag_unlimited, sm.bag_row, session.state.bag.unlimited),
+                        );
                         sm.check("no balls and no money: the clerk gives five", shop.open && dialog.starts_with("You have no POKé BALLS?") && in_bag(&session.data, &session.state, ball) == 5, format!("{dialog:?}, {} balls", in_bag(&session.data, &session.state, ball)));
                     }
                     30 => shot(sm, &mut c, "shop-net"),

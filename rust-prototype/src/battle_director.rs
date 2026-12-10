@@ -10,7 +10,8 @@
 //! - Each choice: the turn's events one by one, then the buttons again, or the ending (A3): the last lines, then
 //!   the battle returns to the field by itself (fade out, back, fade in). Esc no longer leaves a world battle; the
 //!   practice battle on B keeps its own Esc and is not directed.
-//!   - a line stays as long as `line_secs` says, or as long as FireRed's waitmessage asks if that is more;
+//!   - a line is printed by FireRed's printer at the TEXT SPEED (talk.rs); the script goes on once it is printed (Cmd_printstring), after
+//!     the frames of a waitmessage that follows it (Cmd_waitmessage);
 //!   - an attack animation starts the attacker's own clip (physical, special or status) and waits for it; the hit
 //!     animation starts the target's hurt clip and shakes the camera; a miss or a move with no effect shows neither;
 //!   - the health bar runs from the old HP to the new at FireRed's own pace, and the number follows the bar;
@@ -48,15 +49,19 @@ pub(super) enum Beat {
     Fx(Fx),
     /// The stage's camera goes to this view (a cut), between events.
     View(View),
-    /// A line of battle text, shown until confirm or for `line_secs` of its length.
+    /// A line of battle text (printstring): the next beat starts once the printer is done with it, or on confirm after that.
     Line(String),
-    /// A line that stays at least this many seconds (FireRed's waitmessage after it).
+    /// A line and the waitmessage after it: it stays this many GAME FRAMES once printed (Cmd_waitmessage counts frames; they are counted on the
+    /// printer's own clock, the real one, not the beat clock a hold stands still).
     Message(String, f32),
     /// A page FireRed's text waits on (its "\\p": the text printer waits for A): shown until confirm, with the prompt.
-    Page(String),
+    /// The flag: the page is followed by "\\p" in its own string, so the next line is that string's next page, printed by the same
+    /// printer (text.c RENDER_STATE_CLEAR keeps the delay and hasPrintBeenSpedUp); false when the string ends here and the next line is a
+    /// new string (BattlePutTextOnWindow, a new AddTextPrinter).
+    Page(String, bool),
     /// The prize line (STRINGID_PLAYERGOTMONEY: player got yen amount for winning): the amount counts up from 0 to `amount` over
-    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else for
-    /// its time. `before` and `after` are the text either side of the number.
+    /// `PRIZE_COUNT_SECS` (a press does not skip the count), then the line stays like a Page when `waits` (FireRed text waits), else until
+    /// it is printed (a waitmessage after it is its own Wait). `before` and `after` are the text either side of the number.
     Prize { before: String, amount: u32, after: String, waits: bool },
     /// The victory music starts (battle_script_commands.c 3219 at a wild battle's first experience line; battle_main.c
     /// 3739-3758 at a trainer's defeat line): `wild` says it is the first, which only a wild battle has.
@@ -676,7 +681,8 @@ pub(super) fn unveil_squeeze(t: f32) -> (f32, bool) {
     }
 }
 /// The lengths of the ball's own clips (Let's Go's capture01 clips of the Poke Ball's pack, in frames of 60 a second;
-/// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts is what its clip lasts.
+/// tools/letsgo/import_letsgo_balls.py names them): what a beat lasts. A ball model whose clip is another length has it
+/// stretched over the beat (battle_stage `clip_moment`).
 pub(super) const ABSORB_SECS: f32 = 20. / 60.;
 pub(super) const OPEN_SECS: f32 = 21. / 60.;
 /// SH-4: the seconds a sparkle waits once the Pokemon stands: AnimTask_ShinySparkles' 60 frames count from the moment its sprite is
@@ -742,26 +748,25 @@ pub(super) fn catch_shakes(line: &str) -> Option<u8> {
     (0..4).find(|&n| firered_native_prototype::battle::Battle::break_out_line(data, n).is_some_and(|(text, _)| text == line))
 }
 
-/// How long a line and each half of the return take (seconds at 1x).
-/// A line stays long enough to be read (owner, 2026-11-29: "Battles are still a bit too fast maybe add a
-/// delay between each action"): a base time plus a little per letter, up to a limit. Confirm still moves
-/// on at once. It was 0.85 s for every line. A tenth quicker since 2026-12-01 (BL-3226: the lines that pass by themselves
-/// were 1.0 s + 0.03 s a letter, at most 2.4 s) now that the lines FireRed holds for a button hold for it.
-/// The opening's two lines keep the old time, so the start stays about 2.5 s (design A5).
+/// The opening's two lines (design A5): each stays until it is printed and at least this long, so the start keeps its pace at MID and FAST.
+/// A turn's line goes on as FireRed's script does: once printed (Cmd_printstring), after its waitmessage's frames (Cmd_waitmessage).
 const OPENING_LINE_SECS: f32 = 0.85;
-const LINE_BASE_SECS: f32 = 0.9;
-const LINE_SECS_PER_LETTER: f32 = 0.027;
-const LINE_MAX_SECS: f32 = 2.16;
-pub(super) fn line_secs(line: &str) -> f32 {
-    (LINE_BASE_SECS + LINE_SECS_PER_LETTER * line.chars().count() as f32).min(LINE_MAX_SECS)
-}
+/// Each half of the return (seconds at 1x).
 const RETURN_FADE_SECS: f32 = 0.3;
 
 /// OAK at the first battle's start, after "Go! {mon}!" (battle_controller_oak_old_man.c 452, PrintOakText_ForPetesSake
 /// 626-700): FireRed's own strings gText_ForPetesSake, gText_TheTrainerThat and gText_TryBattling (battle_message.c
-/// 507-509), page by page, each waiting for the button.
-pub(super) fn oak_first_battle_start(player: &str) -> Vec<String> {
-    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"].iter().flat_map(|id| firered_native_prototype::engine::string_pages(id, player)).collect()
+/// 507-509), page by page, each waiting for the button; each page with whether its own string goes on after it (all but a string's last page:
+/// one string is one printer, text.c RENDER_STATE_CLEAR).
+pub(super) fn oak_first_battle_start(player: &str) -> Vec<(String, bool)> {
+    ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"]
+        .iter()
+        .flat_map(|id| {
+            let pages = firered_native_prototype::engine::string_pages(id, player);
+            let last = pages.len().saturating_sub(1);
+            pages.into_iter().enumerate().map(move |(i, page)| (page, i < last))
+        })
+        .collect()
 }
 
 /// A battle's opening lines in FireRed's words, before "Go! {mon}!": a trainer's sText_Trainer1WantsToBattle and
@@ -822,7 +827,7 @@ fn opening_waits(trainer: bool, i: usize) -> bool {
 /// opening_lines), "Go! {mon}!" (sText_GoPkmn, battle_message.c 399) with the Pokemon coming out of its ball, then
 /// `after` (OAK in the first battle), then the buttons. A trainer's last opening line has its Pokemon come out of its
 /// ball too.
-pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) -> Vec<Beat> {
+pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[(String, bool)]) -> Vec<Beat> {
     start_beats_staged(opening, own, after, opening.len() > 1)
 }
 
@@ -830,12 +835,12 @@ pub(super) fn start_beats_from(opening: &[String], own: &str, after: &[String]) 
 /// picture; then a trainer's battle (`staged`: its trainer is on the stage) is drawn in by the wipe with the foe's trainer alone
 /// in its pose, the versus shot while "would like to battle!" is up, and the close and the mid shots of its throw; a wild
 /// battle (or a trainer's with none on the stage) fades the white off to the battle's main view.
-pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[String], staged: bool) -> Vec<Beat> {
+pub(super) fn start_beats_staged(opening: &[String], own: &str, after: &[(String, bool)], staged: bool) -> Vec<Beat> {
     start_beats_entering(opening, own, after, staged, false)
 }
 
 /// The opening beats; `walks_in`: the player's Pokemon is the follower beside him and walks in with no ball and no "Go!" line.
-pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[String], staged: bool, walks_in: bool) -> Vec<Beat> {
+pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[(String, bool)], staged: bool, walks_in: bool) -> Vec<Beat> {
     let mut beats = vec![Beat::Fx(Fx::Rings), Beat::Fx(Fx::Smear), Beat::Fx(Fx::White)];
     let trainer = trainer_opening(opening);
     if staged && trainer {
@@ -855,7 +860,9 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[Strin
         beats.push(if trainer && i + 1 == opening.len() {
             Beat::LineOut(l.clone(), 1)
         } else if opening_waits(trainer, i) || (ghost_opening(opening) && !(opening.len() == 3 && i == 1)) {
-            Beat::Page(l.clone())
+            // Without the SILPH SCOPE, "The GHOST appeared!" and "Darn! The GHOST can't be ID'd!" are one string, sText_GhostAppearedCantId
+            // (battle_message.c 384): its first page goes on to its second.
+            Beat::Page(l.clone(), ghost_opening(opening) && opening.len() == 2 && i == 0)
         } else {
             Beat::Line(l.clone())
         });
@@ -867,7 +874,7 @@ pub(super) fn start_beats_entering(opening: &[String], own: &str, after: &[Strin
     } else if !own.is_empty() {
         beats.push(Beat::LineOut(format!("Go! {}!", if own.contains('\n') { own.to_string() } else { own.to_uppercase() }), 0));
     }
-    beats.extend(after.iter().map(|l| Beat::Page(l.clone())));
+    beats.extend(after.iter().map(|(l, goes_on)| Beat::Page(l.clone(), *goes_on)));
     beats.push(Beat::Choose);
     beats
 }
@@ -958,7 +965,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 let waits = id.as_deref().is_some_and(firered_native_prototype::engine::waits_for_button);
                 beats.push(match (id.as_deref(), prize_split(text)) {
                     (Some("STRINGID_PLAYERGOTMONEY"), Some((before, amount, after))) => Beat::Prize { before, amount, after, waits },
-                    _ if waits => Beat::Page(text.clone()),
+                    _ if waits => Beat::Page(text.clone(), id.as_deref().is_some_and(firered_native_prototype::engine::continues_string)),
                     _ => Beat::Line(text.clone()),
                 });
                 // BattleScript_LocalTrainerBattleWon: printstring STRINGID_PLAYERDEFEATEDTRAINER1, THEN trainerslidein: the line is printed
@@ -1024,12 +1031,14 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             ShowEvent::DataHpUpdate { side, to, max, .. } => beats.push(Beat::Hp { side: usize::from(*side), to: *to, max: *max }),
             // waitmessage after a line keeps it up at least that long; one with no line before it waits on its own.
             ShowEvent::WaitMessage { frames } => {
-                let secs = f32::from(*frames) / 60.;
+                let waits = f32::from(*frames);
+                // A wait with no line to hold is a Beat::Wait, which counts SECONDS on the beat clock: the frames at the game's frame length.
+                let secs = waits * firered_native_prototype::talk::FRAME_SECS;
                 match beats.pop() {
-                    Some(Beat::Line(l)) => beats.push(Beat::Message(l, secs)),
-                    Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(secs))),
+                    Some(Beat::Line(l)) => beats.push(Beat::Message(l, waits)),
+                    Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(waits))),
                     // After a page that waited for its button the wait is over: no pause is added.
-                    Some(page @ (Beat::Page(_) | Beat::Prize { waits: true, .. })) => beats.push(page),
+                    Some(page @ (Beat::Page(..) | Beat::Prize { waits: true, .. })) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
                         beats.push(Beat::Wait(secs));
@@ -1086,7 +1095,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
 fn waits_for_look(b: &Beat) -> bool {
     matches!(
         b,
-        Beat::Line(_) | Beat::Message(..) | Beat::Page(_) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::WalkIn(_) | Beat::Fx(_)
+        Beat::Line(_) | Beat::Message(..) | Beat::Page(..) | Beat::Prize { .. } | Beat::LineOut(..) | Beat::Choose | Beat::Return | Beat::Click | Beat::Wait(_) | Beat::WalkIn(_) | Beat::Fx(_)
             | Beat::Throw(_) | Beat::Rock | Beat::BreakOut | Beat::Recall(..) | Beat::SendOut(..) | Beat::ExpFill { .. }
             | Beat::MoveLook { plays: true, .. }
     )
@@ -1134,11 +1143,11 @@ fn gate_looks(beats: Vec<Beat>) -> Vec<Beat> {
 /// the POKeDEX." and its page, then, with the nickname question on (`ask`), the question; FireRed says nothing of where a Pokemon that
 /// joined the team went, so with the question on that line of this game's is left out.
 fn gotcha_beats(mut beats: Vec<Beat>, foe: &str, first: bool, ask: bool) -> Vec<Beat> {
-    let Some(at) = beats.iter().position(|b| matches!(b, Beat::Page(l) | Beat::Line(l) if l.starts_with("Gotcha!"))) else { return beats };
+    let Some(at) = beats.iter().position(|b| matches!(b, Beat::Page(l, _) | Beat::Line(l) if l.starts_with("Gotcha!"))) else { return beats };
     let mut extra = Vec::new();
     if first {
         extra.push(Beat::Page(format!("{}'s data was
-added to the POKéDEX.", foe.to_uppercase())));
+added to the POKéDEX.", foe.to_uppercase()), false));
         extra.push(Beat::Flow(FlowStage::Dex));
     }
     if ask {
@@ -1149,7 +1158,7 @@ added to the POKéDEX.", foe.to_uppercase())));
     let mut after = at + 1;
     if let Some(last) = beats.iter().rposition(|b| matches!(b, Beat::ExpFill { .. })) {
         after = after.max(last + 1);
-        while matches!(beats.get(after), Some(Beat::Sound(..) | Beat::Line(_) | Beat::Page(_) | Beat::Message(..))) {
+        while matches!(beats.get(after), Some(Beat::Sound(..) | Beat::Line(_) | Beat::Page(..) | Beat::Message(..))) {
             after += 1;
         }
     }
@@ -1177,7 +1186,7 @@ fn with_pc_pages(beats: Vec<Beat>, pages: Vec<String>) -> Vec<Beat> {
     }
     let last = pages.len() - 1;
     let mut out = beats;
-    let new: Vec<Beat> = pages.into_iter().enumerate().map(|(i, p)| if i < last { Beat::Page(p) } else { Beat::Line(p) }).collect();
+    let new: Vec<Beat> = pages.into_iter().enumerate().map(|(i, p)| if i < last { Beat::Page(p, true) } else { Beat::Line(p) }).collect();
     out.splice(at..=at, new);
     out
 }
@@ -1226,7 +1235,7 @@ pub(super) struct Player {
     pub white: f32,
     /// The return's second half is playing (on the field: movement waits for it).
     pub fading_in: bool,
-    /// The player has chosen at least once: the opening is over and lines take `line_secs`.
+    /// The player has chosen at least once: the opening is over (`OPENING_LINE_SECS` no longer holds a line).
     turns_begun: bool,
     /// The ball, while a catch or a send-out plays (W3), whose Pokemon it is (`ball_side`), who throws it, its item
     /// number (`ball_item`: which model), and the clip it plays with how many seconds in (`ball_clip`).
@@ -1309,6 +1318,26 @@ pub(super) struct Player {
     pub battle_scenes: firered_native_prototype::big_moments::Scenes,
     /// BATTLE CAMERA (BC-24), set by the game every frame from the rule: true DYNAMIC, false STATIC.
     pub battle_camera: bool,
+    /// TEXT SPEED, set by the game every frame from the rule (talk.rs). None: no message box is drawn (a headless director), and a line is
+    /// on the box whole at once.
+    pub text_speed: Option<u8>,
+    /// FireRed's printer for the message box (talk.rs Typed), what it shows, and which box line it is printing (`box_mark`): a new mark is a
+    /// new printer (AddTextPrinter).
+    printer: firered_native_prototype::talk::Typed,
+    printer_text: String,
+    printer_mark: Option<(usize, bool, bool)>,
+    /// The printer's message and page (talk.rs Typed::run): a page beat's string goes on to its next page with the same printer.
+    printer_serial: u64,
+    printer_page: usize,
+    line_from_page: bool,
+    /// The prize line stays on the box after its beat, until the next line (FireRed prints nothing over it).
+    prize_kept: bool,
+    /// B newly pressed and held this frame (set by the game): B speeds the printer up as A does (text.c JOY_NEW / JOY_HELD (A_BUTTON |
+    /// B_BUTTON)); only A passes a line here.
+    pub b_new: bool,
+    pub b_held: bool,
+    /// The GBA cycles run since the step the current beat's line was printed in (None until it is printed): a waitmessage counts frames in them.
+    printed_at: Option<u64>,
     /// The hold and the half speed after it (MO-22): `step` gives the picture's clock through it.
     pub clock: firered_native_prototype::big_moments::Clock,
     /// The camera's shots of the big move or moment playing (MO-20), None for the battle's own views.
@@ -1415,21 +1444,59 @@ impl Player {
     pub fn box_line(&self) -> String {
         if self.line_cleared {
             String::new()
-        } else if matches!(self.current, Some(Beat::Prize { .. })) {
-            // The prize line is no page of `shown`: it is the one counting up (a hidden run's picture showed the line before it).
+        } else if matches!(self.current, Some(Beat::Prize { .. })) || self.prize_kept {
+            // The prize line is no page of `shown`: it is the one counting up (a hidden run's picture showed the line before it), and it
+            // stays until the next line.
             self.prize_line.clone()
         } else {
             self.shown.last().cloned().unwrap_or_default()
         }
     }
+    /// Which line the box holds: the lines shown so far this battle, the prize line (counting or kept), the box cleared.
+    fn box_mark(&self) -> (usize, bool, bool) {
+        (self.shown.len(), matches!(self.current, Some(Beat::Prize { .. })) || self.prize_kept, self.line_cleared)
+    }
+    /// What the message box shows now: the printer's letters at the TEXT SPEED (the whole line with no box drawn).
+    pub fn box_shown(&self) -> String {
+        match self.text_speed {
+            None => self.box_line(),
+            Some(_) if self.printer_mark == Some(self.box_mark()) => self.printer_text.clone(),
+            Some(_) => String::new(),
+        }
+    }
+    /// The printer is done with the box's line (IsTextPrinterActive false); always with no box drawn.
+    pub fn printed(&self) -> bool {
+        self.text_speed.is_none() || (self.printer_mark == Some(self.box_mark()) && self.printer.done())
+    }
+    /// One stretch of `dt` game seconds of the box's printer (talk.rs: FireRed's, a game frame at a time). `press`: A newly pressed; `held`.
+    fn print(&mut self, dt: f32, press: bool, held: bool) {
+        let Some(speed) = self.text_speed else { return };
+        let mark = self.box_mark();
+        if self.printer_mark != Some(mark) {
+            self.printer_mark = Some(mark);
+            // A string's pages (engine page_waits: Page beats, then its last page) are one printer, as FireRed prints a string with "\p"
+            // (text.c RENDER_STATE_CLEAR); any other line is a new string, a new printer (BattlePutTextOnWindow, AddTextPrinter).
+            if self.line_from_page {
+                self.printer_page += 1;
+            } else {
+                self.printer_serial += 1;
+                self.printer_page = 0;
+            }
+            self.line_from_page = matches!(self.current, Some(Beat::Page(_, true)));
+        }
+        let line = self.box_line();
+        self.printer_text = self.printer.show(self.printer_serial, self.printer_page, &line, dt, speed, press, held);
+    }
     pub fn begin(&mut self, beats: Vec<Beat>) {
         // What the run has counted is kept (the hidden run reads it after a battle was begun again).
         let played = std::mem::take(&mut self.tasks_played);
         let (inexact, not_ours) = (self.tasks_inexact, self.tasks_not_ours);
+        let text_speed = self.text_speed;
         *self = Self::default();
         self.exp_bar = exp_bar_before(&beats);
         self.exp_side = exp_side_of(&beats).unwrap_or(0);
         self.tasks_played = played;
+        self.text_speed = text_speed;
         self.tasks_inexact = inexact;
         self.tasks_not_ours = not_ours;
         self.over_field = matches!(beats.first(), Some(Beat::Fx(Fx::Rings)));
@@ -1519,8 +1586,10 @@ impl Player {
     /// FireRed's string does (a hidden run that found the battle's last page without its prompt, and so never pressed it).
     pub fn waiting_for_button(&self) -> bool {
         match &self.current {
-            Some(Beat::Page(_) | Beat::LevelUp { .. }) => true,
-            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS,
+            // TextPrinterWaitWithDownArrow: the prompt once the printer is done with the page.
+            Some(Beat::Page(..)) => self.printed(),
+            Some(Beat::LevelUp { .. }) => true,
+            Some(Beat::Prize { waits, .. }) => *waits && self.t >= PRIZE_COUNT_SECS && self.printed(),
             _ => false,
         }
     }
@@ -1554,7 +1623,7 @@ impl Player {
     }
     fn text(beat: &Beat) -> Option<&str> {
         match beat {
-            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) | Beat::Page(l) => Some(l),
+            Beat::Line(l) | Beat::Message(l, _) | Beat::LineOut(l, _) | Beat::Page(l, _) => Some(l),
             _ => None,
         }
     }
@@ -1977,9 +2046,8 @@ impl Player {
         let real = dt;
         self.wall += real;
         let dt = self.clock.tick(dt);
-        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster, and a press
-        // passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
-        let _ = held;
+        // A held button never changes a beat's pace (D-462, BL-3236): in FireRed a held A or B only prints text faster (the printer, below),
+        // and a press passes a waiting line. The run button held in the field, or A or B held through the text, hurries nothing here.
         for (left, ask) in std::mem::take(&mut self.later) {
             // A sound due within a thousandth of a second of this step is due in it: sixtieths added up one step at a time
             // must not land a frame late (a move's cues are counted in frames, ML-6).
@@ -2037,9 +2105,11 @@ impl Player {
                 }
             }
             self.t = 0.;
+            self.printed_at = None;
             if let Some(l) = self.current.as_ref().and_then(Self::text) {
                 self.shown.push(l.to_owned());
                 self.line_cleared = false;
+                self.prize_kept = false;
             }
             self.level_up_page = 0;
             match self.current.clone() {
@@ -2083,6 +2153,13 @@ impl Player {
                 _ => {}
             }
         }
+        // The box's printer runs on the game's frames (`real`: the game speed, not the hold). A press while it prints only speeds it up
+        // (text.c); a press passes a line only once it is printed.
+        let printing_before = !self.printed();
+        self.print(real, confirm || self.b_new, held || self.b_held);
+        let confirm = confirm && !printing_before;
+        // TextPrinterWaitWithDownArrow takes A or B newly pressed (JOY_NEW(A_BUTTON | B_BUTTON)): B (Backspace) answers a printed page too.
+        let a_or_b = confirm || (self.b_new && !printing_before);
         let Some(beat) = self.current.clone() else {
             if let Some(v) = self.look_view.take() {
                 self.view = v;
@@ -2170,11 +2247,21 @@ impl Player {
                 over
             }
             Beat::Line(_) | Beat::Message(..) | Beat::LineOut(..) => {
-                let line = Self::text(&beat).unwrap_or_default();
-                let floor = if let Beat::Message(_, s) = &beat { *s } else { 0. };
-                let stay = if self.turns_begun { line_secs(line).max(floor) } else { OPENING_LINE_SECS };
+                // Cmd_printstring (battle_script_commands.c 2019-2028): the script goes on once the controller has seen the printer done
+                // (CompleteOnInactiveTextPrinter, battle_controller_player.c 1016-1020), a frame after it is done: here, a step after the
+                // one it was done in. A waitmessage after it (Beat::Message) counts its frames from there (Cmd_waitmessage 2041-2059). The
+                // opening's lines also stay at least OPENING_LINE_SECS (design A5).
+                // The frames of a waitmessage are the printer's (the game's real frames, `real`), not the beat clock's seconds: a hold (MO-22)
+                // stands the beat clock still while the game's frames go on. `printed_at` is the cycles run since the step the printer was done in.
+                match self.printed_at {
+                    None if self.printed() => self.printed_at = Some(0),
+                    Some(c) => self.printed_at = Some(c + firered_native_prototype::talk::cycles_of(real)),
+                    None => {}
+                }
+                let wait = if let Beat::Message(_, s) = &beat { *s } else { 0. };
+                let read = self.printed_at.is_some_and(|c| c > 0 && firered_native_prototype::talk::frames_in(c) as f32 >= wait) && (self.turns_begun || self.t >= OPENING_LINE_SECS);
                 // The line a Pokemon comes out with stays until the throw is done and the Pokemon stands.
-                let stay = if let Beat::LineOut(_, side) = &beat { stay.max(self.send_out_secs(*side)) } else { stay };
+                let read = if let Beat::LineOut(_, side) = &beat { read && self.t >= self.send_out_secs(*side) } else { read };
                 if let Beat::LineOut(_, side) = &beat {
                     for b in self.out_with(*side) {
                         self.send_out_sounds(*b, before, self.t);
@@ -2186,18 +2273,18 @@ impl Player {
                 }
                 // A press passes a text-only line (a comfort that changes no animation); a send-out's line carries its throw and
                 // runs to its own time whatever is pressed (D-462).
-                (confirm && !matches!(&beat, Beat::LineOut(..))) || self.t >= stay
+                (confirm && !matches!(&beat, Beat::LineOut(..))) || read
             }
             // The prize counts up (a press does not skip it), then stays as a page when FireRed's text waits, else for its time.
             Beat::Prize { before, amount, after, waits } => {
                 let shown = (f64::from(*amount) * f64::from(prize_count_share(self.t / PRIZE_COUNT_SECS))).round() as u32;
                 self.prize_line = format!("{before}{}{after}", firered_native_prototype::money(shown).trim_start_matches(POKE_DOLLAR));
                 let counted = self.t >= PRIZE_COUNT_SECS;
-                if *waits { confirm && counted } else { counted && (confirm || self.t >= PRIZE_COUNT_SECS + line_secs(&self.prize_line)) }
+                if *waits { a_or_b && counted } else { counted && self.printed() }
             }
             // A page FireRed's text waits on: only a NEW press passes it, one page a press (FireRed's text printer waits for
             // JOY_NEW(A_BUTTON | B_BUTTON), text.c TextPrinterWaitWithDownArrow: a held button passes nothing).
-            Beat::Page(_) => confirm,
+            Beat::Page(..) => a_or_b,
             // Cmd_drawlvlupbox states 6 and 8: a new press draws page 2, the next closes the window (SE_SELECT each).
             Beat::LevelUp { .. } => {
                 if confirm {
@@ -2593,6 +2680,10 @@ impl Player {
                 self.fading_in = false;
                 self.black = 0.;
             }
+            // The prize line stays on the box after its beat (the box's printer is not started again on the line before it).
+            if matches!(beat, Beat::Prize { .. }) {
+                self.prize_kept = true;
+            }
             self.over_field &= !matches!(beat, Beat::Fx(Fx::White));
             // A bar ends where it was going, whatever the frame count said.
             if let Beat::Bar { side, to, .. } = &beat {
@@ -2639,6 +2730,12 @@ impl Director {
     /// A world battle's buttons are up (actions are taken only then).
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
+    }
+    /// A test's way to put the buttons up without playing a battle.
+    #[cfg(test)]
+    pub fn buttons_up(&mut self) {
+        self.directing = true;
+        self.player.current = Some(Beat::Choose);
     }
     /// Whether the battle's opening has covered the screen (the white of the transition, or later): until then the field is what shows, with RED
     /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
@@ -2710,7 +2807,7 @@ pub(super) fn run(
         let own = if screen.battle.safari.is_some() { String::new() } else if screen.battle.double { format!("{} and\n{}", screen.battle.mons[0].name.to_uppercase(), screen.battle.mons[2].name.to_uppercase()) } else { screen.battle.mons[0].name.to_uppercase() };
         let opening = if screen.opening.is_empty() { opening_lines(None, &foe) } else { screen.opening.clone() };
         let player = session.state.player_name();
-        let after: Vec<String> = if screen.battle.first_battle {
+        let after: Vec<(String, bool)> = if screen.battle.first_battle {
             oak_first_battle_start(player)
         } else {
             Vec::new()
@@ -2780,6 +2877,7 @@ pub(super) fn run(
         d.player.speed = f32::from(p.game_speed.max(1));
         d.player.battle_scenes = firered_native_prototype::big_moments::Scenes::from_index(session.state.rules().battle_scenes());
         d.player.battle_camera = session.state.rules().battle_camera() == 0;
+        d.player.text_speed = Some(session.state.rules().text_speed());
         d.player.scenes = p.character_animation && super::battle_stage::enabled(&p, &stages);
         let lesson = screen.demo.as_ref().map(|l| l.man);
         let on = trainers_on_stage(&p, &stages, &catalog, &screen, lesson);
@@ -2789,8 +2887,11 @@ pub(super) fn run(
         }
         d.player.second_person = screen.second_person() && on[2];
         let dt = time.delta_secs().min(0.1) * d.player.speed;
+        // text.c JOY_NEW / JOY_HELD: a press while the line prints only speeds it up (Player::step); a pad's B is Space here (gamepad.rs).
         let confirm = !p.menu && (keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter));
         let held = !p.menu && (keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter));
+        d.player.b_new = !p.menu && keys.just_pressed(KeyCode::Backspace);
+        d.player.b_held = !p.menu && keys.pressed(KeyCode::Backspace);
         if !p.menu {
             if let Some(Cue::LeaveBattle) = d.player.step(dt, confirm, held) {
                 screen.active = false;
@@ -2800,6 +2901,8 @@ pub(super) fn run(
             }
         }
     }
+    // The message box's printer, for the parts that must agree with it (a smoke's picture of the box): printing only while a battle is directed.
+    firered_native_prototype::talk::set_battle_printing((d.directing || d.player.fading_in) && !d.player.printed());
     // MG-14: a form seen (the player's own Mega Evolution, or the foe's) is a look on its kind's POKéDEX page.
     if !d.player.looks_seen.is_empty() {
         for key in std::mem::take(&mut d.player.looks_seen) {
@@ -3144,7 +3247,7 @@ fainted!".into(), id: None },
         let d = Data::source();
         let ability = |name: &str| firered_native_prototype::engine::active().expect("battle data").abilities.iter().position(|a| a.trim_start_matches("ABILITY_").replace('_', " ") == name).unwrap_or_else(|| panic!("{name} is not in the data")) as u8;
         let mon = |name: &str, level| Mon::create_at_level(&d, d.species.iter().position(|s| s.name == name).unwrap(), level, [31; 6], [0; 6], 0).unwrap();
-        let lines = |beats: &[Beat]| beats.iter().filter_map(|b| match b { Beat::Line(l) | Beat::Page(l) | Beat::Message(l, _) => Some(l.replace('\n', " ")), _ => None }).collect::<Vec<_>>();
+        let lines = |beats: &[Beat]| beats.iter().filter_map(|b| match b { Beat::Line(l) | Beat::Page(l, _) | Beat::Message(l, _) => Some(l.replace('\n', " ")), _ => None }).collect::<Vec<_>>();
         // (holder, the foe's ability, the arrows play, a word of the line)
         let table = [
             ("INTIMIDATE", "", true, "INTIMIDATE cuts"),
@@ -3290,7 +3393,7 @@ fainted!".into(), id: None },
             // The beat sets it before the next move's line and before the turn's damage line.
             let at = beats.iter().position(|b| matches!(b, Beat::Icons(icons) if icons.iter().any(|(s, st, _)| usize::from(*s) == side && *st == after))).unwrap_or_else(|| panic!("an Icons beat: {what}"));
             let text = |b: &Beat| match b {
-                Beat::Line(l) | Beat::Page(l) | Beat::Message(l, _) => Some(l.to_lowercase()),
+                Beat::Line(l) | Beat::Page(l, _) | Beat::Message(l, _) => Some(l.to_lowercase()),
                 _ => None,
             };
             let said = beats.iter().position(|b| text(b).is_some_and(|l| ["poison", "paraly", "burn", "woke", "froze", "asleep", "sleep"].iter().any(|w| l.contains(w)) && !l.contains("used ")));
@@ -3537,7 +3640,7 @@ fainted!".into(), id: None },
         let growl = |plays: bool| [ShowEvent::PlayStatChangeAnimation { side: 1, stats: vec![1], down: true, by_two: false, multiple: false, plays }, line.clone()];
         let beats = turn_beats(&growl(true), false, "", true);
         let at_look = beats.iter().position(|b| matches!(b, Beat::MoveLook { side: 1, move_id, at_self: true, .. } if move_id == "STAT_DOWN_ATK")).expect("the fall look on the target");
-        let at_line = beats.iter().position(|b| matches!(b, Beat::Line(_) | Beat::Page(_))).unwrap();
+        let at_line = beats.iter().position(|b| matches!(b, Beat::Line(_) | Beat::Page(..))).unwrap();
         assert!(at_look < at_line && beats[at_look..at_line].iter().any(|b| matches!(b, Beat::UntilLookEnd)));
         assert!(!turn_beats(&growl(false), false, "", true).iter().any(|b| matches!(b, Beat::MoveLook { .. })), "a stat that cannot move shows no look");
         // The two-stage rise of one stat by the script's own animation (SWORDS DANCE: B_ANIM_STATS_CHANGE, STAT_ANIM_PLUS2 + ATK).
@@ -3775,7 +3878,7 @@ fainted!".into(), id: None },
         b.set_ghost(Ghost::Unveiled);
         let mut p = Player::default();
         p.begin(start_beats_from(&ghost_opening_lines(true), "Charmander", &[]));
-        assert!(p.queue.iter().position(|x| *x == Beat::Unveil).is_some_and(|i| matches!(&p.queue[i - 1], Beat::Line(l) if l.starts_with("SILPH SCOPE")) && matches!(&p.queue[i + 1], Beat::Page(l) if l.contains("was MAROWAK"))), "the animation runs between the unveiling line and the one naming it: {:?}", p.queue);
+        assert!(p.queue.iter().position(|x| *x == Beat::Unveil).is_some_and(|i| matches!(&p.queue[i - 1], Beat::Line(l) if l.starts_with("SILPH SCOPE")) && matches!(&p.queue[i + 1], Beat::Page(l, _) if l.contains("was MAROWAK"))), "the animation runs between the unveiling line and the one naming it: {:?}", p.queue);
         p.snap_with(&b, true);
         let shown = |p: &Player| p.box_of(1).map(|x| (x.name.clone(), x.species.clone())).unwrap();
         assert_eq!(shown(&p), ("GHOST".to_owned(), "Ghost".to_owned()));
@@ -3945,6 +4048,22 @@ fainted!".into(), id: None },
     fn oak_waits_for_the_button_and_a_plain_line_does_not() {
         let after = oak_first_battle_start("RED");
         assert!(after.len() >= 7, "FireRed's three strings have seven pages: {after:?}");
+        // One string is one printer: every page but each string's last goes on (gText_ForPetesSake, gText_TheTrainerThat, gText_TryBattling).
+        let ends: Vec<usize> = ["gText_ForPetesSake", "gText_TheTrainerThat", "gText_TryBattling"]
+            .iter()
+            .scan(0, |at, id| {
+                *at += firered_native_prototype::engine::string_pages(id, "RED").len();
+                Some(*at - 1)
+            })
+            .collect();
+        for (i, (page, goes_on)) in after.iter().enumerate() {
+            assert_eq!(*goes_on, !ends.contains(&i), "page {i} ({page:?}) goes on in its string exactly when it is not a string's last");
+        }
+        // The ghost's opening without the SILPH SCOPE is one string of two pages; with it, the unveiling's lines are strings of their own.
+        let ghost = start_beats_from(&ghost_opening_lines(false), "Charmander", &[]);
+        assert!(ghost.iter().any(|b| matches!(b, Beat::Page(l, true) if l == GHOST_APPEARED)), "{ghost:?}");
+        let unveiled = start_beats_from(&ghost_opening_lines(true), "Charmander", &[]);
+        assert!(!unveiled.iter().any(|b| matches!(b, Beat::Page(_, true))), "{unveiled:?}");
         let mut p = Player::default();
         p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &after));
         // "Wild PIDGEY appeared!" waits too (its FireRed string holds a page wait): one press passes it.
@@ -3958,10 +4077,10 @@ fainted!".into(), id: None },
         }
         assert!(p.waiting_for_button() && !p.choosing(), "a minute with no button: still on his first page");
         assert_eq!(p.shown.len(), 3);
-        assert_eq!(p.shown.last(), Some(&after[0]));
+        assert_eq!(p.shown.last(), Some(&after[0].0));
         p.step(1. / 60., true, false);
         p.step(1. / 60., false, false);
-        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1])), "one press, one page");
+        assert_eq!((p.shown.len(), p.shown.last()), (4, Some(&after[1].0)), "one press, one page");
         // A held button passes no page (FireRed waits for a new press): a minute of holding leaves the same page up.
         for _ in 0..3600 {
             p.step(1. / 60., false, true);
@@ -3996,7 +4115,7 @@ fainted!".into(), id: None },
         assert!(firered_native_prototype::engine::waits_for_button("gText_ForPetesSake"), "OAK's own words wait");
         // The opening's own lines wait where FireRed's do (sText_WildPkmnAppeared, sText_Trainer1WantsToBattle), the trainer's
         // "sent out" line does not.
-        let waiting = |beats: &[Beat]| beats.iter().filter(|b| matches!(b, Beat::Page(_))).count();
+        let waiting = |beats: &[Beat]| beats.iter().filter(|b| matches!(b, Beat::Page(..))).count();
         assert_eq!(waiting(&start_beats("Pidgey", "Charmander")), 1, "Wild PIDGEY appeared!");
         assert_eq!(waiting(&start_beats_from(&opening_lines(Some("RIVAL BLUE"), "Squirtle"), "Charmander", &[])), 1, "would like to battle!");
         // A turn's lines with no string that waits pass on their own to the buttons.
@@ -4414,7 +4533,7 @@ fainted!".into(), id: None },
 
         // A page that waits for its button is not passed by a held one, in the opening's own beats (any page of it).
         let mut p = Player::default();
-        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &["a page".to_string()]));
+        p.begin(start_beats_from(&opening_lines(None, "Pidgey"), "Charmander", &[("a page".to_string(), false)]));
         for _ in 0..600 {
             p.step(dt, false, true);
         }
@@ -4582,31 +4701,184 @@ RATTATA") } else { name.to_string() };
         assert_eq!(shown.last().map(String::as_str), Some("Got away safely!"));
     }
 
-    /// A line stays long enough to read, longer for a longer line, never past the limit; confirm still
-    /// moves on at once (owner, 2026-11-29).
+    /// TEXT SPEED in battle, on FireRed's own "It's super effective!" (STRINGID_SUPEREFFECTIVE, as the engine shows it): a turn's line
+    /// (Cmd_printstring) is printed by FireRed's printer at the option's frames (talk.rs), and the next beat starts a frame after the printer is
+    /// done (CompleteOnInactiveTextPrinter); a press while it prints only speeds it up (text.c), never passes it; a waitmessage after it
+    /// (B_WAIT_TIME_LONG, 64 frames) counts from there (Cmd_waitmessage); INSTANT and a director with no box put it whole at once.
+    /// One string is one printer, two strings are two (BattlePutTextOnWindow: a new AddTextPrinter for each; text.c RENDER_STATE_CLEAR keeps
+    /// the delay counter and hasPrintBeenSpedUp across a string's own "\\p"). At MID, a page sped up by a press and then held, then passed by a
+    /// press: the next line, still held, prints a letter a frame when it is the same string's next page (STRINGID_ENEMYABOUTTOSWITCHPKMN's two
+    /// pages as the engine says them, the first with the page mark), and a letter every 4 frames when it is a new string (sText_GhostWasMarowak
+    /// ends in "\\p", then STRINGID_SUPEREFFECTIVE): a held button alone speeds a new printer up not at all.
     #[test]
-    fn a_line_stays_by_its_length_and_confirm_moves_on() {
-        assert!((line_secs("Go! SKY!") - 1.116).abs() < 0.001);
-        assert!(line_secs("Bulbasaur used TACKLE!") > 1.49 && line_secs("Bulbasaur used TACKLE!") < 1.55);
-        assert_eq!(line_secs(&"x".repeat(200)), LINE_MAX_SECS);
-        let turn = || {
+    fn a_strings_next_page_keeps_its_printer_and_a_new_string_starts_a_new_one() {
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        let said = |id: &str, t: &str| ShowEvent::Line { text: t.into(), id: Some(id.into()) };
+        let same = turn_beats(&[said("STRINGID_ENEMYABOUTTOSWITCHPKMN#", "BUG CATCHER RICK is about to use CATERPIE."), said("STRINGID_ENEMYABOUTTOSWITCHPKMN", "Will RED change POK\u{e9}MON?")], false, "PIDGEY", true);
+        assert!(matches!(&same[0], Beat::Page(l, true) if l.starts_with("BUG CATCHER")), "the first page goes on in its string: {same:?}");
+        let new = turn_beats(&[said("STRINGID_GHOSTWASMAROWAK", "The GHOST was MAROWAK!"), said("STRINGID_SUPEREFFECTIVE", "It's super effective!")], false, "PIDGEY", true);
+        assert!(matches!(&new[0], Beat::Page(l, false) if l == "The GHOST was MAROWAK!"), "the GHOST's string ends with its page: {new:?}");
+        // The frames between the next line's first and second letters, held all along.
+        let gap = |beats: Vec<Beat>, next: &str| -> u32 {
             let mut p = Player::default();
+            p.text_speed = Some(1);
+            p.begin(beats);
+            p.step(frame, false, false);
+            p.step(frame, true, true);
+            assert!(!p.printed(), "the press came while the page printed");
+            while !p.printed() {
+                p.step(frame, false, true);
+            }
+            p.step(frame, true, true);
+            // The press ended the page's beat (no beat is current until the next step); each step after it has the next line up.
+            while p.box_shown().chars().count() < 1 || p.line() != Some(next) {
+                p.step(frame, false, true);
+                assert!(p.line().is_some(), "a line is on the box");
+            }
+            let mut frames = 0;
+            while p.box_shown().chars().count() < 2 {
+                p.step(frame, false, true);
+                frames += 1;
+            }
+            frames
+        };
+        assert_eq!(gap(same, "Will RED change POK\u{e9}MON?"), 1, "the same string's next page: sped up and held, a letter a frame");
+        assert_eq!(gap(new, "It's super effective!"), 4, "a new string: held alone, MID's 4 frames a letter");
+    }
+    /// Finding text-speed-battle-test-real-turn (#706 read): the waitmessage a line carries is the battle script's own. A real engine turn (Rattata's Tackle on
+    /// Pidgey, played by `Battle::play`) gives the events; every Message beat's wait is a waitmessage of those events (the script's count, not one built by hand),
+    /// and the first message of the turn that carries a waitmessage, printed at MID by the director, stays up that many game frames after the printer is done, a hold or no hold.
+    #[test]
+    fn a_real_turns_waitmessage_comes_from_the_script_and_counts_game_frames() {
+        use firered_native_prototype::battle::{Battle, Data, Mon};
+        let d = Data::source();
+        let mon = |name: &str, mv: &str| {
+            let mut m = Mon::create_at_level(&d, d.species.iter().position(|s| s.name == name).unwrap(), 20, [31; 6], [0; 6], 0).unwrap();
+            m.moves = vec![mv.to_string()];
+            m.pp = vec![20];
+            m
+        };
+        let mut b = Battle::new(&d, 1);
+        b.mons[0] = mon("Rattata", "MOVE_TACKLE");
+        b.mons[1] = mon("Pidgey", "MOVE_SAND_ATTACK");
+        b.log.clear();
+        b.events.clear();
+        b.events_synced = 0;
+        b.play(&d, 0).expect("the turn plays");
+        let events = b.show_events();
+        let script_waits: Vec<f32> = events.iter().filter_map(|e| if let ShowEvent::WaitMessage { frames } = e { Some(f32::from(*frames)) } else { None }).collect();
+        assert!(!script_waits.is_empty(), "the battle script's printstring is followed by waitmessage: {events:?}");
+        let beats = turn_beats(&events, false, "PIDGEY", true);
+        let messages: Vec<(String, f32)> = beats.iter().filter_map(|b| if let Beat::Message(l, w) = b { Some((l.clone(), *w)) } else { None }).collect();
+        assert!(!messages.is_empty(), "a real turn's lines carry their waitmessage: {beats:?}");
+        for (line, wait) in &messages {
+            assert!(script_waits.contains(wait), "{line:?} waits {wait} frames; the script's waits are {script_waits:?}");
+        }
+        // The first message with a waitmessage, through the director as the game drives it (MID speed, a frame a step).
+        let (line, wait) = messages[0].clone();
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        let mut counts = Vec::new();
+        for hold in [0u32, 300] {
+            let mut p = Player::default();
+            p.text_speed = Some(1);
             p.begin(vec![Beat::Choose]);
-            p.step(0.01, false, false);
-            p.chosen(vec![Beat::Line("Bulbasaur used TACKLE!".into()), Beat::Choose]);
-            p.step(0.01, false, false);
+            p.step(frame, false, false);
+            p.chosen(vec![Beat::Message(line.clone(), wait), Beat::Choose]);
+            // The Choose page was empty, so `printed()` is already true: one step makes the Message the current beat and starts its printer.
+            p.step(frame, false, false);
+            assert!(!p.printed(), "{line:?} has begun printing and is not done");
+            let mut steps = 0;
+            while !p.printed() && steps < 2000 {
+                p.step(frame, false, false);
+                steps += 1;
+            }
+            assert!(p.printed(), "{line:?} is printed");
+            if hold > 0 {
+                p.clock.arm(hold, 0.);
+            }
+            let mut after = 0;
+            while !p.choosing() && after < 2000 {
+                p.step(frame, false, false);
+                after += 1;
+            }
+            counts.push(after);
+        }
+        assert_eq!(counts[0], counts[1], "a hold changes nothing of the wait: {counts:?}");
+        // The step that ends the printer starts the wait (cycle 0); the script's `wait` frames are met `wait` steps later; the next beat is taken the step after.
+        // FireRed's Cmd_waitmessage itself is exactly `wait` script frames (++gPauseCounterBattle >= toWait); the frame between the printer ending and that count
+        // starting (the controller clearing its exec flag) is a separate row (frame order vs BattleMainCB1), not widened into this number.
+        assert_eq!(counts[0], wait as u32 + 1, "{line:?} stays {wait} game frames after it is printed, then the next beat is taken");
+    }
+    #[test]
+    fn a_turns_line_goes_on_once_printed_and_a_press_only_speeds_it_up() {
+        let data = firered_native_prototype::engine::active().expect("the engine's data");
+        let line = firered_native_prototype::engine::text_of(data, "STRINGID_SUPEREFFECTIVE", &[]).expect("STRINGID_SUPEREFFECTIVE");
+        assert_eq!(line, "It's super effective!");
+        let said = ShowEvent::Line { text: line.clone(), id: Some("STRINGID_SUPEREFFECTIVE".into()) };
+        let printed = turn_beats(std::slice::from_ref(&said), false, "", true);
+        assert_eq!(printed, vec![Beat::Line(line.clone()), Beat::Choose]);
+        let waited = turn_beats(&[said, ShowEvent::WaitMessage { frames: 64 }], false, "", true);
+        assert_eq!(waited, vec![Beat::Message(line.clone(), 64.), Beat::Choose]);
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        let turn = |speed: Option<u8>, beats: &[Beat]| {
+            let mut p = Player::default();
+            p.text_speed = speed;
+            p.begin(vec![Beat::Choose]);
+            p.step(frame, false, false);
+            p.chosen(beats.to_vec());
             p
         };
-        let mut p = turn();
-        p.step(0.9, false, false);
-        assert!(p.showing_line(), "a turn's line is still on screen after 0.9 s (it left at 0.85 s before)");
-        p.step(0.9, false, false);
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "gone by itself after its time");
-        let mut p = turn();
-        p.step(0.01, true, false);
-        p.step(0.01, false, false);
-        assert!(p.choosing(), "confirm moves on at once");
+        // MID: 21 letters at 4 frames, then the end read on frame 85; the line goes on the frame after.
+        let mut p = turn(Some(1), &printed);
+        p.step(frame, false, false);
+        assert_eq!(p.box_shown(), "I");
+        for _ in 0..3 {
+            p.step(frame, false, false);
+        }
+        assert_eq!(p.box_shown(), "I");
+        p.step(frame, false, false);
+        assert_eq!(p.box_shown(), "It");
+        for _ in 5..85 {
+            p.step(frame, false, false);
+        }
+        assert!(p.printed(), "the end read on frame 85");
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), line.as_str()), "still the current line on the frame it is done");
+        p.step(frame, false, false);
+        assert!(!p.showing_line(), "gone the frame after");
+        assert_eq!(p.box_shown(), line, "the box keeps the line until the next one");
+        p.step(frame, false, false);
+        assert!(p.choosing());
+        // A press on the second frame speeds the line up and does not pass it; held, a letter a frame: 20 more letters, then the end.
+        let mut p = turn(Some(1), &printed);
+        p.step(frame, false, false);
+        p.step(frame, true, true);
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), "I"), "the press only sped it up");
+        p.step(frame, false, true);
+        assert_eq!(p.box_shown(), "It");
+        for _ in 0..19 {
+            p.step(frame, false, true);
+        }
+        assert_eq!((p.line(), p.box_shown().as_str()), (Some(line.as_str()), line.as_str()));
+        p.step(frame, false, true);
+        assert!(p.printed() && p.showing_line(), "the end read");
+        p.step(frame, false, true);
+        assert!(!p.showing_line());
+        // The waitmessage: on the box until 64 frames after the frame the printer was done.
+        let mut p = turn(Some(1), &waited);
+        for _ in 0..85 + 63 {
+            p.step(frame, false, false);
+        }
+        assert!(p.showing_line(), "63 frames into its waitmessage");
+        p.step(frame, false, false);
+        assert!(!p.showing_line(), "64 frames into its waitmessage");
+        // INSTANT, and a director with no box: whole on the first frame, gone on the next.
+        for speed in [Some(3), None] {
+            let mut p = turn(speed, &printed);
+            p.step(frame, false, false);
+            assert_eq!((p.showing_line(), p.box_shown()), (true, line.clone()), "{speed:?}");
+            p.step(frame, false, false);
+            assert!(!p.showing_line(), "{speed:?}");
+        }
     }
 
     /// An attack animation waits for the stage to finish what it was asked, a stage that never answers is not waited on
@@ -4673,7 +4945,7 @@ RATTATA") } else { name.to_string() };
         ];
         let beats = beats_of(&events, true, "", Some(true));
         let at = |f: &dyn Fn(&Beat) -> bool| beats.iter().position(|b| f(b)).unwrap_or_else(|| panic!("missing beat in {beats:?}"));
-        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l) if l.starts_with("RED defeated")));
+        let line = at(&|b| matches!(b, Beat::Line(l) | Beat::Page(l, _) if l.starts_with("RED defeated")));
         let cut = at(&|b| *b == Beat::View(View::Beaten));
         assert!(line < cut, "the line is printed, then the camera cuts: {beats:?}");
     }
@@ -4729,17 +5001,54 @@ RATTATA") } else { name.to_string() };
     fn a_wait_after_a_line_keeps_it_up() {
         let events = vec![ShowEvent::Line { text: "Hi!".into(), id: None }, ShowEvent::WaitMessage { frames: 180 }];
         let beats = turn_beats(&events, false, "", true);
-        assert_eq!(beats, vec![Beat::Message("Hi!".into(), 3.), Beat::Choose]);
+        assert_eq!(beats, vec![Beat::Message("Hi!".into(), 180.), Beat::Choose]);
         let mut p = Player::default();
         p.begin(vec![Beat::Choose]);
         p.step(0.01, false, false);
         p.chosen(beats);
         p.step(0.01, false, false);
         p.step(2.5, false, false);
-        assert!(p.showing_line(), "still up past line_secs");
+        assert!(p.showing_line(), "still up within its waitmessage");
         p.step(0.6, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());
+    }
+
+    /// A waitmessage with no line before it is a Beat::Wait, which the player counts in seconds on the beat clock: 90 frames are 90 frames long
+    /// (they were once 90 seconds, which ran a turn's beats past 100 s).
+    #[test]
+    fn a_waitmessage_with_no_line_before_it_waits_its_frames_in_seconds() {
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        let alone = turn_beats(&[ShowEvent::WaitMessage { frames: 90 }], false, "", true);
+        assert_eq!(alone, vec![Beat::Wait(90. * frame), Beat::Choose]);
+        let icons = vec![(0u8, 1u32, 0u32)];
+        let after = turn_beats(&[ShowEvent::UpdateStatusIcon { icons: icons.clone() }, ShowEvent::WaitMessage { frames: 90 }], false, "", true);
+        assert_eq!(after, vec![Beat::Icons(icons), Beat::Wait(90. * frame), Beat::Choose]);
+    }
+
+    /// Finding text-speed-waitmessage-in-frames: a waitmessage counts the printer's own game frames (Cmd_waitmessage), not the beat clock, which
+    /// stands still in a hold (MO-22). A line waited 120 frames is counted 120 frames after it was printed, hold or no hold (the next beat starts on the frame after).
+    #[test]
+    fn a_waitmessage_counts_game_frames_not_the_beat_clock_a_hold_stills() {
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        for hold in [0u32, 300] {
+            let mut p = Player::default();
+            p.begin(vec![Beat::Choose]);
+            p.step(frame, false, false);
+            p.chosen(vec![Beat::Message("Hi!".into(), 120.), Beat::Choose]);
+            p.step(frame, false, false); // the line is printed (no box drawn): the wait starts after this step
+            if hold > 0 {
+                p.clock.arm(hold, 0.);
+            }
+            let mut frames = 0;
+            while !p.choosing() && frames < 400 {
+                p.step(frame, false, false);
+                frames += 1;
+            }
+            // The script runs before the controllers each frame (BattleMainCB1): the printer clears its flag in the print step, the waitmessage then
+            // counts 120 frames (++gPauseCounterBattle >= toWait), and the next command (the choice) starts on the frame after the count ends.
+            assert_eq!(frames, 121, "hold {hold}: the choice comes 120 counted frames plus the one that starts it after the line was printed");
+        }
     }
 
     /// FireRed plays a status animation, then the bar, then the faint (BattleScript_BurnTurnDmg: statusanimation, healthbarupdate,
@@ -5268,7 +5577,7 @@ RATTATA") } else { name.to_string() };
     fn a_flow_screen_clears_the_message_box() {
         let mut p = Player::default();
         p.begin(vec![Beat::Page("PIDGEY's data was
-added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY was added to your team.".into()), Beat::Choose]);
+added to the POKéDEX.".into(), false), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY was added to your team.".into()), Beat::Choose]);
         let mut cleared = false;
         let mut after = String::new();
         for frame in 0..3000 {
@@ -5292,7 +5601,7 @@ added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY 
     /// asks after "Gotcha!" (the question replaces the line that the Pokemon joined the team), Modern asks nothing and keeps the line.
     pub(crate) fn the_nickname_question_follows_a_catch_only_under_the_nickname_after_a_catch_row() {
         use firered_native_prototype::core::Rules;
-        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
+        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into(), false), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
         let firered = gotcha_beats(base(), "Pidgey", false, Rules::firered().nickname_after_catch());
         assert!(firered.contains(&Beat::Flow(FlowStage::Ask)) && !firered.contains(&Beat::Line("Pidgey was added to your team.".into())), "{firered:?}");
         let modern = gotcha_beats(base(), "Pidgey", false, Rules::modern().nickname_after_catch());
@@ -5303,10 +5612,10 @@ added to the POKéDEX.".into()), Beat::Flow(FlowStage::Ask), Beat::Line("PIDGEY 
     /// nickname question; with the question on, the line of this game's own for a Pokemon that joined the team is left out.
     #[test]
     fn what_follows_gotcha_is_firered_s_order() {
-        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
+        let base = || vec![Beat::Page("Gotcha! Pidgey was caught!".into(), false), Beat::Line("Pidgey was added to your team.".into()), Beat::Return];
         let all = gotcha_beats(base(), "Pidgey", true, true);
-        assert_eq!(all, vec![Beat::Page("Gotcha! Pidgey was caught!".into()), Beat::Page("PIDGEY's data was
-added to the POKéDEX.".into()), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStage::Ask), Beat::Return]);
+        assert_eq!(all, vec![Beat::Page("Gotcha! Pidgey was caught!".into(), false), Beat::Page("PIDGEY's data was
+added to the POKéDEX.".into(), false), Beat::Flow(FlowStage::Dex), Beat::Flow(FlowStage::Ask), Beat::Return]);
         // Not a first catch, no question (Modern): nothing is added and the line stays.
         assert_eq!(gotcha_beats(base(), "Pidgey", false, false), base());
         // A first catch without the question keeps the line, after the page.

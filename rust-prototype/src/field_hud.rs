@@ -19,6 +19,68 @@ use bevy::prelude::*;
 /// How long the map's hint shows after entering a map.
 pub(super) const HINT_SECS: f32 = 6.;
 
+/// The field's dialogue box printer (TEXT SPEED): FireRed's printer (talk.rs `Typed`) on the page the box shows, kept in one place that every
+/// system which must agree with the box reads. The hud prints with it; the field's script and the item PC turn a page only once it is printed
+/// (field_screen::update), as the player's press does (main.rs `input`); the person spoken to talks while it prints (models.rs); the talk
+/// stills read it. Those systems run before the hud in the frame, so they see the box as it was last drawn: what the player sees when pressing.
+#[derive(Resource, Default)]
+pub(super) struct BoxPrinter {
+    typed: firered_native_prototype::talk::Typed,
+    /// Which message is on the box: one script text, its pages as the field gave them, is one message with one printer (AddTextPrinter).
+    serial: u64,
+    pages: Vec<String>,
+    /// The field's message count when the message on the box began (`Field::messages`).
+    message: u64,
+    /// The page of the message on the box.
+    index: usize,
+    /// The printer has not yet typed the whole page (the letters still to come; not IsTextPrinterActive, which stays up to the message's end), and the letters on the box of the page's letters; nothing while no
+    /// dialogue is shown.
+    printing: bool,
+    progress: (usize, usize),
+}
+
+impl BoxPrinter {
+    /// Whether the box is still printing its page: a press then only speeds it up (text.c), it never turns the page.
+    pub(super) fn printing(&self) -> bool {
+        self.printing
+    }
+    /// The letters on the box, and the page's letters.
+    pub(super) fn progress(&self) -> (usize, usize) {
+        self.progress
+    }
+    /// Prints page `index` of the dialogue `pages`, shown on the box as `page` (its speaker's name taken off), for `dt` seconds of the field's
+    /// clock at TEXT SPEED `speed`; `new_press`/`held` are A or B (JOY_NEW / JOY_HELD). Other pages than the last ones printed are a new
+    /// message. Returns what is on the box.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn print(&mut self, pages: &[String], index: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        self.print_message(0, pages, index, page, dt, speed, new_press, held)
+    }
+    /// `print`, with the field's message count: a count that has moved is a new message even where the pages are the same ones again (the same
+    /// text shown twice in a row, the same item PC line twice), as AddTextPrinter is called again for each.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn print_message(&mut self, message: u64, pages: &[String], index: usize, page: &str, dt: f32, speed: u8, new_press: bool, held: bool) -> String {
+        // The press that turned the page was the printed page's answer (text.c RENDER_STATE_CLEAR's TextPrinterWaitWithDownArrow takes it);
+        // JOY_NEW is over by the next page's first frame, so it does not speed the next page up.
+        let turned = self.pages == pages && index != self.index;
+        if self.pages != pages || self.message != message {
+            self.serial += 1;
+            self.pages = pages.to_vec();
+            self.message = message;
+        }
+        self.index = index;
+        let printed = self.typed.show(self.serial, index, page, dt, speed, new_press && !turned, held);
+        self.printing = !self.typed.done();
+        self.progress = self.typed.progress();
+        printed
+    }
+    /// No dialogue on the box: the next one shown is a new message.
+    pub(super) fn clear(&mut self) {
+        self.pages.clear();
+        self.printing = false;
+        self.progress = (0, 0);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Shown {
     /// Chip, bar and hint are on screen at all (no screen over the field, not hidden with F1 / View).

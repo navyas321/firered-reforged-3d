@@ -5,11 +5,21 @@ A player's Setup and the developers' release proofs run these importers on one P
 loop that was there before). Every user of the pool gives back the same files as the one-core run: a unit of work
 (a room, a Pokemon, a picture, a part of the field) writes files nobody else writes, and its results come back
 in the order the units were given, never the order they finished, so what is written afterwards is the same.
+
+How many units run at once is also a matter of memory (D-776, the owner's 0.19.0 headline: imports died of MemoryError and took
+the PC's other work with them). `MemoryGate` decides it from memory measured in the run itself, never from a figure set by hand:
+the most a worker process has held, read from the workers, and the commit free on the PC at the moment a unit would start.
 """
 import concurrent.futures
+import concurrent.futures.process
 import multiprocessing
 import os
+import queue
 import sys
+
+
+class WorkerDied(RuntimeError):
+    """A process of the pool ended while units were left: it could not start (its own error is above it in the log) or it crashed."""
 
 
 def workers(units=None, memory_each=0):
@@ -37,24 +47,140 @@ def free_memory():
     """The physical memory not in use, in bytes; 0 when it cannot be read (then nothing is capped by it)."""
     try:
         if sys.platform == 'win32':
-            import ctypes
-
-            class Status(ctypes.Structure):
-                _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('total', ctypes.c_ulonglong),
-                            ('free', ctypes.c_ulonglong), ('page_total', ctypes.c_ulonglong), ('page_free', ctypes.c_ulonglong),
-                            ('virtual_total', ctypes.c_ulonglong), ('virtual_free', ctypes.c_ulonglong), ('extended', ctypes.c_ulonglong)]
-            s = Status()
-            s.length = ctypes.sizeof(Status)
-            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s))
-            return int(s.free)
+            return int(_memory_status().free)
         return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_AVPHYS_PAGES')
     except (OSError, ValueError, AttributeError):
         return 0
 
 
-def start_worker(initializer=None, initargs=()):
+def _memory_status():
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_ulong), ('load', ctypes.c_ulong), ('total', ctypes.c_ulonglong),
+                    ('free', ctypes.c_ulonglong), ('page_total', ctypes.c_ulonglong), ('page_free', ctypes.c_ulonglong),
+                    ('virtual_total', ctypes.c_ulonglong), ('virtual_free', ctypes.c_ulonglong), ('extended', ctypes.c_ulonglong)]
+    s = Status()
+    s.length = ctypes.sizeof(Status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)):
+        raise ctypes.WinError()
+    return s
+
+
+def free_commit():
+    """What the PC can still give its processes, in bytes, now. Windows: the commit left (GlobalMemoryStatusEx ullAvailPageFile),
+    which is what an allocation fails on: a MemoryError comes when it is used up, whatever physical memory is free. Elsewhere:
+    MemAvailable of /proc/meminfo."""
+    if sys.platform == 'win32':
+        return int(_memory_status().page_free)
+    with open('/proc/meminfo') as f:
+        for line in f:
+            if line.startswith('MemAvailable:'):
+                return int(line.split()[1]) * 1024
+    raise OSError('/proc/meminfo has no MemAvailable')
+
+
+class ProcessMemory:
+    """The memory of one process, by its id: (what it holds now, the most it has held), in bytes. Windows: its commit
+    (PagefileUsage, PeakPagefileUsage); the process is opened once and kept open, so the counters can still be read after it
+    has ended (they live as long as a handle does), and `close` lets it go. Elsewhere: VmRSS and VmHWM of /proc/<id>/status;
+    those end with the process, so an ended process holds 0 and its peak is the last one read while it ran."""
+
+    def __init__(self, pid):
+        self.pid, self.handle, self.last = pid, None, 0
+        if sys.platform == 'win32':
+            import ctypes
+            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            k32.OpenProcess.restype = ctypes.c_void_p
+            h = k32.OpenProcess(0x1000, False, pid)        # PROCESS_QUERY_LIMITED_INFORMATION
+            if not h:
+                raise ctypes.WinError(ctypes.get_last_error())
+            self.handle, self._k32 = h, k32
+
+    def read(self):
+        if sys.platform == 'win32':
+            import ctypes
+
+            class Counters(ctypes.Structure):
+                _fields_ = [('cb', ctypes.c_ulong), ('faults', ctypes.c_ulong), ('peak_working_set', ctypes.c_size_t),
+                            ('working_set', ctypes.c_size_t), ('peak_paged_pool', ctypes.c_size_t), ('paged_pool', ctypes.c_size_t),
+                            ('peak_nonpaged_pool', ctypes.c_size_t), ('nonpaged_pool', ctypes.c_size_t),
+                            ('commit', ctypes.c_size_t), ('peak_commit', ctypes.c_size_t)]
+            c = Counters()
+            c.cb = ctypes.sizeof(Counters)
+            if not self._k32.K32GetProcessMemoryInfo(ctypes.c_void_p(self.handle), ctypes.byref(c), c.cb):
+                raise ctypes.WinError(ctypes.get_last_error())
+            return int(c.commit), int(c.peak_commit)
+        try:
+            with open('/proc/%d/status' % self.pid) as f:
+                fields = dict(line.split(':', 1) for line in f if ':' in line)
+        except FileNotFoundError:
+            return 0, self.last
+        if 'VmRSS' not in fields:         # an ended process not yet reaped
+            return 0, self.last
+        now, peak = (int(fields[k].split()[0]) * 1024 for k in ('VmRSS', 'VmHWM'))
+        self.last = max(self.last, peak)
+        return now, self.last
+
+    def close(self):
+        if self.handle:
+            import ctypes
+            self._k32.CloseHandle(ctypes.c_void_p(self.handle))
+            self.handle = None
+
+
+def peak_memory():
+    """The most this process has held so far, in bytes (ProcessMemory of itself)."""
+    m = ProcessMemory(os.getpid())
+    try:
+        return m.read()[1]
+    finally:
+        m.close()
+
+
+class MemoryGate:
+    """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
+    `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
+    those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone. Then another
+    starts only when the commit free now (free_commit), less what the running workers may still take (each up to the figure, from
+    what it holds now), leaves the figure for it; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
+    runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
+    A unit is always let start while none of this importer's runs: an importer never waits for memory other programs hold."""
+
+    def __init__(self):
+        self.measured = 0
+        raw = os.environ.get('FR3D_IMPORT_MEMORY', '').strip()
+        if raw and not raw.isdigit():
+            raise ValueError('FR3D_IMPORT_MEMORY must be a whole number of bytes, not %r' % raw)
+        self.share = int(raw) if raw else None
+
+    def measure(self, peak):
+        self.measured = max(self.measured, peak)
+
+    def may_start(self, running, workers, free=None):
+        """`running`: the units of work running now; `workers`: ProcessMemory of each worker process that may hold memory now
+        (running a unit or idle between units). A running unit whose worker is not among them yet (a process just started)
+        may still take the whole figure. `free`: the commit free now (default free_commit())."""
+        if running == 0:
+            return True
+        if not self.measured:
+            return False
+        held = [w.read() for w in workers]
+        figure = max([self.measured] + [peak for _, peak in held])
+        still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
+        if (free_commit() if free is None else free) - still < figure:
+            return False
+        if self.share is not None and sum(now for now, _ in held) + still + figure > self.share:
+            return False
+        return True
+
+
+def start_worker(initializer=None, initargs=(), pids=None):
     """What every pool process runs first: it works at below-normal priority (a player's PC is in use while Setup runs; the game or a
-    browser keeps its share), then the caller's own `initializer`."""
+    browser keeps its share), says its process id on `pids` (a queue: run_ordered reads each worker's memory by it), then the
+    caller's own `initializer`."""
+    if pids is not None:
+        pids.put(os.getpid())
     try:
         if sys.platform == 'win32':
             import ctypes
@@ -67,19 +193,30 @@ def start_worker(initializer=None, initargs=()):
         initializer(*initargs)
 
 
-def pool(n, initializer=None, initargs=()):
-    """A pool of `n` processes (spawned: the same on Windows and elsewhere, and no forked state); each runs `initializer(*initargs)` once, first."""
+def pool(n, initializer=None, initargs=(), pids=None):
+    """A pool of `n` processes (spawned: the same on Windows and elsewhere, and no forked state); each runs `initializer(*initargs)` once, first
+    (and puts its process id on `pids`, a queue of the spawn context, when given)."""
     return concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'), initializer=start_worker,
-                                                  initargs=(initializer, initargs))
+                                                  initargs=(initializer, initargs, pids))
 
 
-def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=()):
+def _measured(func, unit):
+    """func(unit) in a worker, with the most the worker process has held by its end (for MemoryGate)."""
+    return func(unit), peak_memory()
+
+
+def run_ordered(func, units, n=None, started=None, finished=None, initializer=None, initargs=(), memory=False):
     """[func(unit) for unit in units], the units done by `n` processes (default `workers(len(units))`), the results in the
     units' own order. `func` must be a function a module defines at its top (a worker process imports it by name) and
     its units and results must be picklable. One process (n = 1, or one unit) runs the units here, one after another (after
     `initializer(*initargs)`, so a worker's own setup is the same either way).
+    `memory`: a unit is handed to a worker only when MemoryGate lets it start (the first alone, then by the most a worker has held),
+    so at most `n` run at once and fewer when the PC's memory would not hold them; else `n` run at once from the start.
     `started(i, unit)` is called, in this process, as unit i is handed to a worker (in the units' order); `finished(i, unit,
-    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here."""
+    result)` as its result comes back (in the order they finish). An error in a unit stops the run and is raised here; a worker process
+    that ends while units are left (the executor's BrokenProcessPool) stops it with `WorkerDied`, naming each process and its exit code.
+    Python 3.12 (Setup's embedded Python, make_payload.py; CI) raises that by itself. Python 3.10's executor can wait for ever instead
+    when a large unit is queued (terminate_broken joins a feeder blocked on its pipe; fixed in 3.12): run the importers with 3.12."""
     units = list(units)
     n = workers(len(units)) if n is None else min(n, max(1, len(units)))
     results = [None] * len(units)
@@ -93,20 +230,94 @@ def run_ordered(func, units, n=None, started=None, finished=None, initializer=No
             if finished:
                 finished(i, unit, results[i])
         return results
-    with pool(n, initializer, initargs) as ex:
-        futures = {}
-        for i, unit in enumerate(units):
-            if started:
-                started(i, unit)
-            futures[ex.submit(func, unit)] = i
-        try:
-            for fut in concurrent.futures.as_completed(futures):
-                i = futures[fut]
-                results[i] = fut.result()
-                if finished:
-                    finished(i, units[i], results[i])
-        except BaseException:
-            for fut in futures:
-                fut.cancel()
-            raise
+    # A worker is started with this process's sys.path (multiprocessing spawn's preparation data) and imports this module by name to
+    # unpickle its work, so this module's own folder is on sys.path while the pool runs, whoever imported it and however (12-09: a
+    # system Python run of import_battle_art, which took the folder off before its pool ran, had every worker die at start with
+    # "No module named 'par'"; Setup's embedded Python lists the folder in its ._pth, make_payload.py).
+    here = os.path.dirname(os.path.abspath(__file__))
+    added = here not in sys.path
+    if added:
+        sys.path.insert(0, here)
+    try:
+        if memory:
+            return _run_gated(func, units, n, started, finished, initializer, initargs, results)
+        # The pool's processes as they were started (the executor starts them at `submit` and empties its own table once it is broken),
+        # so a broken pool can name them.
+        seen = {}
+        with pool(n, initializer, initargs) as ex:
+            futures = {}
+            try:
+                for i, unit in enumerate(units):
+                    if started:
+                        started(i, unit)
+                    futures[ex.submit(func, unit)] = i
+                    seen.update(ex._processes)
+                for fut in concurrent.futures.as_completed(futures):
+                    i = futures[fut]
+                    results[i] = fut.result()
+                    if finished:
+                        finished(i, units[i], results[i])
+            except concurrent.futures.process.BrokenProcessPool as e:
+                for fut in futures:
+                    fut.cancel()
+                raise _died(seen, e) from e
+            except BaseException:
+                for fut in futures:
+                    fut.cancel()
+                raise
+    finally:
+        if added:
+            sys.path.remove(here)
+    return results
+
+
+def _died(seen, e):
+    """The WorkerDied for a broken pool: the processes that have ended, by their exit codes (the executor may still be stopping the others)."""
+    ended = [(pid, p.exitcode) for pid, p in sorted(seen.items()) if p.exitcode is not None]
+    return WorkerDied('a worker process of the pool ended with units left (%s): it could not start or it crashed; its own '
+                      'error is in the log above (%s)' % (', '.join('pid %d, exit code %s' % x for x in ended) or 'none seen ended yet', e))
+
+
+def _run_gated(func, units, n, started, finished, initializer, initargs, results):
+    """run_ordered(memory=True) with more than one process: the units handed out one by one as MemoryGate lets them start."""
+    pids = multiprocessing.get_context('spawn').Queue()
+    gate, procs, futures, nxt, seen = MemoryGate(), {}, {}, 0, {}
+    try:
+        with pool(n, initializer, initargs, pids) as ex:
+            try:
+                while nxt < len(units) or futures:
+                    while True:
+                        try:
+                            pid = pids.get_nowait()
+                        except queue.Empty:
+                            break
+                        procs[pid] = ProcessMemory(pid)
+                    while nxt < len(units) and len(futures) < n and gate.may_start(len(futures), list(procs.values())):
+                        if started:
+                            started(nxt, units[nxt])
+                        futures[ex.submit(_measured, func, units[nxt])] = nxt
+                        seen.update(ex._processes)
+                        nxt += 1
+                    # Held back by memory, the gate is asked again each second (other programs may let memory go); else the next result.
+                    done, _ = concurrent.futures.wait(futures, timeout=1.0 if nxt < len(units) else None,
+                                                      return_when=concurrent.futures.FIRST_COMPLETED)
+                    for fut in done:
+                        i = futures.pop(fut)
+                        results[i], peak = fut.result()
+                        gate.measure(peak)
+                        if finished:
+                            finished(i, units[i], results[i])
+            except concurrent.futures.process.BrokenProcessPool as e:
+                for fut in futures:
+                    fut.cancel()
+                raise _died(seen, e) from e
+            except BaseException:
+                for fut in futures:
+                    fut.cancel()
+                raise
+    finally:
+        for m in procs.values():
+            m.close()
+        pids.close()
+        pids.join_thread()
     return results

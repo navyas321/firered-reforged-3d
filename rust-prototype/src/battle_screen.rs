@@ -2348,6 +2348,17 @@ fn chooser_help(team: &TeamPick, ui: bool, pad: &super::gamepad::Pad) -> String 
     }
 }
 
+/// The battle text with a prompt under it, or the prompt alone (`alone`: FireRed's window is cleared for it).
+fn prompt_in_box(shown: &str, prompt: &str, alone: bool) -> String {
+    if alone { prompt.to_string() } else { format!("{shown}\n{prompt}") }
+}
+
+/// The bag's controls, in the hint pill under its question (they were the message's third line).
+fn bag_help(ui: bool, pad: &super::gamepad::Pad) -> String {
+    use bevy::input::gamepad::GamepadButton as Gb;
+    if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", pad.name(Gb::South), pad.name(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() }
+}
+
 /// The YES/NO question's controls (FireRed's yes/no box: the cursor starts on YES, A answers the lit one, B is NO).
 fn next_help(ui: bool, pad: &super::gamepad::Pad) -> String {
     use bevy::input::gamepad::GamepadButton as Gb;
@@ -2359,13 +2370,13 @@ pub(super) fn chooser_hint(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
     pad: Res<super::gamepad::Pad>,
-    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>)>,
-    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>)>, Without<ChooserHint>)>,
+    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>, Without<BagRow>)>,
+    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>, With<BagRow>)>, Without<ChooserHint>)>,
     mut texts: Query<&mut Text, With<ChooserHintText>>,
 ) {
     let open = screen.active && screen.integrated && director.choosing();
     let want = if open {
-        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad)))
+        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad))).or_else(|| screen.bag.as_ref().filter(|_| screen.item_move.is_none()).map(|_| bag_help(pad.shows_pad(), &pad)))
     } else {
         None
     };
@@ -2754,10 +2765,12 @@ pub(super) fn draw(
         format!("{}   {help}", words(if boost { "gText_BoostPp" } else { "gText_RestoreWhichMove" }))
     });
     let bag_prompt = bagging.as_ref().filter(|_| picking.is_none()).map(|b| {
-        let help = if ui { format!("D-pad up/down + {}: Use   D-pad left/right: Pocket   {}: Back", n(Gb::South), n(Gb::East)) } else { "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back".into() };
+        // The question alone (look-c04-lesson-trade-evolution): its controls are `chooser_hint`'s pill (`bag_help`), never in the message, where
+        // the old man's "What will the / old man do?" and a third line of keys pushed the first line out of the two-line box.
         let ask = if bag_list.is_empty() { "There is nothing to use.".to_string() } else { "Use which item?".to_string() };
-        format!("{}   {}   {help}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
+        format!("{}   {}", super::bag_screen::pocket_title(b.pocket), b.note.clone().unwrap_or(ask))
     });
+    let bag_alone = bag_prompt.clone();
     let stats = screen.summary_of.filter(|_| picking.is_some()).and_then(|slot| session.state.party.get(slot)).map(|m| {
         let back = if ui { format!("{}: Back", n(Gb::East)) } else { "Any key: Back".to_string() };
         format!("{}   {back}", summary_text(&session.data, m))
@@ -2786,8 +2799,8 @@ pub(super) fn draw(
             // The one message being said now (FireRed's printstring clears the window for each message: battle_message.c
             // BattlePutTextOnWindow; the message before goes the moment the next one starts, and none waits longer for it).
             // A page FireRed's text waits on shows the button in the box's corner (main.rs panel_cue, BL-3226).
-            // (A flow screen's question clears the box: BL-3288.)
-            director.player.box_line()
+            // (A flow screen's question clears the box: BL-3288.) The line is printed a letter at a time at the TEXT SPEED (the director's printer).
+            director.player.box_shown()
         } else {
             screen.battle.log.join("\n")
         };
@@ -2799,12 +2812,10 @@ pub(super) fn draw(
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
             // "Forget which move?" stands alone too: the lines before it ("... can't learn more than four moves.") are said.
             let command = command || (learning.is_some() && moving.is_none() && stats_none && forget_alone.as_deref() == Some(p.as_str()));
-            if command {
-                text.0.clear();
-                text.0.push_str(p);
-            } else {
-                text.0.push_str(&format!("\n{p}"));
-            }
+            // The bag's question stands alone too: the line before it ("What will the old man do?") goes when the bag opens (one message at a
+            // time in the window: battle_message.c BattlePutTextOnWindow clears it, as for the line above).
+            let command = command || (bagging.is_some() && bag_alone.as_deref() == Some(p.as_str()));
+            text.0 = prompt_in_box(&text.0, p, command);
         }
         if !screen.error.is_empty() {
             text.0.push_str(&format!("\n{}", screen.error));
@@ -4683,6 +4694,57 @@ mod tests {
         assert!(screen.battle.log.iter().any(|l| l.contains("HP was restored")), "{:?}", screen.battle.log);
     }
 
+    /// look-c04-lesson-trade-evolution: the bag's question stands alone in the two-line message box. Under the old man's "What will the / old man
+    /// do?" it was a third and a fourth line (the pocket, the question and the keys), and the box showed "old man do?" on top. The keys are the pill's.
+    #[test]
+    fn the_bag_question_stands_alone_and_its_keys_are_the_pills() {
+        let asked = "What will the\nold man do?";
+        let bag = "BALLS   Use which item?";
+        assert_eq!(super::prompt_in_box(asked, bag, true), bag, "the bag's question is the whole message");
+        assert_eq!(super::prompt_in_box(asked, "Who will you send in?", false), format!("{asked}\nWho will you send in?"), "other prompts still go under the line");
+        let pad = super::super::gamepad::Pad::default();
+        let keys = super::bag_help(false, &pad);
+        assert_eq!(keys, "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back", "the keyboard's keys, as the third line had them");
+        assert_eq!(
+            super::bag_help(true, &pad),
+            "D-pad up/down + A: Use   D-pad left/right: Pocket   B: Back",
+            "the pad's keys (Xbox names)"
+        );
+    }
+
+    /// look-c04-lesson-trade-evolution: the bottom hint bar stands over the rows of buttons, so each row that can be up with it is lifted above it:
+    /// the team's slots, the YES / NO and the BAG's items (the catch lesson's bag had its POKe BALL and BACK buttons under the bar).
+    #[test]
+    fn the_bag_row_stands_above_the_hint_bar_like_the_other_rows() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        let mut screen = super::Screen::new(true);
+        screen.active = true;
+        screen.integrated = true;
+        screen.bag = Some(super::BagPick::default());
+        app.insert_resource(screen);
+        let mut director = super::super::battle_director::Director::default();
+        director.buttons_up();
+        app.insert_resource(director);
+        app.insert_resource(super::super::gamepad::Pad::default());
+        app.add_systems(Update, super::chooser_hint);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let bar = world.query_filtered::<&Node, With<super::ChooserHint>>().single(world).unwrap().clone();
+        assert_ne!(bar.display, Display::None, "the bar is up with the BAG");
+        let lift = px(super::super::ui_tokens::PROMPT_H);
+        let bag = world.query_filtered::<&Node, With<super::BagRow>>().single(world).unwrap().margin.bottom;
+        assert_eq!(bag, lift, "the bag's row is lifted by the bar's height, so its bottom edge is above the bar");
+        assert_eq!(bar.height, lift, "and the bar is that high");
+        let slots = world.query_filtered::<&Node, With<super::SlotRow>>().single(world).unwrap().margin.bottom;
+        let next = world.query_filtered::<&Node, With<super::NextRow>>().single(world).unwrap().margin.bottom;
+        assert_eq!((slots, next), (lift, lift), "the other rows are lifted the same way");
+    }
+
     /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
     /// its pocket exactly when its decomp `battleUsage` is set (the SAFARI BALL aside), none of the key items without one
     /// shows, and a POKe BALL thrown from the filtered list among unusable items still catches.
@@ -4844,7 +4906,11 @@ mod tests {
             let name = s.data.items[&ball].fields["itemId"].as_str().unwrap().to_string();
             carry(&mut s, &[(name.as_str(), 3)]);
             assert_eq!(super::battle_items(&s, 2).iter().any(|(id, _)| *id == ball), ball != safari, "{name} listed when carried");
-            assert!(models.contains(super::super::battle_stage::ball_key(ball)), "{name}'s model");
+            // Without Brilliant Diamond's balls each takes a Let's Go model; with them the seven take their own.
+            assert!(models.contains(super::super::battle_stage::ball_key(ball, |_| false)), "{name}'s model");
+            let own = ["ball_safari", "ball_net", "ball_dive", "ball_nest", "ball_repeat", "ball_timer", "ball_luxury"];
+            let with_bd = super::super::battle_stage::ball_key(ball, |_| true);
+            assert_eq!(with_bd, if (5..=11).contains(&ball) { own[usize::from(ball - 5)] } else { super::super::battle_stage::ball_key(ball, |_| false) }, "{name} with Brilliant Diamond's balls");
             if ball == safari {
                 continue;
             }

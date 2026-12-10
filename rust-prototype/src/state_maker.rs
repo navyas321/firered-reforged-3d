@@ -93,6 +93,10 @@ pub struct Step {
     /// The POKeDEX holds at least this many kinds caught (the lowest National numbers first).
     #[serde(default)]
     pub dex_owned: Option<u16>,
+    /// The National POKeDEX turned on, as FireRed's EnableNationalPokedex does it (event_data.c 99-105: the dex's magic, VAR_NATIONAL_DEX
+    /// 0x6258 and FLAG_SYS_NATIONAL_DEX; core.rs enable_national_pokedex). The flag alone is not "enabled" (IsNationalPokedexEnabled).
+    #[serde(default)]
+    pub national_dex: bool,
 }
 
 #[derive(Deserialize)]
@@ -142,8 +146,8 @@ pub fn run(args: &[String], world: &World, intro: &Intro) -> Option<i32> {
         }
         None => return None,
     };
-    let (skipped, bug) = (option(args, "--skipped-leg"), option(args, "--bug"));
-    Some(match make(&from, &recipe, &out, skipped, bug, world, intro) {
+    let (skipped, bug, team) = (option(args, "--skipped-leg"), option(args, "--bug"), option(args, "--team"));
+    Some(match make(&from, &recipe, &out, skipped, bug, team, world, intro) {
         Ok(line) => {
             println!("[make-state] {line}");
             0
@@ -169,6 +173,7 @@ fn step_of(makes: &Makes, beat: &str) -> Step {
             taken: makes.taken.clone(),
             removed: makes.removed.clone(),
             stood_on: makes.stood_on.clone(),
+            national_dex: makes.national_dex,
             ..Step::default()
         }
     }
@@ -241,6 +246,31 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1] });
     }
     Ok(recipe)
+}
+
+/// The route's fast team (D-1029) ready for the maker: the lead and the carriers with the number of their HM's flag (read from the route's own
+/// `makes` rows).
+pub struct FastPlan {
+    lead: Give,
+    carriers: Vec<(Give, String, (String, String))>,
+}
+
+fn fast_plan(spec: &str) -> Result<FastPlan, String> {
+    let (file, _) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
+    let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
+    let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
+    let flag = |name: &str| {
+        route.legs.iter().flat_map(|l| l.makes.flags.iter()).find(|f| f.name == name).map(|f| (f.name.clone(), f.number.clone())).ok_or_else(|| format!("no leg of {file} sets {name}: the carrier's HM is never given"))
+    };
+    let mut carriers = Vec::new();
+    for c in &fast.carriers {
+        carriers.push((Give { species: c.species.clone(), level: c.level, teach: vec![c.taught.clone()] }, c.taught.clone(), flag(&c.flag)?));
+    }
+    Ok(FastPlan {
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new() },
+        carriers,
+    })
 }
 
 /// Where the marker of a made state is: `<state>.made.json`.
@@ -468,6 +498,10 @@ impl Maker<'_> {
         if let Some(n) = step.dex_owned {
             self.dex_owned(n).map_err(at)?;
         }
+        if step.national_dex && !self.session.state.national_pokedex_enabled() {
+            self.session.state.enable_national_pokedex().map_err(at)?;
+            self.changes.push("the National POKeDEX turned on".to_string());
+        }
         Ok(())
     }
 
@@ -483,6 +517,27 @@ impl Maker<'_> {
         lead.recalculate(data)?;
         lead.hp = lead.stats[0];
         self.changes.push(format!("lead Lv{level}"));
+        Ok(())
+    }
+
+    /// The fast team (D-1029): the lead, then each carrier whose HM the story has given by now (its flag is set in the state being made), a
+    /// carrier's species checked against the game's own TM/HM table first (a species it refuses stops the maker by name, HM given or not).
+    fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
+        let mut gives = vec![Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }];
+        for (give, taught, (flag_name, flag_number)) in &plan.carriers {
+            let data = &self.session.data;
+            let (species, mv) = (data.id(&give.species)?, data.id(taught)?);
+            let machine = data.tm_moves.iter().position(|m| *m == mv).ok_or_else(|| format!("{taught} is no TM or HM move"))?;
+            if !data.can_learn_tmhm(species, machine) {
+                return Err(format!("{} cannot learn {taught}: the game's TM/HM table refuses it", give.species));
+            }
+            if self.session.state.events.flag_get(hex(flag_number)?) {
+                gives.push(Give { species: give.species.clone(), level: give.level, teach: give.teach.clone() });
+            } else {
+                self.changes.push(format!("{} (with {taught}) not in the team: {flag_name} is not set yet", give.species));
+            }
+        }
+        self.party(&gives)?;
         Ok(())
     }
 
@@ -515,9 +570,15 @@ impl Maker<'_> {
 }
 
 /// Makes the state and returns the line that says what was made.
-fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
     check_out(from, out)?;
     let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    let fast = match team {
+        Some("fast") => Some(fast_plan(recipe_spec)?),
+        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
+        None => None,
+    };
     // The game's own load, or a new Story game as NEW GAME starts one.
     let mut game = Game::new(world, "pallet");
     let mut session = if from == "new" {
@@ -540,7 +601,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     for step in &recipe.steps {
         maker.step(step)?;
     }
-    if let Some(gives) = &recipe.party {
+    if let Some(plan) = &fast {
+        maker.fast(plan)?;
+    } else if let Some(gives) = &recipe.party {
         maker.party(gives)?;
     }
     if let Some(level) = recipe.lead_level {
@@ -585,6 +648,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
         "bug": bug,
         "build": env!("CARGO_PKG_VERSION"),
         "set": changes,
+        "team": team,
     });
     std::fs::write(marker_of(out), serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
@@ -593,6 +657,11 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `playtest-route.json#id` with the file read from the project folder: the tests run with the app package's folder as the working folder.
+    fn route_spec(id: &str) -> String {
+        format!("{}/playtest-route.json#{id}", firered_native_prototype::PROJECT_ROOT)
+    }
     use std::collections::HashMap;
 
     fn world() -> World {
@@ -610,7 +679,7 @@ mod tests {
 
     /// FireRed's constants: every `#define NAME value` of the pinned decomp's headers, values worked out (names, `+`, `-`, parentheses).
     fn firered_constants() -> HashMap<String, i64> {
-        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("reference/pokefirered"));
+        let root = std::env::var("FR3D_REFERENCE").map(PathBuf::from).unwrap_or_else(|_| std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered"));
         let mut raw: HashMap<String, String> = HashMap::new();
         for file in ["opponents.h", "trainers.h", "flags.h", "vars.h"] {
             let path = root.join("include/constants").join(file);
@@ -658,7 +727,7 @@ mod tests {
     fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
         let constants = firered_constants();
         let world = world();
-        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap())).collect();
+        let seeds: HashMap<String, Recipe> = ["K13", "S01", "P01", "P09"].iter().map(|id| (id.to_string(), route_recipe(&route_spec(id), false, &world).unwrap())).collect();
         // The game's own flags (game-flags.json) are FireRed's unused numbers under FireRed's name for them.
         let own: Vec<_> = firered_native_prototype::game_flags::all().iter().map(|f| (f.firered.clone(), f.id())).collect();
         for (leg, recipe) in &seeds {
@@ -681,13 +750,72 @@ mod tests {
     fn every_seed_brings_the_lead_to_the_level_its_legs_left_it_at() {
         let world = world();
         for id in ["K13", "S01", "P01", "P09"] {
-            let recipe = route_recipe(&format!("playtest-route.json#{id}"), false, &world).unwrap();
+            let recipe = route_recipe(&route_spec(id), false, &world).unwrap();
             let level = recipe.lead_level.unwrap_or_else(|| panic!("seed {id} has no lead level"));
             assert!(level > 5, "seed {id}: the lead is Lv{level}, the legs before it train past Lv5");
             assert!(recipe.party.as_ref().is_some_and(|p| !p.is_empty()), "seed {id} names a team");
         }
-        let (k13, p09) = (route_recipe("playtest-route.json#K13", false, &world).unwrap(), route_recipe("playtest-route.json#P09", false, &world).unwrap());
+        let (k13, p09) = (route_recipe(route_spec("K13").as_str(), false, &world).unwrap(), route_recipe(route_spec("P09").as_str(), false, &world).unwrap());
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
+    }
+
+    /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; a carrier is in the team only
+    /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the marker names the team.
+    #[test]
+    fn the_fast_team_leads_with_mewtwo_and_carries_only_the_hms_the_story_has_given() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast");
+        let made = |seed: &str| {
+            let out = dir.join(format!("{seed}.json"));
+            let args: Vec<String> = ["--make-state", route_spec(seed).as_str(), "--out", out.to_str().unwrap(), "--team", "fast"].iter().map(|s| s.to_string()).collect();
+            assert_eq!(run(&args, &world, &intro), Some(0), "{seed} is made with the fast team");
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out.clone(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            (session, out)
+        };
+        let team = |s: &Session| s.state.party.iter().map(|m| (s.data.species_id_name(m.species), m.level)).collect::<Vec<_>>();
+        let route: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap()).unwrap();
+        let level = route["fast"]["level"].as_u64().unwrap() as u8;
+
+        let (k13, out) = made("K13");
+        assert_eq!(team(&k13), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50), ("MACHAMP".to_string(), 50)]);
+        let data = &k13.data;
+        for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (3, "MOVE_STRENGTH")] {
+            assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
+        }
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
+        assert_eq!(marker["team"].as_str(), Some("fast"));
+
+        // A carrier whose HM the story has not given by the seed's last leg is not in the team: MACHAMP waits on FLAG_GOT_HM06 (the Ember Spa's, S03).
+        let edited = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap().replace("\"flag\": \"FLAG_GOT_HM04\"", "\"flag\": \"FLAG_GOT_HM06\"");
+        let file = dir.join("late.json");
+        std::fs::write(&file, edited).unwrap();
+        let out = dir.join("late-out.json");
+        make("new", &format!("{}#K13", file.display()), &out, None, None, Some("fast"), &world, &intro).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let late = Session::open(out, true, &mut game, &world);
+        assert!(late.error.is_empty(), "{}", late.error);
+        assert_eq!(team(&late), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
+    }
+
+    /// D-1029: a carrier the game's own TM/HM table refuses stops the state maker, by the species' and the move's name; a team the route does not
+    /// know is refused.
+    #[test]
+    fn a_carrier_the_compatibility_table_refuses_and_an_unknown_team_stop_the_maker() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-refuse");
+        let text = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap();
+        let try_route = |name: &str, edited: String| {
+            let file = dir.join(format!("{name}.json"));
+            std::fs::write(&file, edited).unwrap();
+            let spec = format!("{}#K13", file.display());
+            make("new", &spec, &dir.join(format!("{name}-out.json")), None, None, Some("fast"), &world, &intro)
+        };
+        let e = try_route("charizard", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_CHARIZARD\"")).unwrap_err();
+        assert!(e.contains("SPECIES_CHARIZARD cannot learn MOVE_SURF"), "{e}");
+        let e = make("new", &route_spec("K13"), &dir.join("other.json"), None, None, Some("slow"), &world, &intro).unwrap_err();
+        assert!(e.contains("`fast` only"), "{e}");
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
@@ -699,7 +827,7 @@ mod tests {
         let (world, intro) = (world(), intro());
         let dir = folder("k13");
         let out = dir.join("k13.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", out.to_str().unwrap(), "--skipped-leg", "K08", "--bug", "BUG-00000000"].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", out.to_str().unwrap(), "--skipped-leg", "K08", "--bug", "BUG-00000000"].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(0));
 
         let mut game = Game::new(&world, "pallet");
@@ -743,14 +871,14 @@ mod tests {
 
         // Made again, it is the same state (the seed is the recipe's).
         let again = dir.join("again.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", again.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", again.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(0));
         let state_of = |p: &Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(p).unwrap()).unwrap()["state"].clone();
         assert_eq!(state_of(&out), state_of(&again));
 
         // A made state is the state in of the next make, and is only read: the recipe's steps are the same a second time (no item twice).
         let twice = dir.join("twice.json");
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", twice.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K12").as_str(), "--out", twice.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         let before = std::fs::read(&out).unwrap();
         assert_eq!(run(&args, &world, &intro), Some(0));
         assert_eq!(std::fs::read(&out).unwrap(), before, "the state in is not written");
@@ -758,12 +886,12 @@ mod tests {
 
         // Refused: the game's own save names, the state in itself, a file that is not a made state.
         for refused in [dir.join("native-state.json"), dir.join("native-state-2.json"), out.clone()] {
-            let args: Vec<String> = ["--make-state", "playtest-route.json#K12", "--out", refused.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            let args: Vec<String> = ["--make-state", route_spec("K12").as_str(), "--out", refused.to_str().unwrap(), "--from", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
             assert_eq!(run(&args, &world, &intro), Some(1), "{}", refused.display());
         }
         let real = dir.join("real.json");
         std::fs::write(&real, b"a real state").unwrap();
-        let args: Vec<String> = ["--make-state", "playtest-route.json#K13", "--out", real.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+        let args: Vec<String> = ["--make-state", route_spec("K13").as_str(), "--out", real.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
         assert_eq!(run(&args, &world, &intro), Some(1));
         assert_eq!(std::fs::read(&real).unwrap(), b"a real state");
         assert!(!dir.join("native-state.json").exists());
@@ -811,6 +939,57 @@ mod tests {
         assert!(loaded.error.is_empty() && loaded.state.events.flag_get(0x820) && loaded.state.party[0].level == 14);
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&skip)).unwrap()).unwrap();
         assert_eq!((marker["skipped_leg"].as_str(), marker["bug"].as_str()), (Some("A"), Some("BUG-12345678")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The islands' Center as the played game leaves it (BUG-48bc5fcc, BUG-0c4286c8): the P01 seed made from the real route file and loaded as
+    /// LOAD GAME loads it holds BILL's "head back to KANTO" scene done (OneIsland_PokemonCenter_1F/scripts.inc 482-485: the scene at 3, BILL
+    /// hidden there; CinnabarIsland/scripts.inc 72-75: BILL removed on Cinnabar, LOSTELLE home), so walking into the Center no longer plays his
+    /// ferry to Cinnabar; P02 made over it holds CELIO's 5 (scripts.inc 321), from which the Seagallop offers Four to Seven Island (seagallop.inc
+    /// 3); the P09 seed holds his 6 and LORELEI gone from her house (scripts.inc 278-279).
+    #[test]
+    fn the_island_seeds_hold_the_one_island_center_as_the_played_game_leaves_it() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("islands");
+        let make = |id: &str, out: &Path, from: Option<&Path>| {
+            let spec = route_spec(id);
+            let mut args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            if let Some(f) = from {
+                args.extend(["--from".to_string(), f.to_str().unwrap().to_string()]);
+            }
+            assert_eq!(run(&args, &world, &intro), Some(0), "make {id}");
+        };
+        let open = |p: &Path| {
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(p.to_path_buf(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            session
+        };
+        let scene = firered_constant("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F");
+        let p01 = dir.join("p01.json");
+        make("P01", &p01, None);
+        let s = open(&p01);
+        let ev = &s.state.events;
+        assert_eq!(ev.var_get(scene), Ok(3));
+        assert_eq!(ev.var_get(firered_constant("VAR_MAP_SCENE_CINNABAR_ISLAND")), Ok(4));
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL")), "BILL has left One Island's Center");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_CINNABAR_BILL")), "removeobject LOCALID_CINNABAR_BILL sets his flag");
+        assert!(ev.flag_get(firered_constant("FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE")));
+        assert!(!ev.flag_get(firered_constant("FLAG_HIDE_LOSTELLE_IN_HER_HOME")), "LOSTELLE is home");
+        // P01 made over the seed: OAK's upgrade turns the National POKeDEX on as EnableNationalPokedex does (event_data.c 99-105), so
+        // CELIO's gemstone request, which reads IsNationalPokedexEnabled (scripts.inc 207-208), comes next.
+        let p01_end = dir.join("p01-end.json");
+        make("P01", &p01_end, Some(&p01));
+        assert!(open(&p01_end).state.national_pokedex_enabled(), "the made P01 end has the National POKeDEX on, not its flag alone");
+        assert!(!open(&p01).state.national_pokedex_enabled(), "the seed before OAK's upgrade does not");
+        let p02 = dir.join("p02.json");
+        make("P02", &p02, Some(&p01_end));
+        assert_eq!(open(&p02).state.events.var_get(scene), Ok(5));
+        let p09 = dir.join("p09.json");
+        make("P09", &p09, None);
+        let s = open(&p09);
+        assert_eq!(s.state.events.var_get(scene), Ok(6));
+        assert!(s.state.events.flag_get(firered_constant("FLAG_HIDE_LORELEI_IN_HER_HOUSE")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

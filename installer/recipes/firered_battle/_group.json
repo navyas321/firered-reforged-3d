@@ -1,0 +1,9 @@
+{
+  "group": "firered_battle",
+  "folder": "assets/battle",
+  "from": "FireRed",
+  "stages": [
+    "import_battle_art.py"
+  ],
+  "recipe": 7
+}

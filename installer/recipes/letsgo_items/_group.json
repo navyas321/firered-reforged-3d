@@ -1,0 +1,9 @@
+{
+  "group": "letsgo_items",
+  "folder": "assets/letsgo_items",
+  "from": "Let's Go",
+  "stages": [
+    "import_letsgo_items.py"
+  ],
+  "recipe": 1
+}

@@ -30,25 +30,30 @@ def table():
     if _table is None:
         t = json.load(open(TABLE, encoding='utf-8'))
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
+        t['_cave_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t.get('cave_materials', [])]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
+        t['_foliage_props'] = [re.compile(p) for p in t['foliage_props']]
         t['_building_signs'] = [re.compile(p) for p in t.get('building_signs', [])]
         _table = t
     return _table
 
 
-def kind(material):
-    """The kind of a material, or None when no row covers it."""
+def kind(material, cave=False):
+    """The kind of a material, or None when no row covers it. In a cave (`cave`) the table's `cave_materials` rows come first: a cave
+    has no trees, and the shadow table that is a tree's shade outdoors is a cave's floor there."""
     n = (material or '').lower()
-    if n not in _cache:
-        _cache[n] = next((k for k, pats in table()['_rows'] if any(p.search(n) for p in pats)), None)
-    return _cache[n]
+    key = (n, bool(cave))
+    if key not in _cache:
+        rows = (table()['_cave_rows'] if cave else []) + table()['_rows']
+        _cache[key] = next((k for k, pats in rows if any(p.search(n) for p in pats)), None)
+    return _cache[key]
 
 
 def is_ground(material, cave=False):
     """Part of the ground one walks on (the heightmap): ground and paving; rock too outside a cave."""
-    k = kind(material)
+    k = kind(material, cave)
     return k in ('ground', 'paving') or (k == 'rock' and not cave)
 
 
@@ -59,12 +64,12 @@ def is_floor_face(material, ny, cave=False):
     """MC-2: a triangle that is floor: ground, paving, and in a cave also an up-facing triangle (normal y `ny` above
     FLOOR_NORMAL) of a rock material: a cave's floor is drawn with cliff materials wearing the ground's picture, and
     its walls are the steep ones."""
-    return is_ground(material, cave) or (cave and kind(material) == 'rock' and ny > FLOOR_NORMAL)
+    return is_ground(material, cave) or (cave and kind(material, cave) == 'rock' and ny > FLOOR_NORMAL)
 
 
 def is_floor_or_wall(material, cave=False):
     """MC-10: a cave's floor and walls: ground, paving and rock of any slope (a part made only of these is bent to the levelled floor)."""
-    return is_ground(material, cave) or (cave and kind(material) == 'rock')
+    return is_ground(material, cave) or (cave and kind(material, cave) == 'rock')
 
 
 def is_grass(material, cave=False):
@@ -75,8 +80,16 @@ def is_grass(material, cave=False):
 
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
-    k = kind(material)
+    k = kind(material, cave)
     return k in STANDING or (k == 'rock' and cave)
+
+
+def is_foliage(material):
+    """D-862 (#828): leaves: a tree (its crown, trunk and hedge rows: Pewter's tree05/tree06 hedges) or a potted or bedded plant
+    (`foliage_props`, props of leaves). The importer marks their materials `foliage`; the game clears them whole in front of the lens
+    at any height (the camera is never inside a wall of leaves), while the ground under the eye is never cleared."""
+    n = (material or '').lower()
+    return kind(material) == 'tree' or (kind(material) == 'prop' and any(p.search(n) for p in table()['_foliage_props']))
 
 
 def is_walk(material):
@@ -155,18 +168,32 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-RECIPES = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json')   # Setup's table; the copy of these tools Setup carries has none beside it
+RECIPE_ROWS = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes')   # Setup's row files; the copy of these tools Setup carries has none beside it
 AREA_WORDS = ('all', 'kit', 'battle', 'spawns')   # what a row's `areas` may name besides a map
 
 
-def scenery_rows(recipes=None):
-    """The rows of the letsgo_scenery group in Setup's table (installer/recipes.json), oldest first: every change to what the
+def recipe_table(rows=None):
+    """Setup's recipe table (parsed), joined from its row files by tools/join_recipes.py (D-1039: the joined file is in no commit). None when
+    the row files or the script are not beside these tools (the copy of them Setup carries)."""
+    rows = rows or RECIPE_ROWS
+    script = os.path.join(HERE, '..', '..', '..', 'tools', 'join_recipes.py')
+    if not (os.path.isdir(rows) and os.path.isfile(script)):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('join_recipes', script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return json.loads(module.join(rows))
+
+
+def scenery_rows(rows=None):
+    """The rows of the letsgo_scenery group in Setup's table (the join of installer/recipes), oldest first: every change to what the
     scenery import makes, one row each. A row's id is its board piece's id; the rows that were recipe numbers are
     `letsgo_scenery-<n>` and carry the number in `was`. None when the table is not beside these tools."""
-    path = recipes or RECIPES
-    if not os.path.exists(path):
+    table = recipe_table(rows)
+    if table is None:
         return None
-    return next(r['rows'] for r in json.load(open(path, encoding='utf-8'))['recipes'] if r['group'] == 'letsgo_scenery')
+    return next(r['rows'] for r in table['recipes'] if r['group'] == 'letsgo_scenery')
 
 
 def import_note(letsgo_dir):

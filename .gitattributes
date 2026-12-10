@@ -1,0 +1,2 @@
+# Setup's recipe table is one file per row (D-937); the joined table is made by the build, in no commit (D-1039): LF line ends.
+installer/recipes/** text eol=lf

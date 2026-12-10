@@ -22,6 +22,7 @@ By rule, nothing named:
 This is a new kind of import (MR-8): it reads room models only and changes nothing the other importers make.
 Needs numpy-free Python 3.10+ with lz4, texture2ddecoder and Pillow (as the other Let's Go importers).
 """
+import array
 import bisect
 import glob
 import hashlib
@@ -32,15 +33,19 @@ import re
 import shutil
 import struct
 import sys
+from collections.abc import Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
+import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
+import scene_pieces  # noqa: E402
 import gfpak  # noqa: E402
+import scenery_kinds  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -93,6 +98,11 @@ def building_of(folder):
 
 # ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
 
+# MB_COUNTER (pokefirered include/constants/metatile_behaviors.h:91; MetatileBehavior_IsCounter, src/metatile_behavior.c:390-396; used by
+# GetInteractedObjectEventScript, src/field_control_avatar.c:432-446): the cell one talks across to the person behind it.
+MB_COUNTER = 0x80
+
+
 def room_kinds(world_map, table, corrections):
     """{kind: (largest piece's width, depth in cells, tall)} of the fixture kinds of one map, and the cells with no row
     or not named. Pieces are counted as touching cells of one kind (the room builder's rule); a piece is tall when
@@ -116,7 +126,8 @@ def room_kinds(world_map, table, corrections):
                 if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "cushion"):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
-            k = fixed.get((x, z)) or by.get((ts, mid))
+            # FireRed's behaviour names a counter whatever its picture (MB_COUNTER, 0x80: one talks across it; rooms.rs cell_kind).
+            k = fixed.get((x, z)) or ("counter" if world_map["behaviors"][i] == MB_COUNTER else None) or by.get((ts, mid))
             if k is None or table["kinds"].get(k, {}).get("class") in (None, "unclear"):
                 missing.append((x, z, "%03x" % mid, k))
                 continue
@@ -127,14 +138,16 @@ def room_kinds(world_map, table, corrections):
     for k, cells in kinds.items():
         for c in cells:
             at[c] = k
+    blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
     def base_band(c):
         if not (0 <= c[0] < w and 0 <= c[1] < h):
             return True
         k = at.get(c)
-        return k in ("void", "wall", "exit opening") or table["kinds"].get(k, {}).get("class") == "wall"
+        # FireRed's collision decides wall or floor (rooms.rs `plan`, base_band): a cell called wall or void is wall mass only where
+        # FireRed blocks it, and one called floor is wall mass where FireRed blocks it (the Power Plant's cave floor).
+        return k == "exit opening" or (k in ("void", "wall", "floor") and c in blocked) or table["kinds"].get(k, {}).get("class") == "wall"
     def base_foot(c):
         return base_band(c) and 0 <= c[1] - 1 and base_band((c[0], c[1] - 1)) and not base_band((c[0], c[1] + 1))
-    blocked = {(i % w, i // w) for i, v in enumerate(world_map["cells"]) if (v >> 10) & 3}
     # Tall: FireRed draws it over two rows or more (finding 1), its top included.
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
     whole_cells = {k: set(v) for k, v in kinds.items()}  # with the tops, for RC-11k's box
@@ -196,15 +209,22 @@ def rectangles(cells):
     return out
 
 
-def neighbours(groups, a, b):
-    """The cells of kind a's piece and kind b's piece that touch, as one bounding size in cells (w, d), or None."""
+def touching_pairs(groups, a, b):
+    """The cells of each piece of kind a with a piece of kind b that touches it, as one bounding size in cells (w, d) per touching pair."""
+    out = []
     for ga in groups.get(a, []):
         for gb in groups.get(b, []):
             if any(abs(p[0] - q[0]) + abs(p[1] - q[1]) == 1 for p in ga for q in gb):
                 cells = ga | gb
                 xs, zs = [c[0] for c in cells], [c[1] for c in cells]
-                return (max(xs) - min(xs) + 1, max(zs) - min(zs) + 1)
-    return None
+                out.append((max(xs) - min(xs) + 1, max(zs) - min(zs) + 1))
+    return out
+
+
+def neighbours(groups, a, b):
+    """The cells of kind a's piece and kind b's piece that touch, as one bounding size in cells (w, d), or None (the first touching pair)."""
+    pairs = touching_pairs(groups, a, b)
+    return pairs[0] if pairs else None
 
 
 def partnered(groups, a, b):
@@ -228,6 +248,31 @@ def squeeze(e, quarter, want):
     sx, sz = min(1.0, want[0] / max(w, 0.01)), min(1.0, want[1] / max(d, 0.01))
     fits = min(sx, sz) >= 0.5 and (w * sx) * (d * sz) >= 0.5 * want[0] * want[1]
     return sx, sz, fits
+
+
+def squeeze_every(e, quarter, want, wants):
+    """RC-19: `squeeze` of a part on the largest piece's size `want` (a cut group's whole box is one) and on every other piece's size in
+    `wants`: the worst of each side, and it fits only where it fits each (the bound holds for every piece of the kind, as `worst` reads it)."""
+    sqs = [squeeze(e, quarter, w) for w in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants])]
+    return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+
+
+def squeeze_pairs(e, quarter, groups, kind, joins_kind):
+    """RC-19, RC-13: `squeeze` of a piece joined to another kind on the cells of EVERY touching pair of the two kinds (it is laid over each pair):
+    the worst of each side, and it fits only where it fits each. A joined kind with no touching pair stops with a named error."""
+    pairs = touching_pairs(groups, kind, joins_kind)
+    if not pairs:
+        raise KeyError(f"{kind} is joined to {joins_kind} but no piece of the two touches")
+    sqs = [squeeze(e, quarter, c) for c in pairs]
+    return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+
+
+def pin_worst(e, quarter, wants, groups, kind, joins_kind):
+    """D-505, RC-19: the worst squeeze of a PINNED piece, on the cells it is laid on: every size the plan lays the kind on, and for a piece the
+    release drew as one with another kind (RC-13, the pin's `joins`) the cells of every touching pair, as the pick and `counted` count it."""
+    if joins_kind:
+        return min(squeeze_pairs(e, quarter, groups, kind, joins_kind)[:2])
+    return min(min(squeeze(e, quarter, w)[:2]) for w in wants)
 
 
 def repeat_squeeze(e, quarter, want):
@@ -296,13 +341,99 @@ def fit(e, quarter, want):
 
 # ---- Let's Go side ---------------------------------------------------------------------------------------------
 
+# 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `rooms_built`, kept equal to this list by a test; the tools carry no
+# recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
+# before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
+# rooms-drawn-piece-first-changes-six-shipped-picks).
+DRAWN_FIRST = tuple(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))["drawn_first"])
+# RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
+# it the room draws it, even when it covers under half its cells (that is logged, not left out); a way up below it is drawn too when scaled whole to
+# STAIRS_BOUND (see `draws`). One name for the bound the pick already used.
+LEFT_OUT_BELOW = 0.5
+KIT = "buildmodel"   # the field kit's own models (bin/archive/field/buildmodel.gfpak): a Strength boulder, a cut tree
+
+
+def kit_model(romfs, name):
+    """The kit model whose first bone is `name` (import_letsgo_kit reads it the same way), loaded like a room's."""
+    for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")):
+        if d[:4] == b"\x20\x00\x00\x00":
+            m = gfbmdl.load(d)
+            if m["bones"] and m["bones"][0]["name"] == name:
+                return m
+    raise KeyError("no kit model " + name)
+
+
+class Columns(Mapping):
+    """A mesh's vertex columns as gf2glb.decode_vertices gives them ({attribute type: [one tuple a vertex]}, in the mesh's order),
+    each read from the mesh's data the first time it is asked for (gf2glb.decode_column: the same tuples). rooms-pool-memory-each:
+    the search reads the positions of every model it looks at, and a whole decode held every attribute of every vertex as Python
+    tuples (83% of a read model's memory, 17 times its file), so a worker that had looked at every room model held 4 GB. Normals,
+    UVs and colours are now read only for what a room draws or measures. `moved(positions)`: the same columns with other positions
+    (the other columns read from these, once)."""
+
+    def __init__(self, mesh, positions=None, base=None):
+        self.mesh, self.base = mesh, base
+        self.kinds = list(dict.fromkeys(a["type"] for a in mesh["attrs"]))
+        self.cols = {} if positions is None else {0: positions}
+
+    def __getitem__(self, kind):
+        if kind not in self.cols:
+            if kind not in self.kinds:
+                raise KeyError(kind)
+            if self.base is not None:
+                return self.base[kind]
+            self.cols[kind] = gf2glb.decode_column(self.mesh, kind)[1]
+        return self.cols[kind]
+
+    def __contains__(self, kind):
+        return kind in self.kinds
+
+    def __iter__(self):
+        return iter(self.kinds)
+
+    def __len__(self):
+        return len(self.kinds)
+
+    def moved(self, positions):
+        return Columns(self.mesh, positions, self)
+
+
+class Normals(Sequence):
+    """A list of normals made the first time one is asked for (`make()`): a model looked at only for its shapes never makes them."""
+
+    def __init__(self, make):
+        self.make, self.values = make, None
+
+    def _all(self):
+        if self.values is None:
+            self.values, self.make = self.make(), None
+        return self.values
+
+    def __getitem__(self, i):
+        return self._all()[i]
+
+    def __len__(self):
+        return len(self._all())
+
+    def __iter__(self):
+        return iter(self._all())
+
+
 class Model:
     """A Let's Go room model: its parts (named bones) with the vertices under each."""
 
     def __init__(self, romfs, key):
         folder, name = key.split("/")
         self.key, self.folder = key, folder
-        self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+        if folder == KIT:
+            self.m = kit_model(romfs, name)
+        else:
+            self.m = gfbmdl.load(open(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), "rb").read())
+        # Each polygon list's vertex numbers as 2-byte numbers (the file's own 'H'), not a list of Python ints: two thirds of a read
+        # model's memory once its vertices are read only when asked for (Columns). The same numbers, read the same way (triangles).
+        for mesh in self.m["meshes"]:
+            for poly in mesh["polys"]:
+                poly["faces"] = array.array("H", poly["faces"])
         bones = self.m["bones"]
         self.children = {}
         for i, b in enumerate(bones):
@@ -350,22 +481,25 @@ class Model:
         for every model that has them: Pewter Museum 2F's shuttle is the first case)."""
         if mi not in self.decoded:
             mesh = self.m["meshes"][mi]
-            n, cols = gf2glb.decode_vertices(mesh)
-            self.decoded[mi] = (n, cols, norms(cols, n))
+            cols = Columns(mesh)
+            n = len(mesh["data"]) // sum(gf2glb.FS[a["fmt"]][1] * a["count"] for a in mesh["attrs"])
+            self.decoded[mi] = (n, cols, Normals(lambda: norms(cols, n)))
         if bone is None or self.rest(bone) is None:
             return self.decoded[mi]
         key = (mi, bone)
         if key not in self.placed:
             n, cols, nr = self.decoded[mi]
             m3, t3 = self.rest(bone)
-            c2 = dict(cols)
-            c2[0] = [tuple(sum(m3[i][k] * p[k] for k in range(3)) + t3[i] for i in range(3)) + tuple(p[3:]) for p in cols[0]]
-            nr2 = []
-            for v in nr:
-                x = [sum(m3[i][k] * v[k] for k in range(3)) for i in range(3)]
-                l = math.sqrt(sum(c * c for c in x)) or 1.0
-                nr2.append((x[0] / l, x[1] / l, x[2] / l))
-            self.placed[key] = (n, c2, nr2)
+            c2 = cols.moved([tuple(sum(m3[i][k] * p[k] for k in range(3)) + t3[i] for i in range(3)) + tuple(p[3:]) for p in cols[0]])
+
+            def turned_normals():
+                nr2 = []
+                for v in nr:
+                    x = [sum(m3[i][k] * v[k] for k in range(3)) for i in range(3)]
+                    l = math.sqrt(sum(c * c for c in x)) or 1.0
+                    nr2.append((x[0] / l, x[1] / l, x[2] / l))
+                return nr2
+            self.placed[key] = (n, c2, Normals(turned_normals))
         return self.placed[key]
 
     def rest(self, bone):
@@ -414,9 +548,7 @@ class Model:
                 memo, out = {}, []
                 for mi, f, cols, nr in tris:
                     if id(cols) not in memo:
-                        c2 = dict(cols)
-                        c2[0] = [((p[0] - cx) * sx + cx, p[1], (p[2] - cz) * sz + cz) + tuple(p[3:]) for p in cols[0]]
-                        memo[id(cols)] = c2
+                        memo[id(cols)] = cols.moved([((p[0] - cx) * sx + cx, p[1], (p[2] - cz) * sz + cz) + tuple(p[3:]) for p in cols[0]])
                     out.append((mi, f, memo[id(cols)], nr))
                 self.narrow_cache[key] = out
         return self.narrow_cache[key]
@@ -595,6 +727,30 @@ class Model:
             i = len(self.m["bones"]) + len(self.objects)
             self.objects[i] = (bone, self.half(bone, side, self.twin_cut(bone), leave=leave), side)
             self.splits[key] = i
+        return self.splits[key]
+
+    def twins(self, bone):
+        """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
+        counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
+        'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
+        mirror plane (none on it, none of the tubes BILL's machine joins its twins with), and the two sides hold the same
+        number of triangles over an outline of the same width, height and depth."""
+        key = ("twins", bone)
+        if key not in self.splits:
+            self.splits[key] = []
+            pieces = self.pieces_of(bone)
+            if not [g for g, _, _, _ in pieces if len(g) >= 4]:
+                return []   # no piece twin_cut counts: nothing to cut
+            cut = self.twin_cut(bone)
+            if all(hi < cut or lo > cut for _, _, lo, hi in pieces) and all(abs(cx - cut) >= TWIN_JOIN for _, cx, _, _ in pieces):
+                left = sum(len(g) for g, cx, _, _ in pieces if cx < cut)
+                right = sum(len(g) for g, cx, _, _ in pieces if cx > cut)
+                if left and left == right:
+                    ids = [self.half_object(bone, "left"), self.half_object(bone, "right")]
+                    (lx0, lx1), ly, lz = self.extent([ids[0]])
+                    (rx0, rx1), ry, rz = self.extent([ids[1]])
+                    if lx1 - lx0 == rx1 - rx0 and ly == ry and lz == rz:
+                        self.splits[key] = ids
         return self.splits[key]
 
     def together(self, ids):
@@ -1128,23 +1284,21 @@ def turned(tris, quarter, centre):
             for p in cols[0]:
                 x, z = p[0] - cx, p[2] - cz
                 pos.append((x * ca - z * sa + cx, p[1], x * sa + z * ca + cz) + tuple(p[3:]))
-            nn = [(n[0] * ca - n[2] * sa, n[1], n[0] * sa + n[2] * ca) for n in nr]
-            c2 = dict(cols)
-            c2[0] = pos
-            memo[key] = (c2, nn)
+            memo[key] = (cols.moved(pos), Normals(lambda nr=nr: [(n[0] * ca - n[2] * sa, n[1], n[0] * sa + n[2] * ca) for n in nr]))
         c2, nn = memo[key]
         out.append((mi, f, c2, nn))
     return out
 
 
-def base_texture(model, texdir, bone, level=False):
-    """The picture most of a surface's triangles use, and how many cells one repeat of it covers."""
+def base_texture(model, texdir, bone, level=False, sampler=None):
+    """The picture most of a surface's triangles use, and how many cells one repeat of it covers. `sampler` names the picture slot to read when the
+    material's shader has no base picture of the kinds gf2glb.choose knows (a water shader: its first slot, gf2glb.SLOTS)."""
     count = {}
     up = {}
     span = {}
     for mi, f, cols, nr in model.triangles([bone]):
         mat = model.m["materials"][mi]
-        s, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
+        s = sampler or gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)[0]
         t = gf2glb.tex_name(model.m, mat, s) if s else None
         if not t or not os.path.exists(os.path.join(texdir, t + ".png")):
             continue
@@ -1236,6 +1390,43 @@ MAX_REPEAT = 8.0
 PIXELS_PER_CELL = 64.0
 
 
+def water_texture(model, texdir):
+    """stills10-cerulean-gym-no-pool: the picture of the room's own water and how many cells one repeat of it covers: the largest part named water
+    (Model.surface) whose triangles are of a water material (scenery_kinds: Misty's pool, t004gym01_00's water_01 of water_com). (None, None)
+    when the room's model has no such part."""
+    bone = model.surface("water")
+    if bone is None:
+        return None, None
+    if not any(scenery_kinds.is_water(model.m["materials"][mi]["name"] or "") for mi, _, _, _ in model.triangles([bone])):
+        return None, None
+    # FieldWaterShader01 has no base picture to choose (gf2glb.choose gives none: its maps are overlays); the water's picture is the first slot the
+    # game lays for a water kind (gf2glb.SLOTS[KIND_WATER][0], WaterNetTex01: sea02_com in t004gym01_00).
+    return base_texture(model, texdir, bone, sampler=gf2glb.SLOTS[gf2glb.KIND_WATER][0])
+
+
+def water_entry(own, texture, cells, source):
+    """The `water` record of a room's rooms.json: its picture, the cells one repeat covers, the body colour and the net colour (water_colors), and its source."""
+    body, net = water_colors(own)
+    return {"texture": texture, "cells": cells, "color": body, "net_color": net, "source": source}
+
+
+def water_colors(model):
+    """look-cerulean-gym-pool-water-black: the colours of the room's own water material (the one water_texture found): its flat body colour
+    (Base_Color2, the colour gf2glb writes as the material's colour: "flat Base_Color reads correctly") and the colour of the net map laid over
+    it (WaterNetTex01_Color). A water material that lacks either stops the import by name: the game never draws the net alone (black)."""
+    bone = model.surface("water")
+    for mi, _, _, _ in model.triangles([bone]):
+        mat = model.m["materials"][mi]
+        if not scenery_kinds.is_water(mat["name"] or ""):
+            continue
+        have = mat["colors"]
+        lacks = [k for k in ("Base_Color2", "WaterNetTex01_Color") if k not in have]
+        if lacks:
+            raise SystemExit(f"rooms: {model.key}: the water material {mat['name']} has no {lacks}: the pool cannot be coloured (stop and ask)")
+        return [round(float(v), 4) for v in have["Base_Color2"][:3]], [round(float(v), 4) for v in have["WaterNetTex01_Color"][:3]]
+    raise SystemExit(f"rooms: {model.key}: the water part has no water material to colour")
+
+
 def repeat_by_size(path, cells):
     if cells is None or cells <= MAX_REPEAT:
         return cells
@@ -1257,6 +1448,39 @@ def wall_rows(model, texdir, t):
     if m is None or not m[3].get(t):
         return None
     return cells_per_repeat(m[3], t)
+
+
+def pillar_records(model):
+    """room-wall-corner-posts (D-1008): where Let's Go's own pillar parts stand in the room's model. Each part with `pillar` in its name (a part
+    under another pillar part is part of it) gives {part, at: [x, z] its middle, size: [w, h, d] its extent, room: [w, d] the room's floor},
+    all in cells from the floor's near corner (the model's own frame, x and z as the model has them). The game draws a post exactly where one
+    is recorded; a model with no pillar part gives none, and none is made up."""
+    bones = model.m["bones"]
+    if not any("pillar" in tokens(b["name"]) for b in bones):
+        return []          # a model with no pillar part gives none, and none is made up
+    (x0, x1), (z0, z1) = room_box(model)
+    if x0 < -1e8:
+        raise SystemExit(f"rooms: {model.key} has pillar parts but no floor, wall or level face to count their places from (stop and ask)")
+    out = []
+
+    def under_a_pillar(b):
+        # a part anywhere below another pillar part (not only its direct child) is part of that pillar
+        while b["parent"] >= 0:
+            b = bones[b["parent"]]
+            if "pillar" in tokens(b["name"]):
+                return True
+        return False
+    for i, b in enumerate(bones):
+        if "pillar" not in tokens(b["name"]) or under_a_pillar(b):
+            continue
+        e = model.extent(model.under(i))
+        if e is None:
+            raise SystemExit(f"rooms: the pillar part {b['name']} of {model.key} has no faces to measure (stop and ask)")
+        out.append({"part": b["name"],
+                    "at": [round(((e[0][0] + e[0][1]) / 2 - x0) / UNIT, 3), round(((e[2][0] + e[2][1]) / 2 - z0) / UNIT, 3)],
+                    "size": [round((e[0][1] - e[0][0]) / UNIT, 3), round((e[1][1] - e[1][0]) / UNIT, 3), round((e[2][1] - e[2][0]) / UNIT, 3)],
+                    "room": [round((x1 - x0) / UNIT, 3), round((z1 - z0) / UNIT, 3)]})
+    return sorted(out, key=lambda r: (r["at"][1], r["at"][0], r["part"]))
 
 
 def wall_trim(model, texdir, trim_share=0.2):
@@ -1298,6 +1522,23 @@ def textures_for(romfs, folder, work):
     pack = os.path.join(romfs, "bin", "archive", "field", folder + ".gfpak")
     bntx.export_once([d for _, d in gfpak.read(pack)] if os.path.isdir(texdir) is False and os.path.exists(pack) else [], texdir)
     return texdir
+
+
+def lent_textures(romfs, own, folder, work):
+    """The pictures of a piece of pack `folder` placed in a room of pack `own`: a folder of that pair alone, exported from the two packs
+    (the room's own pictures, then the piece's, so the piece's own picture of a name is the one kept). A piece from another room may use
+    pictures of the own room's pack too. Neither pack's own folder (`textures_for`) is written into, so what a room finds in its own
+    folder is its pack's pictures and what it made from them, never what an earlier room of the same process lent there
+    (rooms-pool-memory-each: a room's files depend on that room alone)."""
+    out = os.path.join(work, "tex", "lent_%s_%s" % (own, folder))
+    if not os.path.isdir(out):
+        blobs = []
+        for f in (own, folder):
+            pack = os.path.join(romfs, "bin", "archive", "field", f + ".gfpak")
+            if os.path.exists(pack):
+                blobs += [d for _, d in gfpak.read(pack)]
+        bntx.export_once(blobs, out)
+    return out
 
 
 def size_cost(e, quarter, want):
@@ -1353,9 +1594,7 @@ def mirrored(tris, cx):
     for mi, (a, b, c), cols, nr in tris:
         key = id(cols)
         if key not in memo:
-            c2 = dict(cols)
-            c2[0] = [(2 * cx - p[0],) + tuple(p[1:]) for p in cols[0]]
-            memo[key] = (c2, [(-n[0], n[1], n[2]) for n in nr])
+            memo[key] = (cols.moved([(2 * cx - p[0],) + tuple(p[1:]) for p in cols[0]]), Normals(lambda nr=nr: [(-n[0], n[1], n[2]) for n in nr]))
         c2, nn = memo[key]
         out.append((mi, (a, c, b), c2, nn))
     return out
@@ -1662,9 +1901,10 @@ def glb_box(path):
 LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
 
 
-def leave_out_nodes(path, pattern=LOOSE_DECK):
+def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
     """S8.3: the nodes of a glb whose name matches `pattern` (and the nodes under them) no longer draw a mesh: the scene's loose furniture is left out
-    (the room plan's own pieces are made and drawn on FireRed's cells). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
+    (the room plan's own pieces are made and drawn on FireRed's cells), and so are the nodes named in `names` (the parts the deck's cut pieces were taken
+    from, whatever their kind: a taken part is never drawn twice). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
     data = bytearray(open(path, "rb").read())
     jlen = struct.unpack_from("<I", data, 12)[0]
     j = json.loads(bytes(data[20:20 + jlen]))
@@ -1678,7 +1918,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
         for c in nodes[i].get("children", []):
             mark(c)
     for i, nd in enumerate(nodes):
-        if pattern.search(nd.get("name", "")):
+        if pattern.search(nd.get("name", "")) or nd.get("name") in names:
             mark(i)
     for i in sorted(gone):
         if "mesh" in nodes[i]:
@@ -1695,7 +1935,29 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
     return out
 
 
-def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
+def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
+    """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
+    (`scene_pieces`) over the scene file `dst` BEFORE its parts are left out (`leave_out_nodes`); `turn` is the scene's turn to FireRed's cells. A piece with no part of its kind in this scene is listed
+    in the log, never guessed. Returns the manifest list (`deck_pieces`)."""
+    if plan and kinds is None:
+        raise scene_pieces.PiecesError(f"deck_pieces: {map_name} has a plan but room-kinds.json's kinds were not given")
+    boxes = scene_pieces.node_boxes(dst)
+    taken, listed = scene_pieces.take(plan or [], kinds, boxes, turn)
+    out = []
+    for i, piece in enumerate(taken):
+        name = f"{map_name}_piece_{i:02d}_{piece['kind']}.glb"
+        cut = scene_pieces.cut_part(dst, piece["part"], os.path.join(dest, name))
+        entry = scene_pieces.place(piece, cut, turn)
+        entry["path"] = "letsgo/rooms/" + name
+        out.append(entry)
+        log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
+    for x in listed:
+        log(f"rooms: {map_name}: NO PART for {x['kind']} at {x['cells']}: {x['why']}")
+    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(taken)} of {len(taken) + len(listed)}")
+    return out
+
+
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -1705,8 +1967,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
+    shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
-    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -1723,12 +1986,16 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     else:
         t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
     turn = t if turn is None else turn
+    pieces = deck_pieces(whole, dest, room["map"], plan, kinds, log, turn)
+    left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
+    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
     log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
     entry = {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
                   "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
+        "deck_pieces": pieces,
     }
     if ground:
         entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
@@ -1859,8 +2126,8 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
 
 
 class RoomRun:
-    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models it has
-    read. Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
+    """What one process holds while it makes rooms: the repository's tables, the work folder it exports pictures into and the models read
+    for the room it is making (`cache`, emptied as each room begins: a room's files depend on that room alone). Rooms are made by `make_rooms`; the files of a room are its own (the pieces, mirrors, doors, scene and beams are named by the room), and the
     pictures several rooms share (a floor or wall of one Let's Go room) are not copied there: `make_rooms` returns them as `copies`, for one process to
     copy after, so no two processes write one file."""
 
@@ -1876,20 +2143,51 @@ class RoomRun:
         # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
         self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
         self.table = load_json(os.path.join(proto, "room-kinds.json"))
-        self.world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
+        self.world = {m["source"]: m for m in load_json(game_data.data_file("world.json", proto))["maps"]}
         self.work = work
         self.dest = os.path.join(out, "rooms")
         os.makedirs(self.dest, exist_ok=True)
         self.folders = sorted(d for d in os.listdir(os.path.join(romfs, "bin", "field", "model")))
         self.cache = {}
-        self.lent = set()
+
+
+def left_out(art, released):
+    """RC-19 as the game reads it (models.rs, the room's pieces: `p["unbound"].is_number() && !released` -> not drawn): a piece scaled
+    whole below the squeeze bound is left out of its room, whose cells show blocks, unless the room is released (it keeps its own)."""
+    return "unbound" in art and not released
+
+
+def counter_bars(name, laid, entry, bare_kinds, dest, released):
+    """A counter's straight bar (room_cover.straight_run, `art["run"]`): a straight part of its own mesh, with its picture and colours, for
+    each kind with blocking cells to cover (`bare_kinds`; the game lengthens a counter's run with it, never by stretching the whole curved
+    piece) and for each counter FireRed draws round a corner (an L or a U, laid by the game as one row of pieces per rectangle, rooms.rs
+    `rectangles`) and not as one whole piece: the game closes each corner with that bar, from the end of one rectangle's row to the side of
+    the next one's (0.19.0, the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"). A cornered counter the game draws
+    with no bar to cut stops the import, naming the room and the piece: its corner would stay open. A counter the game leaves out
+    (`left_out`, RC-19) lays no rows and so no corner (its cells show blocks like the rest of it): it needs no bar. `released`: the room
+    is released (frozen)."""
+    cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")
+                and not left_out(entry["pieces"].get(p["kind"], {}), released)}
+    for k in sorted(set(bare_kinds) | cornered):
+        art = entry["pieces"].get(k, {})
+        if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
+            src = os.path.join(dest, os.path.basename(art["path"]))
+            run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
+            size = room_cover.straight_run(src, os.path.join(dest, run_file))
+            if size:
+                art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
+            else:
+                if os.path.exists(os.path.join(dest, run_file)):
+                    os.remove(os.path.join(dest, run_file))
+                if k in cornered:
+                    raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
     romfs, proto, rooms_data, plans, pinned, table, world = run.romfs, run.proto, run.rooms_data, run.plans, run.pinned, run.table, run.world
-    work, dest, folders, cache, lent = run.work, run.dest, run.folders, run.cache, run.lent
+    work, dest, folders, cache = run.work, run.dest, run.folders, run.cache
 
     def frozen(room_name):
         """The ONE place that decides a room is frozen: it is in the pinned file. Every rule that must not change a shipped
@@ -1917,6 +2215,11 @@ def make_rooms(run, rooms, log=print, announce=None):
         name = room["map"]
         if ONLY and name not in ONLY:
             continue
+        # A room is made from models read for it alone. A model kept from an earlier room carried what that room worked out (the
+        # objects it split or joined, numbered by how many there were; the parts it narrowed; its candidates), so a room's pieces
+        # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
+        # other rooms (rooms-pool-memory-each). Its memory is let go with it.
+        cache.clear()
         if announce:
             announce(name)
         if room.get("scene"):
@@ -1924,7 +2227,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name))
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), kinds=table["kinds"])
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
@@ -2001,6 +2304,19 @@ def make_rooms(run, rooms, log=print, announce=None):
             walls.append((name, t, before))
         else:
             log(f"rooms: {name}: the model has no upright faces at its bounds: no wall picture (stop and ask)")
+        # room-wall-corner-posts (D-1008): the room's own pillars, where its model stands them (never in a room released as built, RC-24).
+        pillars = [] if frozen(name) else pillar_records(own)
+        if pillars:
+            entry["pillars"] = pillars
+            log(f"rooms: {name}: {len(pillars)} pillar part(s) of the model: {[p['at'] for p in pillars]}")
+        # stills10-cerulean-gym-no-pool: the room's own water, for the cells FireRed has as water (RC-27, Misty's pool): the game lays it on the
+        # pool's surface in place of the field's water colour.
+        t, cells = water_texture(own, texdir)
+        if t:
+            cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
+            file = f"{own.folder}_{t}.png"
+            copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
+            entry["water"] = water_entry(own, "letsgo/rooms/" + file, cells, f"{room['letsgo']}:{own.name(own.surface('water'))}")
         # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
         for pkind in ("spin arrow", "stop pad"):
             word = table["kinds"][pkind].get("panel")
@@ -2027,7 +2343,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 continue
             stairs = info["class"] == "structure"
             words = list(STAIR_WORDS) if stairs else info["letsgo"]
-            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"]) == kind]
+            hand = [c for c in rooms_data["corrections"] if c["map"] == name and c.get("piece") and fr_kind_at(fr, table, c["at"], rooms_data["corrections"], name) == kind]
             found = None
             pin = pinned.get(name, {}).get("pieces", {}).get(kind)
             if frozen(name) and not pin:
@@ -2052,10 +2368,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                     named = {mdl.name(o): o for o in pool}
                     by_bone = {b["name"]: i for i, b in enumerate(mdl.m["bones"])}
                     bone = named.get(part_names[0], by_bone.get(part_names[0]))
-                    # 0.12.0: one twin of a part ('part#left'), as the correction row cut it.
+                    # 0.12.0: one twin of a part ('part#left'), as the correction row cut it or the twins rule took it.
                     twin = re.fullmatch(r"(.+)#(left|right)", part_names[0])
-                    if bone is None and twin and twin.group(1) in by_bone and hand:
-                        bone = mdl.half_object(by_bone[twin.group(1)], twin.group(2), tuple(hand[0].get("leave_materials", ())))
+                    if bone is None and twin and twin.group(1) in by_bone:
+                        bone = mdl.half_object(by_bone[twin.group(1)], twin.group(2), tuple(hand[0].get("leave_materials", ())) if hand else ())
                     if len(part_names) > 1:
                         under = by_bone.get(part_names[1])
                 if bone is None or (len(part_names) > 1 and under is None):
@@ -2079,7 +2395,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if pin and info["class"] == "piece" and not stairs and "whole" not in pin:
                     _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                     if e_pin is not None:
-                        worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
+                        worst_pin = pin_worst(e_pin, q_pin, wants_of.get(kind) or [want], room_kinds.groups, kind, pin.get("joins"))
                         if worst_pin < 0.5:
                             log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is squeezed to {worst_pin:.2f}, under the bound (D-505): chosen again by today's rules")
                             found = None
@@ -2114,12 +2430,24 @@ def make_rooms(run, rooms, log=print, announce=None):
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
+                          list(table["kinds"][kind].get("kit", [])),   # the field kit's own piece of this kind (a Strength boulder), before any other building's
                           [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
                           [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
-                nearest = None
+                nearest, nearest_drawn = None, False
+
+                def whole_of(item):
+                    """The piece of `item` scaled as a whole to its cells: (sx, sz, the smallest squeeze over the kind's runs)."""
+                    _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
+                    sx_, sz_, _ = squeeze(e_, q_, want)
+                    return sx_, sz_, min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
+
+                def draws(item):
+                    """Whether the room draws the item's piece or leaves it out (below LEFT_OUT_BELOW it is left out, but for a way up scaled
+                    whole to at least STAIRS_BOUND, which is fitted along its run and drawn): the decision the fallback below makes."""
+                    return item[6] >= LEFT_OUT_BELOW or bool(stairs and whole_of(item)[2] >= STAIRS_BOUND)
                 names = table["kinds"][kind].get("parts", {}).get(room["building"], [])
                 # RC-11k: a group of one kind that is not a rectangle is first offered ONE piece over its bounding box,
                 # accepted when its own footprint leaves every walkable cell in and around the box at most a tenth
@@ -2135,11 +2463,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                 own_d = max(c[1] for c in group) - min(c[1] for c in group) + 1 if group else 0
                 if info["class"] == "piece" and not stairs and group and len(group) < own_w * own_d:
                     near = [(x, z) for x in range(min(gx) - 1, max(gx) + 2) for z in range(min(gz) - 1, max(gz) + 2) if (x, z) in room_kinds.walkable]
-                    for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                    for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                         for key in keys:
                             try:
                                 mdl = model(key)
-                            except Exception:
+                            except Exception as ex:
+                                if place == "field kit":
+                                    raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                                 continue
                             box = room_box(mdl)
                             for rank, bone, e in mdl.candidates(words, stairs, names):
@@ -2167,7 +2497,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         if found:
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
-                for place, keys in zip(("own room", "same kind of building", "anywhere"), places):
+                for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
                     if found:
                         break
                     best = None
@@ -2175,16 +2505,30 @@ def make_rooms(run, rooms, log=print, announce=None):
                         try:
                             mdl = model(key)
                         except Exception as ex:  # a model this reader cannot open is skipped, said once
+                            if place == "field kit":
+                                raise KeyError(f"{name}: the kind table's field-kit piece {key} of {kind} cannot be read: {ex}") from ex
                             log(f"rooms: {key} skipped ({ex})")
                             continue
                         box = room_box(mdl)
                         cands = mdl.candidates(words, stairs, names, info.get("device", False))
                         # The Pewter rock ruling: in the room's own model, a part that is a heap of many lumps gives
                         # its cells one lump or a small group of lumps (any heap, any kind, nothing named).
+                        # RC-19: and at the size of each of the kind's runs, not only the largest: a run of one cell takes a group
+                        # its own size (one straight cell of a counter, one bush of a hedge), which a kind that repeats lays side by
+                        # side along its longer runs, and which covers half of a two-cell run unsqueezed. The largest is tried first.
                         if place == "own room" and info["class"] == "piece":
+                            # (a room the newest release shipped keeps its pieces as shipped, RC-24: its largest size only)
+                            fixed = frozen(name) and (name, kind) not in thawed
+                            sizes = [tuple(want[:2])] + ([] if fixed else sorted({tuple(w) for w in wants_of.get(kind, [])} - {tuple(want[:2])}, key=lambda s: -s[0] * s[1]))
                             for rank0, o, _ in list(cands):
                                 part = mdl.objects[o][0] if o in mdl.objects else o
-                                cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, want[:2], contain=not (frozen(name) and (name, kind) not in thawed))]
+                                for size in sizes:
+                                    cands += [(rank0, g, mdl.extent([g])) for g in mdl.lump_groups(part, size, contain=not fixed)]
+                                # RC-19, a part of mirror twins: each twin is a candidate of its own (one of the Saffron gates'
+                                # two long counters stands for each of FireRed's two counter runs; the whole part, both
+                                # counters with the gate's floor between, is no counter). Not in a shipped room (RC-24).
+                                if not fixed and o not in mdl.objects:
+                                    cands += [(rank0, t, mdl.extent([t])) for t in mdl.twins(o)]
                         for rank, bone, e in cands:
                             if info["class"] in ("piece", "cushion") and e[1][0] > 150:
                                 continue  # on the wall, not standing
@@ -2227,16 +2571,22 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and cells is want and (name, kind) not in whole and not info.get("group"):
                                 sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
-                            elif cells is want and len(wants_of.get(kind, [])) > 1:
-                                sqs = [squeeze(ext_m, q, w) for w in wants_of[kind]]
-                                sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+                            elif cells is want and wants_of.get(kind):
+                                # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
+                                # (a kind with one plain piece and a group piece was checked on the one plain size only: worst below the bound, not unbound).
+                                sq = squeeze_every(ext_m, q, want, wants_of[kind])
+                            elif joins:
+                                sq = squeeze_pairs(ext_m, q, room_kinds.groups, kind, joins)
                             else:
                                 sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
                             cost = rank + size_cost(ext, q, cells)
                             item = (cost, mdl, bone, ext, under, joins, scale)
-                            if nearest is None or (nearest[1] == place and cost < nearest[0][0]):
-                                nearest = (item, place)
+                            # RC-19: the nearest in size of the first place with a candidate; in a room this row builds (DRAWN_FIRST), a piece the room
+                            # draws (`draws`: not left out by the fallback below) before one it leaves out. Every other room keeps the plain nearest as shipped.
+                            drawn = name in DRAWN_FIRST and draws(item)
+                            if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if name in DRAWN_FIRST else (cost < nearest[0][0]))):
+                                nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
@@ -2252,16 +2602,14 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                 if not found and fallback is not None:
                     found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
-                if not found and nearest and info.get("near") and nearest[0][6] < 0.5:
+                if not found and nearest and info.get("near") and nearest[0][6] < LEFT_OUT_BELOW:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
                     break
                 if not found and nearest:
                     item, place = nearest
-                    if item[6] < 0.5:
-                        _, e_, q_, _ = made(item[1], [item[2]] + ([item[4]] if item[4] is not None else []), stairs, False)
-                        sx_, sz_, _ = squeeze(e_, q_, want)
-                        whole_s = min([min(sx_, sz_)] + [min(squeeze(e_, q_, w)[:2]) for w in wants_of.get(kind, [])])
+                    if item[6] < LEFT_OUT_BELOW:
+                        sx_, sz_, whole_s = whole_of(item)
                         found = item[1:] + (place + f", none fits within the bound: scaled as a whole to {whole_s:.2f}, proportions kept: the game leaves it out, its cells show blocks, the rest of the room is built (RC-19; a released room keeps it)",)
                         scaled.append((name, kind, round(sx_, 2), round(sz_, 2)))
                         if stairs and whole_s >= STAIRS_BOUND:
@@ -2280,7 +2628,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
-            counted = squeeze(e_c, q_c, want)[:2] if e_c else (1.0, 1.0)
+            # RC-19: a piece joined to another kind (RC-13) is laid over both kinds' cells, and the pick counted it on them: so is `counted`.
+            counted = (squeeze_pairs(e_c, q_c, room_kinds.groups, kind, joins_kind) if joins_kind else squeeze(e_c, q_c, want))[:2] if e_c else (1.0, 1.0)
             # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
             # Let's Go raised (a floor cushion on its alcove step, the Pewter rock's lump from the upper heap) is lowered
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
@@ -2336,16 +2685,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
             tris = turned(tris, q, centre)
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
-            ptex = textures_for(romfs, mdl.folder, work)
-            # A piece from another room may use pictures of the own room's pack too.
-            names = os.listdir(texdir)
-            if (texdir, ptex, len(names)) not in lent:
-                # Once for a pair of folders and what the first holds (pictures are only ever added to a folder), so
-                # what the second lacked is there after the first.
-                lent.add((texdir, ptex, len(names)))
-                for f in names:
-                    if not os.path.exists(os.path.join(ptex, f)):
-                        shutil.copy2(os.path.join(texdir, f), ptex)
+            ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
             if stairs and not str(place).startswith("pinned"):
@@ -2391,7 +2731,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
                 if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
                     item["repeat"] = True
-                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + ([] if kind in joins else [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])])), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True
@@ -2441,26 +2781,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
         bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
-        # A counter with cells to cover also gets a straight bar of its own mesh (a counter's straight part, with its picture and colours) where
-        # its piece is curved or large: the game lengthens a counter's run with that, never by stretching the whole curved piece.
-        # 0.19.0 (the Cerulean Mart, owner 12-05: "FireRed clerk fully enclosed by counter"): so does a counter FireRed draws round a corner (an L
-        # or a U, laid by the game as one row of pieces per rectangle, rooms.rs `rectangles`) and not as one whole piece: the game closes each
-        # corner with that bar, from the end of one rectangle's row to the side of the next one's.
-        cornered = {p["kind"] for p in laid if p.get("group") and not entry["pieces"].get(p["kind"], {}).get("whole")}
-        for k in sorted({k for c, (k, share) in bare.items()} | cornered):
-            art = entry["pieces"].get(k, {})
-            if k == "counter" and art.get("path") and "joined_into" not in art and not art.get("scene"):
-                src = os.path.join(dest, os.path.basename(art["path"]))
-                run_file = os.path.basename(art["path"])[:-4] + "_run.glb"
-                size = room_cover.straight_run(src, os.path.join(dest, run_file))
-                if size:
-                    art["run"] = {"path": "letsgo/rooms/" + run_file, "size": size}
-                else:
-                    if os.path.exists(os.path.join(dest, run_file)):
-                        os.remove(os.path.join(dest, run_file))
-                    if k in cornered:
-                        # The corner would stay open (the owner's 12-05 find): the import stops, naming the room and the piece.
-                        raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
+        # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
+        counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name))
         entry["fill"] = [{"at": [c[0], c[1]], "kind": k, "h": round(min(entry["pieces"].get(k, {}).get("size", [0, 0.9])[1], 0.9), 3)} for c, (k, share) in sorted(bare.items())]
         if bare:
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
@@ -2490,7 +2812,9 @@ def _make_one(room):
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
-    one process, the rooms one after another). Setup shows a line "rooms: <room> (n of N)" as each room begins (one core) or is made."""
+    one process, the rooms one after another). How many rooms are made at once is decided as they are made, from the most a worker has
+    held (par.MemoryGate: the first room alone, then as many as the PC's commit free holds). Setup shows a line "rooms: <room> (n of N)"
+    as each room begins (one core) or is made."""
     import par
     rooms_data = load_json(os.path.join(proto, "rooms.json"))
     work = os.path.join(HERE, "work")
@@ -2503,7 +2827,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         count[0] += 1
         print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
 
-    n = par.workers(len(rows), memory_each=2 << 30)
+    n = par.workers(len(rows))      # the cores; how many rooms are made at once within it is measured as they are made (par.MemoryGate)
     if n <= 1:
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
     else:
@@ -2511,7 +2835,7 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in made["log"]:
                 log(line)
             said(row["map"])
-        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work))
+        results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
@@ -2577,9 +2901,15 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     return manifest
 
 
-def fr_kind_at(fr, table, at):
+def fr_kind_at(fr, table, at, corrections=(), name=None):
+    """The kind of the cell: a corrections row naming its kind first (the same rule `kinds_of` reads), else its metatile's."""
+    for c in corrections:
+        if c["map"] == name and tuple(c["at"]) == tuple(at) and c.get("kind"):
+            return c["kind"]
     w = len(fr["tiles"][0])
     v = fr["cells"][at[1] * w + at[0]]
+    if fr["behaviors"][at[1] * w + at[0]] == MB_COUNTER:
+        return "counter"   # FireRed's behaviour names a counter (rooms.rs cell_kind)
     mid = v & 0x3FF
     ts = fr["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
     for row in table["rows"]:

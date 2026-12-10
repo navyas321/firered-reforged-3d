@@ -1,7 +1,7 @@
 """SF-2: the roots table (letsgo_roots.json) is what register_areas.py finds.
 
 test_the_tool_gives_the_table reads your own Let's Go files (FIRERED_LETSGO_ROMFS) and FireRed's world.json
-(data/world.json, or FIRERED_WORLD_JSON) and is skipped without them; it registers every model again and fails
+(FR3D_GAME_DATA's world.json, else data/world.json) and is skipped without them; it registers every model again and fails
 when a root moves more than a quarter cell from the table's, or a band changes. The other tests run anywhere.
 usage: python test_register_areas.py   (or pytest)
 """
@@ -34,13 +34,19 @@ def test_the_table_has_every_model_placed():
     assert t['scale'] == register_areas.SCALE
     for r in t['models']:
         assert len(r['root']) == 2 and r['how'] and len(r['band']) == 4, r
-        assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ')), r
+        assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ', 'arrival')), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
     # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
     # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
     # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
     # Maps batch 1 (recipe 35): Saffron and its border copy, Routes 19 and 20 the forty-fifth to forty-eighth.
-    assert len({r['map'] for r in t['models']}) == 48
+    # scenery-kanto-rest: Route 21's two halves, Cinnabar Island, Seafoam's five floors and Cerulean Cave's three the forty-ninth to fifty-ninth.
+    import import_letsgo_field as f
+    k1 = ('pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f', 'route4', 'mt_moon_b1f',
+          'mt_moon_b2f', 'cerulean', 'route24', 'route25', 'digletts_cave_north_entrance', 'digletts_cave_b1f', 'digletts_cave_south_entrance',
+          'route5', 'vermilion', 'route6', 'route11', 'celadon', 'lavender', 'fuchsia', 'route7', 'route8', 'route9', 'route10', 'route12',
+          'route13', 'route14', 'route15', 'route16', 'route17', 'route18', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'safari_zone_center')
+    assert {r['map'] for r in t['models']} == set(k1) | set(f.S8_MAPS) | set(f.K1_MAPS) | (set(f.K2_MAPS) - set(__import__('cave_arrival').ROWLESS))      # D-899: two floors have no row
 
 
 def test_compare_is_within_a_quarter_cell():
@@ -80,7 +86,7 @@ def test_cerulean_chains_from_route4_in_the_area04_frame():
     assert rows[('route4', 'road004_2_00')]['root'] == [26.0, 0.0] and rows[('route4', 'road004_2_00')]['how'] == 'released'
     c = rows[('cerulean', 'town004_00')]
     assert (c['map'], c['area']) == ('cerulean', 'area04') and c['how'].startswith('chain from route4')
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if os.path.exists(world):
         maps = register_areas.world()
         start = register_areas.chain(maps, tuple(rows[('route4', 'road004_2_00')]['root']), 'route4', 'cerulean')
@@ -101,7 +107,7 @@ def test_route24_and_route25_chain_from_cerulean_in_the_same_frame():
     assert a['chain_start'] == b['chain_start'] and a['how'].startswith('chain from cerulean') and c['how'].startswith('chain from route24')
     # the bands of Route 24's two models meet or overlap (SF-3) and the town model holds the south end
     assert a['band'][2] == 0 and b['band'][3] == 40 and b['band'][2] <= a['band'][3] and b['band'][2] >= 28
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if os.path.exists(world):
         maps = register_areas.world()
         s24 = register_areas.chain(maps, tuple(rows[('cerulean', 'town004_00')]['root']), 'cerulean', 'route24')
@@ -172,7 +178,7 @@ def test_the_stretch_8_rows_are_placed_and_every_map_is_known():
     assert rows['indigo_plateau'][0]['model'] == 'town010_00' and r23[0]['how'].startswith('chain from indigo_plateau')
     for i in (1, 2, 3):
         (r,) = rows['victory_road_%df' % i]
-        assert r['area'] == 'r023d01' and r['model'] == 'r023d010%d_00' % i and r['cave'] and r['how'] == 'registration', r
+        assert r['area'] == 'r023d01' and r['model'] == 'r023d010%d_00' % i and r['cave'] and (r['how'] == 'registration' if i == 1 else r['how'].startswith('arrival')), r
     for m in f.S8_MAPS:
         assert all(r['model'].endswith('_00') for r in rows[m])
     # a map's building stand-ins come from older maps and its own, never from its sisters or later ones
@@ -194,7 +200,7 @@ def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
     try:
         register_areas.world = lambda: maps
         register_areas.load_model = lambda romfs, area, name: name
-        register_areas.is_cave = lambda fm, m: False
+        register_areas.is_cave = lambda fm: False
         register_areas.raster = lambda m, cave: m
         register_areas.search = lambda r, fm, cave: (0.5, 7.0, 8.0)
         register_areas.sharpness = lambda r, fm, root, cave: sharp[r]
@@ -217,7 +223,7 @@ def test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone():
 
 
 def test_the_tool_gives_the_table():
-    world = os.environ.get('FIRERED_WORLD_JSON') or os.path.join(HERE, '..', '..', 'data', 'world.json')
+    world = register_areas.world_path()
     if not ROMFS or not os.path.isdir(ROMFS) or not os.path.exists(world):
         if skip("FIRERED_LETSGO_ROMFS is not set or no data/world.json: needs your own Let's Go files and FireRed data"):
             return
@@ -250,6 +256,107 @@ def test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed
     assert {m for m in f.MAPS if f.map_generation(m) == 4} == set(f.K1_MAPS)
 
 
+def test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules():
+    """scenery-kanto-rest: Route 21, Cinnabar, the Seafoam floors and Cerulean Cave each have their one placed row (area, model, cave, how) and a
+    MAPS entry, in generation 5, which keeps batch 1's strict rules. Seafoam's B3F and B4F take Let's Go's `_1` floors, where the currents run."""
+    import import_letsgo_field as f
+    t = table()
+    rows = {}
+    for r in t['models']:
+        rows.setdefault(r['map'], []).append((r['area'], r['model'], r['cave'], r['how']))
+    want = {
+        'route21_north': ('area02', 'road021_00', False, 'chain from pallet, settled'),
+        'route21_south': ('area02', 'road021_00', False, 'chain from route21_north, same model carried'),
+        'cinnabar_island': ('area02', 'town009_00', False, 'chain from route20, settled'),
+        'seafoam_islands_1f': ('r020d01', 'r020d0101_00', True, 'arrival'),
+        'seafoam_islands_b1f': ('r020d01', 'r020d0102_00', True, 'arrival'),
+        'seafoam_islands_b2f': ('r020d01', 'r020d0103_00', True, 'arrival'),
+        'seafoam_islands_b3f': ('r020d01', 'r020d0104_1_00', True, 'arrival'),
+        'cerulean_cave_1f': ('t004d01', 't004d0101_00', True, 'arrival'),
+        'cerulean_cave_2f': ('t004d01', 't004d0102_00', True, 'arrival'),
+    }
+    import cave_arrival
+    # D-899: Let's Go redrew Seafoam B4F and Cerulean Cave B1F; they have no row (cave_arrival.ROWLESS) and draw as a floor with no model
+    assert set(f.K2_MAPS) == set(want) | set(cave_arrival.ROWLESS)
+    assert not any(m in rows for m in cave_arrival.ROWLESS)
+    for m, row in want.items():
+        (got,) = rows.get(m)
+        assert got[:3] == row[:3] and got[3].startswith(row[3]), (m, got)
+        assert m in f.MAPS and f.map_generation(m) == 5, m
+        # Route 21's two halves and Cinnabar take V-1's rules (`north`); the eight cave floors are terraced (MC-10: their floor is bent, never taken away).
+        assert f.MAPS[m] == (dict(north=True) if m in ('route21_north', 'route21_south', 'cinnabar_island') else dict(terraced=True)), (m, f.MAPS[m])
+    assert {m for m in f.MAPS if f.map_generation(m) == 5} == set(f.K2_MAPS)
+    assert not t.get('pending'), 'every pending row is placed'
+
+
+def test_a_rows_cave_is_firereds_underground_map():
+    """SF-10 (scenery-kanto-rest): register_areas.is_cave reads FireRed's own map header, MAP_TYPE_UNDERGROUND, and every row of the table
+    agrees with it on the real world.json (FR3D_GAME_DATA's world.json, else data/world.json; skipped without it)."""
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        if skip('no FireRed world.json: %s' % e):
+            return
+    for r in table()['models']:
+        assert r['cave'] == register_areas.is_cave(maps[r['map']]), (r['map'], r['cave'], maps[r['map']]['map_type'])
+    assert register_areas.is_cave(dict(map_type='MAP_TYPE_UNDERGROUND'))
+    assert not register_areas.is_cave(dict(map_type='MAP_TYPE_ROUTE'))
+
+
+def test_a_caves_shadow_table_is_its_floor_and_outdoors_a_trees_shade():
+    """kanto-rest-cave-floors-and-ladders: Seafoam's floor material (shadowtable02_t over its ground picture) is ground in a cave: the heightmap,
+    the floor-face rule and the registration's floor read it; outdoors the same material stays the tree kind's shade."""
+    import scenery_kinds
+    assert scenery_kinds.kind('shadowtable02_t', cave=True) == 'ground'
+    assert scenery_kinds.is_ground('shadowtable02_t', cave=True) and scenery_kinds.is_floor_face('shadowtable02_t', 1.0, cave=True)
+    assert scenery_kinds.kind('shadowtable02_t') == 'tree' and not scenery_kinds.is_ground('shadowtable02_t')
+    # Every other material keeps its kind in a cave.
+    for name in ('cliff001_01_r020d01_grd002_01', 'grass08_3_com', 'greenblend01_com', 'ladder001_r023d01', 'sea_com'):
+        assert scenery_kinds.kind(name, cave=True) == scenery_kinds.kind(name), name
+
+
+def test_a_ladders_place_is_a_firered_ladder_cell():
+    """MC-3 (kanto-rest-cave-floors-and-ladders): on the real world.json, Seafoam's floors' ladder places are exactly their warps on MB_LADDER cells:
+    1F's three (10,6), (28,19), (31,4), not its holes (21,8), (30,8) (MB_FALL_WARP) nor its two ways out to Route 20; B3F's currents' warps
+    (23,9), (24,9) and B4F's (8,17), (9,17) are none. Skipped without the world."""
+    import import_letsgo_field as f
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        if skip('no FireRed world.json: %s' % e):
+            return
+    places = lambda mid: sorted(c for c, _ in f.ladder_places(maps[mid]))
+    assert places('seafoam_islands_1f') == [(10, 6), (28, 19), (31, 4)]
+    assert places('seafoam_islands_b3f') == [(8, 14), (12, 9), (29, 5), (31, 4), (31, 16)]
+    assert places('seafoam_islands_b4f') == [(15, 9), (32, 5)]
+    assert places('cerulean_cave_b1f') == [(5, 7)]
+    for mid in ('seafoam_islands_1f', 'seafoam_islands_b1f', 'seafoam_islands_b2f', 'seafoam_islands_b3f', 'seafoam_islands_b4f'):
+        fm = maps[mid]
+        w = len(fm['tiles'][0])
+        assert all(fm['behaviors'][c[1] * w + c[0]] == 0x61 for c in places(mid)), mid
+
+def test_a_write_that_fails_midway_leaves_the_table_byte_identical():
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "letsgo_roots.json")
+        good = {"models": [{"map": "a", "root": [1, 2]}], "pending": []}
+        register_areas.write_table(good, path)
+        before = open(path, "rb").read()
+        assert json.loads(before) == good
+        # the second write fails after json.dump has begun: a set is not JSON
+        bad = {"models": [{"map": "b"}], "pending": [], "oops": {1, 2}}
+        try:
+            register_areas.write_table(bad, path)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError("the write of a value that is not JSON must raise")
+        assert open(path, "rb").read() == before, "the table is as it was"
+        assert os.listdir(d) == ["letsgo_roots.json"], "no half-written file is left beside it"
+        # a good second write replaces the table whole
+        register_areas.write_table({"models": [], "pending": []}, path)
+        assert json.load(open(path, encoding="utf-8")) == {"models": [], "pending": []}
+
 if __name__ == '__main__':
     test_the_table_has_every_model_placed()
     test_compare_is_within_a_quarter_cell()
@@ -262,5 +369,10 @@ if __name__ == '__main__':
     test_the_stretch_8_rows_are_placed_and_every_map_is_known()
     test_new_rows_chain_from_the_rows_already_placed_and_leave_them_alone()
     test_the_kanto_batch_1_rows_are_named_for_the_importer_until_they_are_placed()
+    test_the_kanto_rest_rows_are_named_for_the_importer_and_take_the_strict_rules()
+    test_a_rows_cave_is_firereds_underground_map()
+    test_a_caves_shadow_table_is_its_floor_and_outdoors_a_trees_shade()
+    test_a_ladders_place_is_a_firered_ladder_cell()
     test_the_tool_gives_the_table()
+    test_a_write_that_fails_midway_leaves_the_table_byte_identical()
     print('ok')

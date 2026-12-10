@@ -164,6 +164,41 @@ def floor_face_keys(m):
     return out
 
 
+def wall_cells(m, root, cells):
+    """stills10-diglett-entrances-sealed: of `cells` (tile (x, z)), the ones a wall of the model `m` (at `root`) stands over: a rock triangle
+    that is no floor (MC-2: not up-facing) whose top-down shape holds the cell's middle. A cave's way out must be open: such a cell is cut."""
+    tx, tz, s = root
+    want = set(cells)
+    out = set()
+    for grp in m['groups']:
+        mesh = m['meshes'][grp['mesh']]
+        n, cols = decode_vertices(mesh)
+        for poly in mesh['polys']:
+            name = m['materials'][poly['material']]['name'] or ''
+            if scenery_kinds.kind(name) != 'rock':
+                continue
+            f = poly['faces']
+            for t in range(0, len(f) - 2, 3):
+                tri = [(cols[0][v][0] * s + tx, cols[0][v][1] * s, cols[0][v][2] * s + tz) for v in f[t:t + 3]]
+                if tri_normal_y(tri) > scenery_kinds.FLOOR_NORMAL:
+                    continue
+                for c in want - out:
+                    if _holds(tri, c[0], c[1]):
+                        out.add(c)
+    return out
+
+
+def _holds(tri, x, z):
+    """Whether the top-down shape of a triangle ((x, y, z) points) holds the point (x, z)."""
+    (ax, _, az), (bx, _, bz), (cx, _, cz) = tri
+    d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(d) < 1e-12:
+        return False
+    l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+    l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+    return l1 >= 0 and l2 >= 0 and 1 - l1 - l2 >= 0
+
+
 WATER = ('sea', 'wave', 'water')
 
 def water_mask(models, root, width, height, res=4, keep=None):
@@ -286,14 +321,14 @@ def tree_filter(m, root, tiles, cull_walkable=True, ground=None):
     return drop, trunks, keep
 
 
-def firered_ground(tiles, base, res=4):
+def firered_ground(tiles, base, res=4, south=None):
     """FireRed's own ground for a route (BL-3047 option B, D-184, LS-3b): every ledge row is one step of half a
     tile, higher to the north (the side you jump from). Within a ledge row a ledge cell keeps the upper height
     up to its south edge (its terrace face), and every other cell slopes the half tile from its north edge to
     its south edge, so where the ledge does not span the route you walk round it on a ramp.
     Returns (res, grid[h*res][w*res]) in tiles, from `base` at the south edge."""
     h, w = len(tiles), len(tiles[0])
-    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row})
+    rows = sorted({z for z, row in enumerate(tiles) if 'L' in row} if south is None else set(south))   # R24 (F4): `south` names the rows of south ledges
     grid = np.zeros((h * res, w * res), dtype=np.float32)
     for j in range(h * res):
         z = (j + 0.5) / res - 0.5
@@ -313,15 +348,19 @@ def r_band(r, z):
     return r - 0.5 <= z < r + 0.5
 
 
-def sample(res, grid, x, z):
-    """Bilinear height of a grid at tile coordinates, clamped at the edges (as models.rs Heights::at)."""
+def sample_lerp(res, grid, x, z):
+    """R3: the bilinear height of `sample`, written a + (b - a) t: where the samples round the point are equal it is that value exactly (sample's
+    a (1 - t) + b t can be a rounding off it). For a comparison with a height set on the grid (area_rules.sunk_parts), never for the ground itself."""
     H, W = len(grid), len(grid[0])
     gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
     gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
     x0, z0 = int(gx), int(gz)
     x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
     fx, fz = gx - x0, gz - z0
-    top = grid[z0][x0] * (1 - fx) + grid[z0][x1] * fx
-    bottom = grid[z1][x0] * (1 - fx) + grid[z1][x1] * fx
-    return top * (1 - fz) + bottom * fz
+    top = grid[z0][x0] + (grid[z0][x1] - grid[z0][x0]) * fx
+    bottom = grid[z1][x0] + (grid[z1][x1] - grid[z1][x0]) * fx
+    return top + (bottom - top) * fz
+
+
+from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 

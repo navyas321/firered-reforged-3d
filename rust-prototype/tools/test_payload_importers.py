@@ -98,8 +98,35 @@ def test_an_empty_worktree_toolchain_falls_back_to_the_shared_one():
         assert make_payload.toolchain_root(d / 'none', d / 'nowhere' / 'wt', shared=d / 'none2') is None
 
 
+def scripts_setup_runs():
+    """Every script Setup runs, read from Setup's own lists (no copy kept here): install.rs FIRERED_STAGES and the Let's Go STAGES table, and
+    every group's `stages` in the joined table (installer/recipes/). 0.19.2 packed a hand-kept list that lacked import_item_icons.py: Setup failed for everyone."""
+    import json
+    import re
+    rs = (PROTO.parent / 'installer' / 'src' / 'install.rs').read_text(encoding='utf-8')
+    fired = re.search(r'FIRERED_STAGES: \[&str; \d+\] = \[([^\]]*)\]', rs)
+    table = re.search(r'const STAGES: \[\(&str, &str\); \d+\] = \[(.*?)^\];', rs, re.S | re.M)
+    assert fired and table, "install.rs: FIRERED_STAGES or the Let's Go STAGES table not found"
+    names = set(re.findall(r'"([^"]+\.py)"', fired.group(1))) | set(re.findall(r'\("([^"]+\.py)",', table.group(1)))
+    # D-1039: the joined table is in no commit; it is made from the row files by tools/join_recipes.py, as the build does.
+    sys.path.insert(0, str(PROTO.parent / 'tools'))
+    import join_recipes
+    recipes = json.loads(join_recipes.join(PROTO.parent / 'installer' / 'recipes'))['recipes']
+    for g in recipes:
+        names |= set(g['stages'])
+    assert len(names) >= 14, f'too few stage scripts found: {sorted(names)}'
+    return names
+
+
+def test_every_script_setup_runs_is_staged():
+    staged = set().union(*staged_layout().values())
+    lost = sorted(scripts_setup_runs() - staged)
+    assert not lost, f'Setup runs {lost}, which the payload does not stage (installer/make_payload.py): its import fails for every player'
+
+
 if __name__ == '__main__':
     test_an_empty_worktree_toolchain_falls_back_to_the_shared_one()
     test_every_staged_importer_finds_what_it_imports_and_runs()
+    test_every_script_setup_runs_is_staged()
     print('ok')
     test_every_table_an_importer_opens_beside_the_tools_is_staged()

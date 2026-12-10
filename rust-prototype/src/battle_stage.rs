@@ -20,9 +20,10 @@ const SINGLE_PEOPLE: [Vec3; 2] = [Vec3::new(-0.3, 0., 3.9), Vec3::new(0.3, 0., -
 /// farther (FireRed draws them lower and higher, sBattlerCoords, battle_anim_mons.c 39-45). The foe's left stands at the screen's
 /// right: the foes face the player, so their left is his right.
 const DOUBLE_SPOTS: [Vec3; 4] = [Vec3::new(-1.0, 0., 1.6), Vec3::new(1.0, 0., -2.2), Vec3::new(1.0, 0., 2.0), Vec3::new(-1.0, 0., -2.6)];
-/// A double's people: RED 2.3 m behind his row and 1.2 m left of the eye line; each foe person 2.3 m behind its own Pokemon and 0.3 m
-/// outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
-const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-1.2, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
+/// A double's people: RED 2.3 m behind his row and beside the pair, 1.8 m outside his left Pokemon (BC-30, the lead 12-09: standing behind
+/// it, 0.2 m out, he stood over it in every wide view and no place of the arc cleared him); each foe person 2.3 m behind its own Pokemon and
+/// 0.3 m outward (the single rule, twice): the one talked to behind the foe's left, the other behind its right.
+const DOUBLE_PEOPLE: [Vec3; 3] = [Vec3::new(-2.8, 0., 3.9), Vec3::new(1.3, 0., -4.5), Vec3::new(-1.3, 0., -4.9)];
 /// A double whose trainer has no second person on the map draws the trainer's picture once, behind the middle of the foe's pair.
 const DOUBLE_LONE_PERSON: Vec3 = Vec3::new(0., 0., -4.7);
 
@@ -129,7 +130,7 @@ const HEAD_TOP: f32 = 0.14;
 /// A trainer whose model has not shown its head yet stands this tall for the shots (a grown person's).
 const FALLBACK_HEIGHT: f32 = 1.6;
 /// How far a person's body reaches from their feet, sideways.
-const PERSON_RADIUS: f32 = 0.35;
+pub(super) const PERSON_RADIUS: f32 = 0.35;
 
 /// The trainer's height for its shots: its own head bone, else a grown person's.
 fn trainer_height(head: Option<f32>) -> f32 {
@@ -194,10 +195,14 @@ impl StageState {
 }
 
 /// The arc's table of distances (BC-3): the distance of the eye from what the wide view looks at, as a multiple of the home distance, at
-/// every `ARC_STEP` degrees from home to `far`, the least that keeps every battler whole at that place of the arc.
+/// every `ARC_STEP` degrees from the arc's start (`near`) to `far` past it, the least that keeps every battler whole at that place of the arc
+/// and RED clear of them (`red_clear`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct ArcTable {
-    /// How far the arc goes (BC-4); 0: none, the distance breathes instead.
+    /// Where the arc starts, in degrees from home (BC-30): the first place of the arc at which RED is clear without backing away; 0 when
+    /// there is none (the distances are then backed away as little as RED needs).
+    pub near: f32,
+    /// How far the arc goes past `near` (BC-4); 0: none, the distance breathes instead.
     pub far: f32,
     /// What the arc was measured over (the rise of the eye goes by it).
     pub range: f32,
@@ -278,8 +283,22 @@ pub(super) struct DrawnBall(pub usize);
 /// POKE, PREMIER). The seven FireRed balls with no pack take the model nearest their own colours (include/constants/items.h
 /// numbers; the colours are the balls' icons): LUXURY (black and gold) and SAFARI (dark) the ULTRA BALL's, DIVE and NET (blue) the
 /// GREAT BALL's, TIMER and NEST (pale) the PREMIER BALL's, REPEAT (red) the POKE BALL's. One table: the battle, the heal machine
-/// and the evolution scene all read it. Brilliant Diamond's own models for them wait for its importer (0.20.0).
-pub(super) fn ball_key(ball: u16) -> &'static str {
+/// and the evolution scene all read it. Brilliant Diamond's own models of those seven (tools/letsgo/bdsp_balls.py, ob0205-ob0211, the
+/// optional Brilliant Diamond row of Setup) draw them where they are in the game (`has`, the model catalog's test).
+pub(super) fn ball_key(ball: u16, has: impl Fn(&str) -> bool) -> &'static str {
+    let own = match ball {
+        5 => Some("ball_safari"),
+        6 => Some("ball_net"),
+        7 => Some("ball_dive"),
+        8 => Some("ball_nest"),
+        9 => Some("ball_repeat"),
+        10 => Some("ball_timer"),
+        11 => Some("ball_luxury"),
+        _ => None,
+    };
+    if let Some(key) = own.filter(|k| has(k)) {
+        return key;
+    }
     match ball {
         1 => "ball_master",
         2 => "ball_ultra",
@@ -416,6 +435,8 @@ pub(super) struct BallClips {
     key: &'static str,
     slot: usize,
     nodes: [AnimationNodeIndex; 9],
+    /// Each clip's own length, seconds (`AnimationClip::duration`): the director's beat is stretched over it (`clip_moment`).
+    lengths: [f32; 9],
     current: Option<usize>,
     /// Every part of the model as it came in (the bind pose): a clip that does not turn a part leaves it as the clip before
     /// it left it, so each clip starts from this.
@@ -439,6 +460,7 @@ pub(super) fn ball_model(
     children: Query<&Children>,
     mut players: Query<(Entity, &mut AnimationPlayer, Option<&mut BallClips>)>,
     mut bones: Query<(&Name, &mut Transform, Option<&bevy::animation::AnimationTarget>, Option<&ChildOf>), Without<BallPart>>,
+    clip_assets: Res<Assets<AnimationClip>>,
 ) {
     if std::env::args().any(|a| a == "--battle-flow-ball-close") && matches!(director.player.ball, Some(super::battle_director::Ball::Opening(_))) {
         for (name, t, target, parent) in &bones {
@@ -451,7 +473,7 @@ pub(super) fn ball_model(
     for slot in 0..2usize {
     let view = director.player.ball_view(slot);
     let on = view.ball.is_some() && state.spawned;
-    let key = ball_key(view.item);
+    let key = ball_key(view.item, |k| catalog.has(k));
     let has = catalog.has(key);
     if slot == 0 && on && std::env::args().any(|a| a == "--battle-flow-ball-close") {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -494,13 +516,19 @@ pub(super) fn ball_model(
                 ball_log(&format!("clips found {} of {}: {:?}", names.len(), BALL_CLIP_NAMES.len(), gltf.named_animations.keys().collect::<Vec<_>>()));
                 continue;
             }
+            // Each clip's own length, once the clips are in the assets (they come with the file).
+            let Some(lengths) = names.iter().map(|h| clip_assets.get(h).map(|a| a.duration())).collect::<Option<Vec<f32>>>() else {
+                ball_log("clips not loaded");
+                continue;
+            };
+            let lengths: [f32; 9] = std::array::from_fn(|i| lengths[i]);
             let (graph, indices) = AnimationGraph::from_clips(names);
             let graph = graphs.add(graph);
             let bind: Vec<(Entity, Transform)> = children.iter_descendants(entity).filter_map(|e| bones.get(e).ok().map(|(_, t, _, _)| (e, *t))).collect();
             model.lid_closed = children.iter_descendants(entity).find_map(|e| bones.get(e).ok().filter(|(n, ..)| n.as_str() == "UpperParts").map(|(_, t, _, _)| t.rotation));
             for e in children.iter_descendants(entity) {
                 if players.get(e).is_ok() {
-                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), current: None, bind: bind.clone() }));
+                    c.entity(e).insert((AnimationGraphHandle(graph.clone()), BallClips { key: model.key, slot, nodes: std::array::from_fn(|i| indices[i]), lengths, current: None, bind: bind.clone() }));
                     model.ready = true;
                     ball_log(&format!("ready: model {} player {e:?}", model.key));
                 }
@@ -571,7 +599,7 @@ pub(super) fn ball_model(
                     clips.current = Some(i);
                 }
                 if let Some(active) = player.animation_mut(clips.nodes[i]) {
-                    active.seek_to(t);
+                    active.seek_to(clip_moment(i, t, clips.lengths[i]));
                     active.pause();
                 }
             }
@@ -583,6 +611,23 @@ pub(super) fn ball_model(
         }
     }
     }
+}
+
+/// Where in clip `i` (BALL_CLIP_NAMES' order) the ball is `t` seconds into the director's beat for it: the beat lasts the
+/// director's own time (battle_director's ABSORB_SECS and the rest, Let's Go's clip lengths, FireRed's pace), and a model's
+/// clip of another length (Brilliant Diamond's balls play theirs at 30 frames a second, longer) is stretched over it, so it
+/// begins and ends with the beat. A Let's Go clip is its beat's length, and plays as it is.
+fn clip_moment(i: usize, t: f32, length: f32) -> f32 {
+    use super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+    let beat = match i {
+        0 => ABSORB_SECS,
+        1 => OPEN_SECS,
+        2 => FALL_SECS,
+        3..=5 => ROCK_SECS[i - 3],
+        7 => CLICK_SECS,
+        _ => panic!("the director asks for no {} clip", BALL_CLIP_NAMES[i]),
+    };
+    t / beat * length
 }
 
 /// Places the balls the director describes: in an arc from the player's side to the Pokemon, then on the
@@ -838,12 +883,13 @@ pub(super) fn battle_boards(
     for slot in 0..layout.count().min(screen.battle.mons.len()) {
         let shown = director.player.kind_on(slot, directed, &screen.battle);
         let mon = &screen.battle.mons[slot];
-        // The picture is the kind's own (a Mega's form has none: its plain kind's), the GHOST's is `ghost_board`'s.
-        let key = mon.kind_key();
+        // The picture is the look's own (an UNOWN's letter, CASTFORM's look, DEOXYS's ATTACK Forme; a Mega's form has none: its plain kind's),
+        // the GHOST's is `ghost_board`'s.
+        let key = mon.picture_key();
         let stand = on && key != ghost && shown != ghost && !catalog.has(&shown);
         let shiny = mon.is_shiny();
         let found = stand
-            && b::battle_file(false, |f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
+            && b::battle_file(|f| *files.entry(f.to_owned()).or_insert_with(|| b::exists(f)), &key, slot, shiny).is_some();
         want.push(found.then_some((key, shiny)));
     }
     for (e, board, mut at, mut visible) in &mut boards {
@@ -865,7 +911,7 @@ pub(super) fn battle_boards(
         if boards.iter().any(|(_, board, _, _)| board.slot == slot) {
             continue;
         }
-        let Some(file) = b::battle_file(false, |f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
+        let Some(file) = b::battle_file(|f| files.get(f).copied().unwrap_or(false), key, slot, *shiny) else { continue };
         let (mesh, material) = b::parts(&server, &mut meshes, &mut materials, &file);
         c.spawn((
             BattleBoard { slot, key: key.clone(), shiny: *shiny },
@@ -965,11 +1011,14 @@ fn half_width(height: f32) -> f32 {
 /// Where a standing Pokemon's left and right edges fall across the screen (0 the left edge, 1 the right) seen from `eye` towards `look`,
 /// in a window of the shape the game is in.
 fn screen_across(eye: Vec3, look: Vec3, feet: Vec3, height: f32) -> Option<(f32, f32)> {
+    screen_across_reach(eye, look, feet, height, half_width(height))
+}
+/// `screen_across` for a body whose reach sideways is known (a person's).
+fn screen_across_reach(eye: Vec3, look: Vec3, feet: Vec3, height: f32, reach: f32) -> Option<(f32, f32)> {
     let forward = (look - eye).normalize_or_zero();
     let right = forward.cross(Vec3::Y).normalize_or_zero();
     let half = (FOV_Y_DEGREES.to_radians() / 2.).tan();
     let (w, h) = window_size();
-    let reach = half_width(height);
     let mut span = (f32::MAX, f32::MIN);
     for p in [feet - right * reach, feet + right * reach, feet + Vec3::Y * height - right * reach, feet + Vec3::Y * height + right * reach] {
         let v = p - eye;
@@ -1314,6 +1363,69 @@ fn least_back(eye: Vec3, aim: Vec3, subjects: &[(Vec3, f32)], cards: Option<&Car
     (at, centre(at, aim, subjects), hi)
 }
 
+/// BC-30 (owner's 1.0 look fault: "the player's head and cap fill the left third of every battle frame"): seen from `eye` towards `look`,
+/// RED's top stays under the cards (the line `fits` keeps the battlers under) and his box on the screen overlaps no battler's box (the
+/// battlers are the subject: he may stand beside them, never over them). A RED wholly behind the eye, or wholly off the picture, is not in it:
+/// clear. One standing partly behind the eye stands at the lens: not clear.
+fn red_clear(eye: Vec3, look: Vec3, red: &Body, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> bool {
+    let forward = (look - eye).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or_zero();
+    let corners = [red.feet - right * red.radius, red.feet + right * red.radius, red.feet + Vec3::Y * red.height - right * red.radius, red.feet + Vec3::Y * red.height + right * red.radius];
+    let ahead = corners.iter().filter(|p| (**p - eye).dot(forward) > 0.05).count();
+    if ahead == 0 {
+        return true;
+    }
+    let (Some((top, bottom)), Some((x0, x1))) = (screen_span(eye, look, red.feet, red.height), screen_across_reach(eye, look, red.feet, red.height, red.radius)) else {
+        return false;
+    };
+    if x1 <= 0. || x0 >= 1. || bottom <= 0. || top >= 1. {
+        return true;
+    }
+    let line = cards.map_or(SAFE_TOP, |c| c.top_for(x0, x1));
+    top >= line
+        && subjects.iter().all(|(feet, h)| match (screen_span(eye, look, *feet, *h), screen_across(eye, look, *feet, *h)) {
+            (Some((bt, bb)), Some((bx0, bx1))) => !(x0 < bx1 && bx0 < x1 && top < bb && bt < bottom),
+            _ => true,
+        })
+}
+
+/// The least distance (a multiple of `home`'s, from `from` on) at which every battler is whole (`fits`) and RED is clear (`red_clear`), the
+/// view centred on the battlers: backed away in `main_view`'s steps (as far as `main_view` itself goes), the last step searched as
+/// `least_back` does. None when no distance in that reach clears him.
+fn least_clear(home: Vec3, aim: Vec3, from: f32, subjects: &[(Vec3, f32)], red: &Body, cards: Option<&CardColumns>) -> Option<(Vec3, Vec3, f32)> {
+    let at = |k: f32| {
+        let e = aim + (home - aim) * k;
+        (e, centre(e, aim, subjects))
+    };
+    let good = |k: f32| {
+        let (e, l) = at(k);
+        fits(e, l, subjects, cards) && red_clear(e, l, red, subjects, cards)
+    };
+    if good(from) {
+        let (e, l) = at(from);
+        return Some((e, l, from));
+    }
+    let mut hi = from;
+    let mut found = false;
+    for _ in 0..24 {
+        hi *= 1.07;
+        if good(hi) {
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut lo = (hi / 1.07).max(from);
+    for _ in 0..10 {
+        let mid = (lo + hi) / 2.;
+        if good(mid) { hi = mid } else { lo = mid }
+    }
+    let (e, l) = at(hi);
+    Some((e, l, hi))
+}
+
 /// The table of the arc (BC-3, BC-4) for the battlers `subjects` (feet, height) and the standing `people` (RED first, then the foe's): at
 /// every sample the wide view is backed away until every battler stands whole inside the safe zone (and, in a double, below the cards);
 /// the arc ends before the first sample at which a person or another battler stands between the eye and a battler's body, or the foe's
@@ -1323,34 +1435,85 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let aim = layout.aim();
     let samples = (range / battle_camera::ARC_STEP).round() as usize;
     let bodies: Vec<Body> = subjects.iter().map(|(f, h)| Body::new(*f, *h, None)).chain(people.iter().copied()).collect();
-    let made: Vec<(bool, f32)> = (0..=samples)
-        .map(|n| {
-            let degrees = n as f32 * battle_camera::ARC_STEP;
-            let home = arc_eye(layout, degrees, range);
-            let (eye, look, k) = least_back(home, aim, subjects, cards);
-            let mut ok = k.is_finite() && fits(eye, look, subjects, cards);
-            // Nothing stands between the eye and a battler's body (a person or another battler).
-            for (i, (feet, h)) in subjects.iter().enumerate() {
-                for (j, o) in bodies.iter().enumerate() {
-                    if j != i && [0.15, 0.5, 0.95].iter().any(|f| o.blocks(eye, *feet + Vec3::Y * h * f)) {
-                        ok = false;
-                    }
+    let red = people.first();
+    // A place of the arc is good when every battler is whole, nothing stands between the eye and a battler's body (a person or another
+    // battler), and the foe's person (the second of the people) does not stand with his head under a card.
+    let good = |eye: Vec3, look: Vec3, k: f32| {
+        let mut ok = k.is_finite() && fits(eye, look, subjects, cards);
+        for (i, (feet, h)) in subjects.iter().enumerate() {
+            for (j, o) in bodies.iter().enumerate() {
+                if j != i && [0.15, 0.5, 0.95].iter().any(|f| o.blocks(eye, *feet + Vec3::Y * h * f)) {
+                    ok = false;
                 }
             }
-            // The foe's person (the second of the people) does not stand with his head under a card.
-            if let Some(foe) = people.get(1) {
-                let top = cards.map_or(SAFE_TOP, |c| screen_across(eye, look, foe.feet, foe.height).map_or(SAFE_TOP, |(x0, x1)| c.top_for(x0, x1)));
-                ok &= screen_span(eye, look, foe.feet, foe.height).is_some_and(|(t, _)| t >= top);
-            }
-            (ok, k)
+        }
+        if let Some(foe) = people.get(1) {
+            let top = cards.map_or(SAFE_TOP, |c| screen_across(eye, look, foe.feet, foe.height).map_or(SAFE_TOP, |(x0, x1)| c.top_for(x0, x1)));
+            ok &= screen_span(eye, look, foe.feet, foe.height).is_some_and(|(t, _)| t >= top);
+        }
+        ok
+    };
+    // Each place: (good at the battlers' least distance, RED clear there, that distance).
+    let homes: Vec<Vec3> = (0..=samples).map(|n| arc_eye(layout, n as f32 * battle_camera::ARC_STEP, range)).collect();
+    let made: Vec<(bool, bool, f32)> = homes
+        .iter()
+        .map(|home| {
+            let (eye, look, k) = least_back(*home, aim, subjects, cards);
+            (good(eye, look, k), red.is_none_or(|r| red_clear(eye, look, r, subjects, cards)), k)
         })
         .collect();
-    // On the world the ground may end it sooner (BC-8: the frame's `arc_room`).
+    // On the world the ground may end it sooner (BC-8: the frame's `arc_room`, from home).
     let room = battle_strip::arc_room();
-    let far = battle_camera::far_end(range, |degrees| degrees <= room && made.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
+    // BC-30: RED is kept clear by turning along the arc first (to the right he slides out of the picture, D2): the arc starts at its first
+    // place where he is clear at the battlers' own distance. With no such place the arc keeps its start at home and each place is backed
+    // away as little as RED needs (the battlers are the subject: never further).
+    // (Home is the wide view whatever the arc's rules say, as before: the arc may start there when RED is clear, good or not. A start past
+    // home must be a good place, and within the ground's room.)
+    let start = made.iter().enumerate().position(|(n, m)| m.1 && (n == 0 || (m.0 && n as f32 * battle_camera::ARC_STEP <= room)));
+    let (near_n, dist_at): (usize, Vec<(bool, f32)>) = match start {
+        Some(n0) => (n0, made[n0..].iter().map(|m| (m.0 && m.1, m.2)).collect()),
+        None => (
+            0,
+            homes
+                .iter()
+                .zip(&made)
+                .map(|(home, m)| match red.map(|r| least_clear(*home, aim, m.2, subjects, r, cards)) {
+                    Some(Some((eye, look, k))) => (good(eye, look, k), k),
+                    Some(None) => (false, m.2),
+                    None => (m.0, m.2),
+                })
+                .collect(),
+        ),
+    };
+    let near = near_n as f32 * battle_camera::ARC_STEP;
+    let far = battle_camera::far_end(range - near, |degrees| near + degrees <= room && dist_at.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
     let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
-    let dist: Vec<f32> = made.iter().take(keep).map(|m| m.1).collect();
-    ArcTable { far, range, dist: battle_camera::raise_to_neighbours(&dist) }
+    let dist: Vec<f32> = dist_at.iter().take(keep).map(|m| m.1).collect();
+    let table = ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist) };
+    // BC-2: while the game waits the eye never moves more than 0.4 m a second, for every arc: one that starts at home as well as one that
+    // starts past it (turned for RED), whose clock is the shortest (`half_secs`). Far back for a big Pokemon (a 4.5 m foe against a 0.25 m
+    // one moved the eye about 0.67 m/s) the eye would move faster: then there is no arc, the eye stands at the arc's start and the
+    // distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
+    if table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
+        let first = table.dist[0];
+        return ArcTable { near, far: 0., range, dist: vec![first] };
+    }
+    table
+}
+
+/// The fastest the eye moves along `table`'s arc, in metres a second: one way out and back at 60 frames a second, on its own clock (BC-2).
+fn arc_eye_speed(table: &ArcTable, layout: Layout, subjects: &[(Vec3, f32)]) -> f32 {
+    let frames = (2. * battle_camera::half_secs(table.far) * 60.).ceil() as usize;
+    let mut last: Option<Vec3> = None;
+    let mut most = 0f32;
+    for f in 0..=frames {
+        let (eye, _) = arc_view(table, layout, battle_camera::arc_degrees(f as f32 / 60., table.far), 0., subjects);
+        if let Some(l) = last {
+            most = most.max((eye - l).length() * 60.);
+        }
+        last = Some(eye);
+    }
+    most
 }
 
 /// The wide view at `degrees` of the arc (BC-1, BC-3): the eye at the table's distance (`breath` more of it), looking at the point the
@@ -1358,7 +1521,8 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
 pub(super) fn arc_view(table: &ArcTable, layout: Layout, degrees: f32, breath: f32, subjects: &[(Vec3, f32)]) -> (Vec3, Vec3) {
     let aim = layout.aim();
     let degrees = degrees.clamp(0., table.far);
-    let home = arc_eye(layout, degrees, table.range.max(1.));
+    // The arc runs from its start (`near`, BC-30); its table is read from there.
+    let home = arc_eye(layout, table.near + degrees, table.range.max(1.));
     let eye = aim + (home - aim) * (battle_camera::table_at(&table.dist, degrees) * (1. + breath));
     (eye, centre(eye, aim, subjects))
 }
@@ -1942,7 +2106,7 @@ pub(super) fn strip_for(map: &firered_native_prototype::Map, letsgo: bool, scene
 pub(super) fn scene_up(screen: &battle_screen::Screen, director: &super::battle_director::Director) -> bool {
     scene_is_up(screen.active, screen.integrated, director.directing(), director.player.over_field)
 }
-fn scene_is_up(active: bool, integrated: bool, directing: bool, over_field: bool) -> bool {
+pub(super) fn scene_is_up(active: bool, integrated: bool, directing: bool, over_field: bool) -> bool {
     active && (!integrated || (directing && !over_field))
 }
 
@@ -2149,13 +2313,16 @@ pub(super) fn backdrop(
     time: Res<Time<Real>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<super::versus_backdrop::VersusMaterial>>,
-    camera: Single<(&Transform, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    camera: Single<(Entity, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     mut lines: Query<(&MeshMaterial3d<super::versus_backdrop::VersusMaterial>, &mut Visibility, &mut Transform), (With<SpeedLines>, Without<SceneCamera>)>,
     mut since: Local<Option<f32>>,
 ) {
     if lines.is_empty() {
         let material = materials.add(super::versus_backdrop::VersusMaterial::new());
-        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden));
+        // A child of the camera: always square to it and as far in front, whatever order the systems run in (a panel placed from the camera's pose of
+        // the frame before showed slanted, with the clear colour round it).
+        c.spawn((SpeedLines, Mesh3d(meshes.add(Rectangle::new(1., 1.))), MeshMaterial3d(material), Transform::default(), Visibility::Hidden, ChildOf(camera.0)));
         return;
     }
     let versus = screen.active && director.player.view == Some(super::battle_director::View::Versus);
@@ -2163,25 +2330,31 @@ pub(super) fn backdrop(
         *since = None;
     }
     let t = if versus { time.elapsed_secs() - *since.get_or_insert(time.elapsed_secs()) } else { 0. };
-    let (cam, projection) = (camera.0, camera.1);
-    let (fov, aspect) = match projection {
-        Projection::Perspective(p) => (p.fov, if p.aspect_ratio > 0.5 { p.aspect_ratio } else { 16. / 9. }),
-        _ => (FOV_Y_DEGREES.to_radians(), 16. / 9.),
-    };
+    // The camera's own vertical field of view, read each frame, and the window's shape: the trainer shots (`camera`) write a fresh projection
+    // every frame whose `aspect_ratio` is bevy's default 1.0 until bevy's own camera system sets it later in the frame, so the projection's
+    // aspect is never read here (it made the panel square: 9/16 of the width at 16:9).
+    let Projection::Perspective(projection) = camera.1 else { panic!("the stage camera is not a perspective camera: the versus panel cannot be sized from its field of view") };
+    let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
             *visibility = want;
         }
         if versus {
-            // 30 m in front of the camera, turned as it, as big as its picture (a little over, so no edge shows).
-            let height = 2. * BACKDROP_DISTANCE * (fov / 2.).tan() * 1.02;
-            *at = Transform { translation: cam.translation + cam.forward() * BACKDROP_DISTANCE, rotation: cam.rotation, scale: Vec3::new(height * aspect, height, 1.) };
+            // 30 m in front of the camera (its own child: square to it), exactly as big as its view there.
+            let size = backdrop_size(fov, aspect);
+            *at = Transform { translation: Vec3::new(0., 0., -BACKDROP_DISTANCE), rotation: Quat::IDENTITY, scale: size.extend(1.) };
             if let Some(m) = materials.get_mut(&material.0) {
                 m.show(t, aspect, (VERSUS_FOE_AT, 0.56));
             }
         }
     }
+}
+/// The width and height of the plane `BACKDROP_DISTANCE` in front of a camera of vertical field of view `fov` and shape `aspect` (width over
+/// height) that fills its view exactly.
+fn backdrop_size(fov: f32, aspect: f32) -> Vec2 {
+    let height = 2. * BACKDROP_DISTANCE * (fov / 2.).tan();
+    Vec2::new(height * aspect, height)
 }
 /// How far in front of the camera the versus backdrop stands, in metres: behind every person and Pokemon of the stage.
 const BACKDROP_DISTANCE: f32 = 30.;
@@ -2421,6 +2594,19 @@ pub(super) fn hud_style(
 mod tests {
     use super::*;
 
+    /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over
+    /// the 20/60 s absorb, and a Let's Go clip of the beat's own length, each at its first and last moment.
+    #[test]
+    fn a_ball_clip_is_stretched_over_its_beat() {
+        use super::super::battle_director::{ABSORB_SECS, CLICK_SECS, FALL_SECS, OPEN_SECS, ROCK_SECS};
+        let beats = [(0, ABSORB_SECS), (1, OPEN_SECS), (2, FALL_SECS), (3, ROCK_SECS[0]), (4, ROCK_SECS[1]), (5, ROCK_SECS[2]), (7, CLICK_SECS)];
+        for (i, beat) in beats {
+            for length in [0.6667_f32, beat] {
+                assert_eq!((clip_moment(i, 0., length), clip_moment(i, beat, length)), (0., length), "{} over {length}", BALL_CLIP_NAMES[i]);
+            }
+        }
+    }
+
     /// The safe zone's bottom is the text box's top from the layout's numbers: at 720 high it lies above the box's top edge (the
     /// bar's 132 px, the gaps and the two-line box under it), and a taller window gives a larger fraction.
     #[test]
@@ -2467,6 +2653,27 @@ mod tests {
                     assert!(clip.w > 0. && x.abs() < 1., "in front and inside the width at {w}x{h}");
                     assert!(y <= safe - CATCH_MARGIN + 1e-3, "{w}x{h}: a point of the ball or its shadow at {y:.3}, the box's top at {safe:.3}");
                     assert!(y >= SAFE_TOP + CATCH_MARGIN - 1e-3, "{w}x{h}: a point at {y:.3} under the cards ({SAFE_TOP})");
+                }
+            }
+        }
+    }
+
+    /// The versus panel is a child of the camera and exactly its view's size at its distance: its four corners land on the view's four corners
+    /// (clip x and y at +-1) for each shape a window takes, and at the versus shot's field of view.
+    #[test]
+    fn the_versus_panel_fills_the_view_exactly_at_every_window_shape() {
+        use bevy::camera::CameraProjection;
+        for (w, h) in [(16., 9.), (16., 10.), (4., 3.)] {
+            let aspect = w / h;
+            for fov in [VERSUS_FOV_DEGREES.to_radians(), FOV_Y_DEGREES.to_radians()] {
+                // the camera's own projection, as the game builds it (bevy's perspective matrix)
+                let proj = Projection::Perspective(PerspectiveProjection { fov, aspect_ratio: aspect, ..default() }).get_clip_from_view();
+                let size = backdrop_size(fov, aspect);
+                for (sx, sy) in [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)] {
+                    let clip = proj * Vec4::new(sx * size.x / 2., sy * size.y / 2., -BACKDROP_DISTANCE, 1.);
+                    let (x, y) = (clip.x / clip.w, clip.y / clip.w);
+                    // (single-precision rounding of the matrix product only: far under a pixel)
+                    assert!((x - sx).abs() < 1e-4 && (y - sy).abs() < 1e-4, "{w}:{h} at fov {fov}: a corner lands at ({x}, {y})");
                 }
             }
         }
@@ -2524,6 +2731,73 @@ mod tests {
         all
     }
 
+    /// BC-30, the owner's 1.0 look fault (proof-0260's o1/o3 stills: "the player's head and cap fill the left third of every battle frame"),
+    /// the lead's rule: RED never overlaps a battler's box and his top stays under the cards, by turning along the arc first and backing away
+    /// only as far as he needs. A small pair (BULBASAUR 0.7 m against CATERPIE 0.36 m) and a big one (CHARIZARD 1.98 m against ONIX 2.2 m),
+    /// the heights the import wrote (v0.18.6's slice-models.json), wild and against a trainer; every size set of C1's doubles, with one foe
+    /// person and with a pair. At every place of the arc every battler is whole and RED is clear. The big pair turns: its start is past home,
+    /// where he is clear at the battlers' own least distance; so does the wild small pair (turned until he is out of the picture). Against a
+    /// trainer the small pair can not turn (the foe's head under a card), keeps home and is backed away only as far as RED needs (one percent
+    /// nearer he is not clear). A double needs no back-off (RED stands beside the pair). A 4.5 m player
+    /// Pokemon has no arc (BC-2's eye speed): the eye stands at the first place he is clear, and RED is clear there.
+    #[test]
+    fn red_never_stands_over_a_battler_nor_under_the_cards_on_the_arc() {
+        let (w, h) = window_size();
+        let cards = card_columns_for(w, h);
+        let single = Layout::SINGLE.local();
+        let mut cases: Vec<(&str, Layout, Vec<f32>, usize)> = Vec::new();
+        for people_n in [1, 2] {
+            cases.push((if people_n == 1 { "BULBASAUR/CATERPIE wild" } else { "BULBASAUR/CATERPIE trainer" }, single, vec![0.7, 0.36], people_n));
+            cases.push(("CHARIZARD/ONIX", single, vec![1.98, 2.2], people_n));
+            cases.push(("4.5 m player Pokemon", single, vec![4.5, 0.25], people_n));
+        }
+        for (pair, people_n) in [(false, 2), (true, 3)] {
+            for heights in [[0.25; 4], [4.5; 4], [4.5, 0.25, 2.1, 0.25], [2.1, 0.5, 4.5, 1.0], [0.65, 1.81, 0.65, 1.11], [1.0; 4]] {
+                cases.push(("double", Layout { double: true, pair, frame: Frame::STAGE }, heights.to_vec(), people_n));
+            }
+        }
+        for (name, layout, heights, people_n) in cases {
+            let aim = layout.aim();
+            let cards = layout.double.then_some(cards);
+            let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
+            let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
+            let red = &people[0];
+            let table = arc_table(layout, &subjects, &people, cards.as_ref());
+            let what = format!("{name} {heights:?} people {people_n}: near {} far {} dist {:?}", table.near, table.far, table.dist);
+            assert!(!table.dist.is_empty(), "{what}");
+            for n in 0..table.dist.len() {
+                let degrees = n as f32 * battle_camera::ARC_STEP;
+                let (eye, look) = arc_view(&table, layout, degrees, 0., &subjects);
+                assert!(fits(eye, look, &subjects, cards.as_ref()), "{what}: a battler is cut at {degrees} degrees past the start");
+                assert!(red_clear(eye, look, red, &subjects, cards.as_ref()), "{what}: RED over a battler or under the cards at {} degrees", table.near + degrees);
+            }
+            let start = arc_eye(layout, table.near, table.range);
+            let (es, ls, least) = least_back(start, aim, &subjects, cards.as_ref());
+            if layout.double {
+                // Beside the pair: clear at the battlers' own distance, no back-off.
+                assert!(red_clear(es, ls, red, &subjects, cards.as_ref()), "{what}: RED is not clear at the battlers' own distance at the arc's start (a double needs no back-off)");
+                continue;
+            }
+            // Home at the battlers' least distance: RED is not clear there (the fault, as the stills show it).
+            let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
+            assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
+            match name {
+                // Turned, not backed: the arc starts where he is clear at the battlers' own least distance (the wild small pair: turned until he
+                // is out of the picture on the left).
+                "CHARIZARD/ONIX" | "BULBASAUR/CATERPIE wild" => assert!(table.near > 0. && red_clear(es, ls, red, &subjects, None), "{what}: the arc does not start where RED is clear at the battlers' distance"),
+                "4.5 m player Pokemon" => assert!(table.near > 0. && table.far == 0. && table.dist.len() == 1 && red_clear(es, ls, red, &subjects, None), "{what}: not standing still at the first clear place"),
+                _ => {
+                    assert_eq!(table.near, 0., "{what}: clear nowhere at the battlers' distance, the start stays home");
+                    let (_, _, k) = least_clear(start, aim, least, &subjects, red, None).unwrap_or_else(|| panic!("{what}: no distance clears RED"));
+                    assert!(k > least, "{what}: backed away {k} against the battlers' {least}");
+                    let nearer = aim + (start - aim) * (k / 1.01);
+                    let nl = centre(nearer, aim, &subjects);
+                    assert!(!(fits(nearer, nl, &subjects, None) && red_clear(nearer, nl, red, &subjects, None)), "{what}: 1% nearer than {k} is still clear");
+                }
+            }
+        }
+    }
+
     /// C1 (BC-2 to BC-4): for the sizes the import wrote, in a single battle (wild or against a trainer), a double and a double with a pair
     /// of foe people: the arc is none or at least 6 degrees; at every 2 degree sample of it every battler is whole inside the safe zone
     /// (below the cards in a double) and no body stands between the eye and it; the distance changes by under 4 percent between
@@ -2570,8 +2844,9 @@ mod tests {
                 }
             }
             // Wild single battles with the usual sizes get most of the arc (the full 36 with no trainer's head to keep clear of).
+            // (BC-30: an arc turned for RED starts past home; its reach is counted from home.)
             if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
-                assert!(table.far >= 24., "{what}");
+                assert!(table.near + table.far >= 24., "{what}");
             }
             // Sixty seconds at sixty frames a second.
             let aim = layout.aim();
@@ -2584,7 +2859,7 @@ mod tests {
                 let yaw = (eye.x - aim.x).atan2(eye.z - aim.z).to_degrees();
                 if let Some((e0, y0)) = last {
                     assert!(((yaw - y0).abs() * 60.) <= battle_camera::ARC_MAX_SPEED + 0.05, "{what}: turned {} degrees a second at {t} s", (yaw - y0).abs() * 60.);
-                    assert!((eye - e0).length() * 60. <= 0.7, "{what}: the eye moved {} m a second (design: 0.4 plus the distance following the ground) at {t} s", (eye - e0).length() * 60.);
+                    assert!((eye - e0).length() * 60. <= battle_camera::EYE_SPEED_MAX + 0.001, "{what}: the eye moved {} m a second (BC-2: at most {}) at {t} s", (eye - e0).length() * 60., battle_camera::EYE_SPEED_MAX);
                 }
                 last = Some((eye, yaw));
             }
@@ -2791,8 +3066,23 @@ mod tests {
             assert!(head >= 0.03 - 1e-3, "{heights:?}: the head top is at {head:.2} of the height");
             assert!(feet <= 0.97, "{heights:?}: the feet are at {feet:.2}");
             if tallest <= 1.2 {
-                assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
                 assert!((feet - 0.62).abs() < 0.01 && feet < 0.63, "{heights:?}: the feet are at {feet:.2}");
+                if !layout.pair {
+                    assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
+                } else {
+                    // A pair has three rules, and the eye stands where the farthest of them puts it, so exactly one binds and the other two
+                    // are under their limits: the eye is never nearer than VERSUS_BEHIND_DOUBLE behind RED; the two foes take no more than
+                    // 0.70 of the width (they are drawn whole); the taller stands 0.42 of the height.
+                    let ahead = |p: Vec3| (p - shot.eye).dot(forward);
+                    let half = (layout.person(1).x - middle.x).abs().max((layout.person(2).x - middle.x).abs()) + PERSON_RADIUS;
+                    let (tall, width) = (feet - head, 2. * half / (ahead(middle) * 2. * tan * aspect));
+                    let behind = shot.eye.z - layout.person(0).z;
+                    let (eps, eps_m) = (5e-3, 1e-3);
+                    assert!(tall <= 0.42 + eps && width <= 0.70 + eps && behind >= VERSUS_BEHIND_DOUBLE - eps_m, "{heights:?}: the taller is {tall:.3} of the height (at most 0.42), the pair {width:.3} of the width (at most 0.70), the eye {behind:.3} m behind RED (at least {VERSUS_BEHIND_DOUBLE})");
+                    let binding = [("height", (tall - 0.42).abs() <= eps), ("width", (width - 0.70).abs() <= eps), ("RED's distance", (behind - VERSUS_BEHIND_DOUBLE).abs() <= eps_m)];
+                    let bound: Vec<&str> = binding.iter().filter(|b| b.1).map(|b| b.0).collect();
+                    assert_eq!(bound.len(), 1, "{heights:?}: exactly one rule binds, and these do: {bound:?} (taller {tall:.3}, width {width:.3}, behind {behind:.3})");
+                }
             }
             let red = layout.person(0);
             let (rl, rr) = (at(red - right * PERSON_RADIUS).0, at(red + right * PERSON_RADIUS).0);

@@ -537,6 +537,57 @@ def tree_metatiles(primary,secondary):
         _trees[key]=out
     return _trees[key]
 
+# What FireRed draws on the blocked cells nothing of the area shows (D-716, no size cut), by kind: 'stone' is FireRed's own block (a wall,
+# window or roof panel, a pillar, a rock or cliff face, a fountain's rim: the kit's stone), 'fence' a post or a railing (the place's fence),
+# 'bush' a round bush or a hedge (the kit's bush on its own cell, full size: world_fill.rs Filler::RoundBush). Worked out as the trees are:
+# a metatile is of a kind when its drawn layer is, tile for tile and flip for flip (any palette), one of the kind's anchors. The anchors are the metatile numbers the census (tools/world_gaps_report.py
+# `unclassified`, D-703 and D-716) found those cells to be, per tileset, each looked at in FireRed's own tiles (a secondary tileset's numbers
+# start at 640; here they are given from 0). A blocked cell of no kind draws nothing and the census lists it (world_fill.rs fillers).
+KIND_ANCHORS={
+    'stone':{'primary/general':[6,7,52,54,55,60,63,66,67,68,69,70,76,77,78,86,92,100,101,102,104,105,106,107,108,109,111,112,113,114,115,117,
+                                120,121,122,123,124,125,128,129,130,136,138,141,142,144,146,152,153,154,158,159,160,161,162,168,170,178,179,183,
+                                186,187,271,279,287,315,368,369,387,388,389,392,393,394,400,402,437,439,497,498,499,500,527,535,542,543],
+             'secondary/celadon_city':[8,9,10,13,14,15,16,17,18,21,22,23,25,26,27,28,29,30,31,80,81,82,83,84,85,96,97,98,99,100,104,105,106,107,
+                                       108,111,112,113,114,115,116,119,120,121,122,123,124,128,129,130,131,136,137,138,139,144],
+             'secondary/cerulean_city':[17,18,19,20,40,41,42,48,49,50,54,55,56,62,69,77,87,95,110,111,120,133],
+             'secondary/indigo_plateau':[12,13,14,20,21,23,24,25,28,29,31,32,33,45,53,56,71,73,74,111],
+             'secondary/lavender_town':[40,48,49,50,53,54,55,56,57,62,63,64,65,70,71,72,73,74,77,78,79,81,82,83,86,89,135,157,180,205,216,217],
+             'secondary/vermilion_city':[17,18,19,36,40,41,42,63,84,86,92,94,124],
+             'secondary/fuchsia_city':[5,6,32,33],
+             'secondary/viridian_city':[53,54,55],
+             'secondary/pewter_city':[9,14],
+             'secondary/saffron_city':[8,9,14,16,20,24,28,29,36,162,165],
+             'secondary/pallet_town':[51,52,59,60,68,69,76,77]},
+    'fence':{'primary/general':[223,230,233,234,238,239,240,241,242,243,244,245,246,247,252,253,309,310],
+             'secondary/cerulean_city':[5,6,85,103],
+             'secondary/lavender_town':[88,182,183,190,191,204],
+             'secondary/celadon_city':[165,166,183,211,212],
+             'secondary/vermilion_city':[8]},
+    # The general tileset's metatile 5 is the green round bush a city's hedge beds are made of.
+    'bush':{'primary/general':[5,317,318,319,326,333,343],
+            'secondary/pewter_city':[6],
+            'secondary/fuchsia_city':[116,117,126],
+            'secondary/indigo_plateau':[65]},
+}
+_kinds={}
+# A primary anchor's layer draws primary tiles only (numbers under 640), so the same numbers are the same picture in every secondary tileset
+# of a map with that primary tileset (and in no other primary: building's tile 130 is not general's); a secondary anchor's layer uses the
+# secondary's own tiles, so it is matched in its own tileset alone.
+assert all(t&0x3ff<640 for kind in KIND_ANCHORS.values() for name,anchors in kind.items() if name.startswith('primary/')
+           for i in anchors for t in tree_layer(metatile_layers(name)[i]))
+def kind_metatiles(kind,primary,secondary):
+    """Every metatile number of a map with these two tilesets that draws `kind` (a KIND_ANCHORS key; secondary numbers from 640)."""
+    key=(kind,primary,secondary)
+    if key not in _kinds:
+        anchors=KIND_ANCHORS[kind]
+        shared={tree_layer(metatile_layers(n)[i]) for n in anchors if n==primary for i in anchors[n]}
+        out=[]
+        for base,name in ((0,primary),(640,secondary)):
+            own={tree_layer(metatile_layers(name)[i]) for i in anchors.get(name,[])}
+            out+=[base+i for i,refs in enumerate(metatile_layers(name)) if tree_layer(refs) in (shared|own)]
+        _kinds[key]=out
+    return _kinds[key]
+
 def decode_layout(layout):
     """One layout's cells and what is read from them: behaviours, terrains, encounter types and the tile letters."""
     width=layout['width'];height=layout['height']
@@ -627,12 +678,16 @@ for name,id in NAMES.items():
     # Presentation hints never determine collision: original map cells do.
     for s in signs:
         if id in ['pallet','route1']:props.append(dict(kind='sign',at=s['at'],size=[1,1]))
+    # A map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on and no FireRed object's: where the old
+    # hand value stood on one (the player drawn inside the Diglett's Cave hikers, on Route 2's CUT tree), it is FireRed's own arrival cell,
+    # the destination of the warp into the map; Ruin Valley's arrival from the Dotted Hole is the door, and the cell below it is where its
+    # scientist stands, so its spawn is the next one south (stills10-diglett-entrances-sealed; test every_spawn_is_free_of_objects in lib.rs).
     spawn = {
         'pallet': [10, 10], 'route1': [12, 36], 'home': [4, 7], 'bedroom': [10, 3],
         'rival_home': [4, 7], 'lab': [6, 11], 'viridian': [23, 26], 'viridian_mart': [4, 7],
         'viridian_center': [7, 8], 'viridian_house': [4, 7], 'viridian_school': [4, 7],
         'viridian_gym': [17, 21],
-        'route22': [39, 13], 'route2': [15, 69], 'route2_gate_south': [6, 7],
+        'route22': [39, 13], 'route2': [5, 51], 'route2_gate_south': [6, 7],
         'viridian_forest': [29, 61], 'route2_gate_north': [6, 7],
         'route2_house': [4, 7], 'route2_gate_east': [6, 7],
         'pewter': [23, 38], 'pewter_gym': [5, 12], 'pewter_mart': [4, 7],
@@ -655,8 +710,8 @@ for name,id in NAMES.items():
         'vermilion_fan_club': [5, 8], 'vermilion_house1': [4, 6],
         'vermilion_house2': [4, 6], 'vermilion_house3': [4, 6],
         'ssanne_exterior': [32, 6],
-        'digletts_cave_north_entrance': [4, 4], 'digletts_cave_b1f': [3, 4],
-        'digletts_cave_south_entrance': [4, 4], 'route11': [10, 8],
+        'digletts_cave_north_entrance': [4, 6], 'digletts_cave_b1f': [3, 4],
+        'digletts_cave_south_entrance': [4, 6], 'route11': [10, 8],
         'route11_gate_1f': [5, 6], 'route11_gate_2f': [5, 6],
         'ssanne_1f_corridor': [3, 9],
         'ssanne_1f_room1': [2, 3], 'ssanne_1f_room2': [2, 3], 'ssanne_1f_room3': [2, 3],
@@ -880,7 +935,7 @@ for name,id in NAMES.items():
         'dotted_hole_b3f': [6, 8],
         'dotted_hole_b4f': [6, 8],
         'dotted_hole_sapphire_room': [11, 8],
-        'ruin_valley': [24, 25],
+        'ruin_valley': [24, 26],
         'pattern_bush': [54, 25],
         'green_path': [63, 11],
         'outcast_island': [7, 22],
@@ -1326,7 +1381,7 @@ for name,id in NAMES.items():
         'birth_island_harbor': "Birth Island Harbor",
     }
     maps.append(dict(id=id,name=name_map[id],spawn=spawn,tiles=rows,cells=words,behaviors=behaviors,terrains=terrains,encounter_types=encounter_types,
-                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
+                     indoor=original['map_type']=='MAP_TYPE_INDOOR',map_type=original['map_type'],weather=original['weather'],allow_running=original['allow_running'],allow_escaping=original['allow_escaping'],allow_cycling=original['allow_cycling'],requires_flash=bool(original.get('requires_flash',False)),region_section=original.get('region_map_section',''),floor_number=original['floor_number'],music=SONGS.get(original.get('music',''),0),props=props,npcs=npcs,signs=signs,hidden_items=hidden_items,coords=coords,warps=[],dynamic_warps=[],connections=[],source=name,alt_layouts=second_layouts(name,original),
                      # FireRed's border pattern (2x2 metatiles), drawn outside the map (S2, SW-5)
                      border=list(struct.unpack('<4H',read(layout['border_filepath'])[:8])),
                      # The map's two tilesets (pret's folders): a metatile number above 639 is the secondary
@@ -1336,7 +1391,11 @@ for name,id in NAMES.items():
                      # The metatiles that draw FireRed's tree (tree_metatiles above): the game puts a tree or
                      # undergrowth on a blocked cell of these, never on an open one
                      tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
-                     if original['map_type']!='MAP_TYPE_INDOOR' else []))
+                     if original['map_type']!='MAP_TYPE_INDOOR' else [],
+                     # The metatiles of each kind of blocked cell (kind_metatiles above): a round bush or hedge, a post or railing,
+                     # a wall or rock face
+                     **{kind+'_metatiles':kind_metatiles(kind,TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
+                        if original['map_type']!='MAP_TYPE_INDOOR' else [] for kind in ('bush','fence','stone')}))
 # The maps a warp may lead to that the game does not hold, on purpose: the Union Room and the Trade Center are link-play rooms (a second
 # player by cable or wireless), and this game has no link play (owner 12-07, D-678). Their warps are deleted by name and listed in
 # world-report.json as `deleted_link_warps`; any OTHER warp to a missing map is `dropped_warps`, which test_dropped_warps.py requires empty.
@@ -1423,17 +1482,48 @@ def flag_values():
 FLAGS=flag_values()
 region_c=(REF/'src/region_map.c').read_text(encoding='utf-8')
 sections={m['id']:m['name'] for m in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if 'name' in m}
-kanto=(REF/'src/data/region_map/region_map_layout_kanto.h').read_text(encoding='utf-8')
-layer=kanto[kanto.index('[LAYER_MAP]'):kanto.index('[LAYER_DUNGEON]')]
-grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
-assert len(grid)==15 and all(len(r)==22 for r in grid),'the Kanto map is 22 by 15'
-visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):])}
+# The pages of the town map: Kanto's grid, then the three Sevii pages (region_map_layout_sevii_123/45/67.h, LAYER_MAP). `sections` is the page's
+# own list in region_map.c sSeviiMapsecs (which page the player's map section puts him on, InitRegionMapType 1007-1050); the Kanto page has none.
+PAGES=(('kanto','region_map_layout_kanto.h',None),('sevii123','region_map_layout_sevii_123.h','123'),
+       ('sevii45','region_map_layout_sevii_45.h','45'),('sevii67','region_map_layout_sevii_67.h','67'))
+def page_grid(file):
+    text=(REF/'src/data/region_map/'/file).read_text(encoding='utf-8')
+    layer=text[text.index('[LAYER_MAP]'):text.index('[LAYER_DUNGEON]')]
+    grid=[re.findall(r'MAPSEC_\w+',row) for row in re.findall(r'\{([^{}]*)\}',layer)]
+    assert len(grid)==15 and all(len(r)==22 for r in grid),file+': a page of the town map is 22 by 15'
+    return grid
+seviis=region_c[region_c.index('sSeviiMapsecs[3][30]'):]
+seviis=seviis[:seviis.index('};')]
+def sevii_sections(index):
+    body=re.search(r'\[REGIONMAP_SEVII%s - 1\]\s*=\s*\{(.*?)MAPSEC_NONE'%index,seviis,re.S)
+    return re.findall(r'MAPSEC_\w+',body.group(1))
+pages=[dict(id=pid,grid=page_grid(file),sections=sevii_sections(idx) if idx else []) for pid,file,idx in PAGES]
+# InitRegionMapType (region_map.c 1032-1045) looks a section from SEVII_MAPSEC_START (= MAPSEC_ONE_ISLAND, in region_map_sections.json's order) up in
+# sSeviiMapsecs and would run past the array for one in no list: stop on a map whose section is such.
+_all_sections=[e['id'] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections']]
+_sevii_start=_all_sections.index('MAPSEC_ONE_ISLAND')
+_listed={s for pg in pages for s in pg['sections']}
+for _m in maps:
+    _sec=_m['region_section']
+    assert _sec not in _all_sections[_sevii_start:] or _sec in _listed,_m['id']+': section '+_sec+' is from SEVII_MAPSEC_START on and in no sSeviiMapsecs list (region_map.c 1032-1045 would read past the array)'
+grid=pages[0]['grid']
+visited_flag={m.group(1):FLAGS[m.group(2)] for m in re.finditer(r'case (MAPSEC_\w+):\s*(?:if \(!GetRegionMapPermission\(MAPPERM_HAS_FLY_DESTINATIONS\)\)\s*return MAPSECTYPE_NONE;\s*)?return FlagGet\((FLAG_\w+)\)',region_c[region_c.index('static u8 GetMapsecType(u8 mapsec)'):region_c.index('static u8 GetDungeonMapsecType(u8 mapsec)')])}
 heal_ids=[h['id'] for h in heal]
 fly_to={m.group(1):heal_ids.index(m.group(2))+1 for m in re.finditer(r'\[(MAPSEC_\w+)\s*-\s*KANTO_MAPSEC_START\]\s*=\s*\{MAP\(\w+\),\s*(HEAL_LOCATION_\w+)\}',region_c) if m.group(2)!='HEAL_LOCATION_NONE'}
-used={x for row in grid for x in row if x!='MAPSEC_NONE'}
-town_map=dict(grid=grid,names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used})
+used={x for pg in pages for row in pg['grid'] for x in row if x!='MAPSEC_NONE'}
+# The Sevii pages open with FLAG_SYS_SEVII_MAP_123 (the switch button, InitRegionMapType 1028) and FLAG_SYS_SEVII_MAP_4567 (InitSwitchMapMenu 1556-1559);
+# Navel Rock and Birth Island are not there to the cursor until FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR (GetMapsecUnderCursor 2932).
+unlock=dict(sevii_123=FLAGS['FLAG_SYS_SEVII_MAP_123'],sevii_4567=FLAGS['FLAG_SYS_SEVII_MAP_4567'])
+hidden_until=dict(MAPSEC_NAVEL_ROCK=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'],MAPSEC_BIRTH_ISLAND=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'])
+# sMapSectionTopLeftCorners and sMapSectionDimensions (region_map_entries.h, made from region_map_sections.json's x, y, width, height): where each section
+# sits on its page and its size in cells, for GetPlayerPositionOnRegionMap (region_map.c 3096-3171). A section with none of the four has no row (the
+# decomp reads zeros there, and divides by a zero width: the player is never there).
+boxes={e['id']:[e['x'],e['y'],e['width'],e['height']] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if all(k in e for k in ('x','y','width','height'))}
+assert boxes['MAPSEC_PALLET_TOWN']==[4,11,1,1],boxes['MAPSEC_PALLET_TOWN']
+town_map=dict(pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
+assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
 (ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))

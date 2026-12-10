@@ -25,17 +25,19 @@ The rules (design SCENERY-fitted-ten-areas, WORLD-reads-as-it-plays):
   (`grass_missing`) for the game's grass.
 - SF-9: water only on FireRed's water cells, from the models and, where they leave water cells dry, the water files of
   the models' area folders (`sea_*`, `river_*`), with no clip typed by hand.
-- SF-10: a cave (a map no connection joins whose model has no tree) has walls, never ground, and no wall on a cell
+- SF-10: a cave (a map FireRed's header calls underground) has walls, never ground, and no wall on a cell
   one walks on; the manifest marks it `cave` (no sky).
 - Ground: a map with ledge cells its model's ground does not step down at (under half of them) has FireRed's own
   ground (D-184, LS-3b), met to the maps beside it (WR-7), and is dressed by the game (`overlay`); others keep the
-  model's own ground, whose holes the game fills (BL-3103).
+  model's own ground, whose holes the game fills (BL-3103). D-740: a town (FireRed's MAP_TYPE_TOWN) always keeps the model's ground,
+  and its ledges are the kit's raised ledge (`ledge_ground`), never FireRed's map-wide steps.
 - The height file carries, per cell, how much the area's models cover it (WR-2, WR-3).
 """
 import gc
 import hashlib
 import json
 import math
+from fractions import Fraction
 import os
 import re
 import shutil
@@ -43,12 +45,24 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, wet_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+import door_table_file  # noqa: E402
+import step_clock  # noqa: E402
+from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
     """gf2glb.convert for a map's scenes (args: the model, its textures, the file to write)."""
     return gf2glb.convert(*args, **kwargs)
+
+
+def without_meshes(path, info):
+    """A scene file the drop rule emptied (`info['meshes']` 0) is not a scene: the game never fits a root with no mesh (scenery_fit::fit),
+    so it would wait for it for ever (route18_4.glb, "(not fitted)", scenery_loaded.rs). The file is removed; the caller lists none."""
+    if info['meshes'] != 0:
+        return False
+    os.remove(path)
+    return True
 
 
 SCALE = 0.01
@@ -59,13 +73,33 @@ PAIR_REACH = 8.0  # SF-4b
 # asked for by name or with --all, and is added here when the game side draws several models, building scenes and caves.
 # `fills_from=[map, ...]` (R1): more maps whose kept things this map's fills may take, besides its FireRed neighbours; each must
 # come before it in the table (fill_sources).
+
+# R17: the cells of Route 17's lane the Let's Go model of the road does not draw whole, each with what was measured of it on the real files
+# (route17 alone, the lane census REPORT of v0.19.4). `lane_census` lets exactly these off and stops on any other (or on one that no longer misses).
+_R17_RAIL_NO_FENCE = "a kept model thing covers the rail cell (cover 0.5 or more), so no fence fill is written there, but the thing's centre is on another cell"
+_R17_GROUND_END = "an end row: the model's triangles cover the cell's centre but not all 16 of its height samples (partial sample cover)"
+_R17_GROUND_STRIP = "the model's road has no ground under all of the cell's height samples (mid-lane strip rows 68-91; no triangle of any material under x 10-13)"
+_R17_STRIP_ROWS = {68: (10, 11), 83: (10, 11)}
+_R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (69, 70, 71, 74, 75, 76, 77, 80, 81, 82, 86, 87, 88, 89)})
+_R17_STRIP_ROWS.update({z: (10, 11, 12) for z in (72, 73, 78, 79, 84, 85, 90, 91)})
+# x 17 on rows 72-73, 78-79, 84-85, 90-91: the v0.19.4 report lists these cells too, with no ground under all their height samples; no cause beyond that was measured for them.
+_R17_X17_ROWS = (72, 73, 78, 79, 84, 85, 90, 91)
+_R17_GROUND_X17 = "the model's road has no ground under all of the cell's height samples (rows 72-91 in pairs, x 17: listed by the v0.19.4 report, no cause measured beyond that)"
+_R17_NO_GROUND = {
+    **{(x, z): _R17_GROUND_END for z in range(4) for x in range(2, 15)},
+    **{(x, 158): _R17_GROUND_END for x in (8, 9, 10, 11, 13, 14, 15, 16)},
+    **{(x, 159): _R17_GROUND_END for x in range(8, 17)},
+    **{(x, z): _R17_GROUND_STRIP for z, xs in _R17_STRIP_ROWS.items() for x in xs},
+    **{(17, z): _R17_GROUND_X17 for z in _R17_X17_ROWS},
+}
+
 MAPS = {
     'pallet': dict(released=True),
     'route1': dict(released=True),
     'route22': dict(),
     'route4': dict(),
     'cerulean': dict(bridge_shift=(1.5, 1.25)),      # C37: Cerulean carries Nugget Bridge's south half beyond its own cells at its own root, 1.5 / 1.25 cells from road024_00's (letsgo_roots.json): moved onto Route 24's bridge
-    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (the maps made before keep theirs, byte for byte)
+    'route24': dict(north=True, bridge_frame='road024_00'),      # R24: Routes 24 and 25 take the rules marked `north` below (every map with the flag takes them, the earlier maps without it keep theirs)
     'route25': dict(north=True),
     'route5': dict(north=True),       # V-1: Vermilion City and Routes 5, 6 and 11 take the same rules (hedge cards by cell, whole rocks, bridge heights)
     'vermilion': dict(north=True),
@@ -83,14 +117,17 @@ MAPS = {
     'route7': dict(north=True),
     'celadon': dict(north=True),
     'route16': dict(north=True),
-    'route17': dict(north=True, own_ground=True),   # the Cycling Road keeps Let's Go's own long downhill (its 8 ledge cells are one small step at the south end)
+    # R17: the model is flat (its road has no downhill): `own_ground` keeps the model's ground although its 8 ledge cells (row 158) get FireRed's drop.
+    # `lane`: the model's two fence lines are fitted onto FireRed's two rails and its length onto the map's own rows (lane_fit).
+    'route17': dict(north=True, own_ground=True, lane=True, lane_no_fence={(6, 137): _R17_RAIL_NO_FENCE, (18, 137): _R17_RAIL_NO_FENCE},
+                    lane_no_ground=_R17_NO_GROUND),
     'route18': dict(north=True),
     'fuchsia': dict(north=True),
     'route15': dict(north=True),
     'route14': dict(north=True),
     'route13': dict(north=True),
     'route12': dict(north=True),
-    'rock_tunnel_1f': dict(),          # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10)
+    'rock_tunnel_1f': dict(terraced=True),   # the caves of Route 10 (a cave: walls, no ground, no sky; SF-10); 1F has several floor levels: terraced (MC-10), as the kanto-rest floors
     'rock_tunnel_b1f': dict(),
     # Maps batch 1 (recipe 35): the Kanto rows Let's Go has and the table lacked. Their rows are `pending` in letsgo_roots.json until register_areas.py places them.
     'saffron': dict(north=True),
@@ -101,13 +138,29 @@ MAPS = {
     'safari_zone_east': dict(north=True),
     'safari_zone_north': dict(north=True),
     'safari_zone_west': dict(north=True),
+    # Maps batch 1b and 1c (scenery-kanto-rest): the rest of the Kanto maps Let's Go has a model of. The sea routes and Cinnabar take V-1's rules
+    # (`north`, as Routes 19 and 20); Route 21's one model (road021_00) draws both its maps, as town004_00 draws Cerulean and Route 24. The Seafoam
+    # floors (Let's Go's "before" floors, `_1`, where the currents run as in FireRed) and Cerulean Cave's three are caves like Rock Tunnel's (SF-10).
+    # kanto-rest-cave-floors-and-ladders: each of these floors has several levels, so each is terraced as Mt. Moon B2F is (MC-10): Let's Go's floor
+    # keeps its levels and is bent to the walk, never taken away for the game's fill (the rule-19 run counted 2,358 walkable cells on it).
+    'route21_north': dict(north=True),
+    'route21_south': dict(north=True),
+    'cinnabar_island': dict(north=True),
+    'seafoam_islands_1f': dict(terraced=True),
+    'seafoam_islands_b1f': dict(terraced=True),
+    'seafoam_islands_b2f': dict(terraced=True),
+    'seafoam_islands_b3f': dict(terraced=True),
+    'seafoam_islands_b4f': dict(terraced=True),
+    'cerulean_cave_1f': dict(terraced=True),
+    'cerulean_cave_2f': dict(terraced=True),
+    'cerulean_cave_b1f': dict(terraced=True),
     # S8 (0.17.1, the look of stretch 8): Route 23 and the Indigo Plateau's outside take V-1's rules (`north`); Victory Road's three floors are
     # caves like Rock Tunnel's (walls, no ground, no sky; SF-10). Their rows were placed by register_areas.py beside the shipped ones.
     'route23': dict(north=True),
     'indigo_plateau': dict(north=True),
     'victory_road_1f': dict(),
-    'victory_road_2f': dict(),
-    'victory_road_3f': dict(),
+    'victory_road_2f': dict(terraced=True),
+    'victory_road_3f': dict(terraced=True),
     'viridian': dict(),
     'pewter': dict(),
     'viridian_forest': dict(),
@@ -126,13 +179,34 @@ MAPS = {
 UPCOMING = {}
 
 
+@step_clock.startup('world()')
 def world():
     return register_areas.world()
+
+
+LADDERS_LEFT = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cave_ladders_left.json'), encoding='utf-8'))
+
+
+def floor_way(here, there):
+    """'up', 'down' or 'out' for a ladder from the floor `here` to `there`, by the floors' own names (B1F is below 1F; a map that is no floor is out)."""
+    def level(m):
+        hit = re.search(r'(?:^|_)(b?)(\d+)f$', m)
+        return None if hit is None else (-1 if hit.group(1) else 1) * int(hit.group(2))
+    a, b = level(here), level(there)
+    return 'out' if a is None or b is None else 'up' if b > a else 'down'
+
+
+def ladder_places(fm):
+    """MC-3 (kanto-rest-cave-floors-and-ladders): the warps of the cave map `fm` a ladder of its model stands on: [(cell, destination map)], each
+    a warp FireRed puts on a ladder cell (MB_LADDER), wherever it leads. A warp to another floor on a hole (MB_FALL_WARP), on the cell a fall
+    lands on or in a current is no ladder (Seafoam's floors: 16 of their 54 warps to another floor)."""
+    return [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if wp['map'] != fm['id'] and area_rules.is_ladder_cell(fm, *wp['at'])]
 
 
 FILL_KINDS = ('tree', 'sign', 'fence')      # the kinds of thing area_rules.fill takes from another model (and 'rock', from its boulders)
 
 
+@step_clock.startup('plan()')
 def plan():
     """{map id: [table rows]} in the table's order (the design's)."""
     out = {}
@@ -235,27 +309,87 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
-def blend_edges(fm, grid, res, residuals, rows=3):
-    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
-    nearest it, so no step is left at any seam."""
-    H, W = len(grid), len(grid[0])
+def blend_at(fm, residuals, x, z, rows=3):
+    """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
+    residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
+    from that edge in tiles; nothing at d >= rows. A point past the edge (d < 0: a piece that runs on beyond the map) takes d = 0, the
+    edge's own full residual, so the blend is continuous across the edge. blend_edges adds this to every sample of the height map; D-1016:
+    a ground piece's vertex in the band gets the same number."""
+    total = 0.0
     for c, cells in residuals:
         cells = sorted(cells)
-        def at(k):
-            # The residual along the edge, between the cells' middles (the end cells' beyond them).
-            if k <= cells[0][0]:
-                return cells[0][1]
+        d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
+        if d >= rows:
+            continue
+        k = x if c['direction'] in ('up', 'down') else z
+        # The residual along the edge, between the cells' middles (the end cells' beyond them).
+        if k <= cells[0][0]:
+            r = cells[0][1]
+        else:
+            r = cells[-1][1]
             for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
                 if k <= k1:
-                    return r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
-            return cells[-1][1]
+                    r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
+                    break
+        total += r * (1 - max(d, 0.0) / rows)
+    return total
+
+
+def blend_edges(fm, grid, res, residuals, rows=3):
+    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
+    nearest it, so no step is left at any seam (blend_at, one connection after the other, each rounded as it is added)."""
+    H, W = len(grid), len(grid[0])
+    for c, cells in residuals:
         for j in range(H):
             for i in range(W):
                 x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
-                if d < rows:
-                    r = at(x if c['direction'] in ('up', 'down') else z)
-                    grid[j][i] = round(grid[j][i] + r * (1 - d / rows), 3)
+                add = blend_at(fm, [(c, cells)], x, z, rows)
+                if add:
+                    grid[j][i] = round(grid[j][i] + add, 3)
+
+
+def ground_material(name, cave=False):
+    """D-1016: a ground, paving, grass or soil piece (the table of material kinds, letsgo_kinds.json; a cave's own rows first, as everywhere
+    else): not a cliff or rock, not a thing."""
+    return scenery_kinds.kind(name, cave) in ('ground', 'paving')
+
+
+def neighbour_ground_squares(fm, maps, made):
+    """D-1016 (a): where the map that holds a cell draws its ground. The squares (x0, x1, z0, z1; tile units, a cell's middle at a whole
+    number, so every side is a half) of the cells of each neighbour made BEFORE this map (`made`: its height file; R1) that the game draws
+    the ground of (every sample of the cell is a hole of the neighbour's own model, or the neighbour has no `holes`: all its ground is the
+    game's), put in this map's frame by the connection's offset. A neighbour that is not made, or whose cell has any sample of its own
+    model's ground, gives no square there: this map's piece stays, so the cut opens no hole. Cells that touch are joined into rectangles."""
+    wa, ha = len(fm['tiles'][0]), len(fm['tiles'])
+    cells = set()
+    for c in fm['connections']:
+        nb = made.get(c['map'])
+        if nb is None:
+            continue
+        wb, hb = len(maps[c['map']]['tiles'][0]), len(maps[c['map']]['tiles'])
+        res, holes, off = nb['res'], nb.get('holes'), c['offset']
+        for zb in range(hb):
+            for xb in range(wb):
+                if holes and not all(holes[zb * res + q][xb * res + p] == '1' for q in range(res) for p in range(res)):
+                    continue
+                cells.add({'down': (xb + off, ha + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (wa + xb, zb + off)}[c['direction']])
+    rows = {}
+    for x, z in sorted(cells, key=lambda q: (q[1], q[0])):
+        runs = rows.setdefault(z, [])
+        if runs and runs[-1][1] == x - 1:
+            runs[-1][1] = x
+        else:
+            runs.append([x, x])
+    out = []       # (x0, x1, z0, z1) in cells, the last row open to grow
+    for z in sorted(rows):
+        for x0, x1 in rows[z]:
+            for sq in out:
+                if sq[0] == x0 and sq[1] == x1 and sq[3] == z - 1:
+                    sq[3] = z
+                    break
+            else:
+                out.append([x0, x1, z, z])
+    return [(x0 - 0.5, x1 + 0.5, z0 - 0.5, z1 + 0.5) for x0, x1, z0, z1 in out]
 
 
 RISER_LIMIT = 0.3    # the walk's own pop (a step it cannot climb): two walkable neighbours further apart than this are a riser
@@ -428,18 +562,35 @@ def terrace_ground(fm, grid, res):
     """MC-10: the walking height of a map whose floor has several levels, as one smooth function: between the centres of cells one walks on
     it is the straight line from one centre's height to the next (a drop of a level becomes a ramp over the cell, never a step within
     a quarter tile); beside a cell it is that cell's. Returns (height(x, z) or None where no walkable cell is near, weight(x, z)): the
-    weight is 1 over a walkable cell and fades to 0 over 0.75 tile into the wall beside it (the part of the rock that is bent with it)."""
+    weight is 1 over a walkable cell and fades to 0 over 0.75 tile into the wall beside it (the part of the rock that is bent with it),
+    node {cell: height}, and foot(x, z): the floor sample of a cell one walks on nearest the point, where a point over the wall takes
+    the floor's change from (None with no such cell round it).
+    Receipts 12-06 #6 (C3c, C28): a point over a cell one walks on takes only the centres that cell joins (no_step_pairs): two cells a
+    one-way wall stands between are a cliff, never one ramp. Blended across it, Mt. Moon B2F's upper floor was bent down over its rim
+    and the lower floor up into a bank too low to read as a wall."""
     tiles = fm['tiles']
     H, W = len(tiles), len(tiles[0])
     node = {(x, z): terrain.sample(res, grid, x, z) for z in range(H) for x in range(W)
             if tiles[z][x] not in 'XWL' and area_rules.walkable(fm, x, z)}
+    apart = no_step_pairs(fm)
+
+    def side(a, b):
+        return a in node and b in node and frozenset((a, b)) not in apart
+
+    def joined(a, b):
+        """Cells `a` and `b` of one bilinear patch are one floor: the same cell, side by side with a step between them, or corner to
+        corner through a cell of the patch each of them steps to."""
+        if a == b or abs(a[0] - b[0]) + abs(a[1] - b[1]) == 1:
+            return a == b or side(a, b)
+        return any(side(a, m) and side(m, b) for m in ((b[0], a[1]), (a[0], b[1])))
 
     def height(x, z):
         i0, j0 = int(math.floor(x)), int(math.floor(z))
         fx, fz = x - i0, z - j0
+        home = (int(math.floor(x + 0.5)), int(math.floor(z + 0.5)))
         num = den = 0.0
         for (i, j, wgt) in ((i0, j0, (1 - fx) * (1 - fz)), (i0 + 1, j0, fx * (1 - fz)), (i0, j0 + 1, (1 - fx) * fz), (i0 + 1, j0 + 1, fx * fz)):
-            if wgt > 0 and (i, j) in node:
+            if wgt > 0 and (i, j) in node and (home not in node or joined(home, (i, j))):
                 num += node[(i, j)] * wgt
                 den += wgt
         return num / den if den > 1e-9 else None
@@ -455,7 +606,22 @@ def terrace_ground(fm, grid, res):
                     best = min(best, math.hypot(ex, ez))
         return max(0.0, 1.0 - best / 0.75)
 
-    return height, weight, node
+    inner = 0.5 - 0.5 / res      # a cell's outermost floor samples stand half a sample inside its edge
+
+    def foot(x, z):
+        cx, cz = int(math.floor(x + 0.5)), int(math.floor(z + 0.5))
+        best = None
+        for dx in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                c = (cx + dx, cz + dz)
+                if c in node:
+                    fx, fz = min(max(x, c[0] - inner), c[0] + inner), min(max(z, c[1] - inner), c[1] + inner)
+                    d = math.hypot(x - fx, z - fz)
+                    if best is None or d < best[0]:
+                        best = (d, fx, fz)
+        return None if best is None else (best[1], best[2])
+
+    return height, weight, node, foot
 
 
 def level_walkable(fm, grid, res, cap=CENTRE_STEP, log=print):
@@ -533,26 +699,102 @@ def _level_once(fm, grid, res, cap, log, free=()):
     return len(delta)
 
 
-LEDGE_DROPS = {0x38: (1, 0), 0x39: (-1, 0), 0x3a: (0, -1), 0x3b: (0, 1)}  # world_fill.rs ledge_drop: the way each is jumped
 LEDGE_STEP = 0.5   # FireRed's ledge: one step of half a tile (terrain.firered_ground), the drop the game's lip sits on
-LEDGE_MIN = 0.45   # a drop under this is no ledge (world_gaps_report's check)
+
+
+def ledge_cells(fm):
+    """R24: [(x, z, d)] for every ledge cell of FireRed's that has a jump behaviour."""
+    w = len(fm['tiles'][0])
+    return [(x, z, LEDGE_DROPS[fm['behaviors'][z * w + x]]) for x, z in sorted(area_rules.cells_of(fm, 'L')) if fm['behaviors'][z * w + x] in LEDGE_DROPS]
+
+
+CELL_HALF = 0.5    # a cell is centred on its whole coordinates: it spans half a cell either side of its middle
+
+
+def in_ledge_jump(cells, px, pz):
+    """R24 (F3): whether a point lies between a ledge cell's middle and the middle of the cell it is jumped onto (along the jump 0 to 1,
+    across it within the cell's own width: CELL_HALF either side)."""
+    for x, z, d in cells:
+        along = (px - x) * d[0] + (pz - z) * d[1]
+        across = abs((px - x) * d[1]) + abs((pz - z) * d[0])
+        if 0.0 <= along <= 1.0 and across <= CELL_HALF:
+            return True
+    return False
+
+
+def ledge_drops(fm, res, grid):
+    """R24: {(x, z): (the ground at the ledge cell's middle, at the middle of the cell it is jumped onto)} for every ledge cell (`ledge_cells`)."""
+    return {(x, z): (terrain.sample(res, grid, x, z), terrain.sample(res, grid, x + d[0], z + d[1])) for x, z, d in ledge_cells(fm)}
+
+
+def log_ledges(fm, before, after, log=print):
+    """R24: the ledge census of a map: how many ledge cells the ground fell across before the ledge rule, and how many after it; with
+    FR3D_LEDGE_TABLE set, every ledge cell with its drop before and after (the table the review reads, gentle slopes included)."""
+    fell = lambda hl: sum(1 for h, l in hl.values() if h > l)
+    log(f"{fm['id']}: ledge census: {len(before)} ledge cell(s), the model's ground fell across {fell(before)} of them; after the ledge rule {fell(after)} fall")
+    if os.environ.get('FR3D_LEDGE_TABLE'):
+        for c in sorted(before):
+            log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
+# Where a ledge's top and foot are read, this far toward the drop from the cell's centre: world_gaps_report.py's ledges() (0.3 and
+# 0.7); a town's raised ledge (ledge_ground, D-740) is built to read as a ledge there. They place the ridge; no ledge is judged by them (R24). The game's lip on Let's Go ground reads its top at the same 0.3 (presentation.rs spawn_ledge_lips: `edge - 0.2` with the
+# front at the jump edge 0.5) and its foot at 0.8 (`edge + 0.3`).
+LEDGE_TOP_AT, LEDGE_FOOT_AT = 0.3, 0.7
+RIDGE_END = 0.35   # D-740: the kit's raised ledge slopes down to the ground over this much at a run's open end (world_fill.rs KIT_RIDGE_END)
+LIP_MIN_DROP = 0.2  # the least fall the game draws a ledge's lip over (presentation.rs LIP_MIN_DROP): a fall the game reads as a step
 
 
 def ledge_ground(fm, grid, res, log=print):
-    """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell whose jump edge the ground
-    does not step across by LEDGE_MIN gets FireRed's drop there: the high side's height (the one the cell before it,
+    """S-2: the ground source is chosen per ledge, not per map. Every FireRed ledge cell (`ledge_cells`) the ground
+    does not fall across (`ledge_stepped`) gets FireRed's drop there: the high side's height (the one the cell before it,
     on the high side, has) up to the cell's jump edge and LEDGE_STEP lower beyond, on the cell and one cell round it (full inside
-    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed."""
+    the cell and the half cell round it, blended out to the ground that was there at the cell's far edge). Changes `grid` in place; returns the cells changed.
+    D-740: in a town the ground beyond a ledge is not lower (lowering it near the ledge alone left a pit, Cerulean's "brown open boxes"): the
+    ledge cell itself is the kit's raised ledge (world_fill.rs kit_ridge, D-360) on the ground, rising over its depth from the upper side to
+    LEDGE_STEP above the ground at its foot (LEDGE_FOOT_AT, where the importer and world_gaps_report read a ledge's foot; on a slope down
+    the game's lip reads lower ground still, at 0.8) where the game reads a ledge's top (LEDGE_TOP_AT), flat from there to the jump edge where the game
+    draws the lip on Let's Go ground, sloping down over RIDGE_END at an open end of its run (a run is the built cells of one drop side by
+    side). (The kit's own ridge reaches its top at KIT_LEDGE_FRONT 0.4 because its lip stands there; on Let's Go ground the lip stands at
+    the jump edge and reads its height at LEDGE_TOP_AT, so the ridge is whole there and the lip sits on it.)
+    #755 (review 12-08): a town's ledge cell is built only where Let's Go's model has no step of its own (`model_steps`: the ground falls
+    from where one stands before the jump to where one lands). Cerulean's model steps a quarter cell
+    inside the upper cell, before the game's reading points, and a ridge built there stood a second ledge past a trench. A ridge that is
+    built rises from no lower than the upper cell's ground, and the front half of the upper cell is filled up to that ground where the model
+    falls below it there, so nothing dips between where one stands and the ridge. Those two (the ledge cell and the upper cell's front
+    half) are the only cells a town's ledge changes."""
     w, hh = len(fm['tiles'][0]), len(fm['tiles'])
-    todo = []
-    for z, row in enumerate(fm['tiles']):
-        for x, ch in enumerate(row):
-            d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
-            if d and terrain.sample(res, grid, x + 0.3 * d[0], z + 0.3 * d[1]) - terrain.sample(res, grid, x + 0.7 * d[0], z + 0.7 * d[1]) < LEDGE_MIN:
-                todo.append((x, z, d))
+    todo = [(x, z, d) for x, z, d in ledge_cells(fm) if not ledge_stepped(res, grid, x, z, d)]      # R24 (F2): the one rule, whole jump, every map
     if not todo:
         return 0
     old = [row[:] for row in grid]
+    if town(fm):
+        own =[(x, z) for x, z, d in todo if model_steps(old, res, x, z, d)]
+        todo = [(x, z, d) for x, z, d in todo if (x, z) not in own]
+        # A run is the built cells of one drop side by side: a neighbour that is the model's own step keeps the model's ground, so a built
+        # cell beside it ends there as at an open end (sloping down over RIDGE_END), not at full height (a sheer half-tile face).
+        built = {(x, z): d for x, z, d in todo}
+        for x, z, d in todo:
+            high = terrain.sample(res, old, x - d[0], z - d[1])        # where one stands before the jump: the upper cell's centre
+            a = (abs(d[1]), abs(d[0]))      # along the run
+            open_lo, open_hi = built.get((x - a[0], z - a[1])) != d, built.get((x + a[0], z + a[1])) != d
+            for j in range(max(0, int((z - 1.5) * res)), min(hh * res - 1, int((z + 1.5) * res)) + 1):
+                pz = (j + 0.5) / res - 0.5
+                for i in range(max(0, int((x - 1.5) * res)), min(w * res - 1, int((x + 1.5) * res)) + 1):
+                    px = (i + 0.5) / res - 0.5
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    if not (abs(u) < 0.5 and -1.0 < along < 0.5):
+                        continue
+                    rise = min(1.0, max(0.0, (along + 0.5) / (LEDGE_TOP_AT + 0.5)))
+                    lo = min(1.0, (u + 0.5) / RIDGE_END) if open_lo else 1.0
+                    hi = min(1.0, (0.5 - u) / RIDGE_END) if open_hi else 1.0
+                    low = terrain.sample(res, old, px + d[0] * (LEDGE_FOOT_AT - along), pz + d[1] * (LEDGE_FOOT_AT - along))
+                    base = max(old[j][i], high)
+                    top = max(base, low + LEDGE_STEP)
+                    lift = base + (top - base) * rise - old[j][i]
+                    grid[j][i] = round(old[j][i] + lift * max(0.0, min(lo, hi)), 3)
+        log(f"{fm['id']}: {len(todo)} ledge cell(s) the ground did not step at are the kit's raised ledge (a town, D-740); "
+            f"{len(own)} are the model's own step, left as it is (#755)")
+        return len(todo)
     best = {}
     for x, z, d in todo:
         high = terrain.sample(res, old, x - d[0], z - d[1])
@@ -727,32 +969,16 @@ def water_on_tiles(tri, wet):
     return False
 
 
-def fills_on_ways(fm, ground, ways, other_tris, fill_tris, fill_cells):
+def fills_on_ways(fm, ground, ways, other_tris, fill_tris):
     """S-3, measured as drawn: the fills to drop so that none stands on a cell one walks on or covers a way in. A cell
     is covered when half or more of its samples hold geometry between HIGH and head height (any height above HIGH on a
     way in), counting the other scenes' things as they are drawn; of the fills that reach into it the one with the most
     samples goes first, until no cell is covered by a fill. Door cells (where a building stands) are not counted.
-    `fill_tris`: [(triangle)] of the fills' scene; `fill_cells`: {(x, z)} of the cells the fills stand on.
-    Returns the set of fill cells to drop."""
+    `fill_tris`: [(cell, triangle)] of the fills' scene, each triangle with the cell of the fill that emitted it (`fill_triangles`): a
+    fill owns the triangles it emitted, whichever cell they stand over. Returns the set of fill cells to drop."""
     SUB = world_fit.SUB
     half = SUB * SUB / 2
     doors = {tuple(wp['at']) for wp in fm.get('warps', [])}
-    near = {}
-
-    def owner(cx, cz):
-        key = (round(cx), round(cz))
-        if key not in near:
-            best = None
-            for dx in range(-2, 3):
-                for dz in range(-2, 3):
-                    c = (key[0] + dx, key[1] + dz)
-                    if c in fill_cells:
-                        d = (c[0] - cx) ** 2 + (c[1] - cz) ** 2
-                        if best is None or d < best[0]:
-                            best = (d, c)
-            near[key] = best[1] if best else None
-        return near[key]
-
     low, far = {}, {}
     def add(tri, who):
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
@@ -764,8 +990,8 @@ def fills_on_ways(fm, ground, ways, other_tris, fill_tris, fill_cells):
                     table.setdefault(c, {}).setdefault((sx, sz), set()).add(who)
     for tri in other_tris:
         add(tri, None)
-    for tri in fill_tris:
-        add(tri, owner(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+    for cell, tri in fill_tris:
+        add(tri, tuple(cell))
     dropped = set()
     while True:
         worst = None
@@ -814,13 +1040,14 @@ _THING_TRIS = {}
 
 def fill_triangles(sources, cave):
     """The standing triangles of every fill as the merged scene would hold them: each thing's own file (read once in a run)
-    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin)."""
+    at each place (x, y, z, scale) it is put at (glb_merge.merge moves it by that point, scaled about its origin). [(the fill's cell (x, z),
+    triangle)]: a place is the middle of its fill's cell."""
     out = []
     for tmp, places in sources:
         if tmp not in _THING_TRIS:
             _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
         for x, y, z, k in places:
-            out += [[(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri] for tri in _THING_TRIS[tmp]]
+            out += [((round(x), round(z)), [(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri]) for tri in _THING_TRIS[tmp]]
     return out
 
 
@@ -874,12 +1101,47 @@ def join_heights(models, res, w, h, rows=3):
     return grid
 
 
+def ledge_trenches(fm, grid, res):
+    """#755: the ledge cells where the ground dips and rises again before the jump edge. Along every line of samples toward the drop, from the
+    upper cell's centre to the cell's jump edge, a low sample below the ground one stands on (the upper cell's centre, where FireRed stands
+    the player) with ground above it again further on: a fall and a rise. Its depth is the smaller of the two. A depth of LIP_MIN_DROP or
+    more is a trench: the game reads a fall that deep as a step (presentation.rs LIP_MIN_DROP, the least fall it draws a ledge's lip over), so
+    the ground steps down and up again before the jump edge, a second ledge stood past the first (the 7ffee1a Cerulean import: 10 cells, 0.43
+    to 0.51 deep). The kit's raised ledge of a town (D-740) rises from the ground one stands on with no fall before it, and is no trench.
+    Returns [(x, z, depth)] (the deepest per cell, in tiles); none on a good import."""
+    w = len(fm['tiles'][0])
+    rows, cols = len(grid), len(grid[0])
+    out = []
+    for z, row in enumerate(fm['tiles']):
+        for x, ch in enumerate(row):
+            d = LEDGE_DROPS.get(fm['behaviors'][z * w + x]) if ch == 'L' else None
+            if not d:
+                continue
+            a = (abs(d[1]), abs(d[0]))
+            stand = terrain.sample(res, grid, x - d[0], z - d[1])
+            lines = {}
+            for j in range(max(0, int((z - 1.5) * res)), min(rows - 1, int((z + 1.5) * res)) + 1):
+                for i in range(max(0, int((x - 1.5) * res)), min(cols - 1, int((x + 1.5) * res)) + 1):
+                    px, pz = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+                    along = (px - x) * d[0] + (pz - z) * d[1]
+                    u = (px - x) * a[0] + (pz - z) * a[1]
+                    if abs(u) < 0.5 and -1.0 <= along <= 0.5:
+                        lines.setdefault(round(u, 6), []).append((along, grid[j][i]))
+            worst = 0.0
+            for samples in lines.values():
+                hs = [g for _, g in sorted(samples)]
+                for k in range(len(hs) - 1):
+                    worst = max(worst, min(stand - hs[k], max(hs[k + 1:]) - hs[k]))
+            if worst >= LIP_MIN_DROP:
+                out.append((x, z, round(worst, 3)))
+    return out
+
+
 def ledges_unstepped(fm, res, grid):
-    """How many of FireRed's ledge cells the model's ground does not step down across (a quarter cell or more from
-    the cell's north part to its south part), and how many ledge cells there are."""
-    cells = sorted(area_rules.cells_of(fm, 'L'))
-    flat = sum(1 for x, z in cells if terrain.sample(res, grid, x, z - 0.4) - terrain.sample(res, grid, x, z + 0.4) < 0.25)
-    return flat, len(cells)
+    """How many of FireRed's ledge cells the model's ground does not fall across (`ledge_stepped`: each in its own jump direction, across its
+    whole jump), and how many ledge cells there are (R24 F1, every map)."""
+    cells = ledge_cells(fm)
+    return sum(1 for x, z, d in cells if not ledge_stepped(res, grid, x, z, d)), len(cells)
 
 
 _BUILDINGS = {}
@@ -887,6 +1149,36 @@ _BUILDINGS = {}
 # are two buildings, whatever their walls touch (a Cerulean house beside the Pokemon Center was one building with it, drawn on the
 # house's door, and the Center's own door stood a cell off its warp).
 _DOOR_MAPS = {}
+
+
+def reset_map_state():
+    """What one map's import keeps in this process for its own pass 1 to pass 2 (the doors' places and the buildings gathered from them) is the map's own:
+    emptied when a map begins, so a map's buildings never depend on which maps this process made before it (R1; the doors a model's record held from an earlier
+    map made a later map cut a building between doors that, alone, it left whole)."""
+    _DOOR_MAPS.clear()
+    _BUILDINGS.clear()
+
+
+def reset_process_state(models, made, mid, out):
+    """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
+    the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
+    the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
+    Run after every map made by import_map (the plan's maps and the Sevii islands), so the maps of one process never depend on one another,
+    whatever FR3D_LETSGO_FIELD_PART_SIZE is."""
+    reset_map_state()
+    models.cache.clear()
+    _AREA_THINGS.clear()
+    _AREA_GROUND.clear()
+    _THING_TRIS.clear()
+    gf2glb._FITTED.clear()
+    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+        cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
+    # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
+    with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
+        made[mid] = json.load(f)
+    gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
+
+
 DOOR_OFF = 0.1     # a placed door's middle may stand this far (cells) from its warp cell along the wall
 
 
@@ -896,11 +1188,18 @@ def door_key(rec, door):
 
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
-    parts = [p for p in models.aparts(rec) if p['key'] in building_of(models, rec, door)]
+    parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
     if not parts:
         return float('inf')
     return ((max(p['bbox'][1] for p in parts) - min(p['bbox'][0] for p in parts)) *
             (max(p['bbox'][3] for p in parts) - min(p['bbox'][2] for p in parts)))
+
+
+def building_node(part):
+    """The node a part's building hangs under in the model: the first two names of its path when a third names the part itself
+    ('town011_00_obj/bldg_kakutou/kakutou_roof' -> 'town011_00_obj/bldg_kakutou'); None for a part directly under the model's object node."""
+    names = (part.get('path') or '').split('/')
+    return '/'.join(names[:2]) if len(names) >= 3 else None
 
 
 def building_of(models, rec, door):
@@ -909,11 +1208,16 @@ def building_of(models, rec, door):
     key = (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
     if key in _BUILDINGS:
         return _BUILDINGS[key][1]
-    parts = [p for p in models.aparts(rec) if p['kind'] in ('building', 'door')]
+    parts = [p for p in models.boxes(rec) if p['kind'] in ('building', 'door')]
     seed = set(door.get('parts', []))
     x0, x1, z0, z1 = door['bbox']
     box = [x0 - 0.3, x1 + 0.3, z0 - 0.3, z1 + 0.3]
-    keep = {p['key'] for p in parts if p['key'] in seed or (p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
+    # The model names its buildings: the parts of one building hang under one node of their own ('town011_00_obj/bldg_kakutou/kakutou_roof', _body,
+    # _wall, _glass). A part under a building node that is not the door's own is another building, whatever its box touches (Saffron's dojo
+    # stands against the gym).
+    own_nodes = {building_node(p) for p in parts if p['key'] in seed} - {None}
+    other = lambda p: bool(own_nodes) and building_node(p) is not None and building_node(p) not in own_nodes
+    keep = {p['key'] for p in parts if p['key'] in seed or (not other(p) and p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
                                                              p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2])}
     gap = 0.1
     grown = True
@@ -921,7 +1225,7 @@ def building_of(models, rec, door):
         grown = False
         boxes = [p['bbox'] for p in parts if p['key'] in keep]
         for p in parts:
-            if p['key'] in keep:
+            if p['key'] in keep or other(p):
                 continue
             b = p['bbox']
             if any(b[0] <= o[1] + gap and b[1] >= o[0] - gap and b[2] <= o[3] + gap and b[3] >= o[2] - gap for o in boxes):
@@ -975,14 +1279,36 @@ def mislabelled(buildings):
     return [b for b in buildings if b.get('wall') and ((b['kind'] in heavy) != (b['wall'] in heavy) or (b['wall'] in ('gym',) and b['kind'] != 'gym'))]
 
 
+HEAVY = ('m', 'placed', 'wparts', 'aparts')     # the fields of a model record made from its vertices: most of a run's memory
+
+
+class ModelRecord(dict):
+    """A model record (Models.get). Models.lighten drops its HEAVY fields; asking for one then reads them again from the game's
+    file, the same as the first read made them (the record itself, its doors and its file in the work folder stay)."""
+
+    def __missing__(self, key):
+        if key in ('tmp', 'texdir'):      # a record handed over with the door table (Models.stand_in): its file and pictures are made when first asked for
+            self.models.realise(self)
+            return dict.__getitem__(self, key)
+        if key not in HEAVY:
+            raise KeyError(key)
+        if key == 'aparts':
+            return self.models.aparts(self)
+        self.models.load(self)
+        return dict.__getitem__(self, key)
+
+
 class Models:
-    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors."""
+    """Every model read in a run, loaded once: the model, its file in the work folder, its parts and doors. A model read only as
+    a stand-in's door (candidates) is kept light: its doors and the boxes of its parts, its vertices read again only if it is drawn."""
 
     def __init__(self, romfs, work):
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
+    @step_clock.startup('texture export')
     def texdir(self, area):
         d = os.path.join(self.work, 'tex', area)
         if not os.path.isdir(d):
@@ -991,26 +1317,97 @@ class Models:
                     bntx.export(data, d)
         return d
 
-    def get(self, area, name, root):
-        key = (area, name, root)
+    def get(self, area, name, root, lane=None, log=print):
+        """`lane` (R17): the FireRed map a lane map's model is fitted to (lane_fit): the model is loaded as always, then moved onto that map's
+        rails and rows (in `load`, so a model read again after it was lightened is fitted the same), and every reader of its positions sees the moved ones."""
+        key = (area, name, root, lane['id'] if lane else None)
         if key not in self.cache:
-            files = gfpak.read(os.path.join(self.field, area, name + '.gfpak'))
-            mdl = max(files, key=lambda f: len(f[1]))[1]
-            tmp = os.path.join(self.work, name + '.gfbmdl')
-            open(tmp, 'wb').write(mdl)
-            m = gfbmdl.load(mdl)
-            wparts = world_fit.parts(m, root, gf2glb.decode_vertices)
-            self.cache[key] = dict(area=area, name=name, m=m, tmp=tmp, root=root, wparts=wparts,
-                                   doors=world_fit.doors(wparts), texdir=self.texdir(area))
-            # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in self.cache[key]['doors']:
-                d['kind'] = wall_kind(d, self.aparts(self.cache[key]))
+            rec = ModelRecord(area=area, name=name, root=root, lane_map=lane, lane_log=log, lane=None,
+                              tmp=os.path.join(self.work, name + ('.lane-%s' % lane['id'] if lane else '') + '.gfbmdl'))
+            rec.models = self
+            mdl = self.load(rec)
+            open(rec['tmp'], 'wb').write(mdl)
+            rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
+            self.cache[key] = rec
+            self.door_kinds(rec)
         return self.cache[key]
+
+    def door_kinds(self, rec):
+        """A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls."""
+        for d in rec['doors']:
+            d['kind'] = wall_kind(d, self.aparts(rec))
+
+    def doors_of(self, area, name, root):
+        """What `get` then `lighten` leave of a model for a stand-in candidate, made without keeping the model, its file or its pictures:
+        {'doors': the doors with their kinds, 'boxes': the boxes of its parts, None when it has no door}."""
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None)
+        rec.models = self
+        self.load(rec)
+        rec['doors'] = world_fit.doors(rec['wparts'])
+        self.door_kinds(rec)
+        return dict(doors=rec['doors'], boxes=self.boxes(rec) if rec['doors'] else None)
+
+    def stand_in(self, area, name, root):
+        """`get` for a model read only as a stand-in's door (candidates): when the door table was handed over, a record made from it, with
+        no model read; its file and pictures, and its vertices, are made when something asks for them (what a drawn building needs)."""
+        key = (area, name, root, None)
+        if self.handed is None or key in self.cache:
+            return self.get(area, name, root)
+        if key[:3] not in self.handed:
+            raise KeyError('the model %s/%s at %s is not in the door table handed over by this run' % (area, name, root))
+        h = self.handed[key[:3]]
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None, doors=h['doors'])
+        rec.models = self
+        if h['boxes'] is not None:
+            rec['boxes'] = h['boxes']
+        self.cache[key] = rec
+        return rec
+
+    def realise(self, rec):
+        """The file in the work folder and the pictures of a record made by stand_in, as `get` makes them."""
+        rec['tmp'] = os.path.join(self.work, rec['name'] + '.gfbmdl')
+        open(rec['tmp'], 'wb').write(self.load(rec))
+        rec['texdir'] = self.texdir(rec['area'])
+
+    def load(self, rec):
+        """Read a record's model from the game's file: its m, placed and wparts. Returns the model file's bytes."""
+        files = gfpak.read(os.path.join(self.field, rec['area'], rec['name'] + '.gfpak'))
+        mdl = max(files, key=lambda f: len(f[1]))[1]
+        m = gfbmdl.load(mdl)
+        if rec['lane_map']:
+            # R17: a lane map's model is moved onto FireRed's rails and rows (lane_fit); gf2glb keeps the moved model for its file.
+            lane_map, first = rec['lane_map'], rec['lane'] is None
+            aparts = area_rules.model_parts(m, rec['root'], False, gf2glb.decode_vertices)
+            moved, fit_info = lane_fit.fit(m, rec['root'], gf2glb.decode_vertices, lane_map, aparts, area_rules.walkable, rec['lane_log'] if first else (lambda *_: None))
+            m = dict(m, meshes=[dict(mesh, _pos=moved[i]) if i in moved else mesh for i, mesh in enumerate(m['meshes'])])
+            gf2glb._FITTED[rec['tmp']] = m
+            rec['lane'] = fit_info
+        placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
+        rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
+        return mdl
+
+    def light(self, rec):
+        """Whether a record holds none of its HEAVY fields (lightened)."""
+        return not any(k in rec for k in HEAVY)
+
+    def lighten(self, rec):
+        """Drop a record's HEAVY fields (read again when asked for). The boxes of its parts are kept first when it has a door:
+        building_of and building_area read only them, for every stand-in candidate."""
+        if rec['doors']:
+            self.boxes(rec)
+        for k in HEAVY:
+            rec.pop(k, None)
+
+    def boxes(self, rec):
+        """The key, kind and bbox of each of the model's parts (aparts), in order."""
+        if 'boxes' not in rec:
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec)]
+        return rec['boxes']
 
     def aparts(self, rec):
         """The model's parts with their own triangles (area_rules.model_parts), at its root."""
         if 'aparts' not in rec:
-            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices)
+            rec['aparts'] = area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'])
         return rec['aparts']
 
 
@@ -1020,6 +1417,7 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
+@step_clock.startup('candidates')
 def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
     the doors of the entry's kind in the map's own models (unpaired ones first), then in the same area's models, then
@@ -1042,8 +1440,14 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
-                rec = models.get(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
+                fresh = ckey not in models.cache
+                rec = models.stand_in(*ckey)
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
+                if fresh:
+                    # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
+                    # model of the table held whole was most of Route 23's 6.7 GiB.)
+                    models.lighten(rec)
     seen, res = set(), []
     for c in out:
         rec, d = c[0], c[1]
@@ -1112,6 +1516,67 @@ def fence_off(parts, keep, src, dst, k, ground, fm, free):
     return out
 
 
+OUTWARD = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}   # the way a door of each opening faces, in model (x, z)
+
+
+def alcove_depth(fm, cells, opening):
+    """R1: how many rows deep FireRed's own front stands behind the face of an entry: from the entry's row inwards (away from the way its door faces),
+    a row is an alcove while the cells on both sides of the entry's cells in it are walkable (Route 2's gates: two door cells with a walkable cell each
+    side); 0 for a door in its building's front (a house: walls beside it). The alcove stands in front of FireRed's building: the cells one row in from
+    the entry's cells are that building (inside the map, not walkable). A door facing the other way faces away from FireRed's building at this entry
+    and stands in no alcove: 0 (12-08 census: Route 16's west gate, a door facing right, walked 19 rows of open route and was placed 19 cells off)."""
+    if opening not in OUTWARD or not cells:
+        return 0
+    ox, oz = OUTWARD[opening]
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    if not all(0 <= x - ox < w and 0 <= z - oz < h and not area_rules.walkable(fm, x - ox, z - oz) for x, z in cells):
+        return 0
+    px, pz = abs(oz), abs(ox)            # along the front
+    first = min(cells, key=lambda c: c[0] * px + c[1] * pz)
+    last = max(cells, key=lambda c: c[0] * px + c[1] * pz)
+    depth = 0
+    while area_rules.walkable(fm, first[0] - px - ox * depth, first[1] - pz - oz * depth) and \
+            area_rules.walkable(fm, last[0] + px - ox * depth, last[1] + pz - oz * depth):
+        depth += 1
+    return depth
+
+
+def door_recess(parts, src, door):
+    """R1 (receipts 12-06 #7): how far the WALLS of a building stand in front of its door's slab, along the way the door faces (model units): the door
+    is set back in them (Route 2's gates: the door is half a cell behind the front of the wings). A porch or steps that lie wholly outside the door's
+    wall (`beyond_door`), and any part that hangs above the building's floor (a canopy), are no wall. 0 for a door that is the front of its building."""
+    if door['opening'] not in OUTWARD:      # a door that faces no way has no front to recess from
+        return 0.0
+    ox, oz = OUTWARD[door['opening']]
+    low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
+    # the walls are the parts that stand on the building's floor (their lowest vertex is the building's lowest): a canopy, an eave or a lamp over the door hangs above it
+    walls = [p for p in parts if not beyond_door(p, door, 0.0) and min(v[1] for _, tri in p['tris'] for v in tri) == low]
+    if not walls:
+        return 0.0
+    if oz:
+        far = min(p['bbox'][2] for p in walls) if oz < 0 else max(p['bbox'][3] for p in walls)
+        return max(0.0, (far - src[1]) * oz)
+    far = min(p['bbox'][0] for p in walls) if ox < 0 else max(p['bbox'][1] for p in walls)
+    return max(0.0, (far - src[0]) * ox)
+
+
+def blocked_missing(cover, blocked, box):
+    """Cells FireRed blocks inside `box` ((x0, z0, x1, z1), both ends included) that `cover` leaves bare."""
+    x0, z0, x1, z1 = box
+    return sum(1 for c in blocked if x0 <= c[0] <= x1 and z0 <= c[1] <= z1 and tuple(c) not in cover)
+
+
+def choose_by_cover(fits, blocked):
+    """Door candidates that fit an entry (no cell one walks on under their walls): the one whose cover leaves the fewest of FireRed's blocked
+    cells bare, within the box round every fitting cover; the order of the candidates is only the last tie-break, so the pick is the same
+    whichever order a run met them in. `fits` is [(order, cover (set of cells), item)]; `blocked` the cells FireRed blocks. Returns the item."""
+    cells = [c for _, cover, _ in fits for c in cover]
+    if not cells:
+        return min(fits, key=lambda f: f[0])[2]
+    box = (min(c[0] for c in cells), min(c[1] for c in cells), max(c[0] for c in cells), max(c[1] for c in cells))
+    return min(fits, key=lambda f: (blocked_missing(f[1], blocked, box), f[0]))[2]
+
+
 def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
@@ -1122,6 +1587,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     15% about its door face (the door and its face never move: area_rules.pinned_axes), and a building that still covers such a cell is NOT kept:
     None, the kind's stand-in for that building alone (never cut). The cells of a door or warp are never counted. Each outcome is logged."""
     own = bool(cands) and cands[0][2:3] == ('own',)
+    entry0_cells = [tuple(c) for c in entry['cells']]
     if landmark(entry) and own:
         cands = cands[:1]
     def order():
@@ -1131,25 +1597,53 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             yield from sorted(cands[1:], key=lambda c: building_area(models, c[0], c[1]))
         else:
             yield from cands[1:]
-    tried, best, pin_best = [], None, None
+    best, pin_best = None, None
+    light = []      # a candidate's model read here alone: its vertices are let go once the next candidate is taken up (every candidate that fits is now judged, not the first met)
+    fits = []      # [(order, cover, placement)]: every candidate that fits; the pick is `choose_by_cover`'s, not the first
+    alcoves = {}      # R1: FireRed's alcove depth in front of this entry, per way a door faces (the entry's own cells, before any are added below)
     if pinned:
         free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
-    for cand in order():
+    def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
+        parts_f = [p for p in models.aparts(item['rec']) if p['key'] in item['keep']]
+        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
+
+    for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
+        while light:
+            models.lighten(light.pop())
+        if 'aparts' not in rec:
+            light.append(rec)
         keep = building_of(models, rec, d)
         parts = [p for p in models.aparts(rec) if p['key'] in keep]
         if not parts:
             continue
         src = world_fit.door_face(d)
-        dst = world_fit.tile_face(entry['at'], d['opening'])
-        tried.append((rec, d, keep, parts, src, dst))
+        dst = world_fit.entry_face(entry, d['opening'])
+        # R1: a building is placed by the FRONT of its walls, and that front stands on FireRed's front: the entry's face, moved in by the rows of
+        # FireRed's alcove before the door (Route 2's gates: one row, the door cells with a walkable cell each side; a house: none). The model's own
+        # numbers say where its front is: `recess`, how far its walls stand in front of the door's slab (0 for a door that is the front), so the
+        # door stands back inside its walls as the model has it. One rule for every building, no size of recess decides anything.
+        if d['opening'] in OUTWARD:
+            ox, oz = OUTWARD[d['opening']]
+            if d['opening'] not in alcoves:
+                alcoves[d['opening']] = alcove_depth(fm, list(entry0_cells), d['opening'])
+            # An arrow warp that points into the building: its face (world_fit.entry_face) is already on the far side of the warp cell, the alcove's first row: that row is not counted again.
+            recess, depth = door_recess(parts, src, d), max(0, alcoves[d['opening']] - (1 if entry.get('arrow') and OUTWARD.get(entry['arrow']) == (-ox, -oz) else 0))
+            src = (src[0] + ox * recess, src[1] + oz * recess)
+            dst = (dst[0] - ox * depth, dst[1] - oz * depth)
+        uniform_fit = False
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
             kept = [p for p in parts if p['key'] in keep_k]
             cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
             if not cells:
-                return dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+                item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
+                if own and cand is cands[0]:
+                    return item
+                fits.append(fitted_by(item, order_i))
+                uniform_fit = True
+                break
             if own and cand is cands[0] and not pinned:
                 # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
                 # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
@@ -1158,9 +1652,11 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                 if keep_f != keep_k:
                     cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
                     if not cells_f:
-                        return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)
+                        return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)  # (its own building, first: no choice)
             if own and cand is cands[0] and (best is None or len(cells) < len(best['cells'])):
                 best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False)
+        if uniform_fit:
+            continue      # fits as it is: one entry in `fits` for the candidate, not a second, squashed one
         if pinned:
             fitted = None
             for k in area_rules.BUILDING_SCALES:
@@ -1177,7 +1673,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                     break
             if fitted:
                 log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its door face: scale {fitted["scale"]}, width x {fitted["axis"][0]:.2f} depth z {fitted["axis"][1]:.2f} (D-595)')
-                return fitted
+                if own and cand is cands[0]:
+                    return fitted      # (its own building, first: no choice)
+                fits.append(fitted_by(fitted, order_i, fitted['axis']))
+                continue
             log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
                 f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
@@ -1187,6 +1686,16 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
+    while light:
+        models.lighten(light.pop())
+    if fits:
+        # Every candidate that fits is judged by its cover against the cells FireRed blocks, not met first (D-966 follow-up, row
+        # door-candidates-by-cover-match): the same pick alone or with other maps, whatever the order the candidates came in.
+        blocked = {(x, z) for z in range(len(fm['tiles'])) for x in range(len(fm['tiles'][0])) if not area_rules.walkable(fm, x, z)}
+        chosen = choose_by_cover(fits, blocked)
+        if len(fits) > 1:
+            log(f'entry {entry["at"]} ({entry["kind"]}): {len(fits)} building(s) fit; the cover that leaves the fewest blocked cells bare: {chosen["rec"]["name"]} {chosen["door"]["node"]}')
+        return chosen
     # S-4: never smaller than the smallest scale of a quarter (BUILDING_SCALES). A landmark that fits at none of them keeps its
     # own building at the scale of a quarter or more that leaves the fewest cells one walks on under its walls (the larger on a tie),
     # those cells listed (`cells`); a Gym half its size, a Center at six tenths, was a toy. Any other way in no building fits
@@ -1223,7 +1732,7 @@ def tree_fits(md, aparts, fm, ground, log, mid):
         tx, tz = (sum(p['centre'][i] for p in parts) / len(parts) for i in (0, 1))
         if area_rules.walkable(fm, round(tx), round(tz)):
             continue            # SF-5 takes a tree whose middle stands on a cell one walks on
-        f = area_rules.tree_fit(t['parts'], fm, ground, free, strict=map_generation(mid) == 4)
+        f = area_rules.tree_fit(t['parts'], fm, ground, free, strict=map_generation(mid) >= 4)
         if f is None:
             continue
         where = f'tree at ({tx:.1f}, {tz:.1f})'
@@ -1239,7 +1748,7 @@ def tree_fits(md, aparts, fm, ground, log, mid):
     return [moved.get(p['key'], p) for p in aparts]
 
 
-def footprint_fits(md, aparts, placed, fm, ground, log, mid):
+def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, entry_cells=()):
     """SF-14: a building no door places (the model's own gate, lab or house left where it is) whose walls stand on cells FireRed
     walks is fitted to its footprint (area_rules.footprint_fit): shifted up to two cells and scaled along one axis by up to 15%,
     each move printed. A fit that leaves a cell is not made: the building stays as it is and is logged, for a stand-in decision
@@ -1247,16 +1756,36 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid):
     behaviours = fm.get('behaviors') or []
     w = len(fm['tiles'][0])
     free = {(i % w, i // w) for i, b in enumerate(behaviours) if b in area_rules.DOOR_BEHAVIOURS}
-    moved = {}
+    moved, hidden = {}, set()
     free_parts = [p for p in aparts if p['key'] not in placed and p['key'] not in md['shift']]
-    for cluster in area_rules.building_clusters(free_parts, strict=map_generation(mid) == 4):
-        f = area_rules.footprint_fit(cluster, fm, ground, free, strict=map_generation(mid) == 4)
+    strict = map_generation(mid) >= 4
+    for cluster in area_rules.building_clusters(free_parts, strict=strict):
+        f = area_rules.footprint_fit(cluster, fm, ground, free, strict=strict)
         if f is None:
+            if footprints is not None:
+                footprints['clusters'].append(cluster_footprint(cluster, ground, strict))
             continue
         box = (min(p['bbox'][0] for p in cluster), max(p['bbox'][1] for p in cluster), min(p['bbox'][2] for p in cluster), max(p['bbox'][3] for p in cluster))
+        # the cells the cluster's box spans (a cell is [c - 0.5, c + 0.5), area_rules.cell_of): an entry cell among them is the cluster standing at that entry
+        (cx0, cz0), (cx1, cz1) = area_rules.cell_of(box[0], box[2]), area_rules.cell_of(box[1], box[3])
+        at_entry = any(cx0 <= x <= cx1 and cz0 <= z <= cz1 for x, z in entry_cells)
+        if f['after'] > 0 and not at_entry:
+            # D-898: a cluster that stands at none of FireRed's entries is not a building (Celadon's plaza piece): it is never hidden, only listed
+            if footprints is not None:
+                footprints['clusters'].append(cluster_footprint(cluster, ground, strict))
+            log(f'{mid}: piece at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
+                f'(best leaves {f["after"]}): it stands at none of the entries of FireRed, so it is no building and is left as it is (D-898)')
+            continue
         if f['after'] > 0:
-            log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} stands on {f["before"]} cell(s) one walks on and no footprint fit within two cells and 15% clears them '
-                f'(best leaves {f["after"]}): left as it is, for a stand-in decision (SF-14)')
+            # D-614 (saffron-footprint-fit, D-894): a building no door places (it has no door node of its own to pair with an entry) that no
+            # footprint fit clears is hidden WHOLE, every part of it as one unit; the stand-in of its entry takes its place. The same rule as
+            # D-614's for a gate or a lab a stand-in takes, and no wider fit is allowed (the bound is area_rules.footprint_fit's). Never some
+            # parts of a building kept and others hidden: a building that cannot stand where FireRed walks is not drawn there.
+            hidden |= {p['key'] for p in cluster}
+            if footprints is not None:
+                footprints['hidden'].append(cluster_footprint(cluster, ground, strict))
+            log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} ({len(cluster)} parts) stands on {f["before"]} cell(s) one walks on and no footprint fit '
+                f'within two cells and 15% clears them (best leaves {f["after"]}): it has no door node to place it, hidden whole; the stand-in of its entry takes its place (D-614, D-894)')
             continue
         tx, tz = md['root'][0], md['root'][1]
         for p in cluster:
@@ -1264,7 +1793,55 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid):
             md['shift'][p['key']] = (f['dx'] / SCALE, f['dz'] / SCALE, f['kx'], f['kz'], (f['cx'] - tx) / SCALE, (f['cz'] - tz) / SCALE)
         log(f'{mid}: building at x {box[0]:.1f}..{box[1]:.1f} z {box[2]:.1f}..{box[3]:.1f} fitted to its footprint: moved ({f["dx"]:+.1f}, {f["dz"]:+.1f}) '
             f'scale x {f["kx"]:.2f} z {f["kz"]:.2f}; cells one walks on under its walls {f["before"]} -> 0 (SF-14)')
-    return [moved.get(p['key'], p) for p in aparts]
+        if footprints is not None:
+            footprints['clusters'].append(cluster_footprint([moved[p['key']] for p in cluster], ground, strict))
+    return [moved.get(p['key'], p) for p in aparts if p['key'] not in hidden]
+
+
+# field-footprints.json (saffron-footprint-fit, lead 12-09): the cells each building of a map covers as the importer leaves it, the way
+# room-plans.json holds the room builder's plans. The importer writes a map's record with FR3D_WRITE_FIELD_FOOTPRINTS=1 and otherwise
+# checks it: a map the file holds whose buildings stand anywhere else is reported by name and the import goes on (D-966).
+# tools/letsgo/test_field_footprints.py checks the file against FireRed's own layout (world.json) in CI.
+FOOTPRINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field-footprints.json')
+
+
+def cluster_footprint(cluster, ground, strict):
+    """A building no door places, as it stands (`footprint_fits`): its building nodes and the cells it covers (area_rules.cover_cells)."""
+    nodes = sorted({building_node(p) or '/'.join((p.get('path') or '').split('/')[:2]) for p in cluster})
+    return dict(nodes=nodes, cells=[list(c) for c in area_rules.cover_cells(cluster, ground, strict)])
+
+
+def check_footprints(mid, record, log=print, path=None):
+    """Writes (FR3D_WRITE_FIELD_FOOTPRINTS) or checks the map's record in field-footprints.json. A map the file holds whose record differs
+    is reported (D-966), a REPORT line for each building that differs, and the import goes on; a map the file does not hold is not checked."""
+    path = path or FOOTPRINTS
+    doc = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else dict(maps={})
+    if os.environ.get('FR3D_WRITE_FIELD_FOOTPRINTS'):
+        doc['maps'][mid] = record
+        doc['maps'] = dict(sorted(doc['maps'].items()))
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
+            json.dump(doc, f, indent=1, sort_keys=True)
+            f.write('\n')
+        log(f'{mid}: field-footprints.json written ({len(record["buildings"])} building(s) on entries, {len(record["clusters"])} other, {len(record["hidden"])} hidden)')
+        return
+    want = doc['maps'].get(mid)
+    if want is None:
+        return
+    if want != record:
+        # D-966: a REPORT, not a stop. The file was written by a run that made several maps in one process; Setup makes each map alone, and
+        # a lone run fits some buildings differently (Saffron: buildings[2] is 4 cells where FireRed blocks 6, buildings[8] is another gate
+        # piece). Each building that differs is named with both records and the import goes on.
+        differs = []
+        for key in ('buildings', 'clusters', 'hidden'):
+            a, b = want.get(key, []), record.get(key, [])
+            for i in range(max(len(a), len(b))):
+                if i >= len(a) or i >= len(b) or a[i] != b[i]:
+                    differs.append(f'{key}[{i}]')
+                    log(f'{mid}: REPORT: {key}[{i}] is {b[i] if i < len(b) else "missing"} in this run, the file has {a[i] if i < len(a) else "missing"}')
+        log(f'{mid}: REPORT: {len(differs)} building(s) stand elsewhere than tools/letsgo/field-footprints.json says ({", ".join(differs)}); '
+            f'the import goes on (made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
+        return differs
+    log(f'{mid}: the buildings stand where field-footprints.json says ({len(record["buildings"])} on entries, {len(record["clusters"])} other, {len(record["hidden"])} hidden)')
 
 
 def table_order():
@@ -1366,15 +1943,123 @@ def area_things(models, row):
     from the game's file and the table alone, so it is the same whichever maps a run makes. Read once per process and model."""
     key = (row['area'], row['model'], (row['root'][0], row['root'][1]))
     if key not in _AREA_THINGS:
-        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE))
+        ckey = (row['area'], row['model'], (row['root'][0], row['root'][1], SCALE), None)   # the cache key's last place is the lane (none here)
         fresh = ckey not in models.cache
+        light = not fresh and models.light(models.cache[ckey])
         parts = models.aparts(models.get(*ckey))
         boards = area_rules.notice_boards(parts)
         parts = [p for p in parts if p['key'] not in boards]
         _AREA_THINGS[key] = ([t for t in area_rules.things(parts) if t['kind'] in FILL_KINDS], area_rules.boulders(parts))
         if fresh:
             del models.cache[ckey]      # only its fill things are kept: a model read for this alone is not held (the run's memory)
+        elif light:
+            models.lighten(models.cache[ckey])      # a stand-in candidate's model (candidates) stays light
     return _AREA_THINGS[key]
+
+
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
+    """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
+    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
+    (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
+    The only cells let off are the ones the map's MAPS row names with its measured reason (a data reason, not a decomp one): `lane_no_fence` and `lane_no_ground`, each
+    {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells (each one is said in the log first,
+    under the prefix `lane census REPORT`)."""
+    row = MAPS.get(mid, {})
+    let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
+    rails = fm['rails']
+    lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
+    bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
+    fenced = set(rail_fenced) | set(filled)
+    no_fence = sorted(set(rails) - fenced - set(let_fence))
+    no_ground = sorted(bare - set(let_ground))
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare))
+    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & fenced)}, let off by name {len(let_fence)}; "
+        f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
+    report = []
+    if no_fence:
+        report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
+    if no_ground:
+        report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
+    if stale:
+        report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
+    for line in report:
+        log(f"{mid}: lane census REPORT: {line}")
+    if report:
+        raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(report))
+    return report
+
+
+def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, listed):
+    """MC-3 and G4 (D-890): each ladder of `lads` is moved onto its warp cell (`moves`); a ladder that was set in an opening of the model's ground takes the
+    opening with it (the one rule: area_rules.opening_samples), the old place is floor again; every ladder that was in an opening is in one after, or is
+    listed (`listed`: cave_ladders_left.json). Changes `md` (shift, holes, open_cut) and the sets and lists it is given."""
+    lefts, had_opening, claimed, moved_to, vacated = [], [], {}, {}, set()
+    mres_, mtx, mtz = md['res'], md['root'][0], md['root'][1]
+    for i, (cell, (dx, dz)) in sorted(moves.items()):
+        for p in lads[i]['parts']:
+            md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
+            ladder_keep.add(p['key'])
+        to = next(m2 for c2, m2 in cave_warps if c2 == cell)
+        # G4: a ladder is set in an opening of the model's ground. Moved onto its warp cell, a ladder that was in one takes the opening with it:
+        # the model's ground is cut along the opening's own shape moved by the ladder's move (exact geometry, gf2glb.cut_outside_squares), the
+        # samples whose middle lies in that moved shape are hole samples, and the old place is floor again like any other hole (plan_walk).
+        # ONE rule, one fact: the opening a ladder is in is the one run of hole samples that holds a sample in its cell or the eight round it
+        # (area_rules.opening_samples). Two such runs: the ladder's opening is not one fact, and the import stops here by name.
+        if len(area_rules.opening_candidates(lads[i]['centre'], sruns, mres_)) > 1:
+            raise ValueError(f'{mid}: G4 ladder {list(cell)} touches more than one opening of the model: its opening is not one fact')
+        run = area_rules.opening_samples(lads[i]['centre'], sruns, mres_)
+        left = area_rules.left_its_opening(run, cell, mres_)
+        had_opening.append((i, cell, run is not None))
+        ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], opening_moved=left))
+        if left:
+            # One opening goes with one ladder: a second ladder that stands in the same run would cut the same shape again at another move.
+            if id(run) in claimed:
+                raise ValueError(f'{mid}: the ladders at {list(claimed[id(run)])} and {list(cell)} both stand in one opening of the model: it cannot move with both')
+            claimed[id(run)] = cell
+            vacated |= run
+            squares = area_rules.shifted_squares(run, mres_, dx, dz)
+            # The cut is made in the model's own units: tile = model * SCALE + root (the exact values of those floats).
+            fs, fx, fz = Fraction(SCALE), Fraction(mtx), Fraction(mtz)
+            md.setdefault('open_cut', []).extend(((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in squares)
+            inside = area_rules.samples_inside(squares, mres_, w, h)
+            for si, sj in inside:
+                md['holes'][sj][si] = True
+                open_cells.add((si // mres_, sj // mres_))
+            moved_to[cell] = inside
+            log(f'{mid}: G4 OPENING MOVED WITH ITS LADDER: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f}), {len(squares)} sample(s) of opening')
+        else:
+            ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+        log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
+    # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
+    # The old place of each moved opening is floor again (plan_walk), so it is not an opening after the move: the runs are read without it, except
+    # the samples the moved shapes took over.  md['holes'] itself is left as it is.
+    gone = vacated - set().union(*moved_to.values())
+    after = [[v and (i, j) not in gone for i, v in enumerate(row)] for j, row in enumerate(md['holes'])]
+    nruns = area_rules.hole_sample_runs(after, mres_)
+    for i, cell, had in had_opening:
+        # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
+        # A ladder that took its opening along stands in the run that holds the moved shape (the opening is the ladder's own; another hole of the
+        # ground near the warp cell is not its opening); any other ladder stands in the one opening round its warp cell.
+        if cell in moved_to:
+            now = next((r for r in nruns if r & moved_to[cell]), None)
+        else:
+            now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
+        # Every other opening of the ground round the warp cell is named (tiles of its samples, how many samples), so it can be read against FireRed's own cell.
+        for other in area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_):
+            if other is not now:
+                tiles = sorted({(si // mres_, sj // mres_) for si, sj in other})
+                log(f'{mid}: G4 another hole of the ground round the warp {list(cell)}: {len(other)} sample(s) in tiles x {tiles[0][0]}..{max(t[0] for t in tiles)}, z {min(t[1] for t in tiles)}..{max(t[1] for t in tiles)}')
+        why = None
+        if had and cell in moved_to and not moved_to[cell]:
+            why = 'the moved shape holds no sample of the ground'
+        elif had and now is None:
+            why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'
+        elif had and cell in moved_to and not moved_to[cell] <= set(now):
+            why = f'{len(moved_to[cell] - set(now))} of {len(moved_to[cell])} samples of the moved shape are not in the opening at the warp cell'
+        if why:
+            lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0, why=why))
+    log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
+    area_rules.check_left_openings(mid, lefts, listed)
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
@@ -1385,16 +2070,35 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     FireRed's (SV-3), worn in the donor's picture of each cell's class (`sevii_ground`), and the donor stands in for a model of its
     own where one is asked for: its doors are the first buildings of the map's entries (SV-6), its area's things fill the blocked
     cells (SV-5) and its area's sea covers the water cells (SV-8, laid where it covers them all: `sevii_sea`)."""
+    reset_map_state()
+    clock = step_clock.StepClock()      # the seconds of each step in the log (step_clock.STEPS)
     fm = maps[mid]
     north = bool(MAPS.get(mid, {}).get('north'))
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     seams = area_rules.band_seams([r['band'] for r in rows], w, h)
+    # R17: no model draws across the end of a lane map (Route 16's road ran 22 rows over Route 17's): its things and ground stop at the edge.
+    # And a lane map's own model stops at its ends: lane_fit lays its road end to end on the map's rows, and past them the neighbours' models draw.
+    for c in fm['connections']:
+        if bool(MAPS.get(c['map'], {}).get('lane')) != bool(MAPS.get(mid, {}).get('lane')):
+            edge = dict(up=(-0.5, max), down=(h - 0.5, min), left=(-0.5, max), right=(w - 0.5, min))[c['direction']]
+            for sm in seams:
+                sm[c['direction']] = edge[1](sm[c['direction']], edge[0]) if c['direction'] in sm else edge[0]
     md_list = []
     for r, seam in zip(rows, seams):
         root = (r['root'][0], r['root'][1], SCALE)
-        rec = models.get(r['area'], r['model'], root)
+        lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
+        rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
         res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
+    lane = None
+    if MAPS.get(mid, {}).get('lane'):
+        lane = next(md['rec']['lane'] for md in md_list if md['rec'].get('lane'))
+        # R17: a rail is a cell FireRed blocks by its collision ('X', never water) beside a cell one rides on (lane_fit.rides: water by its
+        # behaviour is neither lane nor rail), and not a tree or a sign
+        rails = lane_fit.rail_cells(fm, lane_fit.rides, keep_out=lambda x, z: fm['tiles'][z][x] != 'X' or area_rules.fill_kind(fm, x, z) in ('tree', 'sign'))
+        fm = dict(fm, rails=rails)
+        log(f"{mid}: lane fit: model lines {lane['a']} and {lane['b']}, the road's ground {lane['ends'][0]} to {lane['ends'][1]} laid on rows -0.5 to "
+            f"{len(fm['tiles']) - 0.5}, rails of {lane['beyond'][0]} row(s) of the map north and {lane['beyond'][1]} south, {len(rails)} rail cells")
     # C37: Nugget Bridge is drawn by road024_00 and town004_00, two models of ONE Let's Go frame, each registered at a root of its own (the settled
     # one and the carried one are 1.5 cells apart): the second model's bridge pieces take the first model's root, so the halves are one bridge.
     frame_of = MAPS.get(mid, {}).get('bridge_frame')
@@ -1433,26 +2137,28 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # MC-2: a cave's closed ledge cells (wall-top decoration FireRed never lets one walk) are wall.
         fm, closed = area_rules.with_closed_ledges_as_wall(fm)
         log(f'{mid}: {len(closed)} closed ledge cell(s) are wall in a cave (MC-2)')
-    cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}
-    cave_warps = [(tuple(wp['at']), wp['map']) for wp in fm['warps'] if cave and (wp['map'] in cave_maps or maps[wp['map']].get('map_type') == 'MAP_TYPE_UNDERGROUND') and wp['map'] != mid]
+    cave_warps = ladder_places(fm) if cave else []
     if md_list:
         res = md_list[0]['res']
         own_grid = join_heights(md_list, res, w, h)
         flat, n_ledges = ledges_unstepped(fm, res, own_grid)
-        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not MAPS.get(mid, {}).get('own_ground')      # MC-2: a cave's floor is always the model's own
+        # MC-2: a cave's floor is always the model's own; D-740: so is a town's (its ledges are raised ledges, ledge_ground)
+        firered = n_ledges > 0 and flat * 2 > n_ledges and not cave and not town(fm) and not MAPS.get(mid, {}).get('own_ground')
     else:
         # SV-3: a map with no model of its own stands on FireRed's ground
         flat, n_ledges = 0, len(area_rules.cells_of(fm, 'L'))
         firered = True
     log(f'{mid}: {len(md_list)} model(s); ledge cells {n_ledges}, of them {flat} the model does not step at -> '
         f'{"FireRed" if firered else "the model"}\'s ground')
+    clock.mark('models')
     terrace = None      # MC-10: a terraced map's walking height function and its weight (terrace_ground)
     bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
+    band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
     map_offset = 0.0
     bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset only, never the ground's per-sample change
     if firered:
-        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8)  # 8 per tile: steep terrace faces
+        res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
         dshift = 0.0
         decks = {}
         for md in md_list:
@@ -1470,8 +2176,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         soften_edges(fm, new, res, maps, made, log=log)
         level_walkable(fm, new, res, log=log)
         grid = new
+        before_ledges = ledge_drops(fm, res, grid)
         ledge_ground(fm, grid, res, log)
         level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+        log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
@@ -1483,13 +2191,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         grid = [[round(v + offset, 3) for v in row] for row in own_grid]
         level = [row[:] for row in grid]
         blend_edges(fm, grid, res, residuals)
+        band_residuals = residuals
         soften_edges(fm, grid, res, maps, made, log=log)
         if cave and MAPS.get(mid, {}).get('terraced'):
             snap_wall_foot(fm, grid, res, log=log)      # MC-11
             # MC-10: the floor keeps its levels (no cell is eased toward another: a drop of a level between two cells is a ramp of that
             # cell's width, at most 0.25 a quarter tile for a drop of one level); see terrace_ground.
             terrace = terrace_ground(fm, grid, res)
-            height, _, node = terrace
+            height, _, node, _ = terrace
             for j in range(len(grid)):
                 for i in range(len(grid[0])):
                     x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
@@ -1500,8 +2209,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f"{mid}: the biggest drop between two neighbouring cells one walks on, off the stairs and the one-way walls: {drops[-1] if drops else 0:.2f}")
         else:
             level_walkable(fm, grid, res, log=log)
+            before_ledges = ledge_drops(fm, res, grid)
             ledge_ground(fm, grid, res, log)
             level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
+            log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
@@ -1513,6 +2224,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             H_, W_ = len(diff), len(diff[0])
             reshaped = [[any(diff[jj][ii] for jj in range(max(0, j - 1), min(H_, j + 2)) for ii in range(max(0, i - 1), min(W_, i + 2)))
                          for i in range(W_)] for j in range(H_)]
+    clock.mark('heights')
     def in_reshaped(x, z):
         if reshaped is None:
             return False
@@ -1522,6 +2234,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R5 (0.18.0): an entry whose target map is drawn outdoors (a harbour: HARBOURS) is no building, so no building stands for it (the dock's
     # warp at Vermilion's pier got a Pallet house on the pier).
     all_entries = [e for e in world_fit.entries(fm, maps) if e['map'] not in HARBOURS]
+    # stills10-diglett-entrances-sealed: a cave's way out (the wall cell an arrow warp leads into, FireRed's exit tiles) is an entry of kind 'cave'
+    # as an outdoor cave mouth is (SF-4): the model's own cave door if it has one there, else the cave mouth of another model. No fill stands on it
+    # (area_rules.ways_in) and a wall of the model over it is cut (the Diglett's Cave entrances: Let's Go's room has its way in as a light shaft,
+    # FireRed's in the south wall, and a rock fill sealed it).
+    exit_cut = set()
+    if cave:
+        cave_maps = {m for m, rs in plan().items() if any(r['cave'] for r in rs)}      # the floors of a cave: a warp to one is no way out
+        for e in world_fit.cave_exits(fm, maps, cave_maps):
+            walls = set().union(*(terrain.wall_cells(md['rec']['m'], md['root'], e['cells']) for md in md_list))
+            exit_cut |= walls
+            all_entries.append(e)
+            log(f'{mid}: way out {list(e["warp"])} to {e["map"]} at {list(e["at"])}: an entry of kind cave; the model\'s walls over it cut: {sorted(walls)}')
     for md in md_list:
         md['entries'] = [e for e in all_entries if not area_rules.beyond(md['seam'], *e['at'])
                          and next(m2 for m2 in md_list if not area_rules.beyond(m2['seam'], *e['at'])) is md]
@@ -1562,11 +2286,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             reshaped = near if reshaped is None else [[a or b for a, b in zip(ra, rb)] for ra, rb in zip(reshaped, near)]
         log(f"{mid}: FireRed water cells Let's Go leaves dry become ponds (CE-5): {len(pond_cells)}")
     inside = lambda c: -0.5 <= c[0] <= w - 0.5 and -0.5 <= c[1] <= h - 0.5
-    ladders_kept, ladder_cells = [], set()
+    ladders_kept, ladder_cells, open_cells = [], set(), set()
     entries_out, report = [], dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[],
                                    standins=[])
     kept_trees, things_by_model, rocks_by_model, kept_models = [], [], [], []
     culled_total = 0
+    rail_fenced = set()     # R17: the rail cells of a lane map a kept fence piece stands on (the lane census below)
+    clock.mark('entries')
     # Pass 1, every model: doors paired with entries (WR-10), and what has no FireRed place (SF-4).
     for md in md_list:
         rec = md['rec']
@@ -1603,7 +2329,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
-    area_rules.STRICT_PLACED = map_generation(mid) == 4
+    meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
+    footprints = dict(buildings=[], clusters=[], hidden=[])
+    area_rules.STRICT_PLACED = map_generation(mid) >= 4
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     for e in all_entries:
@@ -1636,7 +2364,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
         mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
-                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info))
+                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
+                                **({'mouth': True} if e['kind'] == 'cave' else {})))
         moved = round(math.hypot(pl['dst'][0] - pl['src'][0], pl['dst'][1] - pl['src'][1]), 2) if rec['name'] in {m2['row']['model'] for m2 in md_list} else None
         b = dict(tile=list(e['at']), kind=e['kind'], wall=d['kind'], model=rec['name'], door=d['node'], scale=k, own=mine, moved=moved,
                  shrunk=pl['shrunk'], walls_on_walkable=[list(c) for c in pl['cells']])
@@ -1645,8 +2374,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         b['door_off'] = round(abs(pl['dst'][axis] + (d['centre'][axis] - pl['src'][axis]) * k - e['at'][axis]), 3)
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
+        face, front = world_fit.door_face(d), world_fit.entry_face(e, d['opening'])
+        if pl['src'] != face or pl['dst'] != front:
+            log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
+                f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')
         report['buildings'].append(b)
+        fp_parts = [p for p in models.aparts(rec) if p['key'] in pl['keep']]
+        fp_axis = pl.get('axis') or (1.0, 1.0)
+        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
         placed_buildings.append((rec, set(pl['keep'])))
+        meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
             standin_tiles.append((tuple(e['at']), e['kind']))
@@ -1654,10 +2392,45 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+    # R2 (receipts 12-06 #7): the ground meets each placed building, never covers it: set down to its floor under its foundation and on its door's
+    # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
+    # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
+    report['sunk_parts'] = []
+    changed_by_buildings = set()
+    for pl, rec_m, e_m, d_m in meet_jobs:
+        if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
+            continue
+        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        if not parts_m:
+            continue
+        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
+        ox_m, oz_m = OUTWARD[d_m['opening']]
+        apron = {tuple(c_) for c_ in e_m['cells']}
+        apron |= {(c_[0] + ox_m, c_[1] + oz_m) for c_ in e_m['cells']}
+        apron = {c_ for c_ in apron if 0 <= c_[0] < w and 0 <= c_[1] < h}
+        changed_by_buildings |= area_rules.meet_ground(grid, res, w, h, parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], sorted(apron), kx_m, kz_m)
+    if changed_by_buildings:
+        H_g, W_g = h * res, w * res
+        near_b = [[False] * W_g for _ in range(H_g)]
+        for i_b, j_b in changed_by_buildings:
+            for jj_b in range(max(0, j_b - 1), min(H_g, j_b + 2)):
+                for ii_b in range(max(0, i_b - 1), min(W_g, i_b + 2)):
+                    near_b[jj_b][ii_b] = True
+        reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
+        log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
+    for pl, rec_m, e_m, d_m in meet_jobs:
+        if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
+            continue
+        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
+        for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
+            report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))
+    if report['sunk_parts']:
+        log(f'{mid}: R3 {len(report["sunk_parts"])} part(s) of a placed building below the ground: ' + ', '.join(f'{x["node"]} {x["depth"]}' for x in report['sunk_parts'][:6]))
     # D-614 (maps batch 1): where a stand-in building takes an entry and the model's own building of that entry stands there too (its door
     # was too far from the entry to pair), the model's own building is hidden WHOLE, every part of its group as one unit; the stand-in
     # takes its place (D-595: a stand-in for that building alone; never some parts of a building hidden and others kept).
-    if map_generation(mid) == 4:
+    if map_generation(mid) >= 4:
         for md in md_list:
             taken_here = taken.get(md['rec']['name'], set())
             by_group = {}
@@ -1695,13 +2468,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # kinds in one patch.
     grass_have = set()
     for md in md_list:
-        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices)
+        md['aparts'] = area_rules.model_parts(md['rec']['m'], md['root'], md['cave'], gf2glb.decode_vertices,
+                                              md['rec']['placed'] if tuple(md['root']) == tuple(md['rec']['root']) else None)
         for p in md['aparts']:
             for name, tri in p['tris']:
                 if scenery_kinds.is_encounter_grass(name):
                     grass_have.add(area_rules.cell_of(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
     kit_grass = area_rules.kit_grass(g_cells, grass_have, cave)
+    jump_cells = ledge_cells(fm) if north else []   # R24 (F3): the ledges whose faces keep their picture
     faces_before = set()   # S-16: the cells one walks on that wore a cliff's face picture before it was taken off
+    clock.mark('buildings')
+    edge_squares = neighbour_ground_squares(fm, maps, made)      # D-1016 (a)
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
     for md in md_list:
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
@@ -1722,28 +2499,24 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         ground = lambda x, z, g=old, mres=md['res']: terrain.sample(mres, g, x, z)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
-            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid)
+            aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
             aparts = tree_fits(md, aparts, fm, ground, log, mid)
         ladder_keep = set()
         if cave:
-            # MC-3: a ladder on (within a cell of) a FireRed warp to another floor of the cave is kept and moved onto that warp
-            # cell; any other ladder is taken away (cull). The move is printed.
+            # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
+            # ladder is moved onto the warp cell; a warp with none or two is skipped and logged; any other ladder is taken away (cull). The move is printed.
             lads = [t for t in area_rules.things(aparts) if t['kind'] == 'ladder']
-            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, anchors=area_rules.hole_anchors(md['holes'], md['res']))
-            for i, (cell, (dx, dz)) in sorted(moves.items()):
-                for p in lads[i]['parts']:
-                    md['shift'][p['key']] = (dx / SCALE, dz / SCALE)
-                    ladder_keep.add(p['key'])
-                to = next(m2 for c2, m2 in cave_warps if c2 == cell)
-                ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model']))
-                ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-                log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
+            moves, no_ladder = area_rules.ladder_moves(lads, cave_warps, lambda line: log(f'{mid}: {line}'))
+            sruns = area_rules.hole_sample_runs(md['holes'], md['res'])
+            move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, LADDERS_LEFT)
             log(f'{mid} {md["row"]["model"]}: {len(lads) - len(moves)} ladder(s) with no warp near taken away; warps with no ladder: {[list(c) for c in no_ladder]}')
             report['warps_without_ladder'] = report.get('warps_without_ladder', []) + [list(c) for c in no_ladder]
         # SF-5 measured where things will be drawn: on the map's final ground, each part moved up as convert moves it.
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
+        if fm.get('rails'):
+            rail_fenced |= {area_rules.cell_of(*t['centre']) for t in kept if t['kind'] == 'fence'} & fm['rails']
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
         fountain_boxes = []
         for t in area_rules.things(aparts):
@@ -1765,7 +2538,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         kept = kept + [dict(kind='building', parts=ps, centre=ps[0]['centre']) for ps in houses.values()]
         things_by_model.append((md['row']['model'], kept))
         rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
-        if not md['cave']:        # MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
+        if not md['cave'] and not md['rec'].get('lane'):        # R17: a fitted model's things stand at fitted places: another map's fill would convert them from the unfitted file. MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
             # Only the kinds a fill takes (area_rules.fill: trees, signs, fences; rocks come from the boulders): a building's or a prop's
             # parts and triangles were most of what the whole run kept (5 GB by Mt. Moon, 6 GB by Cerulean).
             kept_models.append(dict(model=md['row']['model'], area=md['area'], root=md['root'],
@@ -1794,16 +2567,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         bend_fn = None
         if bent and terrace is not None:
             def bend_fn(x, z, y, floor, old=old, mres=md['res'], tx=tx, tz=tz, o=md['offset'] + map_offset, t=terrace):
-                # MC-10: a floor vertex stands on the walking height where one walks (blended to it over the wall's foot); a wall vertex
-                # moves by the same change the floor under it makes.
+                # MC-10: a floor vertex over a cell one walks on stands on the walking height; any other vertex moves by the change the
+                # floor makes at its foot (terrace_ground's foot: the nearest floor sample of a cell one walks on). Receipts 12-06 #6
+                # (C28): over a wall cell the model's height is the rock's crest, and the change measured there (walking height less
+                # crest) pulled the crest part of the way down, unevenly: Mt. Moon B2F's cliff tops showed their picture stretched down
+                # the face in flat teeth.
                 xt, zt = x * s + tx, z * s + tz
                 target = t[0](xt, zt)
                 if target is None:
                     return y
                 wgt = t[1](xt, zt)
-                if floor:
-                    return y + wgt * (target - y * s) / s
-                y2 = y + wgt * (target - terrain.sample(mres, old, xt, zt) - o) / s
+                if floor and area_rules.cell_of(xt, zt) in t[2]:
+                    return target / s
+                fx, fz = t[3](xt, zt)
+                y2 = y + wgt * (t[0](fx, fz) - terrain.sample(mres, old, fx, fz) - o) / s
                 # MC-12: a wall's foot never stands above the walking height inside a cell one walks on (Let's Go's bank reaches into it)
                 return min(y2, target / s) if wgt >= 0.999 else y2
         def collapsed_fn(name, ny, a, b, c, tx=tx, tz=tz, t=terrace):
@@ -1819,9 +2596,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
         def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
             x, z = c[0] * s + tx, c[1] * s + tz
-            if area_rules.seam_cuts(scenery_kinds.kind(name), area_rules.beyond(seam, x, z)):
+            if area_rules.seam_cuts(scenery_kinds.kind(name, cave), area_rules.beyond(seam, x, z)):
                 return True
-            kind = scenery_kinds.kind(name)
+            kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
@@ -1837,6 +2614,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
                 return True                                                  # R3: land ends where walking ends
+            if cave and kind == 'rock' and cell in exit_cut and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
+                return True                                                  # stills10: a wall over a way out FireRed draws open is cut
             if cave and kind == 'rock' and area_rules.walkable(fm, *cell) and (round(c[0], 3), round(c[1], 3), round(c[2], 3)) not in floor_keys:
                 return True                                                  # SF-10: a wall on a walkable cell goes; an up-facing face is its floor (MC-2)
             return False
@@ -1846,6 +2625,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             if tn > 0.65:
                 return bent and cave        # MC-12: a terraced cave's up-facing cliff top takes the floor's picture (no cream lip)
             cell = area_rules.cell_of(c[0] * s + tx, c[1] * s + tz)
+            if north and in_ledge_jump(jump_cells, c[0] * s + tx, c[1] * s + tz):
+                return False                # R24 (F3): Let's Go's own face of a ledge keeps its picture, wherever it stands along the jump
             if area_rules.walkable(fm, *cell) and fm['tiles'][cell[1]][cell[0]] != 'L':
                 faces_before.add(cell)
                 return True
@@ -1855,7 +2636,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
+        # D-1016 (a): the ground pieces of this model are cut exactly at the map's edge over every cell its neighbour draws the ground of (tile
+        # = model * SCALE + root: the cut is made in the model's own units, as a ladder's opening is). (b): its ground pieces in the band take the blend.
+        cuts = list(md.get('open_cut') or [])
+        if not md['cave']:
+            fs, fx, fz = Fraction(SCALE), Fraction(tx), Fraction(tz)
+            cuts += [((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in edge_squares]
+        cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
+                      if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
+        band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
+                              open_cut=cuts, cut_ground=cut_ground,
+                              band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
@@ -1879,6 +2671,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                if without_meshes(dst, info):
+                    log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
+                    continue
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
@@ -1985,10 +2780,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     n_set += 1
                 grid[j][i] = round(float(y), 3)
         log(f'{mid}: {n_set} walking sample(s) set to the floor as drawn (MC-10)')
-    if holes is not None and mid in HARBOUR_MAPS:
+    if holes is not None and (mid in HARBOUR_MAPS or cave):
         # R2 (0.18.0): every walkable cell has ground of its own place: a quad at walking height in the nearest walk surface's material, no hole.
         files = [os.path.join(out, os.path.basename(e['path'])) for e in entries_out]
-        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+        # D-890: on a cave floor the cells a ladder left (its opening in the model's ground, once the ladder stands on its warp cell) are floor like any
+        # other hole; the opening round a ladder that stands on its warp cell, and its rim, stay the game's own fill on purpose.
+        keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep)
         walk_dst = os.path.join(out, '%s_walk.glb' % mid)
         info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
         if info:
@@ -2036,24 +2834,28 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
             # and soil, never grass (presentation::ground_kind); it is the ladder's rim, not a floor that should have been Let's Go's.
-            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)}
+            rim = {(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells
             hole_cells = sorted({(i // res, j // res) for j, row in enumerate(heights['holes']) for i, v in enumerate(row) if v == '1'
                                  and area_rules.walkable(fm, i // res, j // res) and (i // res, j // res) not in rim})
             heights['hole_cells'] = [list(c) for c in hole_cells]
             log(f'{mid}: walkable cells whose floor comes from the hole fill of the game (MC-2, must be 0): {len(hole_cells)}'
                 + (f' (first {hole_cells[:12]})' if hole_cells else ''))
+    clock.mark('scenes')
     made[mid] = heights
     # How much of each cell the area's models cover, as the game draws them (after every move).
     node_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])))]
     g = heights
     heights['cover'] = world_fit.cover([t for p, t in node_tris if not world_fit.walk_through(p)],
                                        lambda x, z, g=g: terrain.sample(g['res'], g['grid'], x, z), w, h)
-    mat_tris = [t for e in entries_out for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+    mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
+    mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
     # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail.
     for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z)):
         heights['cover'][z][x] = 1.0
-    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, heights['buildings']):
+    # CM-1: a cave mouth is an opening in the rock FireRed draws round its door, not a building's body: the blocked cells under its box
+    # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
+    for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)):
         heights['cover'][z][x] = 1.0
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
@@ -2074,6 +2876,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R1: the pool is this map's own models (above), then what the files of its neighbours before it in the table say they
     # kept (the same area's first, RC-3), then, only for a cell none of those can fill, the other models of its own area. Nothing
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
+    clock.mark('cover')
     write_kept(out, mid, kept_models)
     near = {}
     for src in fill_sources(mid, maps):
@@ -2096,11 +2899,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         got = [(n, area_things(models, table_rows[n])) for n in names]
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
         return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
+    clock.mark('fill_pool')
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
-                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) == 4,
+                                      ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
                                       more=rest_of_the_area)
     heights['fill_from'] = fill_sources(mid, maps)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
+    clock.mark('fill')
     # SF-6 drawn: each Let's Go thing a fill takes is made once (its middle at the origin, its foot at height 0, in
     # the work folder), and all of them stand on their cells in ONE scene of the map (glb_merge: meshes and pictures
     # written once), the last of its scenes.
@@ -2143,10 +2948,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if sources:
         # S-3 as drawn: a fill that stands on a cell one walks on or over a way in is dropped. The fills' triangles are those
         # of each thing's own file at each place (no scene is merged to be measured); the scene is merged once, after.
-        drawn_cells = {tuple(f['cell']) for f in heights['fill'] if f.get('drawn')}
         ways = area_rules.ways_in(fm)
         others = [t for p_, m_, t in mat_tris if scenery_kinds.is_standing(m_, cave) and not world_fit.walk_through(p_)]
-        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave), drawn_cells)
+        dropped = fills_on_ways(fm, ground_final, ways, others, fill_triangles(sources, cave))
         if dropped:
             for f in heights['fill']:
                 if tuple(f['cell']) in dropped:
@@ -2161,11 +2965,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(mid, 'fills:', sum(len(p) for _, p in sources), 'cell(s) from', len(sources), "Let's Go thing(s)")
     elif os.path.exists(fills_path):
         os.remove(fills_path)
+    clock.mark('fill_meshes')
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
     # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    if holes is not None and lane:
+        # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
+        lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
+                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')})
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
@@ -2184,6 +2993,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     heights['bare'] = len(bare)
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
+    clock.mark('census')
     if mid in SHIPS:
         extra, ship = make_ship(mid, rows, models, out, models.work, wet=wet)
         entries_out.extend(extra + [ship])
@@ -2195,7 +3005,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
                           standins=report['standins'], buildings=report['buildings'],
-                          no_building=report.get('no_building', [])),
+                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', [])),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],
                               how=md['row']['how']) for md in md_list])
     if sea_edges:
@@ -2210,9 +3020,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # MC-2, MC-3: what a cave's rules did, listed for the proof (a cave only: no other map's file changes, MC-8).
         entry['fit'].update(ladders=ladders_kept, warps_without_ladder=report.get('warps_without_ladder', []),
                             closed_ledges=sorted(list(c) for c in closed))
+    for k in ('clusters', 'hidden'):
+        footprints[k].sort(key=lambda c: (c['cells'][:1], c['nodes']))
+    check_footprints(mid, footprints, log)
     log(f'{mid}: done; {culled_total} thing(s) taken off walkable cells; {len(report["standins"])} building(s) stood on '
         f'entries without a door; {sum(1 for f in heights["fill"] if f["source"] is None)} blocking cell(s) with no thing '
         f'of their kind to fill them')
+    clock.finish()
+    log(clock.line(mid))      # the step seconds of this map and its clock times (step_clock.py)
     return entry
 
 
@@ -2230,6 +3045,8 @@ S45_MAPS = ('route9', 'route10', 'lavender', 'route8', 'route7', 'celadon', 'rou
             'safari_zone_center', 'safari_zone_east', 'safari_zone_north', 'safari_zone_west')   # made by S45 (0.18.0)
 S8_MAPS = ('route23', 'indigo_plateau', 'victory_road_1f', 'victory_road_2f', 'victory_road_3f')   # made by S8 (0.17.1)
 K1_MAPS = ('saffron', 'saffron_connection', 'route19', 'route20')   # made by maps batch 1 (recipe 35)
+K2_MAPS = ('route21_north', 'route21_south', 'cinnabar_island', 'seafoam_islands_1f', 'seafoam_islands_b1f', 'seafoam_islands_b2f',
+           'seafoam_islands_b3f', 'seafoam_islands_b4f', 'cerulean_cave_1f', 'cerulean_cave_2f', 'cerulean_cave_b1f')   # made by scenery-kanto-rest
 
 
 def sevii_sea(mid, fm, models, area):
@@ -2320,9 +3137,10 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
 
 
 def map_generation(mid):
-    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's, 4 for maps batch 1's: a map's building stand-ins (candidates) come from its own models
+    """0 for the maps made before V-1, 1 for V-1's, 2 for stretches 4 and 5's, 3 for stretch 8's, 4 for maps batch 1's, 5 for scenery-kanto-rest's
+    (which keep batch 1's strict rules: `>= 4`): a map's building stand-ins (candidates) come from its own models
     and from older generations only, so a file made earlier never changes when a later piece is added."""
-    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 4 if mid in K1_MAPS else 0
+    return 1 if mid in V1_MAPS else 2 if mid in S45_MAPS else 3 if mid in S8_MAPS else 4 if mid in K1_MAPS else 5 if mid in K2_MAPS else 0
 
 
 SHIPS = {
@@ -2407,6 +3225,7 @@ def make_ship(mid, rows, models, out, work, wet=None):
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
 # R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
 HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
+# The S.S. Anne's dock stays in this hand set: no field of FireRed's data tells it from a room (map_type INDOOR, tileset vermilion_city), unlike the island harbours (world_fit.is_gangway).
 HARBOURS = {'ssanne_exterior': dict(like='vermilion')}      # E2: the dock's place (its shift from the town) is read from its warps (harbour_rules.place_from_warps)
 
 
@@ -2688,6 +3507,165 @@ def write_walls(out, mids=None, log=print):
             fm = area_rules.with_closed_ledges_as_wall(fm)[0]      # MC-2: the importer makes a cave's closed ledge cells wall
         cells = wall_faces.write_walls(out, mid, manifest[mid], fm, lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z), bridge_cover)
         log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
+        # D-1020: a solid prop (a fountain) over cells FireRed lets walk: the game refuses a step onto them (<map>_blocks.json, models.rs).
+        prop_blocks.write_blocks(out, mid, manifest[mid], fm, log)
+
+
+# Cave floors with no Let's Go row, each with why (D-899): Let's Go redrew them, so none of FireRed's ladders pairs with one of its ladders and
+# no root follows from its placement. They draw as a cave floor with no model does: the kit, FireRed's own layout, ladders on their warp cells.
+NO_LETSGO_ROW = {
+    'cerulean_cave_b1f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
+    'seafoam_islands_b4f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
+}
+
+
+def field_order(wanted=None):
+    """The maps this importer makes, and the order: the unreleased rows, then the harbours, then the Sevii maps made by rule. `wanted` is
+    FR3D_LETSGO_FIELD_MAPS, for developers trying a change on a few maps (a census of a few maps): it names the maps to make and cuts the Sevii
+    list too. Unset or empty, nothing is cut and the order is the whole run's, which is what a whole import asks for (Setup passes the variable only for an update of named areas, and removes it from every other run)."""
+    only = [m for m, v in MAPS.items() if not v.get('released')]
+    sevii = sevii_made(world())
+    if wanted:
+        names = wanted.split(',')
+        unknown = [n for n in names if n not in MAPS and n not in HARBOURS and n not in sevii]
+        if unknown:
+            raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS names no map this importer makes: {unknown}')
+        only = [m for m in only if m in names]
+        sevii = [m for m in sevii if m in names]
+    return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
+
+
+def neighbours_of(mid, maps):
+    """The maps `mid` reads files of (R1): those it is connected to and those it takes fills from; the ones before it in the table are read."""
+    return {c['map'] for c in maps[mid]['connections']} | set(fill_sources(mid, maps))
+
+
+def with_dependents(names, order, maps):
+    """`names` and every map of `order` (the whole run's order) that reads a file of one of them, again for each map added: a map is made
+    against the files of the maps before it, so one made again changes what the maps after it were made against. Returns the maps in `order`'s
+    order, then any name `order` does not hold."""
+    chosen = set(names)
+    place = {m: i for i, m in enumerate(order)}
+    for mid in order:
+        if mid not in chosen and any(place.get(n, -1) < place[mid] and n in chosen for n in neighbours_of(mid, maps)):
+            chosen.add(mid)
+    return [m for m in order if m in chosen] + [m for m in names if m not in order]
+
+
+def held_entries(out):
+    """The entries of the scenery.json in `out`; a manifest that is gone is no entries."""
+    path = os.path.join(out, 'scenery.json')
+    return json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+
+
+def released_without_entries(out):
+    """The released maps the scenery.json in `out` holds no entry for."""
+    held = held_entries(out)
+    return [m for m, v in MAPS.items() if v.get('released') and m not in held]
+
+
+def unmade_without_files(out, order, named):
+    """The maps of `order` this run does not make whose files the maps it makes may read (R1: the height of each, and its scenery.json entry) are not
+    all in `out`: they are made too, as a whole import makes them, not read as missing."""
+    held = held_entries(out)
+    def whole(m):      # its entry, its height file, and the kept file its entry names (the Sevii caves and the harbour name none)
+        kept = held[m].get('kept') if isinstance(held[m], dict) else None
+        return os.path.exists(os.path.join(out, m + '_height.json')) and (not kept or os.path.exists(os.path.join(out, os.path.basename(kept))))
+    return [m for m in order if m not in named and (m not in held or not whole(m))]
+
+
+def water_pass(out, log=print):
+    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts."""
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    maps_ = world()
+    for mid in manifest:
+        if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
+            wet_rules.apply(out, mid, maps_[mid], log=log)
+
+
+def in_whole_order(out, order):
+    """scenery.json as a whole import writes it: the maps the released importer made first (as they stand), then the maps of `order` in its order."""
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8'))
+    ordered = {k: v for k, v in held.items() if k not in order}
+    ordered.update({k: held[k] for k in order if k in held})
+    json.dump(ordered, open(path, 'w'), indent=1)
+
+
+def keep_entries(base, made):
+    """A manifest that holds `base`'s entries in its order with `made`'s put over them (new ones last): the manifest after a run that made some maps."""
+    out = dict(base)
+    out.update(made)
+    return out
+
+
+def map_files(out, mid):
+    """The files of one map in `out`: what this importer writes for it (<map>_<n>.glb, _fills.glb, _things.glb, _height.json, _kept.json,
+    _walls.json; the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
+    scenery.json entry names (its scenes, heights and kept file)."""
+    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json)$')
+    found = {f for f in os.listdir(out) if mine.match(f)}
+    path = os.path.join(out, 'scenery.json')
+    entry = json.load(open(path, encoding='utf-8')).get(mid) if os.path.exists(path) else None
+    for named in [s.get('path') for s in (entry or {}).get('scenes', [])] + [(entry or {}).get('heights'), (entry or {}).get('kept')]:
+        if named and os.path.exists(os.path.join(out, os.path.basename(named))):
+            found.add(os.path.basename(named))
+    return sorted(found)
+
+
+def clear_maps(out, mids):
+    """A run of some maps starts with those maps empty, as a whole run (which clears the whole folder) does: a file a map's new rows no longer make
+    must not stay behind. Returns the files removed."""
+    gone = [f for mid in mids for f in map_files(out, mid)]
+    for f in gone:
+        os.remove(os.path.join(out, f))
+    return gone
+
+
+def add_roof_heights(out, mid):
+    """D-862: the height file of a map the released importer made (tools/letsgo_released, kept byte for byte) has its building boxes as
+    (x0, x1, z0, z1) with no roof height. Each box gets its fifth number, the highest point of the building's triangles in the written
+    models (`world_fit.building_boxes`, the rule of every other map), and the footprint must be the one the released importer wrote: a
+    difference stops with the map and the box. A file whose boxes already have five numbers is left as it is."""
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    path = os.path.join(out, mid + '_height.json')
+    heights = json.load(open(path, encoding='utf-8'))
+    if all(len(b) == 5 for b in heights['buildings']):
+        return
+    mat_tris = [t for e in manifest[mid]['scenes'] for t in world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)]
+    boxes = world_fit.building_boxes(mat_tris)
+    old = [list(b) for b in heights['buildings']]
+    if [list(b[:4]) for b in boxes] != [b[:4] for b in old]:
+        raise ValueError("%s: the released importer's building boxes %s are not the footprints of the written models %s" % (mid, old, [list(b) for b in boxes]))
+    heights['buildings'] = [list(b) for b in boxes]
+    with open(path + '.part', 'w') as f:
+        json.dump(heights, f)
+    os.replace(path + '.part', path)
+
+
+DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
+
+
+@step_clock.startup('door table')
+def door_table(models):
+    """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
+    {(area, model, root): Models.doors_of}. One model read at a time."""
+    keys = {(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows}
+    return {k: models.doors_of(*k) for k in sorted(keys)}
+
+
+def hand_over_doors(romfs, work, log=print):
+    """Once per run, before its part processes start: the door table is computed here and written to this run's work folder, and the
+    part processes (which inherit this environment) read it from there. Each part used to read every model of the table for it
+    (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
+    process's environment: no part reads a file an earlier run left."""
+    table = door_table(Models(romfs, work))
+    path = os.path.join(work, 'door-table.bin')
+    door_table_file.write(path, table)
+    os.environ[DOOR_TABLE_ENV] = path
+    log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
+    log(step_clock.startup_line())
+    return path
 
 
 def main(romfs, out, work, only=None, log=print):
@@ -2701,32 +3679,64 @@ def main(romfs, out, work, only=None, log=print):
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
-        only = [m for m, v in MAPS.items() if not v.get('released')]
-        if os.environ.get('FR3D_LETSGO_FIELD_MAPS'):
-            only = [m for m in only if m in os.environ['FR3D_LETSGO_FIELD_MAPS'].split(',')]     # developers: a few maps, to try a change
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii_made(world())
+        named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
+        whole = None
+        if named:
+            # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
+            # import makes them against its new files.
+            field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
+            gone = released_without_entries(out)
+            if gone:      # the released maps are made only when a row names one: a game that lacks their entries is made whole, not by area
+                raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS: scenery.json holds no entry for the released maps {gone}; make the whole scenery')
+            whole = field_order(None)[1]
+            # A map this run does not make but whose height file or entry the game lacks is made too (a whole import would have made it).
+            named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]
+            wider = with_dependents(named, whole, world())      # the released maps' files are frozen: none is made again for a neighbour
+            if wider != named:
+                print(f'field: also made again, for they read {", ".join(named)}: {", ".join(m for m in wider if m not in named)}', flush=True)
+            named = wider
+            os.environ['FR3D_LETSGO_FIELD_MAPS'] = ','.join(named)
+        only, order = field_order(os.environ.get('FR3D_LETSGO_FIELD_MAPS'))
+        # SETUP-BY-AREA: an update whose rows name some maps makes those maps over what the game has (Setup copies it into `out`); every
+        # other map keeps its files. A named map that is released is made by the released importer, which makes every released map.
+        released_named = [m for m in named if MAPS.get(m, {}).get('released')]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
-            subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
-        # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
-        # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
-        for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-            for f in sorted(os.listdir(out)):
-                if f.startswith(mid + '_') and f.endswith('.glb'):
-                    print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
-        # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
-        # entries kept the released bytes' hashes).
-        for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
-            print(f'scenery.json: {p} hashed again', flush=True)
-        open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
+            if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+                path_ = os.path.join(out, 'scenery.json')
+                held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+                if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
+                    json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+            # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
+            # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
+            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                for f in sorted(os.listdir(out)):
+                    if f.startswith(mid + '_') and f.endswith('.glb'):
+                        print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+            # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
+            # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
+            # the released importer wrote.
+            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                add_roof_heights(out, mid)
+            # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
+            # entries kept the released bytes' hashes).
+            for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
+                print(f'scenery.json: {p} hashed again', flush=True)
+            open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        if named:
+            # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
+            for f in clear_maps(out, [m for m in named if not MAPS.get(m, {}).get('released')]):
+                print(f'field: {f} is made again', flush=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
-        # S45: the maps after V-1's in parts of four (a part's memory grows with each map it makes).
-        parts = field_parts.partition(order, V1_MAPS)
-        count = par.workers(len(parts), field_parts.PART_MEMORY)
+        # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
+        parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
+        count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
+        hand_over_doors(romfs, work, log=log)
         if count <= 1:
             done = 0
             for part in parts:
@@ -2735,6 +3745,9 @@ def main(romfs, out, work, only=None, log=print):
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
             write_walls(out, log=log)
+            water_pass(out, log=print)
+            if whole:
+                in_whole_order(out, whole)
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         write_walls(out, log=log)
@@ -2746,11 +3759,18 @@ def main(romfs, out, work, only=None, log=print):
         maps_ = world()
         # R1: what a part reads of another is the height file and the kept file of each map one of its maps is levelled to or
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
-        field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} | set(fill_sources(m, maps_)) for m in order}, out, work, launch,
+        field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+        water_pass(out, log=print)
+        if whole:
+            in_whole_order(out, whole)
         return
     maps = world()
     models = Models(romfs, work)
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None:      # a part of a whole run: the door table its parent made (hand_over_doors)
+        if not os.environ.get(DOOR_TABLE_ENV):
+            raise SystemExit(f'field: a part of a whole run has no {DOOR_TABLE_ENV}: the parent hands its door table to every part (hand_over_doors)')
+        models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV])
     path = os.path.join(out, 'scenery.json')
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
@@ -2760,6 +3780,9 @@ def main(romfs, out, work, only=None, log=print):
             made[mid] = json.load(open(hp, encoding='utf-8'))
     want = None if only == ['--all'] else (only or list(MAPS))
     order = list(plan())
+    for m in (want if want is not None else list(NO_LETSGO_ROW)):
+        if m in NO_LETSGO_ROW and m not in order:
+            print(f'field: {m}: {NO_LETSGO_ROW[m]}', flush=True)
     # One line per area, before the area is made (a part made alone numbers its areas from FR3D_LETSGO_FIELD_BASE of
     # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
     field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
@@ -2774,37 +3797,34 @@ def main(romfs, out, work, only=None, log=print):
         for k in [k for k in made if k in order and order.index(k) >= order.index(mid)]:
             del made[k]
         t0 = time.time()
-        wanted = [k for k in order if not want or k in want]
         # R1: levelled to the maps before it in the table, never to one after it, whatever this run makes.
         manifest[mid] = import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order))
-        # The models of an area folder no later map draws are never read again: drop them (their parts and triangles were most of the
-        # run's memory, which grew with every area folder and peaked over 6 GB by Cerulean). What a map keeps standing is in its kept file.
-        later_areas = {r['area'] for k in wanted[wanted.index(mid) + 1:] for r in plan()[k]}
-        for key in [k for k in models.cache if k[0] not in later_areas]:
-            del models.cache[key]
-        for key in [k for k in _AREA_THINGS if k[0] not in later_areas]:
-            del _AREA_THINGS[key]
-        for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
-            cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
-        gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
+        # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
+        reset_process_state(models, made, mid, out)
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
+        print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
     for mid in sevii_maps(maps):
         if want is None or mid in want:
             manifest[mid] = make_sevii(mid, maps[mid], models, out, log)
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     # SV-B: the Sevii islands under the open sky, through the same import with their donor standing in for a model of their own.
     isles = sevii_islands(maps)
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
+            reset_process_state(models, made, mid, out)
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:
         if want is None or mid in want:
             manifest[mid] = make_exterior(mid, models, out)
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
+            print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
+    log(step_clock.startup_line())      # what this process spent on its own start-up (a call inside a step is also in that step's seconds)
     if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
         write_walls(out, made_here(order + sevii_made(maps), want), log=log)
 

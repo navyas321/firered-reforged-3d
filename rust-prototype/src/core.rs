@@ -1208,6 +1208,13 @@ pub const VAR_PC_BOX_TO_SEND_MON: u16 = 0x4037;
 pub const FLAG_SHOWN_BOX_WAS_FULL_MESSAGE: u16 = 0x843;
 /// FLAG_SYS_NOT_SOMEONES_PC (flags.h 1386: SYS_FLAGS + 0x34): set once Bill's PC is the one the player uses.
 pub const FLAG_SYS_NOT_SOMEONES_PC: u16 = 0x834;
+/// Daisy's gift as FireRed's own script gives it (PalletTown_RivalsHouse_EventScript_GiveTownMap: the item, "received the TOWN MAP from DAISY", the
+/// scene variable at 2), run when the player leaves Route 1 without the map (`State::daisy_gift_due`).
+pub const DAISY_GIFT_SCRIPT: &str = "PalletTown_RivalsHouse_EventScript_GiveTownMap";
+/// The map id of Route 1.
+pub const ROUTE_1: &str = "route1";
+/// FLAG_SYS_POKEDEX_GET (flags.h): set by OAK's scene after the PARCEL is delivered.
+pub const FLAG_SYS_POKEDEX_GET: u16 = 0x829;
 /// FLAG_SYS_B_DASH (flags.h 1381: SYS_FLAGS + 0x2F): the RUNNING SHOES are the player's; PewterCity_EventScript_AideGiveRunningShoes sets it
 /// (PewterCity/scripts.inc 722) and field_player_avatar.c 516 lets the B button run only while it is set.
 pub const FLAG_SYS_B_DASH: u16 = 0x82F;
@@ -1777,6 +1784,15 @@ pub struct State {
     /// way to earn it and needs two players, so it stays what it was: 0. Absent in an older save.
     #[serde(default)]
     pub berry_powder: u32,
+    /// gSaveBlock1Ptr->easyChatProfile (easy_chat.c): the four words of the profile the Mystery Event Club's woman asks for, as FireRed saves them
+    /// (`group << 9 | index`). Empty while none was made: FireRed's default words then (I AM A POKéMON FRIEND). Absent in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_profile: Vec<u16>,
+    /// gSaveBlock1Ptr->mysteryGift.questionnaireWords (mystery_gift.c 82-85): the four words of the Viridian Mart's questionnaire, written by
+    /// OK (CommitECWords) and shown again on the next visit. Empty while none was given: four empty places (InitQuestionnaireWords). Absent
+    /// in an older save: empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub easy_chat_questionnaire: Vec<u16>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -1987,6 +2003,10 @@ pub struct Rules {
     /// stands at home and moves only as it always did). DYNAMIC in both presets; missing from an older save: DYNAMIC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub battle_camera: Option<u8>,
+    /// TEXT SPEED (FireRed's OPTION row): 0 SLOW, 1 MID, 2 FAST, 3 INSTANT. FAST in Modern, MID (FireRed's own default) in FireRed original;
+    /// missing from an older settings file or save: that default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_speed: Option<u8>,
 }
 
 fn yes() -> bool {
@@ -2035,10 +2055,10 @@ pub enum Preset {
 
 impl Rules {
     pub fn modern() -> Self {
-        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0), battle_camera: Some(0) }
+        Self { boxes_from_menu: true, remember_moves: true, split: true, autosave: Some(true), exp_share: Some(true), abilities: Some(true), catch_formula: Some(true), poison_field: Some(false), nickname_catch: Some(false), premier_bonus: Some(true), regional_forms: Some(true), mega: Some(true), egg_nature: Some(true), egg_ivs: Some(true), egg_mother_moves: Some(true), egg_ball: Some(true), egg_ability: Some(true), egg_cycles: Some(true), master_trainers: Some(true), tms_kept: Some(true), bag_unlimited: Some(true), repel_again: Some(true), badge_boost: Some(false), wild_size: Some(true), smart_trainers: Some(true), sensible_wild: Some(true), day_night: Some(crate::daynight::DayNight::GameTime), battle_scenes: Some(0), battle_camera: Some(0), text_speed: Some(2) }
     }
     pub fn firered() -> Self {
-        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1), battle_camera: Some(0) }
+        Self { boxes_from_menu: false, remember_moves: false, split: false, autosave: Some(false), exp_share: Some(false), abilities: Some(false), catch_formula: Some(false), poison_field: Some(true), nickname_catch: Some(true), premier_bonus: Some(false), regional_forms: Some(false), mega: Some(false), egg_nature: Some(false), egg_ivs: Some(false), egg_mother_moves: Some(false), egg_ball: Some(false), egg_ability: Some(false), egg_cycles: Some(false), master_trainers: Some(false), tms_kept: Some(false), bag_unlimited: Some(false), repel_again: Some(false), badge_boost: Some(true), wild_size: Some(false), smart_trainers: Some(false), sensible_wild: Some(false), day_night: Some(crate::daynight::DayNight::AlwaysDay), battle_scenes: Some(1), battle_camera: Some(0), text_speed: Some(1) }
     }
     /// NO HMs (FIELD-no-hms.md FH-14, D-179): the field techniques are the player's under Modern (and Custom); under FireRed original the HMs
     /// are FireRed's own (taught, a slot, the Pokemon in the team, the question). It has no row of its own: it follows the preset.
@@ -2060,6 +2080,18 @@ impl Rules {
     /// never shown and POKeRUS never appears (FireRed's own infection is an empty stub, pokemon.c 5606-5688). Custom has them with
     /// Modern, as NO HMs does. It has no row of its own: it follows the preset.
     pub fn modern_extras(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// THE TOWN MAP FROM THE MAIN MENU (owner D-1056): under Modern (and Custom, as NO HMs) TOWN MAP is an entry of the main menu once the Town
+    /// Map is held, FLY is chosen on it (never on a card that does not know it), and the map is given on leaving Route 1 after OAK's PARCEL is
+    /// delivered if it was not asked for at Daisy's. Under FireRed original the Town Map is the bag's item and Daisy's gift only. It has no row
+    /// of its own: it follows the preset.
+    pub fn town_map_menu(self) -> bool {
+        self.preset() != Preset::FireRed
+    }
+    /// BRAILLE READING (row braille-signs): under Modern (and Custom, as NO HMs) a braille sign shows, under its dots, the words it was written
+    /// with, in small letters; under FireRed original only the dots, as FireRed. It has no row of its own: it follows the preset.
+    pub fn braille_reading(self) -> bool {
         self.preset() != Preset::FireRed
     }
     /// FOLLOWING POKEMON (design FP, POKEMON-follower-summary-and-moves.md section 4): under Modern (and Custom, as NO HMs) the Pokemon the
@@ -2098,7 +2130,7 @@ impl Rules {
     }
     /// The rules with ABILITIES written out, for comparing with a preset.
     fn settled(self) -> Self {
-        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), battle_camera: Some(self.battle_camera()), ..self }
+        Self { abilities: Some(self.abilities()), poison_field: Some(self.poison_in_field()), nickname_catch: Some(self.nickname_after_catch()), premier_bonus: Some(self.premier_ball_bonus()), regional_forms: Some(self.regional_forms()), mega: Some(self.mega_evolution()), egg_nature: Some(self.egg_nature()), egg_ivs: Some(self.egg_ivs()), egg_mother_moves: Some(self.egg_mother_moves()), egg_ball: Some(self.egg_ball()), egg_ability: Some(self.egg_ability()), egg_cycles: Some(self.egg_cycles()), master_trainers: Some(self.master_trainers()), tms_kept: Some(self.tms_kept()), bag_unlimited: Some(self.bag_unlimited()), repel_again: Some(self.repel_again()), badge_boost: Some(self.badge_boost()), wild_size: Some(self.wild_size()), smart_trainers: Some(self.smart_trainers()), sensible_wild: Some(self.sensible_wild()), day_night: Some(self.day_night()), battle_scenes: Some(self.battle_scenes()), battle_camera: Some(self.battle_camera()), text_speed: Some(self.text_speed()), ..self }
     }
     /// TMS KEPT's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn tms_kept(self) -> bool {
@@ -2136,6 +2168,11 @@ impl Rules {
     /// BATTLE CAMERA's value (0 DYNAMIC, 1 STATIC): the row's own, else DYNAMIC.
     pub fn battle_camera(self) -> u8 {
         self.battle_camera.unwrap_or(0).min(1)
+    }
+    /// TEXT SPEED's value (0 SLOW, 1 MID, 2 FAST, 3 INSTANT): the row's own, else FAST with MODERN BATTLES and MID (FireRed's default) without;
+    /// a value past the last is MID (GetTextSpeedSetting, talk::setting).
+    pub fn text_speed(self) -> u8 {
+        crate::talk::setting(self.text_speed.unwrap_or(if self.split { 2 } else { crate::talk::MID_SETTING }))
     }
     /// MEGA EVOLUTION's value: the row's own, else MODERN BATTLES' (a save from before the row).
     pub fn mega_evolution(self) -> bool {
@@ -2372,6 +2409,19 @@ impl State {
         }
         self.settle_aide_scene();
         false
+    }
+    /// The Town Map (the key item) is the player's: FireRed's one mark of Daisy's gift, however it came (PalletTown_RivalsHouse_EventScript_GiveTownMap).
+    pub fn has_town_map(&self, data: &Data) -> bool {
+        data.ids.get("ITEM_TOWN_MAP").is_some_and(|id| self.bag.has(data, *id, 1))
+    }
+    /// Owner D-1056 (Modern): the player delivered OAK's PARCEL (FLAG_SYS_POKEDEX_GET: OAK's scene gives the POKeDEX with it, as FireRed's
+    /// script order has it) and has no Town Map: Daisy's gift is owed on leaving Route 1.
+    pub fn daisy_gift_due(&self, data: &Data) -> bool {
+        self.rules().town_map_menu() && self.events.flag_get(FLAG_SYS_POKEDEX_GET) && !self.has_town_map(data)
+    }
+    /// Whether going from map `from` to map `to` is leaving Route 1 with Daisy's gift owed (the step that runs `DAISY_GIFT_SCRIPT`).
+    pub fn daisy_gift_on_leaving(&self, data: &Data, from: &str, to: &str) -> bool {
+        from == ROUTE_1 && to != ROUTE_1 && self.daisy_gift_due(data)
     }
     /// The player's own switch from Modern to FireRed original (D-557): before the aide's scene point (BROCK not yet beaten, FLAG_BADGE01_GET;
     /// the aide's trigger cells are not live before it) the shoes the rules gave are taken back, so FireRed's scene plays and gives them;
@@ -2723,6 +2773,8 @@ impl State {
             registered_more: Vec::new(),
             coins: 0,
             berry_powder: 0,
+            easy_chat_profile: Vec::new(),
+            easy_chat_questionnaire: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
@@ -4091,7 +4143,7 @@ mod trainer_tests {
 }
 
 #[cfg(test)]
-mod rules_tests {
+pub(crate) mod rules_tests {
     use super::{Data, Preset, Rules, State};
 
     /// E-2 (D-308 point 2): Modern's base stats in place of FireRed's for every kind Modern's table holds, and back
@@ -4132,6 +4184,22 @@ mod rules_tests {
         assert!(data.moves.iter().all(|(id, m)| m.pp == firered.moves[id].pp && m.fields == firered.moves[id].fields), "every move back to FireRed's exactly");
         mon.recalculate(&data).unwrap();
         assert_eq!(mon.stats, before);
+    }
+
+    /// TEXT SPEED: FAST with the modern rules and MID (FireRed's own) with FireRed original; a settings file or save from before the row reads
+    /// the preset's value; a value set by hand is kept and shows CUSTOM.
+    #[test]
+    pub(crate) fn text_speed_is_fast_in_modern_and_mid_in_firered_and_missing_reads_as_the_default() {
+        assert_eq!((Rules::modern().text_speed(), Rules::firered().text_speed()), (2, 1));
+        let old = |r: Rules| Rules { text_speed: None, ..r };
+        assert_eq!((old(Rules::modern()).text_speed(), old(Rules::firered()).text_speed()), (2, 1));
+        assert_eq!(old(Rules::modern()).preset(), Preset::Modern);
+        assert_eq!(old(Rules::firered()).preset(), Preset::FireRed);
+        let json = serde_json::to_string(&old(Rules::firered())).unwrap();
+        assert!(!json.contains("text_speed"), "{json}");
+        let slow = Rules { text_speed: Some(0), ..Rules::modern() };
+        assert_eq!((slow.text_speed(), slow.preset()), (0, Preset::Custom));
+        assert_eq!(Rules { text_speed: Some(9), ..Rules::modern() }.text_speed(), 1, "past the last is MID (GetTextSpeedSetting)");
     }
 
     #[test]
@@ -4311,7 +4379,7 @@ pub(crate) mod friendship_tests {
     #[test]
     fn no_place_outside_the_core_rule_writes_a_friendship_number() {
         let mut found = Vec::new();
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
@@ -4340,9 +4408,9 @@ pub(crate) mod friendship_tests {
     /// above State). FireRed's name lists (the intro's RED, FIRE ...) are the import's data, not source.
     #[test]
     fn no_shown_line_names_the_player_or_the_rival_by_hand() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // The game's sources are in the library (src) and the base package (app-base/src).
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
@@ -4454,9 +4522,9 @@ mod box_name_tests {
     fn a_box_s_name_is_made_in_one_place() {
         let quote = char::from(34);
         let patterns = [format!("{quote}bo{}", "x {"), format!("{quote}bo{}", "x{"), format!("to bo{}", "x {")];
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        // The game's sources are in the library (src) and the base package (app-base/src).
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;

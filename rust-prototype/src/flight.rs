@@ -374,7 +374,11 @@ impl Game {
 
     /// One step in the air (FL-7): nothing collides; the only edges are the world's and a closed sky's.
     pub(crate) fn sky_step(&mut self, world: &World, d: Cell) {
-        let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else { return };
+        // The edge of the world: nothing to fly to (COLLISION_OUTSIDE_RANGE), and the refusal the smoke reads.
+        let Some((target_map, to)) = world.destination(&self.map, self.position.offset(d)) else {
+            self.last_collision = Collision::Boundary;
+            return;
+        };
         if target_map != self.map {
             if let Err(closed) = self.sky_door(world, &target_map) {
                 self.sky_refuse(closed, d);
@@ -418,7 +422,8 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
         let here = world.map(&id);
         let mut next: Vec<(String, Cell)> = Vec::new();
         for d in WAYS {
-            let c = collision(world, &id, at, elevation, d);
+            // FireRed's currentElevation, from the game's own rule (step_elevation, also Game::collision_elevation).
+            let c = collision(world, &id, at, crate::step_elevation(world, &id, at, elevation), d);
             let ahead = world.destination(&id, at.offset(d));
             match c {
                 Collision::None => next.extend(ahead),
@@ -742,9 +747,11 @@ mod tests {
                     g.elevation = from.2;
                     g.facing = d;
                     g.continuous = false;
+                    let ended = g.step_ended_at;
                     for _ in 0..80 {
                         g.tick(&w, Input { direction: Some(d), ..Input::default() });
-                        if g.motion.is_none() && (g.map != from.0 || g.position != from.1) {
+                        // The step is over on the tick it ends (Game::step_ended_at): a held press starts the next step on that same tick.
+                        if g.step_ended_at != ended && (g.map != from.0 || g.position != from.1) {
                             break;
                         }
                     }
@@ -798,9 +805,12 @@ mod tests {
         let walk = |g: &mut Game, d: Cell, steps: usize, log: &mut Vec<String>| {
             for _ in 0..steps {
                 let before = (g.map.clone(), g.position);
+                let ended = g.step_ended_at;
                 for _ in 0..80 {
-                    g.tick(&w, Input { direction: Some(d), ..Input::default() });
-                    if g.motion.is_none() && g.turn_ticks == 0 && (g.map != before.0 || g.position != before.1) {
+                    // Held until his step begins, then let go: a key still held on the tick the step ends starts the next one.
+                    let held = g.motion.is_none();
+                    g.tick(&w, Input { direction: held.then_some(d), ..Input::default() });
+                    if g.step_ended_at != ended && (g.map != before.0 || g.position != before.1) {
                         break;
                     }
                 }

@@ -356,6 +356,10 @@ pub enum Host {
     Release(bool),
     FacePlayer,
     Message(u32),
+    /// `braillemessage`: the text at the address in the braille window.
+    BrailleMessage(u32),
+    /// `getbraillestringwidth`: the width of the text at the address, written to VAR_0x8004.
+    BrailleWidth(u32),
     CloseMessage,
     WaitMessage,
     WaitButton,
@@ -1823,15 +1827,18 @@ impl Vm {
                 let address = if address == 0 { self.locals[0] } else { address };
                 return Ok(Some(Host::Message(address)));
             }
-            // ScrCmd_braillemessage and ScrCmd_getbraillestringwidth (scrcmd.c): only the arms, until the braille panel (braille-signs) is
-            // built: the text is read and not drawn, and VAR_0x8004 is set to 0. No script reads that width: the one wait that would
-            // (EventScript_BrailleCursorWaitButton) stops at BrailleCursorToggle, which is closed for now (own_words::CLOSED_FOR_NOW).
+            // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame, the text in the braille font; the script then waits for its button
+            // (`waitbuttonpress`, or EventScript_BrailleCursorWaitButton) as it was written to. A null pointer reads the script's own text (`data[0]`).
             "braillemessage" => {
-                let _text = self.word(data)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleMessage(address)));
             }
+            // ScrCmd_getbraillestringwidth (scrcmd.c 1570-1578): VAR_0x8004 is the width of the text in the braille font.
             "getbraillestringwidth" => {
-                let _text = self.word(data)?;
-                Self::write(state, 0x8004, 0)?;
+                let address = self.word(data)?;
+                let address = if address == 0 { self.locals[0] } else { address };
+                return Ok(Some(Host::BrailleWidth(address)));
             }
             // ScrCmd_trywondercardscript (scrcmd.c): a wonder card's script when the save holds a valid one (the RAM script); this game has none,
             // so the script goes on, as FireRed's does with none.
@@ -2724,6 +2731,9 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(0x4057).unwrap(), 1); // VAR_MAP_SCENE_VIRIDIAN_CITY_MART
         assert_eq!(state.events.var_get(0x4055).unwrap(), 5); // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB
 
+        // Owner D-1056: Daisy's gift is owed (Modern) only once the parcel is delivered and while the map is not held; her own script
+        // (what leaving Route 1 runs) gives it once, and then nothing is owed.
+        assert!(!state.daisy_gift_due(&core), "the parcel is not delivered yet");
         // Now run Oak's lab dex scene with the parcel delivered
         state.events.var_set(0x800c, 2).unwrap(); // VAR_FACING = DIR_NORTH
         let mut vm_oak =
@@ -2747,6 +2757,32 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(0x4051).unwrap(), 1); // VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN
         assert_eq!(state.events.var_get(0x4058).unwrap(), 1); // VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE
         assert_eq!(state.events.var_get(0x4054).unwrap(), 1); // VAR_MAP_SCENE_ROUTE22
+        // Parcel delivered, no Town Map: Daisy's gift is owed; her own GiveTownMap script (the one leaving Route 1 runs) gives the map, once.
+        assert!(!state.has_town_map(&core) && state.daisy_gift_due(&core));
+        let mut vm = Vm::start(&field, crate::core::DAISY_GIFT_SCRIPT).unwrap();
+        let mut steps = 0;
+        loop {
+            match vm.run(&field, &core, &mut state, 32).unwrap() {
+                Step::End => break,
+                Step::Budget => {}
+                Step::Host(_host) => {}
+            }
+            steps += 1;
+            assert!(steps < 200, "Daisy's gift took too many steps");
+        }
+        assert!(state.has_town_map(&core), "the Town Map is in the bag");
+        assert!(!state.daisy_gift_due(&core), "nothing is owed once the map is held");
+        // Only the step that leaves Route 1 runs it (owed again would be true here: so the map was taken out for the check).
+        let mut owed = state.clone();
+        owed.bag = crate::core::State::new(&core, 42, 1234).bag;
+        assert!(owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "pallet") && owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "viridian"));
+        assert!(!owed.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, crate::core::ROUTE_1), "still on Route 1");
+        assert!(!owed.daisy_gift_on_leaving(&core, "pallet", "viridian"), "not leaving Route 1");
+        assert!(!state.daisy_gift_on_leaving(&core, crate::core::ROUTE_1, "pallet"), "the map is held: once");
+        let mut original = state.clone();
+        original.rules = Some(crate::core::Rules::firered());
+        original.bag = crate::core::State::new(&core, 42, 1234).bag;
+        assert!(!original.has_town_map(&core) && !original.daisy_gift_due(&core), "FireRed original owes no gift");
     }
 
     /// BL-2861 T6 (D-41): Mom's "rest a while" branch runs to its end through the engine and heals.
@@ -3796,14 +3832,9 @@ mod rest_tests {
     }
 
     #[test]
-    fn braillemessage_reads_its_text_and_getbraillestringwidth_writes_a_width() {
-        ended("braillemessage", &word(0x1234));
-        let core = crate::core::Data::source();
-        let mut state = State::new(&core, 42, 1234);
-        state.events.var_set(0x8004, 9).unwrap();
-        let (step, _, state, _) = run_with("getbraillestringwidth", &word(0x1234), &[], state);
-        assert!(matches!(step, Ok(Step::End)));
-        assert_eq!(state.events.var_get(0x8004), Ok(0));
+    fn braillemessage_and_getbraillestringwidth_ask_for_the_text_at_their_address() {
+        assert!(matches!(host(run_one("braillemessage", &word(0x1234), &[]).0), Host::BrailleMessage(0x1234)));
+        assert!(matches!(host(run_one("getbraillestringwidth", &word(0x1234), &[]).0), Host::BrailleWidth(0x1234)));
     }
 
     #[test]

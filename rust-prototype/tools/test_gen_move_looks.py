@@ -10,6 +10,8 @@ import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE / 'letsgo'))
+import game_data  # noqa: E402
 import gen_move_looks as g
 
 
@@ -100,7 +102,7 @@ class Sorting(unittest.TestCase):
 
 class Shipped(unittest.TestCase):
     def setUp(self):
-        have = (HERE.parent / 'data/modern.json').exists() and (HERE.parent / 'reference/pokemon-showdown/data/moves.ts').exists()
+        have = pathlib.Path(game_data.data_file('modern.json', HERE.parent)).exists() and (HERE.parent / 'reference/pokemon-showdown/data/moves.ts').exists()
         if not have:
             # CI has both (the workflow imports them first): there a missing file is a failure, not a skipped test.
             if os.environ.get('CI'):
@@ -108,7 +110,7 @@ class Shipped(unittest.TestCase):
             self.skipTest('needs the imported data and the pinned simulator checkout')
 
     def test_every_shipped_move_has_exactly_one_row_and_the_checked_in_file_is_the_generator_s_output(self):
-        modern = json.loads((HERE.parent / 'data/modern.json').read_text(encoding='utf-8'))
+        modern = json.loads(pathlib.Path(game_data.data_file('modern.json', HERE.parent)).read_text(encoding='utf-8'))
         rows = g.im.rows((HERE.parent / 'reference/pokemon-showdown/data/moves.ts').read_text(encoding='utf-8'))
         tasks = json.loads((HERE.parent / 'data/move-screen-tasks.json').read_text(encoding='utf-8'))
         import gen_move_o1

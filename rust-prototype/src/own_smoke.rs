@@ -32,6 +32,8 @@ pub(super) struct OwnSmoke {
     stage: Stage,
     /// Frames in this stage.
     t: u32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     talked: bool,
     /// The questions answered in this talk, and the frame the last was answered on.
@@ -83,13 +85,18 @@ pub(super) fn drive(
     field: Res<field_screen::Field>,
     sound: Res<super::sound_device::SoundPlayer>,
     mut exit: MessageWriter<AppExit>,
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.stage == Stage::Done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::Digit1, KeyCode::ShiftLeft] {
         keys.release(k);

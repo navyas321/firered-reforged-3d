@@ -6,7 +6,10 @@ SETUP-BY-AREA section 5): the height file of each neighbour BEFORE it in the tab
 (`<map>_kept.json`) of each map before it in the table that its fills take from. So what a part makes does not depend on which
 maps are in it nor on how the parts are scheduled. A part waits for the EARLIER parts holding such a map (`dependencies`); nothing of a
 LATER part is read. Several parts that do not wait for each other run at once, each in a folder of its own (its output
-and its work folder), with only those maps' height and kept files in its output folder. The finished part's files are moved into the
+and its work folder), with only those maps' height and kept files in its output folder. How many run at once is also a matter of
+memory (par.MemoryGate): the first part runs alone until one map of it is made; then a part starts only when the PC's commit free now,
+less what the running parts may still take, holds the most a part process has held so far (each part process says its own peak as
+each of its maps is made: "field memory: <map> <bytes> bytes at most"). The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
 """
 import json
@@ -21,16 +24,22 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import par  # noqa: E402
 
-PART_MEMORY = 4 << 30    # what a process making a part may hold (measured peak: 3.6 GB for a part of four maps), for the number run at once
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
+MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
 
 
-def partition(order, v1_maps, size=4):
-    """The parts, as they always were: the maps up to Route 25, then V-1's maps (Vermilion City and Routes 5, 6 and 11), then the rest in parts of `size`."""
+def partition(order, v1_maps, size=1):
+    """The parts: by default every map its own part (row setup-areas-stage-chain: the longest wait was a chain of PARTS, 2662 s, while the chain of
+    MAPS with today's edges is 1666 s; what a map reads of another is that map's files, so a part of one map reads the same). The maps are in the order
+    the parts always held them: the maps up to Route 25, then V-1's maps (Vermilion City and Routes 5, 6 and 11), then the rest. With `size` above 1
+    (FR3D_LETSGO_FIELD_PART_SIZE, for a byte-for-byte comparison with the older cut) the maps up to Route 25 are one part, V-1's another, and the rest are
+    in parts of `size`."""
     cut = order.index('route25') + 1 if 'route25' in order else len(order)
     rest = order[cut:]
     v1 = [m for m in rest if m in v1_maps]
     later = [m for m in rest if m not in v1_maps]
+    if size <= 1:
+        return [[m] for m in order[:cut] + v1 + later]
     return [p for p in [order[:cut], v1] + [later[i:i + size] for i in range(0, len(later), size)] if p]
 
 
@@ -53,19 +62,31 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
-    whichever part. A process that fails stops the run: the others are ended and the error raised. Returns nothing; scenery.json in `out`
-    then holds the released maps' entries and each part's, in the parts' order."""
+    whichever part. `workers` (default par.workers) is the most parts run at once; par.MemoryGate decides each start within it, from the
+    most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
+    the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
+    each part's, in the parts' order."""
     deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
     bases = [sum(len(p) for p in parts[:j]) for j in range(len(parts))]
-    capacity = par.workers(len(parts), PART_MEMORY) if workers is None else max(1, min(workers, len(parts)))
+    capacity = par.workers(len(parts)) if workers is None else max(1, min(workers, len(parts)))
+    gate = par.MemoryGate()
     manifest_path = os.path.join(out, 'scenery.json')
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
     done, running, pending = set(), {}, list(range(len(parts)))
     lock = threading.Lock()
     begun = [0]
+    # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
+    # ran, and for the whole run how long parts waited, each moment counted once under the one reason no pending part could start: none was ready,
+    # its parts it reads of not done (dependencies); else all workers busy (capacity); else the memory gate said no (memory). Said through `say` as "field timing:" lines; no file depends on any of it.
+    clock = time.monotonic
+    t_begin = clock()
+    began, ran = {}, {}
+    held_for = {'capacity': 0.0, 'memory': 0.0, 'dependencies': 0.0}
+    busy_seconds = [0.0]                # the sum over time of the parts running: its mean is busy_seconds / elapsed
+    stamp = [t_begin, None, 0]          # the last look at the clock, the reason a part was held then (None: none was), the parts running then
 
     def start(j):
         part = parts[j]
@@ -88,23 +109,35 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             with open(os.path.join(part_out, 'scenery.json'), 'w', encoding='utf-8') as f:
                 json.dump(seeded, f, indent=1)
         proc = launch(j, part, part_out, part_work, bases[j])
+        try:
+            memory = par.ProcessMemory(proc.pid)     # what it holds now, for what the running parts may still take
+        except BaseException:
+            proc.kill()
+            proc.wait()
+            raise
         reader = threading.Thread(target=pump, args=(proc,), daemon=True)
         reader.start()
-        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)))
+        running[j] = (proc, reader, part_out, part_work, set(os.listdir(part_out)), memory)
+        began[j] = clock()
+        say('field timing: part %d (%s) began at %.0f s with %d part(s) already running' % (j, ' '.join(part), began[j] - t_begin, len(running) - 1))
 
     def pump(proc):
         for raw in proc.stdout:
             line = raw.rstrip('\r\n')
             m = FIELD_LINE.match(line)
+            held = MEMORY_LINE.match(line)
             with lock:
+                if held:
+                    gate.measure(int(held.group(2)))      # a map of it is made: the most the process has held by now
                 if m:
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
                 say(line)
 
     def finish(j):
-        proc, reader, part_out, part_work, seeds = running.pop(j)
+        proc, reader, part_out, part_work, seeds, memory = running.pop(j)
         reader.join()
+        memory.close()
         for name in sorted(os.listdir(part_out)):
             if name in seeds or name == 'scenery.json':
                 continue
@@ -115,15 +148,42 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 entries[m] = made[m]
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)
+        ran[j] = clock() - began[j]
+        say('field timing: part %d (%s) ran %.0f s' % (j, ' '.join(parts[j]), ran[j]))
+
+    def look():
+        """Adds the time since the last look to the reason a part was held at that look (and to the parts' time running)."""
+        now = clock()
+        gap = now - stamp[0]
+        if stamp[1]:
+            held_for[stamp[1]] += gap
+        busy_seconds[0] += gap * stamp[2]
+        stamp[0] = now
+
+    def why_held():
+        """The one reason pending parts cannot start now, or None when none is pending."""
+        if not pending:
+            return None
+        ready = [j for j in pending if deps[j] <= done]
+        if not ready:
+            return 'dependencies'
+        return 'capacity' if len(running) >= capacity else 'memory'
 
     try:
         while pending or running:
+            look()
             for j in list(pending):
                 if len(running) >= capacity:
                     break
-                if deps[j] <= done:
-                    pending.remove(j)
-                    start(j)
+                if not deps[j] <= done:
+                    continue
+                with lock:
+                    room = gate.may_start(len(running), [r[5] for r in running.values()])
+                if not room:
+                    break
+                pending.remove(j)
+                start(j)
+            stamp[1], stamp[2] = why_held(), len(running)
             time.sleep(0.2)
             for j in list(running):
                 code = running[j][0].poll()
@@ -137,7 +197,21 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         for proc, *_ in running.values():
             if proc.poll() is None:
                 proc.terminate()
+        for proc, reader, *_ in running.values():
+            proc.wait()
+            reader.join()      # its reader is done with the process before its memory handle is let go
         raise
+    finally:
+        for *_, memory in running.values():
+            memory.close()
+    look()
+    elapsed = clock() - t_begin
+    say('field timing: %d part(s) in %.0f s, %.2f parts running on average; a part was held %.0f s for a free worker, %.0f s by the memory gate, '
+        '%.0f s for the parts it reads of (each moment counts once, under the one reason no pending part could start: none was ready = the parts it reads of; '
+    'else a free worker, else the memory gate)'
+        % (len(parts), elapsed, busy_seconds[0] / elapsed, held_for['capacity'], held_for['memory'], held_for['dependencies']))
+    longest = sorted(ran, key=lambda k: -ran[k])[:8]
+    say('field timing: the longest parts: ' + '; '.join('%s %.0f s' % (' '.join(parts[k]), ran[k]) for k in longest))
     manifest = dict(base_entries)
     for part in parts:
         for m in part:

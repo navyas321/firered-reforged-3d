@@ -5,12 +5,14 @@ Bones become nodes (Euler XYZ), meshes sit on their group's bone node.
 Multi-texture field shaders are approximated with one base texture per
 triangle (ground: vertex-colour split grass/soil; cliff: normal split).
 """
+import array
 import hashlib
 import itertools
 import sys, os, json, struct, math, io
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbmdl
 import mips
+import scenery_kinds
 
 FS = {0: ('f', 4), 1: ('e', 2), 3: ('B', 1), 5: ('h', 2), 8: ('B', 1)}
 BASE_SAMPLERS = ['Texture01', 'TextureMap01', 'Rock_tex', 'GrassTex01', 'GroundTex01', 'CliffTex01', 'Ground00Tex01']
@@ -37,8 +39,13 @@ def read_file(path):
     return _FILES[path]
 
 
+_FITTED = {}
+
+
 def load_model(mdl_path):
     """gfbmdl.load of a model file, once per content (a model is converted again for every building and fill it gives)."""
+    if mdl_path in _FITTED:      # R17: a model fitted to a lane map is kept here under its own file's name
+        return _FITTED[mdl_path]
     d = open(mdl_path, 'rb').read()
     key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
@@ -78,7 +85,37 @@ def decode_vertices(mesh):
         if a['type'] not in cols:
             cols[a['type']] = [r[at:end] for r in rows]
         at = end
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        cols[0] = mesh['_pos']
     return n, cols
+
+def decode_column(mesh, kind):
+    """(n, cols[kind] of decode_vertices(mesh)): the same tuples of the attribute `kind`, read alone. The other attributes of each
+    vertex are skipped in the struct (pad bytes), never made into numbers: a mesh's whole decode held every attribute of every
+    vertex at once. ValueError when the mesh has no such attribute."""
+    attrs = mesh['attrs']
+    stride = sum(FS[a['fmt']][1] * a['count'] for a in attrs)
+    data = mesh['data']
+    n = len(data) // stride
+    if '_pos' in mesh:      # R17: a model fitted to a lane (lane_fit) carries its moved positions
+        return n, mesh['_pos']
+    fmt, found = '<', False
+    for a in attrs:
+        ch, size = FS[a['fmt']]
+        if a['type'] == kind and not found:
+            fmt += ch * a['count']
+            found = True
+        else:
+            fmt += 'x' * (size * a['count'])
+    if not found:
+        raise ValueError('the mesh has no attribute of type %d' % kind)
+    return n, list(struct.iter_unpack(fmt, memoryview(data)[:n * stride]))
+
+
+def decode_positions(mesh):
+    """(n, cols[0] of decode_vertices(mesh)): the positions read alone (decode_column)."""
+    return decode_column(mesh, 0)
+
 
 def tex_name(m, mat, sampler):
     for s, i in mat['maps']:
@@ -87,29 +124,60 @@ def tex_name(m, mat, sampler):
     return None
 
 class GLB:
+    """A .glb being made. Its binary chunk is kept as the list of its pieces (each view's bytes and the zero bytes that pad the next
+    view to 4), never joined into one buffer: a piece is held once, as it was given or packed, and save writes the pieces one after
+    another into the file (a big scene's buffer was held three times over: grown in place, then copied twice into the file's bytes)."""
     def __init__(self):
-        self.bin = bytearray()
+        self.pieces, self.size = [], 0
         self.j = dict(asset=dict(version='2.0', generator='FireRedRemaster gf2glb'), scene=0, scenes=[dict(nodes=[])],
                       nodes=[], meshes=[], materials=[], textures=[], images=[], samplers=[dict(wrapS=10497, wrapT=10497, magFilter=9729, minFilter=9987)],
                       accessors=[], bufferViews=[], buffers=[])
         self.img_index, self.mat_index = {}, {}
+    def _pad(self):
+        if self.size % 4:
+            k = 4 - self.size % 4
+            self.pieces.append(bytes(k))
+            self.size += k
     def view(self, b, target=None):
-        while len(self.bin) % 4: self.bin.append(0)
-        v = dict(buffer=0, byteOffset=len(self.bin), byteLength=len(b))
+        """A buffer view of `b` (any object with the buffer interface: bytes, an array). `b` is held as it is, so it is never changed
+        after: a bytearray is copied once."""
+        self._pad()
+        if isinstance(b, bytearray):
+            b = bytes(b)
+        n = memoryview(b).nbytes
+        v = dict(buffer=0, byteOffset=self.size, byteLength=n)
         if target: v['target'] = target
-        self.bin += b
+        self.pieces.append(b)
+        self.size += n
         self.j['bufferViews'].append(v)
         return len(self.j['bufferViews']) - 1
     def acc(self, vals, kind, comp=5126, target=34962, minmax=False):
+        """An accessor of `vals` (a list of numbers, or of tuples of `kind`'s width), packed straight into a typed array: 4 bytes
+        a value, with no list of the values or tuple of call arguments made on the way (struct.pack(*flat) held both)."""
         width = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
-        ch = {5126: 'f', 5125: 'I'}[comp]
-        flat = list(itertools.chain.from_iterable(vals)) if width > 1 else list(vals)
-        a = dict(bufferView=self.view(struct.pack('<%d%s' % (len(flat), ch), *flat), target),
-                 componentType=comp, count=len(vals), type=kind)
+        packed = array.array({5126: 'f', 5125: 'I'}[comp])
+        assert packed.itemsize == 4
+        packed.extend(itertools.chain.from_iterable(vals) if width > 1 else vals)
+        if comp == 5126 and not all(map(math.isfinite, packed)):
+            # array('f') stores a value past float32's range as inf, and an inf or nan as it is, without a word; struct.pack('<f'), which
+            # this replaced, raised OverflowError for the first. Every value written must be a finite float32 (glTF 2.0, 3.6.2): the
+            # first that is not is named, with what it was before packing.
+            src = itertools.chain.from_iterable(vals) if width > 1 else vals
+            for i, (p, v) in enumerate(zip(packed, src)):
+                if not math.isfinite(p):
+                    raise OverflowError('value %d of a %s accessor (%r) is not a finite float32' % (i, kind, v))
+        if sys.byteorder != 'little':
+            packed.byteswap()             # glTF is little-endian
+        a = dict(bufferView=self.view(packed, target), componentType=comp, count=len(vals), type=kind)
         if minmax:
-            rows = vals if width > 1 else [(v,) for v in vals]
-            a['min'] = [min(c) for c in zip(*rows)] if rows else []
-            a['max'] = [max(c) for c in zip(*rows)] if rows else []
+            # each column's smallest and largest of the values as given (not of their 4-byte copies), in their order
+            if not len(vals):
+                a['min'], a['max'] = [], []
+            elif width > 1:
+                a['min'] = [min(v[c] for v in vals) for c in range(width)]
+                a['max'] = [max(v[c] for v in vals) for c in range(width)]
+            else:
+                a['min'], a['max'] = [min(vals)], [max(vals)]
         self.j['accessors'].append(a)
         return len(self.j['accessors']) - 1
     def image(self, path):
@@ -199,13 +267,17 @@ class GLB:
     def save(self, path):
         self.keep_used_textures()
         mips.clamp_ramps(self.j)
-        while len(self.bin) % 4: self.bin.append(0)
-        self.j['buffers'] = [dict(byteLength=len(self.bin))]
+        self._pad()
+        self.j['buffers'] = [dict(byteLength=self.size)]
         js = json.dumps(self.j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
-        out = struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(self.bin))
-        out += struct.pack('<II', len(js), 0x4E4F534A) + js + struct.pack('<II', len(self.bin), 0x004E4942) + self.bin
-        open(path, 'wb').write(out)
+        with open(path, 'wb') as f:
+            f.write(struct.pack('<III', 0x46546C67, 2, 12 + 8 + len(js) + 8 + self.size))
+            f.write(struct.pack('<II', len(js), 0x4E4F534A))
+            f.write(js)
+            f.write(struct.pack('<II', self.size, 0x004E4942))
+            for piece in self.pieces:
+                f.write(piece)
 
 # D-505 (Route 3's pale dirt patches): the ground's grass and soil pictures are blended by the soil weight at each vertex, as Let's Go's
 # terrain does, not picked one per face (S-24's cut line left whole faces of the paler grass picture inside a dirt path). The grass picture
@@ -630,8 +702,124 @@ def fence_units(pos, idx, margin=30.0):
     return list(out.values())
 
 
+def _poly_area(poly, xz):
+    """Twice the area (x, z) of a polygon given by barycentric weights over the three corners `xz`."""
+    pts = [(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    return abs(sum(pts[k][0] * pts[(k + 1) % len(pts)][1] - pts[(k + 1) % len(pts)][0] * pts[k][1] for k in range(len(pts))))
+
+
+def _keep_side(poly, xz, f):
+    """The part of the convex polygon `poly` (barycentric weights over the corners `xz`) where f(x, z) >= 0, by Sutherland-Hodgman."""
+    vals = [f(sum(w * c[0] for w, c in zip(ws, xz)), sum(w * c[1] for w, c in zip(ws, xz))) for ws in poly]
+    out = []
+    for k in range(len(poly)):
+        a, b, fa, fb = poly[k], poly[(k + 1) % len(poly)], vals[k], vals[(k + 1) % len(poly)]
+        if fa >= 0:
+            out.append(a)
+        if (fa >= 0) != (fb >= 0):
+            t = fa / (fa - fb)
+            out.append(tuple(a[q] + t * (b[q] - a[q]) for q in range(3)))
+    return out
+
+
+def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
+    """A new vertex between the three corners `tri` by the weights `ws` (or the corner itself when one weight is 1). A corner may itself be
+    a vertex added earlier (id >= n_old: its pictures and colour are in uv_ext / col_ext), the mesh's own vertices' are in src_cols."""
+    for q in range(3):
+        if ws[q] == 1.0:
+            return tri[q]
+    i = len(pos)
+    pos.append(tuple(sum(ws[q] * pos[tri[q]][r] for q in range(3)) for r in range(3)))
+    nv = tuple(sum(ws[q] * nrm[tri[q]][r] for q in range(3)) for r in range(3))
+    ln = math.sqrt(sum(x * x for x in nv))
+    if ln == 0.0:
+        raise ValueError(f"a vertex mixed from corners {tri} has no normal: the corners' normals cancel")
+    nrm.append(tuple(x / ln for x in nv))
+    colr.append(sum(ws[q] * colr[tri[q]] for q in range(3)))
+    for k in uv_ext:
+        tab = src_cols[k] or src_cols[3]
+        if tab:
+            uvs = [tab[v] if v < n_old else uv_ext[k][v - n_old] for v in tri]
+            uv_ext[k].append(tuple(sum(ws[q] * uvs[q][r] for q in range(3)) for r in range(2)))
+        else:
+            # the mesh has no such set of pictures: its slot holds None (nothing reads it; the set is not written), never a made-up (0, 0)
+            uv_ext[k].append(None)
+    if src_cols[7]:
+        # (the stored colours of added vertices are already 0..1; the mesh's own are 0..255)
+        cs = [tuple(x / 255.0 for x in src_cols[7][v]) if v < n_old else col_ext[v - n_old] for v in tri]
+        col_ext.append(tuple(sum(ws[q] * cs[q][r] for q in range(3)) for r in range(4)))
+    else:
+        # the mesh has no stored colours: the exporter's own base colour for such a mesh is white (`colours` below: white for every vertex when a light
+        # mask applies, none written otherwise), so an added vertex carries that same white
+        col_ext.append((1.0, 1.0, 1.0, 1.0))
+    return i
+
+
+def cut_piece_triangles(tri3, pos, squares, mix):
+    """Open cut for a face the import re-cuts or re-dresses: the triangle `tri3` (vertex ids; `pos` holds their positions) minus the `squares`
+    (x0, x1, z0, z1), as triangles of vertex ids; `mix(tri3, weights)` makes (or finds) the vertex at barycentric `weights`. A triangle no square
+    covers any area of comes back whole, as `[tri3]`."""
+    near = [sq for sq in squares if sq[0] < max(pos[v][0] for v in tri3) and sq[1] > min(pos[v][0] for v in tri3)
+            and sq[2] < max(pos[v][2] for v in tri3) and sq[3] > min(pos[v][2] for v in tri3)]
+    if not near:
+        return [tri3]
+    parts, changed = cut_outside_squares([(pos[v][0], pos[v][2]) for v in tri3], near)
+    if not changed:
+        return [tri3]
+    got = []
+    for part in parts:
+        ids = [mix(tri3, ws) for ws in part]
+        got.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+    return got
+
+
+def cut_outside_squares(xz, squares):
+    """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
+    `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
+    that only touches the triangle's edge or corner has an overlap of exactly no area and no tolerance decides anything. Convex pieces, each a
+    list of barycentric weight triples over the corners (a corner's weights are (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0); heights,
+    normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False, and the one piece the whole triangle, when no
+    square covers any area of it. Pieces of no area are dropped."""
+    from fractions import Fraction as F
+    xz = [(F(x), F(z)) for x, z in xz]
+    squares = [tuple(F(v) for v in sq) for sq in squares]
+    one, zero = F(1), F(0)
+    pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
+    changed = False
+    for x0, x1, z0, z1 in squares:
+        nxt = []
+        for poly in pieces:
+            inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
+            if len(inside) < 3 or _poly_area(inside, xz) == 0:
+                nxt.append(poly)
+                continue
+            changed = True
+            rest = poly
+            for out_f, in_f in ((lambda x, z: x0 - x, lambda x, z: x - x0), (lambda x, z: x - x1, lambda x, z: x1 - x),
+                                (lambda x, z: z0 - z, lambda x, z: z - z0), (lambda x, z: z - z1, lambda x, z: z1 - z)):
+                part = _keep_side(rest, xz, out_f)
+                if len(part) >= 3 and _poly_area(part, xz) > 0:
+                    nxt.append(part)
+                rest = _keep_side(rest, xz, in_f)
+                if len(rest) < 3:
+                    break
+        pieces = nxt
+    if not changed:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+    return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
+
+
+def band_positions(pos, polys, material_names, band, band_ground):
+    """D-1016 (b): a vertex used only by faces of materials `band_ground(name)` accepts moves up by band(x, z); a vertex any other material's face
+    uses stays."""
+    ground_v, other_v = set(), set()
+    for poly in polys:
+        (ground_v if band_ground(material_names[poly['material']] or '') else other_v).update(poly['faces'])
+    return [(x, y + band(x, z), z) if v in ground_v and v not in other_v else (x, y, z) for v, (x, y, z) in enumerate(pos)]
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, band=None, band_ground=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -646,6 +834,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
+    band, band_ground: with both (D-1016, SW-15), a vertex used only by faces of materials `band_ground(name)` accepts (ground, paving, grass, soil
+    pieces) moves further up by band(x, z) (model units: x, z the vertex's own, model units): the blend the height map gets over the last tiles of
+    a map's edge (import_letsgo_field.blend_at), so a piece meets the neighbour at the edge by the same offset as the ground the game draws.
     bend(x, z, y, is_floor_vertex) -> y, floor_face(material, normal y): with thing_lift and is_ground, the parts made only of ground
     materials (a cave's floor and walls) are bent vertex by vertex (model units), never dropped and never moved whole (MC-10).
     collapsed(material, normal y, a, b, c) (bent corners, model units): True for a wall triangle the bend laid flat on the floor, which is
@@ -749,6 +940,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
             pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+        if band is not None and band_ground is not None:
+            pos = band_positions(pos, mesh['polys'], [mt['name'] for mt in m['materials']], band, band_ground)
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
@@ -861,6 +1054,44 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 e1, e2 = cut(a, b2), cut(a, c)
                 side = 1.0 if hi[lone] else 0.0
                 cuts[(pi, t)] = [((a, e1, e2), side), ((e1, b2, c), 1.0 - side), ((e1, c, e2), 1.0 - side)]
+        # The opening of a ladder that left its place (open_cut, squares in model units): the model's ground is cut along that shape exactly, the
+        # corners of the pieces new vertices (position, normal, soil weight, pictures and colour taken between the three corners by the weights).
+        opened = {}
+        flag_cut = {}      # a re-dressed face's pieces after the opening is cut out of it
+        if open_cut and cut_ground is not None:
+            def _mix(tri, ws):
+                return mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old)
+            for pi, poly in enumerate(mesh['polys']):
+                mat_name = m['materials'][poly['material']]['name'] or ''
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    tri = (f[t], f[t + 1], f[t + 2])
+                    if tri[0] in gone:
+                        continue
+                    if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
+                        continue
+                    xz = [(pos[v][0], pos[v][2]) for v in tri]
+                    near = [sq for sq in open_cut if sq[0] < max(c[0] for c in xz) and sq[1] > min(c[0] for c in xz)
+                            and sq[2] < max(c[1] for c in xz) and sq[3] > min(c[1] for c in xz)]
+                    if not near:
+                        continue
+                    pieces, changed = cut_outside_squares(xz, near)
+                    if not changed:
+                        continue
+                    if (pi, t) in flagged or (pi, t) in cuts:
+                        # A face the import re-cuts (soil split: `cuts`, each piece with its side) or re-dresses (`flagged`: new ground vertices) is drawn by
+                        # its own branch below: the opening is cut out of each of ITS pieces, never out of the model's face it replaced.
+                        _cut_piece = lambda tri3: cut_piece_triangles(tri3, pos, open_cut, lambda tr, ws: _mix(tr, ws))
+                        if (pi, t) in cuts:
+                            cuts[(pi, t)] = [(piece, side) for (tri3, side) in cuts[(pi, t)] for piece in _cut_piece(tri3)]
+                        else:
+                            flag_cut[(pi, t)] = _cut_piece(flagged[(pi, t)][0])
+                        continue
+                    out_tris = []
+                    for piece in pieces:
+                        ids = [_mix(tri, ws) for ws in piece]
+                        out_tris.extend((ids[0], ids[k], ids[k + 1]) for k in range(1, len(ids) - 1))
+                    opened[(pi, t)] = out_tris
         pa = g.acc(pos, 'VEC3', minmax=True)
         na = g.acc(nrm, 'VEC3')
         mask = light_mask(m, mesh, cols, texdir)
@@ -914,27 +1145,40 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 if collapsed is not None and bent_all and collapsed(mat['name'] or '', (abs(nrm[a][1]) + abs(nrm[b2][1]) + abs(nrm[c][1])) / 3,
                                                                     pos[a], pos[b2], pos[c]):
                     continue
+                if (pi, t) in opened:
+                    for (oa, ob, oc) in opened[(pi, t)]:
+                        tn = (nrm[oa][1] + nrm[ob][1] + nrm[oc][1]) / 3
+                        s, uvt = choose(shader, mat, m, tn, (colr[oa] + colr[ob] + colr[oc]) / 3)
+                        if SMOOTH_GROUND and shader.startswith('FieldGroundShader'):
+                            s, uvt = choose(shader, mat, m, tn, 0.0)
+                            if max(colr[oa], colr[ob], colr[oc]) > 0.02:
+                                soil_layer.setdefault((poly['material'], choose(shader, mat, m, tn, 1.0)), []).extend((oa, ob, oc))
+                        prims.setdefault((poly['material'], s, uvt), []).extend((oa, ob, oc))
+                    continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
                 if (pi, t) in cuts:
                     for (ca_, cb_, cc_), side in cuts[(pi, t)]:
                         s, uvt = choose(shader_t, mat_t, m, 1.0, side)
                         prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
                     continue
+                drawn = [(a, b2, c)]
                 if (pi, t) in flagged:
                     (a, b2, c), near = flagged[(pi, t)]
+                    drawn = flag_cut.get((pi, t), [(a, b2, c)])
                     if near:
                         # S-16: the face turned into ground wears the ground's own material, soil or grass as the ground beside it
                         mi_t = near[0]
                         mat_t = m['materials'][mi_t]
                         shader_t = mat_t['shader'] or ''
-                tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
-                tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
-                s, uvt = choose(shader_t, mat_t, m, tn, tc)
-                if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
-                    s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
-                    if max(colr[a], colr[b2], colr[c]) > 0.02:
-                        soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
-                prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
+                for a, b2, c in drawn:
+                    tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
+                    tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
+                    s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                    if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
+                        s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
+                        if max(colr[a], colr[b2], colr[c]) > 0.02:
+                            soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
+                    prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.
         pieces = []
@@ -964,6 +1208,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             ex = lg_extras(g, m, mat, shader, texdir, tn) if not s == 'TREE' or True else None
             if building and ex:
                 ex['building'] = 1      # C41: the field shader thins a building only where it hides RED, and never past `cutaway::BUILDING_MOST`
+            if ex and scenery_kinds.is_foliage(mat['name']):
+                ex['foliage'] = 1       # D-862: leaves in front of the lens are cleared whole at any height (letsgo_material F_LEAVES)
             cutoff = ex['discard'] if mask and ex and ex['discard'] > 0 else 0.5
             blend = bool(mask and soft and soft(mat['name'] or ''))
             mid = g.material(key, os.path.join(texdir, tn + '.png') if tn else None, mask and not blend, double, color, ex, min(cutoff, 0.6), blend)

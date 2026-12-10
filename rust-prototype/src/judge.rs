@@ -49,14 +49,54 @@ pub const CHART_LABELS: [&str; 6] = ["HP", "ATK", "DEF", "SPE", "SPA", "SPD"];
 /// stat's place in a Pokemon's EVs).
 pub const CHART_ORDER: [usize; 6] = [0, 1, 2, 3, 5, 4];
 
-/// One spoke of the EV chart (JE-3): the stat, how far out it reaches (its EVs of the 252), where it points, and whether the stat
-/// is at its limit (the sparkle).
+/// The most an IV can be (31, the JUDGE's Best).
+pub const IV_LIMIT: u8 = 31;
+
+/// What the SKILLS chart draws (JE-3a, D-1003): the IVs out of 31 while the JUDGE words are shown, the EVs out of 252 otherwise. The
+/// words are IVs, so a chart of EVs beside them would contradict them on one screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chart {
+    Ev,
+    Iv,
+}
+
+impl Chart {
+    /// The chart for the page: the IVs while the JUDGE is shown, else the EVs.
+    pub fn of(judge_shown: bool) -> Chart {
+        if judge_shown { Chart::Iv } else { Chart::Ev }
+    }
+    /// The small label on the chart saying which it draws.
+    pub fn label(self) -> &'static str {
+        match self {
+            Chart::Ev => "EV",
+            Chart::Iv => "IV",
+        }
+    }
+    /// What a spoke at its limit holds: 252 EVs or 31 IVs.
+    pub fn limit(self) -> u8 {
+        match self {
+            Chart::Ev => EV_LIMIT,
+            Chart::Iv => IV_LIMIT,
+        }
+    }
+    /// The six values the chart draws, in a Pokemon's stat order.
+    pub fn values(self, ivs: [u8; 6], evs: [u8; 6]) -> [u8; 6] {
+        match self {
+            Chart::Ev => evs,
+            Chart::Iv => ivs,
+        }
+    }
+}
+
+/// One spoke of the chart (JE-3, JE-3a): the stat, how far out it reaches (its value of the chart's limit), where it points, and
+/// whether the stat is at its limit (the sparkle).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Spoke {
-    /// The stat's place in a Pokemon's EVs.
+    /// The stat's place in a Pokemon's EVs and IVs.
     pub stat: usize,
+    /// The stat's EVs or IVs, as the chart draws them.
     pub evs: u8,
-    /// 0 to 1: the EVs of the limit.
+    /// 0 to 1: the value of the limit.
     pub reach: f32,
     /// Radians clockwise from straight up.
     pub angle: f32,
@@ -65,16 +105,21 @@ pub struct Spoke {
 
 /// The six spokes of a Pokemon's EVs, in the order they stand round the chart.
 pub fn spokes(evs: [u8; 6]) -> [Spoke; 6] {
+    spokes_of(evs, EV_LIMIT)
+}
+
+/// The six spokes of six values out of `limit` (the EVs of 252 or the IVs of 31), in the order they stand round the chart.
+pub fn spokes_of(values: [u8; 6], limit: u8) -> [Spoke; 6] {
     let mut out = [Spoke { stat: 0, evs: 0, reach: 0., angle: 0., at_limit: false }; 6];
     for (k, spoke) in out.iter_mut().enumerate() {
         let stat = CHART_ORDER[k];
-        let own = evs[stat];
+        let own = values[stat];
         *spoke = Spoke {
             stat,
             evs: own,
-            reach: f32::from(own.min(EV_LIMIT)) / f32::from(EV_LIMIT),
+            reach: f32::from(own.min(limit)) / f32::from(limit),
             angle: std::f32::consts::TAU * k as f32 / 6.,
-            at_limit: own >= EV_LIMIT,
+            at_limit: own >= limit,
         };
     }
     out
@@ -86,7 +131,12 @@ pub const MIN_REACH: f32 = 0.08;
 /// The fill of the chart: six triangles from the centre through each pair of neighbouring spoke tips, all wound the one way
 /// (clockwise on a screen whose y runs down), whatever the EVs are: a stat with none reaches `MIN_REACH`, one at the limit the ring.
 pub fn fill(evs: [u8; 6], radius: f32) -> [[(f32, f32); 3]; 6] {
-    let s = spokes(evs);
+    fill_of(evs, EV_LIMIT, radius)
+}
+
+/// `fill` for six values out of `limit`.
+pub fn fill_of(values: [u8; 6], limit: u8, radius: f32) -> [[(f32, f32); 3]; 6] {
+    let s = spokes_of(values, limit);
     let tip = |k: usize| point(s[k].angle, s[k].reach.max(MIN_REACH) * radius);
     let mut out = [[(0., 0.); 3]; 6];
     for (k, t) in out.iter_mut().enumerate() {
@@ -143,6 +193,36 @@ pub fn bar(from: (f32, f32), to: (f32, f32)) -> ((f32, f32), f32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// JE-3a (D-1003): while the JUDGE words are shown the chart's six values are the IVs out of 31 and the sparkle marks a 31; with the JUDGE
+    /// off they are the EVs out of 252, JE-3's chart unchanged; the label names which.
+    #[test]
+    fn the_chart_draws_the_ivs_under_the_judge_and_the_evs_without_it() {
+        let ivs = [31, 0, 15, 31, 30, 1];
+        let evs = [252, 4, 0, 252, 100, 8];
+        let on = Chart::of(true);
+        let off = Chart::of(false);
+        assert_eq!((on, off), (Chart::Iv, Chart::Ev));
+        assert_eq!(on.values(ivs, evs), ivs);
+        assert_eq!(off.values(ivs, evs), evs);
+        assert_eq!((on.label(), off.label()), ("IV", "EV"));
+        assert_eq!((on.limit(), off.limit()), (31, 252));
+        // Each spoke's value is the stat's own, in the order round the chart; the sparkle is a 31 for the IVs and a 252 for the EVs.
+        let iv_spokes = spokes_of(on.values(ivs, evs), on.limit());
+        let ev_spokes = spokes_of(off.values(ivs, evs), off.limit());
+        for k in 0..6 {
+            assert_eq!(iv_spokes[k].evs, ivs[CHART_ORDER[k]], "IV spoke {k}");
+            assert_eq!(iv_spokes[k].at_limit, ivs[CHART_ORDER[k]] == 31, "IV sparkle {k}");
+            assert_eq!(ev_spokes[k].evs, evs[CHART_ORDER[k]], "EV spoke {k}");
+            assert_eq!(ev_spokes[k].at_limit, evs[CHART_ORDER[k]] == 252, "EV sparkle {k}");
+        }
+        assert_eq!(iv_spokes.iter().filter(|s| s.at_limit).count(), 2, "a 30 is not a 31");
+        assert_eq!(iv_spokes[0].reach, 1.0);
+        assert_eq!(iv_spokes[1].reach, 0.0);
+        // The EV chart is the one JE-3 drew: `spokes` and `fill` are the EV chart.
+        assert_eq!(spokes(evs), ev_spokes);
+        assert_eq!(fill(evs, 100.), fill_of(evs, EV_LIMIT, 100.));
+    }
 
     /// The fill is the whole polygon: six triangles from the centre, every one wound the same way and none collapsed, for any EVs (none,
     /// some, all at the limit, one alone), and the rows that draw them cover the polygon's area.

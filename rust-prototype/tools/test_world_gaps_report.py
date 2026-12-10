@@ -134,6 +134,76 @@ def test_census_finds_water_under_walking_land_over_water_double_water_and_bare_
     assert [(g['first'], g['cells']) for g in both['A']] == [([0, 0], 2)]
 
 
+def test_seams_from_per_map_gaps_match_seams_over_every_maps_triangles():
+    # pc-memory-spikes-1207: main() measures each map's edge gaps (edge_gaps) while that map's triangles are read and lets them go,
+    # instead of holding every map's triangles for the seams. Four maps: a, 3 x 2 with Let's Go ground, one strip per cell column
+    # (x 0 reaches z 1.2, x 1 reaches 1.5, x 2 reaches 1.4 and x 2.4: 0.3, 0 and 0.1 short of the bottom edge at z 1.5; 0.1 short of
+    # the right edge at x 2.5); b below a (FireRed ground, offset 0); d right of a with offset 1 (only a's row z 1 meets d's row 0);
+    # an indoor c above a (no seam). The connections back from b and d to a are the same seams and are not measured twice.
+    def plain(i, w, h, indoor=False, connections=()):
+        return dict(id=i, tiles=['.' * w] * h, cells=[1] * (w * h), behaviors=[0] * (w * h), props=[], warps=[],
+                    connections=list(connections), indoor=indoor)
+    maps = {'a': plain('a', 3, 2, connections=[dict(map='b', direction='down', offset=0), dict(map='c', direction='up', offset=0),
+                                               dict(map='d', direction='right', offset=1)]),
+            'b': plain('b', 4, 2, connections=[dict(map='a', direction='up', offset=0)]),
+            'c': plain('c', 3, 2, indoor=True),
+            'd': plain('d', 2, 2, connections=[dict(map='a', direction='left', offset=-1)])}
+    scenery = {'a': dict(scenes=[])}
+    strips = quad(-0.4, -0.5, 0.4, 1.2, 0.0) + quad(0.6, -0.5, 1.4, 1.5, 0.0) + quad(1.6, -0.5, 2.4, 1.4, 0.0)
+    tris_all = {'a': [('/ground', tri) for tri in strips]}
+    heights_of = {i: r.Flat(0.0) for i in maps}
+    order = ['a', 'b', 'c', 'd']
+    old_plan = []
+    for i in order:  # the old main()'s seam loop
+        for c in maps[i]['connections']:
+            j = c['map']
+            if j not in maps or maps[j]['indoor'] or (j, i) in [(s[0], s[1]) for s in old_plan]:
+                continue
+            old_plan.append((i, j, c))
+    plan = r.seam_plan(order, maps)
+    assert plan == old_plan == [('a', 'b', maps['a']['connections'][0]), ('a', 'd', maps['a']['connections'][2])]
+    asked = r.seam_queries(plan, maps)
+    gaps = {}
+    for i in order:  # each map with only its own triangles, as main() reads them
+        gaps.update(r.edge_gaps(maps[i], asked.get(i, ()), {i: tris_all[i]} if i in tris_all else {}, scenery, heights_of[i]))
+    old = [r.seam(maps[i], maps[j], c, heights_of, lambda m, cell, d: r.own_ground_gap(m, cell, d, tris_all, scenery, heights_of[m['id']]),
+                  scenery) for i, j, c in plan]
+    new = [r.seam(maps[i], maps[j], c, heights_of, lambda m, cell, d: gaps[(m['id'], cell, d)], scenery) for i, j, c in plan]
+    assert new == old
+    assert [(row['a_tile'], row['b_tile'], row['gap']) for row in new[0]['rows']] == [([0, 1], [0, 0], 0.3), ([1, 1], [1, 0], 0.0), ([2, 1], [2, 0], 0.1)]
+    assert [(row['a_tile'], row['b_tile'], row['gap']) for row in new[1]['rows']] == [([2, 1], [0, 0], 0.1)]
+
+
+def ledge_map(map_type):
+    # One row, three cells; the ledge at x 1 is jumped east (MB_JUMP_EAST, 0x38).
+    return dict(id='t', tiles=['.L.'], behaviors=[0, 0x38, 0], map_type=map_type)
+
+
+def stepped_by_report(map_type, row):
+    # The ground is two samples a cell (res 2), two rows; the report asks the importer's own ledge rule.
+    heights = r.Heights(dict(res=2, grid=[row, row]))
+    out = r.ledges(ledge_map(map_type), heights, True)
+    assert [x['tile'] for x in out] == [[1, 0]]
+    return out[0]['stepped']
+
+
+def test_a_ledge_is_stepped_by_the_ledge_rule_not_a_number_of_the_reports():
+    import ledge_rule      # the module the importer's ledge rule lives in (test_stage2_rules.py checks the importer calls this one)
+    cases = [
+        ('MAP_TYPE_ROUTE', [3, 3, 2.5, 2.5, 2, 2], True),      # the ground falls across the whole jump
+        ('MAP_TYPE_ROUTE', [1, 1, 1, 1, 1, 1], False),         # flat: no ledge in the ground
+        ('MAP_TYPE_ROUTE', [2, 2, 1, 1, 1, 1], False),         # a fall before the cell's middle: only a town reads it as the model's own step
+        ('MAP_TYPE_TOWN', [2, 2, 1, 1, 1, 1], True),           # a town: the model's own ledge (model_steps)
+        ('MAP_TYPE_TOWN', [1, 1, 1, 1, 1, 1], False),
+        ('MAP_TYPE_TOWN', [2.0, 2.0, 1.9, 1.9, 1.8, 1.8], True),   # a small fall in a town is still the model's own ledge: no cut-off
+    ]
+    for map_type, row, want in cases:
+        assert stepped_by_report(map_type, row) == want, (map_type, row)
+        grid = [row, row]
+        rule = ledge_rule.ledge_stepped(2, grid, 1, 0, (1, 0)) or (map_type == 'MAP_TYPE_TOWN' and ledge_rule.model_steps(grid, 2, 1, 0, (1, 0)))
+        assert stepped_by_report(map_type, row) == rule
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):

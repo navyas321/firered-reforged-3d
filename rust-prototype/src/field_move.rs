@@ -46,6 +46,32 @@ pub const CANT_USE_HERE: &str = "Can't use that here.";
 /// FireRed's own words for STRENGTH once it is in use (Text_StrengthMadeMovingBouldersPossible): the card's STRENGTH says them under
 /// Modern, where it is always in use.
 pub const STRENGTH_IN_USE: &str = "STRENGTH made it possible to move\nboulders around.";
+/// FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE (include/constants/flags.h 766): the Dotted Hole's door in Ruin Valley is open.
+pub const FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE: u16 = 0x2E3;
+/// METATILE_SeviiIslands67_DottedHoleDoor_Open (include/constants/metatile_labels.h 207).
+pub const DOTTED_HOLE_DOOR_OPEN: u16 = 0x358;
+/// The Dotted Hole's door, a map cell: CutMoveOpenDottedHoleDoor's (31, 31) less the map border of 7 (MAP_OFFSET), the cell
+/// SixIsland_RuinValley_EventScript_OpenDottedHoleDoor sets on load (`setmetatile 24, 24`).
+pub const DOTTED_HOLE_DOOR: crate::Cell = crate::Cell(24, 24);
+
+/// CutMoveRuinValleyCheck (field_specials.c 2296-2307), the first thing SetUpFieldMove_Cut asks (fldeff_cut.c 118-126): CUT opens the
+/// Dotted Hole's door when it is not open yet, in Ruin Valley (`map_source` the map's FireRed name), from (24, 25) facing north.
+pub fn cuts_the_dotted_hole_door(state: &State, map_source: &str, at: crate::Cell, facing: crate::Cell) -> bool {
+    !state.events.flag_get(FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE) && map_source == "SixIsland_RuinValley" && at == crate::Cell(24, 25) && facing == crate::NORTH
+}
+
+/// CutMoveOpenDottedHoleDoor (field_specials.c 2309-2316): the door's metatile is the open one (MapGridSetMetatileIdAt with no collision
+/// bit: one walks into it, onto its warp) and the flag is set. The caller redraws the map (DrawWholeMapView) and plays SE_BANG.
+pub fn open_dotted_hole_door(map: &mut crate::Map, state: &mut State) -> Result<(), String> {
+    if map.source != "SixIsland_RuinValley" {
+        return Err(format!("The Dotted Hole's door is in Ruin Valley, not on {}", map.source));
+    }
+    map.set_metatile(DOTTED_HOLE_DOOR, DOTTED_HOLE_DOOR_OPEN, false);
+    // FlagSet (event_data.c 287-293) always returns FALSE, and CutMoveOpenDottedHoleDoor (field_specials.c 2315) ignores it: no answer to check.
+    state.events.flag_set(FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE);
+    Ok(())
+}
+
 /// The field move a move number is (the index into FIELD_MOVES), if it is one.
 pub fn index_of(data: &Data, move_id: u16) -> Option<usize> {
     FIELD_MOVES.iter().position(|(name, _)| move_id != 0 && data.ids.get(*name) == Some(&move_id))
@@ -89,8 +115,6 @@ pub struct Technique {
     pub wired: bool,
     /// The sound the scene plays when the effect is released (D-585 / HM-whole-fix 2.4); None where the scene's own code plays it.
     pub sound: Option<&'static str>,
-    /// Whether the POKeMON card lists the technique for every Pokemon (FLY has no object in the world to press A at).
-    pub on_card: bool,
 }
 
 pub const STRENGTH: usize = 3;
@@ -103,13 +127,13 @@ pub const WATERFALL: usize = 6;
 
 /// The seven, in FIELD_MOVES order (so `TECHNIQUES[k]` is the technique of field move `k`).
 pub const TECHNIQUES: [Technique; 7] = [
-    Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, sound: None, on_card: false },
-    Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, sound: Some("SE_M_CUT"), on_card: false },
-    Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, sound: None, on_card: true },
-    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, sound: Some("SE_M_STRENGTH"), on_card: false },
-    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, sound: None, on_card: false },
-    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: true, sound: Some("SE_M_ROCK_THROW"), on_card: false },
-    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, sound: None, on_card: false },
+    Technique { k: FLASH, hm: "ITEM_HM05", default: "SPECIES_STARYU", wired: true, sound: None },
+    Technique { k: CUT, hm: "ITEM_HM01", default: "SPECIES_FARFETCHD", wired: true, sound: Some("SE_M_CUT") },
+    Technique { k: FLY, hm: "ITEM_HM02", default: "SPECIES_PIDGEOT", wired: true, sound: None },
+    Technique { k: STRENGTH, hm: "ITEM_HM04", default: "SPECIES_MACHOP", wired: true, sound: Some("SE_M_STRENGTH") },
+    Technique { k: SURF, hm: "ITEM_HM03", default: "SPECIES_LAPRAS", wired: true, sound: None },
+    Technique { k: ROCK_SMASH, hm: "ITEM_HM06", default: "SPECIES_RHYHORN", wired: true, sound: Some("SE_M_ROCK_THROW") },
+    Technique { k: WATERFALL, hm: "ITEM_HM07", default: "SPECIES_GYARADOS", wired: true, sound: None },
 ];
 
 /// The party slot the script and the scene give to a lent default Pokemon (FireRed's PARTY_SIZE, 6, means none; no party has a seventh).
@@ -234,9 +258,14 @@ pub fn pick(data: &Data, state: &State, k: usize, preferred: Option<usize>, fit:
     technique(k).and_then(|t| data.ids.get(t.default)).map(|s| Doer::Lent(*s))
 }
 
-/// The techniques that are on and listed on every POKeMON card (FLY: it has no object in the world to press A at).
-pub fn on_card(data: &Data, state: &State) -> Vec<usize> {
-    on_list(data, state).into_iter().filter(|k| technique(*k).is_some_and(|t| t.on_card)).collect()
+/// 0.20.0 (owner D-1056, Modern): FLY from the TOWN MAP of the main menu. It flies only when the technique is on (the badge and HM02) and the
+/// player stands where FireRed allows FLY (Overworld_MapTypeAllowsTeleportAndFly: `town_map::allows_fly`: a route, town, city or ocean route;
+/// not a cave, not a building). FireRed original has the party card's FLY only.
+pub fn menu_fly(data: &Data, state: &State, world: &crate::World, map: &str) -> Option<Doer> {
+    if !crate::town_map::allows_fly(world, map) {
+        return None;
+    }
+    doer(data, state, FLY, None)
 }
 
 /// Who does `k` when it is chosen on the card of the Pokemon in `card`. Modern (D-583): the card's Pokemon if it knows the move, else the first
@@ -594,7 +623,7 @@ pub(crate) mod tests {
             original.bag.add(&d, &mut original.events, d.ids[TECHNIQUES[k].hm], 1);
             assert!(!is_on(&d, &original, k) && doer(&d, &original, k, None).is_none(), "{}: FireRed original", FIELD_MOVES[k].1);
         }
-        assert!(tree_visit(&d, &original).is_none() && rock_visit(&d, &original).is_none() && on_card(&d, &original).is_empty());
+        assert!(tree_visit(&d, &original).is_none() && rock_visit(&d, &original).is_none());
         // ROCK SMASH is gated by BADGE06 (FireRed's EventScript_RockSmash reads FLAG_BADGE06_GET): the flag five after BADGE01.
         let mut state = State::new(&d, 1, 2);
         assert!(rock_visit(&d, &state).is_none());
@@ -839,5 +868,35 @@ pub(crate) mod tests {
         state.roamers.current.as_mut().expect("a roamer").location = "viridian_center".into();
         house.position = game.position;
         assert_eq!(sweet_scent(&world, &house, &mut state, &enc, &mut encounter), SweetScent::Nothing);
+    }
+    /// Owner D-1056 (Modern): FLY from the main menu's TOWN MAP. It is usable only with the badge AND HM02 (neither, one, both), only where FireRed
+    /// allows FLY (a route, a town: not a building, not a cave), flown by the same Pokemon the card's FLY picks (a team Pokemon that knows it, else
+    /// the lent PIDGEOT), and never under FireRed original.
+    #[test]
+    fn the_town_maps_fly_is_usable_only_with_the_technique_and_where_firered_allows_fly() {
+        let d = Data::source();
+        let world = crate::World::load(&crate::game_data("world.json")).expect("data/world.json");
+        let outdoors = "route12";
+        let indoors = world.maps.iter().find(|m| m.indoor && !crate::town_map::allows_fly(&world, &m.id)).expect("a building").id.clone();
+        let cave = world.maps.iter().find(|m| m.map_type == "MAP_TYPE_UNDERGROUND").expect("a cave").id.clone();
+        assert!(crate::town_map::allows_fly(&world, outdoors) && !crate::town_map::allows_fly(&world, &indoors) && !crate::town_map::allows_fly(&world, &cave));
+        let mut state = State::new(&d, 1, 2);
+        party_of(&d, &mut state, &["SPECIES_BULBASAUR", "SPECIES_PIDGEY"]);
+        let hm = d.ids[TECHNIQUES[FLY].hm];
+        assert!(menu_fly(&d, &state, &world, outdoors).is_none(), "neither the badge nor HM02");
+        state.events.flag_set(FLAG_BADGE01_GET + FLY as u16);
+        assert!(menu_fly(&d, &state, &world, outdoors).is_none(), "the badge without HM02");
+        state.events.flag_clear(FLAG_BADGE01_GET + FLY as u16);
+        state.bag.add(&d, &mut state.events, hm, 1);
+        assert!(menu_fly(&d, &state, &world, outdoors).is_none(), "HM02 without the badge");
+        state.events.flag_set(FLAG_BADGE01_GET + FLY as u16);
+        assert_eq!(menu_fly(&d, &state, &world, outdoors), Some(Doer::Lent(d.ids["SPECIES_PIDGEOT"])), "nobody knows FLY: the lent PIDGEOT");
+        assert!(menu_fly(&d, &state, &world, &indoors).is_none(), "not in a building");
+        assert!(menu_fly(&d, &state, &world, &cave).is_none(), "not in a cave");
+        state.party[1].moves = [d.ids["MOVE_FLY"], 0, 0, 0];
+        assert_eq!(menu_fly(&d, &state, &world, outdoors), Some(Doer::Team(1)), "a team Pokemon that knows FLY");
+        assert_eq!(menu_fly(&d, &state, &world, outdoors), doer_from_card(&d, &state, FLY, 0), "the card's FLY picks the same flyer");
+        state.rules = Some(crate::core::Rules::firered());
+        assert!(menu_fly(&d, &state, &world, outdoors).is_none(), "FireRed original has no technique");
     }
 }

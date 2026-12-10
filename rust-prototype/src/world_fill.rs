@@ -29,13 +29,19 @@ pub const SHOWN: f32 = 0.5;
 /// What fills a blocked cell (WR-3): the kind of thing that blocks it in FireRed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Filler {
-    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell and for
-    /// any other blocked cell nothing of its own reaches (a building's side, a wall end).
+    /// Undergrowth joined to its row: Let's Go's small tree, under and between the trees, for a tree cell, and for a cave's
+    /// blocked cell (its released look, CAVE_BUSH_SCALE).
     Bush,
+    /// FireRed's round bush or hedge (`Map::bush_metatiles`): the kit's bush standing on its own cell, at full size, as FireRed's bush fills
+    /// its cell (D-716; lead 12-08: never shoved off it or made smaller, M1's shove is for the undergrowth of tree cells).
+    RoundBush,
     /// A section of the place's own fence, along the row or the column the fence runs in.
     Fence { along_x: bool },
     /// The place's signpost.
     Sign,
+    /// FireRed's own block: the kit's stone, a whole cell, at any size (D-716): a wall, window or roof panel, a pillar or a rock face
+    /// (`Map::stone_metatiles`).
+    Stone,
 }
 
 fn tile(m: &Map, x: i32, z: i32) -> u8 {
@@ -91,87 +97,44 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
     true
 }
 
-/// D-260: how far a kit tree's crown reaches from where it stands (tiles), by kit kind (Pallet's tree, its second kind,
-/// the small tree): where at least two thirds of the ground under it is covered, measured from the kit's own meshes
-/// (tools/world_gaps_report.py `kit_tree_samples`, yaw and size jitter included).
-pub const KIT_TREE_REACH: [f32; 3] = [0.8, 0.8, 0.55];
-/// A blocked cell's side shows what blocks it when at least this much of its band (the half of the cell nearest the
-/// edge it shares with a cell one walks on) is covered (D-260; tools/letsgo/wall_faces.py FACE_SHOWN).
-pub const FACE_SHOWN: f32 = 0.5;
-/// Samples to a tile side (tools/letsgo/world_fit.py SUB).
-const SUB: i32 = 4;
-
-/// Where each kit tree stands and how far it reaches: `tree_spot` of every even anchor no Let's Go tree stands near,
-/// with the kind `kit_tree` gives it among `kinds`.
-pub fn kit_tree_spots(m: &Map, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Vec2, f32)> {
-    let mut out = Vec::new();
-    for z in (0..m.height() as i32).step_by(2) {
-        for x in (0..m.width() as i32).step_by(2) {
-            if let Some((tx, tz)) = tree_spot(m, x, z, centred) {
-                let at = Vec2::new(tx, tz);
-                if !lg_trees.iter().any(|t| t.distance(at) < LG_TREE_NEAR) {
-                    let (_, kind) = kit_tree(x, z, kinds);
-                    out.push((at, KIT_TREE_REACH[kind.min(KIT_TREE_REACH.len() - 1)]));
-                }
-            }
-        }
-    }
-    out
-}
-
-/// D-260: whether a blocked cell has a side that borders a cell one walks on and that the kit trees' crowns leave under
-/// FACE_SHOWN covered: one walks up to it and stops with nothing standing at the edge. Where the sample centres of the
-/// side's band lie is the importer's (`wall_faces.rect_samples`).
-pub fn bare_face(m: &Map, x: i32, z: i32, spots: &[(Vec2, f32)]) -> bool {
-    [(0, -1), (0, 1), (-1, 0), (1, 0)].into_iter().any(|(dx, dz)| {
-        if !matches!(tile(m, x + dx, z + dz), b'.' | b'p' | b'g' | b'f' | b'L') {
-            return false;
-        }
-        // The band: from the cell's middle to the shared edge, along the whole side.
-        let (x0, x1) = if dx > 0 { (x as f32, x as f32 + 0.5) } else if dx < 0 { (x as f32 - 0.5, x as f32) } else { (x as f32 - 0.5, x as f32 + 0.5) };
-        let (z0, z1) = if dz > 0 { (z as f32, z as f32 + 0.5) } else if dz < 0 { (z as f32 - 0.5, z as f32) } else { (z as f32 - 0.5, z as f32 + 0.5) };
-        let (mut n, mut hit) = (0, 0);
-        for sx in ((x0 + 0.5) * SUB as f32).floor() as i32..((x1 + 0.5) * SUB as f32).ceil() as i32 {
-            for sz in ((z0 + 0.5) * SUB as f32).floor() as i32..((z1 + 0.5) * SUB as f32).ceil() as i32 {
-                let p = Vec2::new((sx as f32 + 0.5) / SUB as f32 - 0.5, (sz as f32 + 0.5) / SUB as f32 - 0.5);
-                if p.x < x0 || p.x > x1 || p.y < z0 || p.y > z1 {
-                    continue;
-                }
-                n += 1;
-                hit += spots.iter().any(|(s, reach)| s.distance(p) <= *reach) as i32;
-            }
-        }
-        n > 0 && (hit as f32 / n as f32) < FACE_SHOWN
-    })
-}
-
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
 /// area's model covers (0 without one); `kit_pass`: whether the kit pieces are placed from the cells on this map;
 /// `lg_trees`: the Let's Go trees kept on it; `centred`: the map stands on Let's Go's ground (`tree_spot`); `kinds`:
-/// how many kit tree kinds there are. D-260: a kit tree's cell whose crown leaves a side one meets it from bare gets the
-/// undergrowth too, as a cell nothing covers does.
+/// how many kit tree kinds there are. D-703: a blocked tree cell gets its undergrowth even where a kit tree stands over its
+/// block (outside a house, lab or sign prop), so no tree row shows air under its crowns.
 pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
-    let spots = if kit_pass { kit_tree_spots(m, lg_trees, centred, kinds) } else { Vec::new() };
     let mut out = Vec::new();
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
                 continue;
             }
-            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none() && bare_face(m, x, z, &spots)) {
+            if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none()) {
                 continue;
             }
             if cover(x, z) >= SHOWN {
                 continue;
             }
             let mid = metatile(m, x, z);
-            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() {
+            // D-716: a metatile whose behaviour is a signpost IS a signboard, whatever the map's sign table says.
+            let kind = if m.signs.iter().any(|s| s.at == Cell(x, z)) || prop_at(m, x, z, &["sign"]).is_some() || m.behavior(Cell(x, z)) == firered_native_prototype::MB_SIGNPOST {
                 Filler::Sign
-            } else if super::scenery_fit::FENCES.contains(&mid) {
-                let fence = |x, z| tile(m, x, z) == b'X' && super::scenery_fit::FENCES.contains(&metatile(m, x, z));
+            } else if is_fence(m, mid) {
+                let fence = |x, z| tile(m, x, z) == b'X' && is_fence(m, metatile(m, x, z));
                 Filler::Fence { along_x: fence(x - 1, z) || fence(x + 1, z) || !(fence(x, z - 1) || fence(x, z + 1)) }
-            } else {
+            } else if is_cave(m) {
+                // A cave keeps its released look: every blocked cell of its rock is the cave's undergrowth (CAVE_BUSH_SCALE).
                 Filler::Bush
+            } else if m.stone_metatiles.contains(&mid) {
+                Filler::Stone
+            } else if m.bush_metatiles.contains(&mid) {
+                Filler::RoundBush
+            } else if is_tree(m, mid) {
+                Filler::Bush
+            } else {
+                // No kind: nothing is drawn (never a stand-in), and the census (tools/world_gaps_report.py `unclassified`) lists the cell by
+                // tileset and metatile, for its kind to be added (tools/import_world.py KIND_ANCHORS).
+                continue;
             };
             out.push((Cell(x, z), kind));
         }
@@ -179,12 +142,19 @@ pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_tree
     out
 }
 
+/// A FireRed signpost: a cell whose behaviour is MB_SIGNPOST (metatile_behaviors.h) and that holds a sign event (the post the player
+/// reads). Its cell is blocked, but what blocks it is the post itself, standing on the ground (the metatile is the post drawn on the
+/// grass): no block is stood under it (stills-8: signs on a raised dirt block).
+pub fn is_signpost(m: &Map, c: Cell) -> bool {
+    m.behavior(c) == firered_native_prototype::MB_SIGNPOST && m.signs.iter().any(|s| s.at == c)
+}
+
 /// BL-3264: every FireRed signpost shows a sign. These are the ones nothing else draws, for the game's signpost: not a
 /// cell the area's model has a sign on (`model_signs`: the import's `fit.signs`), not a `sign` prop's cell where the
 /// props are drawn from the cells (`from_cells`), and not a cell `fillers` already fills (`filled`).
 pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &[(Cell, Filler)]) -> Vec<Cell> {
     m.signs.iter().map(|s| s.at)
-        .filter(|&c| m.behavior(c) == firered_native_prototype::MB_SIGNPOST && !model_signs.contains(&c))
+        .filter(|&c| is_signpost(m, c) && !model_signs.contains(&c))
         .filter(|c| !(from_cells && prop_at(m, c.0, c.1, &["sign"]).is_some()) && !filled.iter().any(|f| f.0 == *c))
         .collect()
 }
@@ -193,6 +163,11 @@ pub fn bare_signposts(m: &Map, model_signs: &[Cell], from_cells: bool, filled: &
 /// SPILL beyond it (D-260: a fill never reaches into the cells one walks on, so the walk-through count does not
 /// rise). Let's Go's small tree at BUSH_SCALE with its size jitter up to 1.08.
 pub const BUSH_REACH: f32 = 0.56;
+
+/// A post or a railing: the general tileset's fence pieces (scenery_fit::FENCES) or a metatile of the map's `fence_metatiles` (D-716).
+pub fn is_fence(m: &Map, mid: u16) -> bool {
+    super::scenery_fit::FENCES.contains(&mid) || m.fence_metatiles.contains(&mid)
+}
 
 /// The most a filler's crown reaches past the edge of its cell (tiles).
 pub const SPILL: f32 = 0.22;
@@ -314,9 +289,43 @@ pub fn ledge_runs(m: &Map) -> Vec<LedgeRun> {
     out
 }
 
+/// Whether a ground quad of side `step` centred at map-local (`cx`, `cz`) is a ledge's drop face, read from FireRed's own ledge cells
+/// (their behaviour code gives the cell and the way it drops), never from how steep the drawn ground happens to be there. The height
+/// map steps from a ledge cell's last sample row over the jump edge (the cell's border toward the drop) to the first row of the cell
+/// beyond (`Heights::step_ties`), so the face is the quad on either side of that border. `Some(true)`: it is that face; `Some(false)`:
+/// a quad of a ledge cell away from the border (level ground); `None`: not in a ledge cell and not touching the border of one, so
+/// the caller's own rule for steep ground applies.
+pub fn ledge_face_quad(m: &Map, cx: f32, cz: f32, step: f32) -> Option<bool> {
+    let (x, z) = (cx.round() as i32, cz.round() as i32);
+    if tile(m, x, z) == b'L' && ledge_drop(m, x, z).is_none() {
+        panic!("{}: the ledge cell ({x}, {z}) has no jump behaviour: FireRed's ledge cells are all jump cells (0x38..0x3b)", m.id);
+    }
+    if let Some(d) = ledge_drop(m, x, z) {
+        let edge = 0.5 - ((cx - x as f32) * d.0 as f32 + (cz - z as f32) * d.1 as f32);
+        return Some(edge < step);
+    }
+    for d in [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)] {
+        let (lx, lz) = (x - d.0, z - d.1);
+        if ledge_drop(m, lx, lz) == Some(d) {
+            let edge = (cx - lx as f32) * d.0 as f32 + (cz - lz as f32) * d.1 as f32 - 0.5;
+            return if edge < step { Some(true) } else { None };
+        }
+    }
+    None
+}
+
+/// What the ground drawing asks for a quad centred at (`cx`, `cz`): `ledge_face_quad`, on a map whose ground says it is drawn by FireRed's cells (`walked_ground`) and
+/// for a quad inside the map (the quad on the foot side of a jump edge is in a plain cell, not in a ledge cell, and is answered here too).
+pub fn ground_quad_ledge_face(m: &Map, walked_ground: bool, cx: f32, cz: f32, step: f32) -> Option<bool> {
+    if !walked_ground || !m.in_bounds(Cell(cx.round() as i32, cz.round() as i32)) {
+        return None;
+    }
+    ledge_face_quad(m, cx, cz, step)
+}
+
 /// D-360 (the cut's section 3): on a map with no ground heights of its own (dressed with the kit), the ground is not
 /// raised; the ledge cell itself is a ridge. It rises over its own depth from the ground on the upper side to this
-/// height at the edge one jumps over (Route 1's own step is about this much: world_gaps_report.py's 0.45), shows a
+/// height at the edge one jumps over (Route 1's own step is about this much), shows a
 /// drop face of that height on the jump side this far from the cell's centre, and its lip runs along that edge.
 pub const KIT_LEDGE_TOP: f32 = 0.5;
 pub const KIT_LEDGE_FRONT: f32 = 0.4;
@@ -491,6 +500,52 @@ pub fn kit_doors(m: &Map, indoor: &dyn Fn(&str) -> bool) -> Vec<KitDoor> {
     out
 }
 
+/// stills11-caves-no-exits: FireRed's ways a cave draws in its ground and its rock (pokefirered include/constants/metatile_behaviors.h:72-77).
+pub const MB_CAVE_DOOR: u16 = 0x60;
+pub const MB_LADDER: u16 = 0x61;
+/// MB_EAST_, MB_WEST_, MB_NORTH_, MB_SOUTH_ARROW_WARP, each with the step that takes one through it.
+pub const ARROW_WARPS: [(u16, Cell); 4] = [(0x62, Cell(1, 0)), (0x63, Cell(-1, 0)), (0x64, Cell(0, -1)), (0x65, Cell(0, 1))];
+
+/// What the kit stands at a way of a map it alone draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaveWayKind {
+    /// Let's Go's cave ladder, on FireRed's ladder cell (MB_LADDER).
+    Ladder,
+    /// Let's Go's cave mouth, in the rock cell one walks into: a cave door (MB_CAVE_DOOR) or the cell an arrow warp leads into; with the
+    /// way one walks through it (the mouth opens towards the cell one comes from).
+    Mouth(Cell),
+}
+
+/// A way of a map the kit alone draws (stills11-caves-no-exits: Lost Cave, Navel Rock, Mt. Ember and Icefall Cave showed none).
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaveWay {
+    pub kind: CaveWayKind,
+    /// The warp's cell.
+    pub warp: Cell,
+    /// Where the piece stands: the ladder's cell, or the rock cell the mouth is set in.
+    pub cell: Cell,
+}
+
+/// The ways of a map the kit alone draws: a ladder on each warp FireRed puts on a ladder cell, a mouth in each cave door (walked into the
+/// way `doors::way_of` reads it) and in the cell each arrow warp leads into. A cave door the rule finds no way into has no row (the tests
+/// fail for it).
+pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
+    let mut out = Vec::new();
+    for w in &m.warps {
+        let b = m.behavior(w.at);
+        if b == MB_LADDER {
+            out.push(CaveWay { kind: CaveWayKind::Ladder, warp: w.at, cell: w.at });
+        } else if b == MB_CAVE_DOOR {
+            if let Some(into) = way_of(m, w.at) {
+                out.push(CaveWay { kind: CaveWayKind::Mouth(into), warp: w.at, cell: w.at });
+            }
+        } else if let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) {
+            out.push(CaveWay { kind: CaveWayKind::Mouth(*step), warp: w.at, cell: w.at.offset(*step) });
+        }
+    }
+    out
+}
+
 /// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
 /// dressed with the kit alone.
 pub const KIT_BLOCK_HIGH: f32 = 0.5;
@@ -510,7 +565,7 @@ pub fn drawn_doors(m: &Map, indoor: &dyn Fn(&str) -> bool, drawn: &[Cell]) -> Ve
 }
 
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
-/// face and beside it in the face's row, over blocked cells that are no tree, fence or sign, no further than `BODY_REACH`
+/// face and beside it in the face's row, over blocked cells that are no tree, fence, sign or signpost, no further than `BODY_REACH`
 /// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
 pub fn building_body(m: &Map, d: &KitDoor) -> Vec<Cell> {
     let side = Cell(d.into.1.abs(), d.into.0.abs());
@@ -522,7 +577,7 @@ pub fn building_body(m: &Map, d: &KitDoor) -> Vec<Cell> {
         m.in_bounds(c) && tile(m, c.0, c.1) == b'X' && !m.terrain_walkable(c) && !d.members.contains(&c)
             && a >= lo - BODY_REACH && a <= hi + BODY_REACH && (0..=BODY_DEEP).contains(&t)
             && !is_tree(m, metatile(m, c.0, c.1)) && !super::scenery_fit::FENCES.contains(&metatile(m, c.0, c.1))
-            && prop_at(m, c.0, c.1, &["sign"]).is_none()
+            && prop_at(m, c.0, c.1, &["sign"]).is_none() && !is_signpost(m, c)
     };
     let mut body: Vec<Cell> = Vec::new();
     let mut todo: Vec<Cell> = Vec::new();
@@ -651,10 +706,18 @@ pub fn border_cells(world: &firered_native_prototype::World, drawn: &[String], a
     }
     let lo = (shown.iter().map(|r| r.2).min().unwrap() - FILL, shown.iter().map(|r| r.3).min().unwrap() - FILL);
     let hi = (shown.iter().map(|r| r.2 + r.4).max().unwrap() + FILL, shown.iter().map(|r| r.3 + r.5).max().unwrap() + FILL);
-    let inside = |x: i32, z: i32| around.iter().any(|(id, o)| {
-        let m = world.map(id);
-        let (lx, lz) = (x - o.x.round() as i32, z - o.z.round() as i32);
-        drawn.contains(id) && lx >= 0 && lz >= 0 && lx < m.width() as i32 && lz < m.height() as i32
+    // The drawn maps' rectangles, found once (not a map lookup per cell: #746, the fill is made ahead a slice a frame).
+    let drawn_rects: Vec<(i32, i32, i32, i32)> = around
+        .iter()
+        .filter(|(id, _)| drawn.contains(id))
+        .map(|(id, o)| {
+            let m = world.map(id);
+            (o.x.round() as i32, o.z.round() as i32, m.width() as i32, m.height() as i32)
+        })
+        .collect();
+    let inside = |x: i32, z: i32| drawn_rects.iter().any(|&(ox, oz, w, h)| {
+        let (lx, lz) = (x - ox, z - oz);
+        lx >= 0 && lz >= 0 && lx < w && lz < h
     });
     for z in lo.1..hi.1 {
         for x in lo.0..hi.0 {
@@ -722,6 +785,45 @@ pub fn people_in_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// stills11-caves-no-exits (the 40 caves of stills-11 the kit alone draws: Lost Cave 15, Navel Rock 8, Mt. Ember 13, Icefall Cave 4): every warp on a ladder cell
+    /// gets the kit's ladder on that cell, every cave door its mouth in that cell walked into from the open side, and every arrow warp its
+    /// mouth in the rock cell the arrow leads into, on the real world.json; one way per such warp, none for another warp.
+    #[test]
+    fn every_way_of_a_kit_cave_gets_its_piece() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let caves = ["lost_cave_entrance", "lost_cave_room1", "lost_cave_room2", "lost_cave_room3", "lost_cave_room4", "lost_cave_room5",
+            "lost_cave_room6", "lost_cave_room7", "lost_cave_room8", "lost_cave_room9", "lost_cave_room10", "lost_cave_room11", "lost_cave_room12",
+            "lost_cave_room13", "lost_cave_room14", "navel_rock_1f", "navel_rock_b1f", "navel_rock_base", "navel_rock_base_path_b1f",
+            "navel_rock_base_path_b2f", "navel_rock_base_path_b3f", "navel_rock_base_path_b10f", "navel_rock_base_path_b11f", "mt_ember_exterior",
+            "mt_ember_ruby_path_1f", "mt_ember_ruby_path_b1f", "mt_ember_ruby_path_b1f_stairs", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b2f_stairs",
+            "mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b4f", "mt_ember_ruby_path_b5f", "mt_ember_summit", "mt_ember_summit_path_1f",
+            "mt_ember_summit_path_2f", "mt_ember_summit_path_3f", "icefall_cave_1f", "icefall_cave_b1f", "icefall_cave_back", "icefall_cave_entrance"];
+        for id in caves {
+            let m = world.map(id);
+            let ways = kit_cave_ways(m);
+            assert!(!ways.is_empty(), "{id}: a way of the cave");
+            for w in &m.warps {
+                let b = m.behavior(w.at);
+                let mine: Vec<&CaveWay> = ways.iter().filter(|c| c.warp == w.at).collect();
+                if b == MB_LADDER {
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Ladder, warp: w.at, cell: w.at }], "{id}: ladder {:?}", w.at);
+                } else if b == MB_CAVE_DOOR {
+                    let into = way_of(m, w.at).unwrap_or_else(|| panic!("{id}: the cave door {:?} has no way into it", w.at));
+                    assert!(m.terrain_walkable(Cell(w.at.0 - into.0, w.at.1 - into.1)), "{id}: one walks into {:?} from an open cell", w.at);
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Mouth(into), warp: w.at, cell: w.at }], "{id}: cave door {:?}", w.at);
+                } else if let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) {
+                    assert_eq!(mine, vec![&CaveWay { kind: CaveWayKind::Mouth(*step), warp: w.at, cell: w.at.offset(*step) }], "{id}: way out {:?}", w.at);
+                } else {
+                    assert!(mine.is_empty(), "{id}: no piece on the warp {:?} (behaviour {b:#x})", w.at);
+                }
+            }
+        }
+        // Lost Cave's first room: its ladder up, its cave door and its three arrow ways out.
+        let room1: Vec<CaveWayKind> = kit_cave_ways(world.map("lost_cave_room1")).iter().map(|w| w.kind).collect();
+        assert_eq!(room1.iter().filter(|k| **k == CaveWayKind::Ladder).count(), 1, "{room1:?}");
+        assert_eq!(room1.len(), 5, "{room1:?}");
+    }
 
     /// Every map's lips: one lip cell for every south ledge cell, none for a side ledge (the world data has 49).
     #[test]
@@ -938,7 +1040,7 @@ mod tests {
         // same place, two tiles off, is a doorway of its own.
         let mut m = map(&[".....", "XXXXX"], vec![1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[1] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(2, 1), source_index: 0, to_indoor: None };
         m.warps = vec![warp(0, 1), warp(1, 0), warp(2, 1), warp(4, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(t.len(), 2, "{t:?}");
@@ -989,7 +1091,7 @@ mod tests {
         let mut m = map(&["....", "...X", "XXXX"], vec![1, 1, 1, 1, 1, 1, 1, 1 << 10, 1 << 10, 1 << 10, 1 << 10, 1 << 10]);
         m.behaviors[5] = 0x65;
         m.behaviors[6] = 0x65;
-        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0 };
+        let warp = |x, z| firered_native_prototype::Warp { at: Cell(x, z), map: "in".into(), to: Cell(0, 0), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 1), warp(2, 1)];
         let t = kit_doors(&m, &|_| true);
         assert_eq!(porch_walls(&m, &t), vec![(Cell(1, 1), Cell(-1, 0))]);
@@ -1029,26 +1131,98 @@ mod tests {
         assert!(seen >= 4);
     }
 
-    /// D-260: a kit tree whose crown leaves a side one meets its cell from bare gets the undergrowth too; a tree that covers
-    /// every such side, or a cell no one walks up to, does not.
+    /// D-703: every blocked tree cell of a row the kit dresses gets its undergrowth, the cells under a kit tree's crown too;
+    /// an open cell gets nothing.
     #[test]
-    fn a_kit_tree_that_leaves_a_side_bare_gets_undergrowth() {
-        // A row of trees along the top of an open lawn: one 2x2 block (cells 0..1) with a tree over its blocked cells' middle.
+    fn every_blocked_tree_cell_the_kit_dresses_gets_undergrowth() {
+        // Two rows of tree tiles over an open lawn: the kit stands a tree over each 2x2 block of them.
         let mut m = map(&["XXXXXXXX", "XXXXXXXX", "........"], vec![0x0e; 24]);
         m.tree_metatiles = Some(vec![0x0e]);
-        let spots = kit_tree_spots(&m, &[], true, 3);
-        assert_eq!(spots.len(), 4, "a tree to each 2x2 block of the two blocked rows");
-        // The tree stands between rows 0 and 1; its south side's band (row 1's lower half) is 0.5 to 1 away from it.
-        let reach = KIT_TREE_REACH[kit_tree(0, 0, 3).1];
-        assert!(bare_face(&m, 0, 1, &[(Vec2::new(0.5, 0.5), reach.min(0.4))]), "a crown that stops short leaves the side bare");
-        assert!(!bare_face(&m, 0, 1, &[(Vec2::new(0.5, 1.5), 1.2)]), "a crown over the side shows it");
-        assert!(!bare_face(&m, 0, 0, &[]), "a cell no open cell borders has no side to show");
-        // Through fillers: with the real spots, every blocked cell of the row that borders the lawn is either under a crown or filled.
         let f = fillers(&m, &|_, _| 0., true, &[], true, 3);
-        for x in 0..8 {
-            assert!(!bare_face(&m, x, 1, &spots) || f.iter().any(|c| c.0 == Cell(x, 1)), "cell {x} of the lawn's edge shows nothing");
+        let mut want: Vec<(Cell, Filler)> = (0..2).flat_map(|z| (0..8).map(move |x| (Cell(x, z), Filler::Bush))).collect();
+        let mut got = f.clone();
+        want.sort_by_key(|c| (c.0 .1, c.0 .0));
+        got.sort_by_key(|c| (c.0 .1, c.0 .0));
+        assert_eq!(got, want);
+    }
+
+    /// D-716: each cell draws what FireRed draws there, by its metatile's kind and never by a size: a round bush or a hedge is the kit's bush on
+    /// its own cell, a post a fence, a signpost's cell a sign (whatever the sign table says), a wall or rock face the block; a cell of no kind draws nothing (the
+    /// census lists it), and in a cave every blocked cell of its rock keeps the cave's undergrowth.
+    #[test]
+    fn each_blocked_cell_draws_its_kind_and_a_cell_of_no_kind_draws_nothing() {
+        let mut m = map(&["XXXXXX"], vec![5, 1, 2, 7, 9, 238]);
+        m.bush_metatiles = vec![5];
+        m.stone_metatiles = vec![7];
+        m.fence_metatiles = vec![238];
+        m.behaviors[2] = firered_native_prototype::MB_SIGNPOST;
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        let at = |x| f.iter().find(|c| c.0 == Cell(x, 0)).map(|c| c.1);
+        assert_eq!(at(0), Some(Filler::RoundBush), "a round bush is the kit's bush on its own cell");
+        assert_eq!(at(1), None, "a cell of no kind draws nothing, never a stand-in");
+        assert_eq!(at(2), Some(Filler::Sign));
+        assert_eq!(at(3), Some(Filler::Stone), "a wall panel is the block, at any size");
+        assert_eq!(at(4), None);
+        assert_eq!(at(5), Some(Filler::Fence { along_x: true }), "a post is the fence");
+        // In a cave a blocked cell of no listed kind is the cave's undergrowth (its released look).
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        let f = fillers(&m, &|_, _| 0.0, false, &[], false, 3);
+        let kinds: Vec<_> = f.iter().map(|c| (c.0, c.1)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (Cell(0, 0), Filler::Bush),
+                (Cell(1, 0), Filler::Bush),
+                (Cell(2, 0), Filler::Sign),
+                (Cell(3, 0), Filler::Bush),
+                (Cell(4, 0), Filler::Bush),
+                (Cell(5, 0), Filler::Fence { along_x: true }),
+            ],
+            "in a cave the signpost and the post keep their kind, every other blocked cell is the cave's undergrowth"
+        );
+    }
+
+    /// The lead's ruling on #660 (12-08, M1 gives way): Cerulean's two round bushes the census found bare, (21, 6) and (34, 12), are FireRed's
+    /// round bush (the general tileset's metatile 5) in the real world data, and the filler there is the kit's bush on its own cell
+    /// (`Filler::RoundBush`, drawn at the cell's centre at full size), never the undergrowth that `bush_spot` shoves clear of a building.
+    #[test]
+    fn ceruleans_round_bushes_fill_their_own_cells() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let cerulean = world.maps.iter().find(|m| m.id == "cerulean").expect("Cerulean City");
+        for cell in [Cell(21, 6), Cell(34, 12)] {
+            assert_eq!(tile(cerulean, cell.0, cell.1), b'X', "{cell:?} blocks walking");
+            assert_eq!(metatile(cerulean, cell.0, cell.1), 5, "{cell:?} is FireRed's round bush");
+            assert!(cerulean.bush_metatiles.contains(&5), "the importer found the round bush's kind");
+            let f = fillers(cerulean, &|_, _| 0.0, false, &[], false, 3);
+            assert_eq!(f.iter().find(|c| c.0 == cell).map(|c| c.1), Some(Filler::RoundBush), "{cell:?}");
         }
-        assert!(f.iter().all(|c| tile(&m, c.0 .0, c.0 .1) == b'X'), "no filler on an open cell");
+    }
+
+    /// The importer's kinds are in the world data: Celadon's wall and window panels (secondary numbers 736 to 740, 761) are the block,
+    /// and the general tileset's round bush (5) and post (238) are a bush and a fence only where the map's primary tileset is the general one.
+    /// A number is a kind by its picture, not by the number: the Cerulean tileset's 736 and 740 draw the general tileset's wall pieces 60 and
+    /// 63 tile for tile (metatiles.bin), so Route 4 has them as the block, and its 737 and 739, its own pictures no anchor draws, are none.
+    #[test]
+    fn the_world_data_has_the_kinds_the_importer_found() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let celadon = world.maps.iter().find(|m| m.tilesets.iter().any(|t| t == "secondary/celadon_city")).expect("a Celadon-tileset map");
+        for panel in [736, 737, 738, 739, 740, 761] {
+            assert!(celadon.stone_metatiles.contains(&panel), "{panel} is a wall panel of the Celadon tileset");
+        }
+        let route4 = world.maps.iter().find(|m| m.id == "route4").expect("route4");
+        assert_eq!(route4.tilesets, ["primary/general", "secondary/cerulean_city"]);
+        assert!(route4.stone_metatiles.contains(&736) && route4.stone_metatiles.contains(&740), "the general wall pieces' pictures");
+        assert!(!route4.stone_metatiles.contains(&737) && !route4.stone_metatiles.contains(&739), "Cerulean's own pictures no anchor draws");
+        // A primary anchor is matched in maps of its own primary tileset alone.
+        for m in &world.maps {
+            if m.tilesets.first().is_some_and(|t| t != "primary/general") {
+                for (kind, list) in [("stone", &m.stone_metatiles), ("bush", &m.bush_metatiles), ("fence", &m.fence_metatiles)] {
+                    assert!(list.iter().all(|&n| n >= 640), "{}: a primary/general {kind} anchor matched in tileset {:?}", m.id, m.tilesets);
+                }
+            } else if !m.indoor {
+                assert!(m.bush_metatiles.contains(&5) && m.fence_metatiles.contains(&238), "{}: the general round bush and post", m.id);
+            }
+        }
     }
 
     #[test]
@@ -1072,7 +1246,7 @@ mod tests {
         let mut m = map(&["XXX", "...", "..."], vec![1 << 10, 1 << 10, 1 << 10, 1, 1, 1, 1, 1, 1]);
         m.behaviors = vec![0, MB_WARP_DOOR, 0, 0x65, 0, 0x60, 0, 0, 0];
         // Each to its own arrival tile: three doorways, not one (WR-17 links only warps to the same place).
-        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0 };
+        let warp = |x, z, map: &str| firered_native_prototype::Warp { at: Cell(x, z), map: map.into(), to: Cell(x, z), source_index: 0, to_indoor: None };
         m.warps = vec![warp(1, 0, "in"), warp(0, 1, "in"), warp(2, 1, "in"), warp(1, 2, "out")];
         let t = kit_doors(&m, &|id| id == "in");
         assert_eq!(t.len(), 3, "only ways into buildings");
@@ -1088,6 +1262,7 @@ mod tests {
             "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": cells, "behaviors": vec![0; cells.len()],
             "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
             "encounter_types": vec![0; cells.len()], "allow_running": true, "source": "test", "width": w,
+            "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [],
         });
         serde_json::from_value(json).expect("a made-up map")
     }
@@ -1096,12 +1271,13 @@ mod tests {
     #[test]
     fn a_blocked_cell_nothing_shows_gets_what_blocks_it() {
         // Row 0: a tree block at x 0-1 (drawn from its anchor 0,0), a tree cell at x 3 whose anchor (2,0) is not a
-        // tree, an open cell at x 2. Row 1: a plain blocked cell at x 0 (a stone is drawn), open elsewhere.
+        // tree, an open cell at x 2. Row 1: a blocked wall cell at x 0 (a stone is drawn), open elsewhere.
         let tree = 0x0e | 1 << 10;
-        let m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        let mut m = map(&["XX.X", "X..."], vec![tree, tree, 1, tree, 0x50 | 1 << 10, 1, 1, 1]);
+        m.stone_metatiles = vec![0x50];
         let none = |_: i32, _: i32| 0.;
-        // D-260: the tree stands over the block's middle; the block's cell (1, 0) has an open side its crown leaves bare, so it gets undergrowth too.
-        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
+        // D-703: FireRed draws a tree on every blocked tree tile: the kit tree stands over the block's middle and each of its blocked tree cells has its undergrowth, never a stone.
+        assert_eq!(fillers(&m, &none, true, &[], false, 3), vec![(Cell(0, 0), Filler::Bush), (Cell(1, 0), Filler::Bush), (Cell(3, 0), Filler::Bush)]);
         // A Let's Go tree beside the block: no kit tree there, and nothing of the Let's Go tree counted here.
         let near = [Vec2::new(0.5, 0.5)];
         assert_eq!(fillers(&m, &none, true, &near, false, 3).iter().map(|f| f.0).collect::<Vec<_>>(), vec![Cell(0, 0), Cell(1, 0), Cell(3, 0)]);
@@ -1112,7 +1288,7 @@ mod tests {
         assert_eq!(tree_spot(&tops, 0, 0, true), Some((0.5, 1.)));
         // The area covers (3, 0) well enough: nothing to fill.
         let area = |x: i32, z: i32| if (x, z) == (3, 0) { 0.6 } else { 0. };
-        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(1, 0), Filler::Bush)]);
+        assert_eq!(fillers(&m, &area, true, &[], false, 3), vec![(Cell(0, 0), Filler::Bush), (Cell(1, 0), Filler::Bush)]);
         // A map drawn by its own model (no kit pass): every blocked cell its model leaves bare.
         assert_eq!(fillers(&m, &none, false, &[], false, 3).len(), 4);
     }
@@ -1126,6 +1302,52 @@ mod tests {
         assert_eq!(bare_signposts(&m, &[], false, &[]), vec![Cell(0, 0), Cell(1, 0)], "covered by the model or not");
         assert_eq!(bare_signposts(&m, &[Cell(0, 0)], false, &[]), vec![Cell(1, 0)], "the model's own sign stands there");
         assert_eq!(bare_signposts(&m, &[], false, &[(Cell(1, 0), Filler::Sign)]), vec![Cell(0, 0)], "never two");
+    }
+
+    /// stills-8 (Fable read): signs stood on a raised dirt block. On Six Island and Seven Island's Trainer Tower, which the kit dresses,
+    /// the signpost's cell is blocked (tile X) with MB_SIGNPOST and a sign event: `is_signpost` says so, so the kit stands no stone there
+    /// (presentation.rs spawn_map_blocks) and the game's post stands on the ground. A blocked cell with MB_SIGNPOST and no sign event, or a
+    /// sign event on a plain tile (a statue), is no post. (Routes 4, 6 and 8, also named by the read, are drawn on Let's Go's own ground,
+    /// where no stone is stood on blocked cells: their pictures show the post on the grass; the read's lines there are misreads.)
+    #[test]
+    fn a_signpost_is_its_own_post_on_the_ground_not_a_block() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, at) in [("six_island", (9, 17)), ("seven_island_trainer_tower", (56, 8)), ("seven_island_trainer_tower", (50, 30))] {
+            let m = world.map(id);
+            let c = Cell(at.0, at.1);
+            assert_eq!(m.tiles[c.1 as usize].as_bytes()[c.0 as usize], b'X', "{id} {c:?} is blocked");
+            assert!(is_signpost(m, c), "{id} {c:?} is a signpost");
+        }
+        let mut m = map(&["XXX"], vec![1, 1, 1]);
+        m.behaviors = vec![firered_native_prototype::MB_SIGNPOST, firered_native_prototype::MB_SIGNPOST, 0];
+        m.signs = vec![firered_native_prototype::Sign { at: Cell(0, 0), lines: vec![], script: String::new(), facing: None }, firered_native_prototype::Sign { at: Cell(2, 0), lines: vec![], script: String::new(), facing: None }];
+        assert_eq!((0..3).map(|x| is_signpost(&m, Cell(x, 0))).collect::<Vec<_>>(), [true, false, false], "a post, MB_SIGNPOST with no sign, a sign on a plain tile");
+    }
+
+    /// The stone the kit leaves off a signpost always leaves the game's post (the real path the kit takes, on every outdoor map of the
+    /// game's world.json): every signpost no house, lab or sign prop covers is one `fillers` leaves bare and `bare_signposts` gives the
+    /// post (spawn_fillers, Filler::Sign); and no building the kit draws behind a door (`building_body`, stone 1.5 high) takes a signpost in.
+    #[test]
+    fn every_signpost_the_kit_leaves_stone_off_gets_the_post_and_no_building_takes_one() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.map(id).indoor;
+        let mut posts = 0;
+        for m in world.maps.iter().filter(|m| !m.indoor) {
+            let filled = fillers(m, &|_, _| 0., true, &[], true, 1);
+            let bare = bare_signposts(m, &[], true, &filled);
+            for s in &m.signs {
+                if is_signpost(m, s.at) && prop_at(m, s.at.0, s.at.1, &["house", "lab", "sign"]).is_none() {
+                    let post = bare.contains(&s.at) || filled.iter().any(|(c, k)| *c == s.at && matches!(k, Filler::Sign));
+                    assert!(post, "{} {:?}: a signpost the kit leaves stone off has no post", m.id, s.at);
+                    posts += 1;
+                }
+            }
+            for d in kit_doors(m, &indoor) {
+                let body = building_body(m, &d);
+                assert!(!body.iter().any(|c| is_signpost(m, *c)), "{}: the building behind the door at {:?} takes a signpost in", m.id, d.cell);
+            }
+        }
+        assert!(posts > 0, "the game has signposts");
     }
 
     #[test]
@@ -1309,6 +1531,62 @@ mod tests {
         let most = world.maps.iter().filter(|m| !m.indoor && !m.connections.is_empty()).map(|m| (in_view(&world, &m.id).0.len(), neighbourhood(&world, &m.id, 2).len(), m.id.clone())).max().unwrap();
         println!("{}\nD-347: {total} differing pieces over {} pairs of adjoining outdoor maps; at most {} maps drawn at once ({}: {} by connections alone)", report.join("\n"), pairs.len(), most.0, most.2, most.1);
         assert_eq!(total, 0, "pieces that change with the current map:\n{}", report.join("\n"));
+    }
+
+    #[test]
+    fn a_ledge_s_drop_face_is_the_quads_either_side_of_its_jump_edge_from_the_cells_not_from_the_rise() {
+        // Row 0: a ledge of two cells (1 and 2) jumped south, the cells at both ends (0 and 3) not ledges; row 1 is the ground below it.
+        let mut m = map(&["XLLX", "...."], vec![1; 8]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
+        let step = 0.25;
+        // The jump edge is z = 0.5; quads of a quarter tile have their centres at 0.375 (in the ledge cell) and 0.625 (in the cell below).
+        // Both end cells of the run (x 1 and x 2) have their face on either side of the edge.
+        for x in [1.0f32, 1.125, 1.875, 2.0, 2.375] {
+            assert_eq!(ledge_face_quad(&m, x, 0.375, step), Some(true), "in the cell, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.625, step), Some(true), "below the edge, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.125, step), Some(false), "the cell's level top, x {x}");
+            assert_eq!(ledge_face_quad(&m, x, 0.875, step), None, "the foot below the face, x {x}");
+        }
+        // The cells beyond the run's ends (x 0 and x 3) are not ledge cells: nothing there is a face from the cells; the rise rule is the caller's.
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 0.375, 0.625, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.375, step), None);
+        assert_eq!(ledge_face_quad(&m, 2.625, 0.625, step), None);
+        // A ledge jumped north (0x3a) has its face at the cell's top border (z = 0.5 for the cell at z = 1).
+        let mut n = map(&["....", "XLLX"], vec![1; 8]);
+        n.behaviors = vec![0, 0, 0, 0, 0, 0x3a, 0x3a, 0];
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.625, step), Some(true), "in the cell");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.375, step), Some(true), "above the edge");
+        assert_eq!(ledge_face_quad(&n, 1.0, 0.875, step), Some(false), "the cell's level top");
+    }
+
+    #[test]
+    fn the_ground_drawing_gives_the_foot_side_of_a_jump_edge_the_face_too_and_every_l_cell_of_the_world_jumps() {
+        // The function spawn_ground_rows asks (ground_quad_ledge_face), not ledge_face_quad alone: the quad below the edge is in a plain cell.
+        let mut m = map(&["XLLX", "...."], vec![1; 8]);
+        m.behaviors = vec![0, MB_JUMP_SOUTH, MB_JUMP_SOUTH, 0, 0, 0, 0, 0];
+        let step = 0.25;
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.625, step), Some(true), "the foot side, in a '.' cell");
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.375, step), Some(true), "the ledge side");
+        assert_eq!(ground_quad_ledge_face(&m, true, 1.0, 0.875, step), None, "the foot below the face is the caller's rule");
+        assert_eq!(ground_quad_ledge_face(&m, false, 1.0, 0.625, step), None, "a ground file that does not say walked_ground keeps the quad's own rise");
+        assert_eq!(ground_quad_ledge_face(&m, true, -1.0, 0.375, step), None, "outside the map");
+        // Every L cell of FireRed's real maps has a jump behaviour, so ledge_face_quad's named stop is never reached by the game's data.
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for map in &world.maps {
+            for (z, row) in map.tiles.iter().enumerate() {
+                for (x, t) in row.bytes().enumerate() {
+                    assert!(t != b'L' || ledge_drop(map, x as i32, z as i32).is_some(), "{} ({x}, {z})", map.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "has no jump behaviour")]
+    fn an_l_cell_that_does_not_jump_stops_with_a_named_error() {
+        let m = map(&["L."], vec![1; 2]);
+        ledge_face_quad(&m, 0.0, 0.0, 0.25);
     }
 
     #[test]

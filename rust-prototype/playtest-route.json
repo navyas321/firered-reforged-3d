@@ -38,16 +38,19 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_BADGE01_GET", "number": "0x820"},
-        {"kind": "flag", "name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"}
+        {"kind": "flag", "name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2, "note": "the rival's early fight on Route 22 sets it to 2 (Route22/scripts.inc 45); Oak's lab set 1 (PalletTown_ProfessorOaksLab/scripts.inc 682) and Cerulean sets 2 only for a player who skipped the fight (CeruleanCity/scripts.inc 38), after this leg ends, so 2 at Brock's badge is the fight"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_BADGE01_GET", "number": "0x820"},
           {"name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"}
         ],
-        "vars": [],
+        "vars": [{"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2}],
         "items": [
-          {"item": "ITEM_TM39", "quantity": 1}
+          {"item": "ITEM_TM39", "quantity": 1},
+          {"item": "ITEM_TM_CASE", "quantity": 1},
+          {"item": "ITEM_POTION", "quantity": 5}
         ],
         "place": {"map": "pewter_gym"},
         "team": {"leader": "TRAINER_LEADER_BROCK"},
@@ -115,13 +118,16 @@
       "end": "Vermilion City",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
+        {"kind": "flag", "name": "FLAG_GOT_SS_TICKET", "number": "0x234"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1, "note": "the rival fought and gone at the Nugget Bridge's end (CeruleanCity/scripts.inc 56)"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_SS_TICKET", "quantity": 1},
           {"item": "ITEM_TM28", "quantity": 1}
@@ -141,21 +147,24 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_GOT_HM01", "number": "0x237"},
-        {"kind": "flag", "name": "FLAG_BADGE03_GET", "number": "0x822"}
+        {"kind": "flag", "name": "FLAG_BADGE03_GET", "number": "0x822"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1, "note": "the rival fought and gone on the ship's 2F corridor (SSAnne_2F_Corridor/scripts.inc 49)"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_GOT_HM01", "number": "0x237"},
           {"name": "FLAG_BADGE03_GET", "number": "0x822"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", "number": "0x405B", "value": 1}
+        ],
         "items": [
           {"item": "ITEM_HM01", "quantity": 1},
           {"item": "ITEM_TM34", "quantity": 1}
         ],
         "place": {"map": "vermilion_gym"},
         "team": {"leader": "TRAINER_LEADER_LT_SURGE"},
-        "trainers": ["TRAINER_LEADER_LT_SURGE"],
+        "trainers": ["TRAINER_RIVAL_SS_ANNE_CHARMANDER", "TRAINER_LEADER_LT_SURGE"],
         "healed_at": "vermilion_center"
       }
     },
@@ -283,9 +292,6 @@
           {"item": "ITEM_SILPH_SCOPE", "quantity": 1},
           {"item": "ITEM_LIFT_KEY", "quantity": 1},
           {"item": "ITEM_NUGGET", "quantity": 1},
-          {"item": "ITEM_MOON_STONE", "quantity": 1},
-          {"item": "ITEM_TEACHY_TV", "quantity": 1},
-          {"item": "ITEM_TM_CASE", "quantity": 1},
           {"item": "ITEM_FAME_CHECKER", "quantity": 1}
         ],
         "place": {"map": "rocket_hideout_b4f"},
@@ -426,7 +432,9 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_RESCUED_MR_FUJI", "number": "0x23C"},
-        {"kind": "flag", "name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"}
+        {"kind": "flag", "name": "FLAG_GOT_POKE_FLUTE", "number": "0x23D"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_TOWER_2F", "number": "0x405D", "value": 1, "note": "the rival fought on 2F (PokemonTower_2F/scripts.inc 43)"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_TOWER_6F", "number": "0x4059", "value": 1, "note": "the GHOST on 6F unveiled by the SILPH SCOPE and calmed (PokemonTower_6F/scripts.inc 27); without the scope it is never set: the player is pushed back"}
       ],
       "makes": {
         "flags": [
@@ -469,7 +477,10 @@
       "end": "KOGA's SOULBADGE and TM06",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_BADGE05_GET", "number": "0x824"}
+        {"kind": "flag", "name": "FLAG_BADGE05_GET", "number": "0x824"},
+        {"kind": "flag", "name": "FLAG_WOKE_UP_ROUTE_12_SNORLAX", "number": "0x253", "note": "Route 12's SNORLAX woken with the POKe FLUTE (Route12/scripts.inc 29)"},
+        {"kind": "flag", "name": "FLAG_HIDE_ROUTE_12_SNORLAX", "number": "0x054"},
+        {"kind": "flag", "name": "FLAG_HIDE_ROUTE_16_SNORLAX", "number": "0x080", "note": "Route 16's SNORLAX is gone too (FireRed keeps no WOKE_UP flag for it)"}
       ],
       "makes": {
         "flags": [
@@ -576,7 +587,8 @@
       "proofs": [
         {"kind": "flag", "name": "FLAG_GOT_LAPRAS_FROM_SILPH", "number": "0x246"},
         {"kind": "flag", "name": "FLAG_GOT_MASTER_BALL_FROM_SILPH", "number": "0x250"},
-        {"kind": "flag", "name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"}
+        {"kind": "flag", "name": "FLAG_HIDE_SAFFRON_ROCKETS", "number": "0x03E"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_SILPH_CO_7F", "number": "0x405C", "value": 1, "note": "the rival fought on 7F and gone (SilphCo_7F/scripts.inc 57)"}
       ],
       "makes": {
         "flags": [
@@ -586,6 +598,7 @@
           {"name": "FLAG_HIDE_SAFFRON_CIVILIANS", "number": "0x03F", "state": "clear"}
         ],
         "vars": [
+          {"name": "VAR_MAP_SCENE_SILPH_CO_7F", "number": "0x405C", "value": 1},
           {"name": "VAR_MAP_SCENE_SILPH_CO_11F", "number": "0x4060", "value": 1}
         ],
         "items": [
@@ -677,7 +690,7 @@
           {"item": "ITEM_TM38", "quantity": 1}
         ],
         "place": {"map": "cinnabar_island"},
-        "team": {"level": 50},
+        "team": {"leader": "TRAINER_LEADER_BLAINE"},
         "healed_at": "cinnabar_center"
       }
     },
@@ -686,7 +699,7 @@
       "title": "One Island with the TRI-PASS; the METEORITE carried to Two Island",
       "start": "K17",
       "after": "BILL's offer on Cinnabar Island: declined, he waits at the Center",
-      "end": "The METEORITE handed to the Joyful Game Corner's owner",
+      "end": "The ferry from One Island to Two Island",
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
@@ -695,12 +708,14 @@
           "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
           "number": "0x4076",
           "min": 1,
-          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); handing it over at Two Island (2) waits for the game corner scene, after LOSTELLE (S02)"
+          "note": "FireRed sets 1 when BILL gives the METEORITE (OneIsland_PokemonCenter_1F/scripts.inc 117); S01 ends on the ferry to Two Island with the METEORITE still held: the owner takes it only once LOSTELLE is rescued (S02)"
         }
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"}
+          {"name": "FLAG_SYS_SEVII_MAP_123", "number": "0x845"},
+          {"name": "FLAG_WORLD_MAP_ONE_ISLAND", "number": "0x89B"},
+          {"name": "FLAG_WORLD_MAP_TWO_ISLAND", "number": "0x89C"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 1}
@@ -709,7 +724,7 @@
           {"item": "ITEM_TRI_PASS", "quantity": 1},
           {"item": "ITEM_METEORITE", "quantity": 1}
         ],
-        "place": {"map": "two_island_game_corner"},
+        "place": {"map": "two_island_harbor"},
         "healed_at": "one_island_center"
       }
     },
@@ -717,7 +732,7 @@
       "id": "S02",
       "title": "LOSTELLE brought home (Three Island's bikers, the Berry Forest's HYPNO)",
       "start": "S01",
-      "after": "The METEORITE handed to the Joyful Game Corner's owner",
+      "after": "The ferry from One Island to Two Island",
       "end": "The MOON STONE from the Joyful Game Corner's owner",
       "written": true,
       "proofs": [
@@ -729,12 +744,14 @@
           "note": "FireRed sets 4 once the bikers are beaten (ThreeIsland/scripts.inc 260)"
         },
         {"kind": "flag", "name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
+        {"kind": "var", "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "min": 2, "note": "TwoIsland_JoyfulGameCorner scripts.inc 152 sets 2 when the owner takes the METEORITE, after LOSTELLE is rescued"},
         {"kind": "flag", "name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_RESCUED_LOSTELLE", "number": "0x2A3"},
-          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"}
+          {"name": "FLAG_GOT_MOON_STONE_FROM_JOYFUL_GAME_CORNER", "number": "0x2FB"},
+          {"name": "FLAG_WORLD_MAP_THREE_ISLAND", "number": "0x89D"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},
@@ -752,7 +769,7 @@
       "title": "Back on Cinnabar Island (Mt. Ember's MOLTRES, the Ember Spa's HM06)",
       "start": "S02",
       "after": "The MOON STONE from the Joyful Game Corner's owner",
-      "end": "The ferry home to Vermilion City",
+      "end": "Back on Cinnabar Island with BILL",
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
@@ -762,20 +779,33 @@
           "name": "VAR_MAP_SCENE_CINNABAR_ISLAND",
           "number": "0x4071",
           "value": 4,
-          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 482 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
-        }
+          "note": "BILL brings the player back to Cinnabar (OneIsland_PokemonCenter_1F/scripts.inc 485 sets 3) and the scene there sets 4 (CinnabarIsland/scripts.inc 73); Vermilion is offered only from 4 on (seagallop.inc 4)"
+        },
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 3,
+          "note": "BILL's 'We should head back to KANTO' scene sets 3 (OneIsland_PokemonCenter_1F/scripts.inc 483); at 2 his scene plays again whenever the player walks into the Center (P02's stop, BUG-48bc5fcc: CELIO's talk turned into BILL's ferry to Cinnabar)"
+        },
+        {"kind": "flag", "name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"}
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_FOUGHT_MOLTRES", "number": "0x2BD"},
-          {"name": "FLAG_GOT_HM06", "number": "0x2EF"}
+          {"name": "FLAG_GOT_HM06", "number": "0x2EF"},
+          {"name": "FLAG_HIDE_ONE_ISLAND_POKECENTER_BILL", "number": "0x072"},
+          {"name": "FLAG_HIDE_TWO_ISLAND_GAME_CORNER_LOSTELLE", "number": "0x075"},
+          {"name": "FLAG_HIDE_LOSTELLE_IN_HER_HOME", "number": "0x076", "state": "clear"}
         ],
         "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 3},
           {"name": "VAR_MAP_SCENE_CINNABAR_ISLAND", "number": "0x4071", "value": 4}
         ],
         "items": [
           {"item": "ITEM_HM06", "quantity": 1}
         ],
+        "removed": [["cinnabar_island", 3]],
         "place": {"map": "cinnabar_island"},
         "healed_at": "one_island_center"
       }
@@ -784,7 +814,7 @@
       "id": "K18",
       "title": "GIOVANNI's EARTHBADGE and TM26",
       "start": "S03",
-      "after": "The ferry home to Vermilion City",
+      "after": "Back on Cinnabar Island with BILL",
       "end": "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
       "written": true,
       "proofs": [
@@ -842,7 +872,6 @@
         ],
         "items": [],
         "place": {"map": "indigo_center"},
-        "team": {"level": 50},
         "healed_at": "indigo_center"
       }
     },
@@ -880,7 +909,7 @@
         ],
         "items": [],
         "place": {"map": "pallet"},
-        "team": {"level": 60},
+        "team": {"leader": "TRAINER_CHAMPION_FIRST_CHARMANDER"},
         "healed_at": "home"
       }
     },
@@ -892,16 +921,24 @@
       "end": "OAK's lab after the credits: the POKeDEX upgraded",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
+        {"kind": "flag", "name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"},
+        {
+          "kind": "var",
+          "name": "VAR_NATIONAL_DEX",
+          "number": "0x404E",
+          "value": 25176,
+          "note": "OAK's upgrade is EnableNationalPokedex (event_data.c 99-105: VAR_NATIONAL_DEX 0x6258 with the flag and the dex's mark); CELIO's gemstone request reads IsNationalPokedexEnabled, which needs all three (OneIsland_PokemonCenter_1F scripts.inc 207-208)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
         ],
-        "vars": [],
+        "vars": [{"name": "VAR_NATIONAL_DEX", "number": "0x404E", "value": 25176}],
         "items": [],
         "place": {"map": "lab"},
-        "healed_at": "home"
+        "healed_at": "home",
+        "national_dex": true
       }
     },
     {
@@ -920,7 +957,14 @@
           "note": "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
         },
         {"kind": "flag", "name": "FLAG_GOT_RUBY", "number": "0x2DD"},
-        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
+        {"kind": "flag", "name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 5,
+          "note": "CELIO sets 5 as he gives the RAINBOW PASS (OneIsland_PokemonCenter_1F/scripts.inc 321); the Seagallop's sailors offer Four to Seven Island only from 5 on (seagallop.inc 3, 24, 65: P03's stop, BUG-0c4286c8)"
+        }
       ],
       "makes": {
         "flags": [
@@ -928,7 +972,8 @@
           {"name": "FLAG_SYS_SEVII_MAP_4567", "number": "0x846"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2}
+          {"name": "VAR_MAP_SCENE_MT_EMBER_EXTERIOR", "number": "0x407F", "value": 2},
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 5}
         ],
         "items": [
           {"item": "ITEM_RAINBOW_PASS", "quantity": 1}
@@ -971,11 +1016,12 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"}
+          {"name": "FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE", "number": "0x2E3"},
+          {"name": "FLAG_LEARNED_YES_NAH_CHANSEY", "number": "0x2D8"}
         ],
         "vars": [],
         "items": [],
-        "place": {"map": "ruin_valley"},
+        "place": {"map": "dotted_hole_sapphire_room"},
         "healed_at": "one_island_center"
       }
     },
@@ -1057,14 +1103,25 @@
       "written": true,
       "proofs": [
         {"kind": "flag", "name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+        {"kind": "flag", "name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+        {"kind": "flag", "name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"},
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F",
+          "number": "0x4076",
+          "value": 6,
+          "note": "CELIO sets 6 as he takes the SAPPHIRE (OneIsland_PokemonCenter_1F/scripts.inc 279); the Center's next entry makes it 7 (scripts.inc 29)"
+        }
       ],
       "makes": {
         "flags": [
           {"name": "FLAG_SYS_CAN_LINK_WITH_RS", "number": "0x844"},
-          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"}
+          {"name": "FLAG_HIDE_CERULEAN_CAVE_GUARD", "number": "0x05C"},
+          {"name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C"}
         ],
-        "vars": [],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 6}
+        ],
         "items": [],
         "place": {"map": "one_island_center"},
         "healed_at": "one_island_center"
@@ -1174,9 +1231,30 @@
       "end": "Navel Rock and Birth Island (the tickets as the game gives them: check first)",
       "written": true,
       "proofs": [
-        {"kind": "flag", "name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
-        {"kind": "flag", "name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"}
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_LUGIA, beaten sets FLAG_LUGIA_FLEW_AWAY (NavelRock_Base scripts.inc 65, 70)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_LUGIA", "number": "0x2F2"},
+            {"name": "FLAG_LUGIA_FLEW_AWAY", "number": "0x2F5"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_HO_OH, beaten sets FLAG_HO_OH_FLEW_AWAY (NavelRock_Summit scripts.inc 70, 75)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_HO_OH", "number": "0x2F3"},
+            {"name": "FLAG_HO_OH_FLEW_AWAY", "number": "0x2F6"}
+          ]
+        },
+        {
+          "kind": "any",
+          "note": "caught sets FLAG_FOUGHT_DEOXYS, beaten sets FLAG_DEOXYS_FLEW_AWAY (BirthIsland_Exterior scripts.inc 92, 97)",
+          "flags": [
+            {"name": "FLAG_FOUGHT_DEOXYS", "number": "0x2E4"},
+            {"name": "FLAG_DEOXYS_FLEW_AWAY", "number": "0x2F7"}
+          ]
+        }
       ],
       "makes": {
         "flags": [
@@ -1213,6 +1291,86 @@
   ],
   "seeds": [
     {
+      "id": "K03",
+      "for_leg": "K03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02"],
+      "made": true
+    },
+    {
+      "id": "K04",
+      "for_leg": "K04",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03"],
+      "made": true
+    },
+    {
+      "id": "K05",
+      "for_leg": "K05",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04"],
+      "made": true
+    },
+    {
+      "id": "K06",
+      "for_leg": "K06",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05"],
+      "made": true
+    },
+    {
+      "id": "K07",
+      "for_leg": "K07",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06"],
+      "made": true
+    },
+    {
+      "id": "K08",
+      "for_leg": "K08",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07"],
+      "made": true
+    },
+    {
+      "id": "K09",
+      "for_leg": "K09",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08"],
+      "made": true
+    },
+    {
+      "id": "K10",
+      "for_leg": "K10",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09"],
+      "made": true
+    },
+    {
+      "id": "K11",
+      "for_leg": "K11",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10"],
+      "made": true
+    },
+    {
+      "id": "K12",
+      "for_leg": "K12",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11"],
+      "made": true
+    },
+    {
       "id": "K13",
       "for_leg": "K13",
       "from": "NEW GAME",
@@ -1222,11 +1380,83 @@
       "note": "First tried as the real state the 0.17.0 chain left after the warden's HM04 (FireRed's HM04 flag); when the game loads it, it counts as real."
     },
     {
+      "id": "K14",
+      "for_leg": "K14",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13"],
+      "made": true
+    },
+    {
+      "id": "K15",
+      "for_leg": "K15",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14"],
+      "made": true
+    },
+    {
+      "id": "K16",
+      "for_leg": "K16",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15"],
+      "made": true
+    },
+    {
+      "id": "K17",
+      "for_leg": "K17",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16"],
+      "made": true
+    },
+    {
       "id": "S01",
       "for_leg": "S01",
       "from": "NEW GAME",
       "lead": "SPECIES_BULBASAUR",
       "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17"],
+      "made": true
+    },
+    {
+      "id": "S02",
+      "for_leg": "S02",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01"],
+      "made": true
+    },
+    {
+      "id": "S03",
+      "for_leg": "S03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02"],
+      "made": true
+    },
+    {
+      "id": "K18",
+      "for_leg": "K18",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03"],
+      "made": true
+    },
+    {
+      "id": "K19",
+      "for_leg": "K19",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18"],
+      "made": true
+    },
+    {
+      "id": "K20",
+      "for_leg": "K20",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19"],
       "made": true
     },
     {
@@ -1240,14 +1470,127 @@
       "note": "K20 as it stands with 60 kinds owned, set by the state-maker and marked: no run catches 60."
     },
     {
+      "id": "P02",
+      "for_leg": "P02",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01"],
+      "made": true
+    },
+    {
+      "id": "P03",
+      "for_leg": "P03",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02"],
+      "made": true
+    },
+    {
+      "id": "P04",
+      "for_leg": "P04",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03"],
+      "made": true
+    },
+    {
+      "id": "P05",
+      "for_leg": "P05",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04"],
+      "made": true
+    },
+    {
+      "id": "P06",
+      "for_leg": "P06",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05"],
+      "made": true
+    },
+    {
+      "id": "P07",
+      "for_leg": "P07",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06"],
+      "made": true
+    },
+    {
+      "id": "P08",
+      "for_leg": "P08",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07"],
+      "made": true
+    },
+    {
       "id": "P09",
       "for_leg": "P09",
       "from": "NEW GAME",
       "lead": "SPECIES_BULBASAUR",
       "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08"],
       "made": true
+    },
+    {
+      "id": "P10",
+      "for_leg": "P10",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09"],
+      "made": true
+    },
+    {
+      "id": "P11",
+      "for_leg": "P11",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10"],
+      "made": true
+    },
+    {
+      "id": "P12",
+      "for_leg": "P12",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11"],
+      "made": true
+    },
+    {
+      "id": "P13",
+      "for_leg": "P13",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12"],
+      "made": true
+    },
+    {
+      "id": "P14",
+      "for_leg": "P14",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12", "P13"],
+      "made": true
+    },
+    {
+      "id": "P15",
+      "for_leg": "P15",
+      "from": "NEW GAME",
+      "lead": "SPECIES_BULBASAUR",
+      "apply": ["K01", "K02", "K03", "K04", "K05", "K06", "K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "S01", "S02", "S03", "K18", "K19", "K20", "P01", "P02", "P03", "P04", "P05", "P06", "P07", "P08", "P09", "P10", "P11", "P12", "P13", "P14"],
+      "made": true
     }
   ],
+  "fast": {
+    "lead": "SPECIES_MEWTWO",
+    "level": 100,
+    "carriers": [
+      {"species": "SPECIES_VENUSAUR", "level": 50, "move": "MOVE_CUT", "flag": "FLAG_GOT_HM01"},
+      {"species": "SPECIES_BLASTOISE", "level": 50, "move": "MOVE_SURF", "flag": "FLAG_GOT_HM03"},
+      {"species": "SPECIES_MACHAMP", "level": 50, "move": "MOVE_STRENGTH", "flag": "FLAG_GOT_HM04"}
+    ]
+  },
   "checks": [
     {
       "id": "C01",
@@ -1343,16 +1686,32 @@
       "id": "C07",
       "title": "Mega Evolution part 2: the Mega scene, the item names",
       "item": "Mega Evolution (PC-OWES 6; #461)",
-      "written": false,
-      "owed": "no battle-flow case with a KEY STONE yet: add the case, the scene pictured"
+      "written": true,
+      "mode": "battle-flow-smoke",
+      "arguments": [
+        "--battle-flow-smoke",
+        "--battle-flow-cases",
+        "mega"
+      ],
+      "env": {},
+      "covers": "the battle-flow mega case: a BEEDRILL holding its stone, the KEY STONE in the bag, the MEGA EVOLUTION button on offer (pictured), M, the move, the scene's line and the Mega form's box (pictured), the win",
+      "owed": "the item names in the bag and the shop (a bag and shop sheet)"
     },
     {
       "id": "C08",
       "title": "The roaming legendary after CELIO's machine: met, fled from, met again",
       "item": "The roaming legendary (design step 11)",
-      "written": false,
+      "written": true,
       "start": "P08",
-      "owed": "needs a seeded roamer smoke from P08's end state"
+      "kind_of_run": "script-run",
+      "script": "rust-prototype/tools/run-named-tests.ps1",
+      "script_args": [
+        "-Tests",
+        "roamer::tests::a_roamer_is_met_fled_from_and_met_again_with_its_hp_and_status_and_its_area,roamer::tests::init_roamer_by_the_script_then_one_after_the_other,pokedex_screen::tests::the_roamers_area_is_the_map_sections_name"
+      ],
+      "makes": "named-tests.ok",
+      "covers": "headless, from InitRoamer's own script: the roamer is met, hurt and poisoned, fled from, keeps its HP and status, is met again as the same Pokemon, and its area shows on the Pokedex (the roamer's rule tests, no window)",
+      "owed": "a windowed picture of the roamer in the grass and of the Pokedex area page"
     },
     {
       "id": "C09",
@@ -1379,8 +1738,13 @@
       "id": "C11",
       "title": "One real Setup run on this PC's own game files, then the O4 strip",
       "item": "Let's Go effects recipe, Brilliant Diamond models, new songs, sound and battle-art imports",
-      "written": false,
-      "owed": "a Setup-run tool into a run's own folder"
+      "written": true,
+      "kind_of_run": "script-run",
+      "script": "rust-prototype/tools/real-setup-run.ps1",
+      "script_args": [],
+      "makes": "setup-run.ok",
+      "covers": "installer/test-setup.ps1 run once on this PC's own FireRed ROM (and Let's Go files with their keys when FR3D_LETSGO and FR3D_KEYS name them) with Setup's TEMP and install inside the run's own folder; the Setup exe is named by FR3D_SETUP_EXE",
+      "owed": "the O4 strip after the run; the Brilliant Diamond models (test-setup.ps1 takes no Brilliant Diamond files, so this run cannot prove them)"
     },
     {
       "id": "C12",
@@ -1408,7 +1772,7 @@
         "--stutter-smoke"
       ],
       "env": {},
-      "covers": "the stutter smoke: a frame over the budget"
+      "paired": true, "covers": "the stutter smoke walked by the build players have (the base) and then by this build, back to back on the same assets: this build at or below the base on the slowest crossing, render frames over 200 ms, the darkest way through a door and the average frame (D-824; the smoke's own 4 ms rule failed on every run, the base's included)"
     },
     {
       "id": "C14",
@@ -1462,7 +1826,8 @@
     },
     {
       "id": "C18",
-      "title": "The BICYCLE is visible, run against a copy of the owner's install assets",
+      "title": "The BICYCLE is visible, run on a full install copy's assets",
+      "needs_assets": true,
       "item": "Owner find (receipts 2026-12-06): the bicycle invisible on his install; #506 never looked at his files",
       "written": true,
       "mode": "ride-smoke",
@@ -1473,8 +1838,7 @@
       "env": {
         "FR3D_RIDE_SMOKE": "bicycle"
       },
-      "assets_copy_of": "C:/Users/navya/AppData/Local/Programs/FireRed Reforged 3D",
-      "covers": "the bicycle smoke on a copy of the installed assets (the install itself is never run or written), with its stills"
+      "covers": "the bicycle smoke, with its stills, on the assets of a full install copy (-Assets: a fresh install of the published Setup made from this PC's own game files, the same files as a player's install; a player's own install is never read)"
     }
   ]
 }
