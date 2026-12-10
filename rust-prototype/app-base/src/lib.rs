@@ -13,9 +13,11 @@ macro_rules! eprintln {
     }};
 }
 
+pub mod gltf_textures;
 pub mod hand_back;
 pub mod input_gate;
 pub mod motion_probe;
+pub mod move_kit;
 pub mod name_entry;
 pub mod prompt_keys;
 pub mod story_smoke_boulders;

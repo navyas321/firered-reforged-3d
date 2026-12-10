@@ -76,7 +76,14 @@ if ($env:FR3D_TEST_GPU_LOST) {
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
-    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
+    $actText = 'Go'
+    if ($env:FR3D_TEST_TRAIN) {
+        # The walker's Train act: the stand-in writes what the walker writes (story_smoke.rs), one "the lead is level N" line per level it reports, in the
+        # error stream the run keeps as story-smoke-errors.log. FR3D_TEST_TRAIN = the levels, comma apart (K04's real rounds: 16,17 / 17,18,19 / 19,20 / 20).
+        $actText = 'Train(\"route4\", Leader(\"TRAINER_LEADER_MISTY\"), \"cerulean_center\")'
+        foreach ($lv in ($env:FR3D_TEST_TRAIN -split ',')) { [Console]::Error.WriteLine("[story-smoke] training on route4: the lead is level $lv") }
+    }
+    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"' + $actText + '","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
     Set-Content -Encoding ascii (Join-Path $dir 'story-state-leg.json') '{"state":{"map":"m1","position":[4,4]}}'
     $cut = [ordered]@{ passed = $true; picture_run = $false; leg = $true; beats = @('F1'); reached = @(); stopped_at = $null; pictures = @(); frames = 500; error = $null; log = @('cut'); commit = $commit; started = $started }
     (ConvertTo-Json -InputObject $cut -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -135,7 +142,9 @@ function Run-Playtest([string[]]$Args2) {
     # A child process, as the planner starts it: the runner's own parameters bind as they do from a command line.
     $shell = (Get-Command powershell.exe).Source
     $ErrorActionPreference = "Continue"
-    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Wt $wt 2>&1 | Out-String
+    # the runner has no default assets folder (find picture-tools-silent-fallback-to-output-smoke): a stand-in game needs none, so a made empty folder is named
+    $stAssets = Join-Path $top 'st-assets'; New-Item -ItemType Directory -Force $stAssets | Out-Null
+    $out = & $shell -NoProfile -ExecutionPolicy Bypass -File $playtest @Args2 -Assets $stAssets -Wt $wt 2>&1 | Out-String
     Write-Host ("  [playtest " + ($Args2 -join " ") + "]"); Write-Host (($out -split "`n" | ForEach-Object { "    " + $_.TrimEnd() }) -join "`n")
     return $out
 }
@@ -525,6 +534,22 @@ try {
     $t5L = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5L = @($t5L.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5L.state -eq 'partial') "a clock-cut leg whose map, cell and act stood still but whose script label advanced plays on (row $($k5L.state))"
+    # The walker's Train act: a round in which the lead's level rose is progress (K04's real rounds 16 to 17, 17 to 19, 19 to 20); one in which it did not
+    # (20 to 20) is the bug, named as a Train round that gained no level. The act, cell and label are the ones the row's last round left.
+    $env:FR3D_TEST_CUT = 'label'
+    foreach ($tr in @('16,17', '17,18,19', '19,20')) {
+        $env:FR3D_TEST_TRAIN = $tr
+        [void](Run-Playtest @('-Round', '-Only', 'K05'))
+        $rowT = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K05' }
+        Check ($rowT.state -eq 'partial') "a Train round in which the lead went $($tr -replace ',', ' to ') is progress, the leg goes on (row $($rowT.state))"
+    }
+    $env:FR3D_TEST_TRAIN = '20'
+    [void](Run-Playtest @('-Round', '-Only', 'K05'))
+    $rowT = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K05' }
+    $trainBug = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'beat-timeout' -and $_.text -match '^a Train round of .* gained no level \(the lead stayed at level 20\)$' })
+    Check ($rowT.state -eq 'bug' -and $trainBug.Count -eq 1) "a Train round in which the lead stayed at level 20 is the bug, named as such (row $($rowT.state), $($trainBug.Count) record)"
+    $env:FR3D_TEST_TRAIN = $null
+    [void](Run-Playtest @('-Release', '-Leg', 'K05'))
     $env:FR3D_TEST_CUT = 'still'
     $cut2 = Run-Playtest @('-Round', '-Only', 'K05')
     $t5b = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
@@ -720,6 +745,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
     & git -C $pfWt checkout -q -- installer/recipes.json
+    $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
+    $pfProveNoCode = $LASTEXITCODE
+    # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
+    Check ($pfProveNoAssets -match 'no assets folder named' -and $pfProveNoAssets -match 'install-copy-0\.19\.4' -and $pfProveNoCode -eq 1 -and $pfProveNoAssets -notmatch 'PROVE BUG-0pf0c090: (FIXED|NOT FIXED)' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a foot-slide check, with no -Assets, stops by name and the record stays open (exit $pfProveNoCode)"
     $pfProveClean = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveClean -match 'PROVE BUG-0pf0c090' -and $pfProveClean -notmatch 'uncommitted') "-Prove of that record on a clean worktree runs the check and is not refused ($(("$pfProveClean" -replace '\s+', ' ').Trim()))"
     $pfOut5 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -774,9 +803,10 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     'not really an exe' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'firered-native-prototype.exe')
     foreach ($dd in @((Join-Path $prBaseCi 'data'), $prData)) { '{ "maps": [] }' | Set-Content -Encoding ascii (Join-Path $dd 'world.json') }
     '{ "slowest": [60.0, 90.0], "avg": 8.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prBaseCi 'data\stutter-test.json')
+    $prAssets = Join-Path $top 'paired-assets'; New-Item -ItemType Directory -Force $prAssets | Out-Null   # no default assets folder: a made empty one (the stand-in smoke reads none)
     $env:FR3D_PLAYTEST_DIR = Join-Path $top 'paired-playtest'; $env:FR3D_GAME_DATA = $prData
     $shellPr = (Get-Command powershell.exe).Source
-    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt @More 2>&1 | Out-String }
+    $prRun = { param([string[]]$More) & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C03 -Wt $prWt -Assets $prAssets @More 2>&1 | Out-String }
     $prRow = { (@((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C03' }) }
     $po1 = & $prRun @()
     Check ($po1 -match 'NOT A RESULT, a paired check \(D-824\) needs -BaseCi' -and (& $prRow).state -eq 'not-run') "a paired check without a base is no result and names -BaseCi ($((& $prRow).state))"
@@ -796,11 +826,8 @@ throw "$Mode failed: the result says it did not pass (kept: *.failed-1.* in $d)"
     Check ($c03b.state -eq 'bug' -and $rec3.signature -eq 'check|C03|slowest crossing' -and $rec3.text -match 'render frames over 200 ms') "a build above the base is a bug record named by the first rule it broke, all of them in its text ($($rec3.signature))"
     # -Prove of that record on a build that breaks another rule: not fixed (the check failed), the record stays open.
     '{ "slowest": [55.0, 90.0], "avg": 9.0, "render": [10.0, 250.0], "dark": [0.5] }' | Set-Content -Encoding ascii (Join-Path $prData 'stutter-test.json')
-    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
+    $po4 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Prove -Id $c03b.bug -Wt $prWt -Assets $prAssets -BaseCi $prBaseCi -BaseWt $prBaseWt 2>&1 | Out-String
     Check ($po4 -match 'NOT FIXED, the check failed with another fault' -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR "queue\open\$($c03b.bug).json"))) "-Prove of a check record is not fixed when the check fails with another fault ($(($po4 -split "`n" | Where-Object { $_ -match 'PROVE' }) -join ' '))"
-    # A check about an install's own files is no result without -Assets (never the builders' import).
-    $po5 = & $shellPr -NoProfile -ExecutionPolicy Bypass -File (Join-Path $prWt 'rust-prototype\tools\playtest.ps1') -Check -Id C04 -Wt $prWt 2>&1 | Out-String
-    Check ($po5 -match 'C04: NOT A RESULT, this check runs only on an install copy: give -Assets') "a needs_assets check without -Assets is no result and says so"
 } finally {
     $env:FR3D_GAME_DATA = $null
     $env:FR3D_PLAYTEST_STANDIN = $null
@@ -871,7 +898,77 @@ $lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
 Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
 
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): every mode that reads an assets folder stops by name, before a game starts,
+# when none is named; the old default (tail-wt's output-smoke) had building boxes with no roof height and the game panicked at models.rs:1968.
+$naShell = (Get-Command powershell.exe).Source
+$naOpen = Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open'; New-Item -ItemType Directory -Force $naOpen | Out-Null
+'{"id":"BUG-0na0c010","leg":"C01","kind":"check-failed","signature":"check|C01|a check","count":1,"commit":"","text":"planted"}' | Set-Content -Encoding ascii (Join-Path $naOpen 'BUG-0na0c010.json')
+$naExe = Join-Path $top 'na-game.exe'; Set-Content -Encoding ascii $naExe 'not a game: only its name is read before the stop'
+$naCases = @(
+    @{ name = '-Round'; args = @('-Round', '-Only', 'K01', '-Exe', $naExe) },
+    @{ name = '-Preflight'; args = @('-Preflight', '-Exe', (Join-Path $top 'no-such-game.exe')) },
+    @{ name = '-Check'; args = @('-Check', '-Id', 'C01', '-Exe', $naExe) },
+    @{ name = '-Seeds'; args = @('-Seeds') },
+    @{ name = '-Tour'; args = @('-Tour') },
+    @{ name = '-Census'; args = @('-Census') },
+    @{ name = '-Skip'; args = @('-Skip', '-Id', 'K01') },
+    @{ name = '-Prove'; args = @('-Prove', '-Id', 'BUG-0na0c010') }
+)
+foreach ($c in $naCases) {
+    $naA = $c.args
+    $naOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest @naA -Wt $wt 2>&1 | Out-String
+    $naCode = $LASTEXITCODE
+    Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
+}
+# A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
+$nxWt = Join-Path $top 'na-wt'
+New-Item -ItemType Directory -Force (Join-Path $nxWt 'rust-prototype') | Out-Null
+'{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $nxWt 'rust-prototype\playtest-route.json')
+& git -C $nxWt init -q
+& git -C $nxWt add rust-prototype/playtest-route.json
+& git -C $nxWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+$nxAssets = Join-Path $top 'na-assets'
+New-Item -ItemType Directory -Force $nxAssets | Out-Null
+$nxOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt 2>&1 | Out-String
+$nxCode = $LASTEXITCODE
+$nxWith = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -NoLegs -Wt $nxWt -Assets $nxAssets 2>&1 | Out-String
+$nxWithCode = $LASTEXITCODE
+Check ($nxCode -eq 0 -and $nxWithCode -eq 0 -and $nxOut -notmatch 'no assets folder named' -and $nxOut -match 'round: nothing to play' -and $nxWith -match 'round: nothing to play') "no -Assets: -Round -NoLegs plays nothing, is not refused and ends with exit 0 as it does with an assets folder (exit $nxCode and $nxWithCode)"
+# The cargo-test check path reads no assets and is not run here (it takes the real build slot): both of its sites keep the cargo-test-only exception, foot-slide is not in it.
+$ctSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+$ctAst = [System.Management.Automation.Language.Parser]::ParseInput($ctSrc, [ref]$null, [ref]$null)
+function Count-AssetsAsks([string]$fn) {
+    $f = $ctAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $fn }, $true)
+    if (-not $f) { return -1 }
+    @($f.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Get-AssetsDir' }, $true)).Count
+}
+# Each site asks for the folder only where it is needed, counted in the function's own syntax tree: -Prove (Invoke-ProveCheck) asks once, -Check (Invoke-Check) twice
+# (the foot-slide branch of the no-game path, and the game path). An ask added anywhere else in either function changes the count and fails here.
+Check ((Count-AssetsAsks 'Invoke-ProveCheck') -eq 1 -and (Count-AssetsAsks 'Invoke-Check') -eq 2) 'no -Assets: the -Prove and -Check sites ask for the assets folder only where a foot-slide or game run needs it (syntax-tree counts 1 and 2)'
+Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{ Get-AssetsDir \}')).Count -eq 1 -and $ctSrc -match '''foot-slide''\) \{ [$]script:AssetsDir = Get-AssetsDir') 'no -Assets: only a cargo-test check is exempt from the assets folder at both sites (-Prove and -Check); a foot-slide check asks for it'
+# A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
+$fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
+$fsCode = $LASTEXITCODE
+Check ($fsCode -eq 1 -and $fsOut -match 'no assets folder named' -and $fsOut -match 'install-copy-0\.19\.4') "no -Assets: -Check of a foot-slide check stops by name (exit $fsCode)"
+# A waiting proof saved with an empty assets field (an old file) is not played on a made-up folder: the round that picks it up stops by name (exit 1).
+$waWt = Join-Path $top 'wa-wt'
+New-Item -ItemType Directory -Force (Join-Path $waWt 'rust-prototype') | Out-Null
+'{ "legs": [ { "id": "L01", "title": "a leg", "written": true, "kind": "leg", "end": "E1" } ], "checks": [] }' | Set-Content -Encoding ascii (Join-Path $waWt 'rust-prototype\playtest-route.json')
+& git -C $waWt init -q
+& git -C $waWt add rust-prototype/playtest-route.json
+& git -C $waWt -c user.name=t -c user.email=t@example.invalid commit -q -m 'the build'
+'{"id":"BUG-0wa0c011","leg":"L01","kind":"stuck","signature":"stuck|L01|E1","count":1,"commit":"","text":"planted"}' | Set-Content -Encoding ascii (Join-Path $naOpen 'BUG-0wa0c011.json')
+$waDir = Join-Path $env:FR3D_PLAYTEST_DIR 'waiting'
+New-Item -ItemType Directory -Force $waDir | Out-Null
+'{"id":"BUG-0wa0c011","exe":"' + ($naExe.Replace([string][char]92, '/')) + '","wt":"' + ($waWt.Replace([string][char]92, '/')) + '","assets":"","pr":"","queued":"2026-12-10T00:00:00Z","resume_state":"","resume_after":"","reached_seen":[]}' | Set-Content -Encoding ascii (Join-Path $waDir 'BUG-0wa0c011.json')
+$waOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Round -Wt $waWt 2>&1 | Out-String
+$waCode = $LASTEXITCODE
+Check ($waCode -eq 1 -and $waOut -match 'no assets folder named' -and $waOut -match 'install-copy-0\.19\.4') "no -Assets: a round that picks up a waiting proof saved with an empty assets field stops by name and starts no game (exit ${waCode}: $(("$waOut" -replace '\s+', ' ').Trim()))"
+Remove-Item -LiteralPath (Join-Path $waDir 'BUG-0wa0c011.json') -Force
+$naSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\)') 'no -Assets: playtest.ps1 holds no default assets folder (tail-wt output-smoke is gone)'
+
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
-# The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
+# The last child run (the waiting-proof round) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
 exit 0
