@@ -604,6 +604,25 @@ try {
     $rg = Run-Playtest @('-Round', '-Only', 'K02')
     $k2g = & $legRow 'K02'
     Check ($rg -notmatch 'REFUSED' -and [int]$k2g.runs -eq 1) "a start state on the right map plays (runs $($k2g.runs))"
+    # The end state of the leg it starts from is missing: refused by name, not played unchecked.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.end_state = (Join-Path $statesV 'K01.gone.json'); $kk2.state = 'not-run'; $kk2.runs = 0; $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rm = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2m = & $legRow 'K02'
+    Check ($rm -match 'K02: REFUSED, the end state of K01, where its first act stands, is missing' -and [int]$k2m.runs -eq 0) 'a leg whose start leg has no end state file is refused by name'
+    # A round for one leg leaves another leg's resume state alone, whatever build wrote it.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    & $setPartial $otherBuild
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k1o = & $legRow 'K01'
+    Check ((Test-Path $resV) -and $k1o.state -eq 'partial' -and "$($k1o.resume_state)" -eq $resV) "a round for K02 leaves K01's resume state alone (state $($k1o.state))"
 
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
