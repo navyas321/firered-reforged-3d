@@ -1296,7 +1296,8 @@ fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
 }
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-    let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/rooms/rooms.json");
+    let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
+    let path = assets.join("letsgo/rooms/rooms.json");
     let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
         return RoomArt::default();
     };
@@ -1320,21 +1321,14 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
             if let Some(anim) = r["scene"]["anim"]["path"].as_str() {
-                // The sidecar the import wrote beside the scene (assets/<anim path>): one that cannot be read or is off the layout is an error, not a still sea.
-                let Some(assets) = path.ancestors().nth(3) else {
-                    error!("scene animation {map}: {} has no assets folder above it", path.display());
-                    continue;
-                };
+                // The sidecar the import wrote beside the scene (assets/<anim path>), named in rooms.json: one that cannot be read or is off the
+                // layout stops the game by name (a still sea that looks like a working one is the fault this is not allowed to be).
                 let file = assets.join(anim);
-                match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
-                    Ok(d) => {
-                        for (m, t) in &d.unplayed {
-                            info!("scene animation {map}: {m} {t} moves in the file and is not played");
-                        }
-                        out.anims.insert(map.clone(), std::sync::Arc::new(d));
-                    }
-                    Err(e) => error!("scene animation {map}: {}: {e}", file.display()),
+                let d = std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)).unwrap_or_else(|e| panic!("scene animation {map}: {}: {e}", file.display()));
+                for (m, t) in &d.unplayed {
+                    info!("scene animation {map}: {m} {t} moves in the file and is not played");
                 }
+                out.anims.insert(map.clone(), std::sync::Arc::new(d));
             }
             if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));

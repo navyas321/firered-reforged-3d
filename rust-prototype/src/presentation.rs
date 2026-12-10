@@ -3880,7 +3880,7 @@ fn spawn_scenery(
         if let Some((scene, at, turn)) = whole {
             let mut root = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
             if let Some(d) = rooms.anims.get(&map.source) {
-                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: None });
+                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None }).observe(super::scene_anim::ready);
             }
             // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
             if let Some(rail) = rooms.rails.get(&map.source) {
