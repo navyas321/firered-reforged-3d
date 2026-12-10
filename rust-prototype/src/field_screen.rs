@@ -9298,8 +9298,11 @@ pub(crate) mod chooser_tests {
     #[test]
     fn a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him() {
         let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        // The game as played: the people's own movements are on, and each update is one frame of time.
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
         let mut into = None;
         for _ in 0..20_000 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             app.update();
             let field = app.world().resource::<Field>();
             if let Some(a) = field.actors.actors.iter().find(|a| a.also().is_some() && a.at != a.also().unwrap()) {
@@ -9311,6 +9314,7 @@ pub(crate) mod chooser_tests {
         let map = app.world().resource::<Simulation>().game.map.clone();
         app.world_mut().resource_mut::<Simulation>().place(&map, into, None);
         for _ in 0..60 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
             app.update();
             let field = app.world().resource::<Field>();
             let at = app.world().resource::<Simulation>().game.position;
