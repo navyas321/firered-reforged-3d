@@ -539,6 +539,14 @@ impl Simulation {
         if self.game.map == map {
             self.game.warps = self.game.warps.wrapping_add(1);
         }
+        self.put(map, cell, facing);
+    }
+    /// A landing from the sky (flight's fall, FL-13): the map is already drawn under him and he comes down on it, so this is movement and not a
+    /// warp. The map's people keep their cells and no entry script runs: the same placement as `place`, without the warp count.
+    pub(crate) fn land(&mut self, map: &str, cell: Cell) {
+        self.put(map, cell, None);
+    }
+    fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {

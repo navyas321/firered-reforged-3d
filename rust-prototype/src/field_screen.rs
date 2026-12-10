@@ -9319,6 +9319,33 @@ pub(crate) mod chooser_tests {
         }
     }
 
+    /// The two sides of one rule: a run's `place` onto the map he is on is a warp (the people are loaded afresh: `Game::warps` goes up), and a landing
+    /// from the sky (`land`: the map is already drawn under him, he comes down on it) is movement: no warp is counted and the people keep their cells
+    /// (each is still where it was, or one step on, a frame later).
+    #[test]
+    fn a_run_placing_the_player_is_a_warp_and_a_landing_from_the_sky_is_not() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        for _ in 0..200 {
+            app.update();
+        }
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        let cell = app.world().resource::<Simulation>().game.position;
+        let people = |app: &App| app.world().resource::<Field>().actors.actors.iter().map(|a| a.at).collect::<Vec<_>>();
+        let before = people(&app);
+        assert!(!before.is_empty(), "Pallet Town has people");
+        let warps = app.world().resource::<Simulation>().game.warps;
+        app.world_mut().resource_mut::<Simulation>().land(&map, cell);
+        assert_eq!(app.world().resource::<Simulation>().game.warps, warps, "a landing is not a warp");
+        app.update();
+        let after = people(&app);
+        assert_eq!(after.len(), before.len());
+        for (b, a) in before.iter().zip(&after) {
+            assert!((b.0 - a.0).abs() + (b.1 - a.1).abs() <= 1, "a person went from {b:?} to {a:?} at a landing: the people were loaded again");
+        }
+        app.world_mut().resource_mut::<Simulation>().place(&map, cell, None);
+        assert_ne!(app.world().resource::<Simulation>().game.warps, warps, "a run's placement onto the map he is on is a warp");
+    }
+
     /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
     /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
     /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
