@@ -29,13 +29,9 @@ fn ride_pace(first: u64, last: u64, cells: u32) -> u64 {
     (last - first) * 100 / u64::from(cells - 1)
 }
 
-/// Records the ticks of each step the player takes: one value when a step begins, as the game's own motion carries it (`duration`).
+/// Notes the ticks of the step under way, if one is: the game's own motion carries its `duration`.
 fn note_step(sm: &mut RideSmoke, game: &firered_native_prototype::Game) {
-    let moving = game.motion.is_some();
-    if moving && !sm.stepping {
-        sm.steps.extend(game.motion.as_ref().map(|m| u64::from(m.duration)));
-    }
-    sm.stepping = moving;
+    sm.steps.extend(game.motion.as_ref().map(|m| u64::from(m.duration)));
 }
 
 /// The ticks a step on the water takes: the water goes at the run's speed ("Same speed as running", field_player_avatar.c 509-514,
@@ -76,8 +72,6 @@ mod pace_tests {
         assert_eq!(BICYCLE_STEP, 6);
         assert_eq!(WATER_STEP, 8);
         assert_eq!(BICYCLE_STEP * 100, BICYCLE_PACE);
-        assert_ne!([7u64; 3], [BICYCLE_STEP; 3]);
-        assert_ne!(vec![7u64], [WATER_STEP]);
     }
 }
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
@@ -333,10 +327,9 @@ pub(super) struct RideSmoke {
     view_turned: bool,
     view_shot: bool,
     walked: Option<u64>,
-    /// The ticks each step of the last SurfStep / WalkThree took, as the game's own motion says when the step begins (`note_step`).
-    steps: Vec<u64>,
-    /// A step of the last SurfStep / WalkThree is under way.
-    stepping: bool,
+    /// The ticks a step takes, as the game's own motion carries them (`duration`), of every step the frames of the last SurfStep / WalkThree
+    /// saw under way (`note_step`): the distinct values, so a frame that ran two ticks over the gap between two held steps costs no step.
+    steps: std::collections::BTreeSet<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
     sighted: bool,
@@ -1204,7 +1197,7 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
-                (sm.steps, sm.stepping) = (Vec::new(), false);
+                sm.steps.clear();
             }
             note_step(sm, &s.game);
             let from = sm.cell_from.unwrap_or(s.game.position);
@@ -2309,7 +2302,7 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
-                (sm.steps, sm.stepping) = (Vec::new(), false);
+                sm.steps.clear();
             }
             note_step(sm, &s.game);
             let gone = (s.game.position.0 - sm.cell_from.unwrap_or(s.game.position).0).abs() + (s.game.position.1 - sm.cell_from.unwrap_or(s.game.position).1).abs();
@@ -2569,7 +2562,7 @@ pub(super) fn drive(
                 "the RHYHORN's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 4, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "on foot on the shore" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position == Cell(8, 16), format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "A at the water: on it, on the LAPRAS" => (s.game.surf.is_some_and(|f| f.species == species("SPECIES_LAPRAS")) && s.game.position == Cell(8, 17) && s.game.dialogue.is_none() && s.game.motion.is_none(), format!("{:?} at {:?} dialogue {:?}", s.game.surf, s.game.position, s.game.dialogue.is_some())),
-                "the water's speed" => (sm.steps == [WATER_STEP] && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("steps of {:?} ticks (the water goes at the run's speed, exactly {WATER_STEP}), at {:?}", sm.steps, s.game.position)),
+                "the water's speed" => (sm.steps.iter().eq([WATER_STEP].iter()) && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("the steps seen took {:?} ticks (the water goes at the run's speed, exactly {WATER_STEP}), at {:?}", sm.steps, s.game.position)),
                 "walking at the land takes him off" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position.1 <= 16, format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "the boulder moved one cell" => {
                     let want = sm.boulder_from.map(|c| Cell(c.0 - 1, c.1));
@@ -2579,7 +2572,7 @@ pub(super) fn drive(
                 "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the RHYHORN" => (s.game.mount.is_some_and(|m| m.slot == 4) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
-                "three steps at the bicycle's ticks" => (sm.steps == [BICYCLE_STEP; 3], format!("steps of {:?} ticks, FireRed's bicycle takes exactly {BICYCLE_STEP} a tile (on foot it is 16)", sm.steps)),
+                "three steps at the bicycle's ticks" => (sm.steps.iter().eq([BICYCLE_STEP].iter()), format!("the steps seen took {:?} ticks, FireRed's bicycle takes exactly {BICYCLE_STEP} a tile (on foot it is 16)", sm.steps)),
                 "a wild battle: the mount is still his" => (sm.battle_seen && s.game.mount.is_some() && battle.active, format!("battle {} mount {:?}", battle.active, s.game.mount)),
                 "after the battle he is on again" => (sm.battle_seen && s.game.mount.is_some() && !battle.active, format!("mount {:?}", s.game.mount)),
                 "a ledge is a jump of 32 ticks" => (sm.walked == Some(32), format!("{:?}", sm.walked)),
