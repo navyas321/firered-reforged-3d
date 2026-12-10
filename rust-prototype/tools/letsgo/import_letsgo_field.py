@@ -3091,6 +3091,19 @@ def write_walls(out, mids=None, log=print):
         log(f'{mid}: blocked cells with a side nothing shows, left to the game own filler (D-260): {len(cells)}')
 
 
+def field_order(wanted=None):
+    """The maps this importer makes, and the order: the unreleased rows, then the harbours, then the Sevii maps made by rule. `wanted` is
+    FR3D_LETSGO_FIELD_MAPS, for developers trying a change on a few maps (a census of a few maps): it names the maps to make and cuts the Sevii
+    list too. Unset or empty, nothing is cut and the order is the whole run's, which is all Setup ever asks for (Setup sets no such variable)."""
+    only = [m for m, v in MAPS.items() if not v.get('released')]
+    sevii = sevii_made(world())
+    if wanted:
+        names = wanted.split(',')
+        only = [m for m in only if m in names]
+        sevii = [m for m in sevii if m in names]
+    return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -3102,11 +3115,8 @@ def main(romfs, out, work, only=None, log=print):
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
-        only = [m for m, v in MAPS.items() if not v.get('released')]
-        if os.environ.get('FR3D_LETSGO_FIELD_MAPS'):
-            only = [m for m in only if m in os.environ['FR3D_LETSGO_FIELD_MAPS'].split(',')]     # developers: a few maps, to try a change
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
-        order = [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii_made(world())
+        only, order = field_order(os.environ.get('FR3D_LETSGO_FIELD_MAPS'))
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
