@@ -3294,7 +3294,10 @@ def unmade_without_files(out, order, named):
     """The maps of `order` this run does not make whose files the maps it makes may read (R1: the height of each, and its scenery.json entry) are not
     all in `out`: they are made too, as a whole import makes them, not read as missing."""
     held = held_entries(out)
-    return [m for m in order if m not in named and (m not in held or not all(os.path.exists(os.path.join(out, m + s)) for s in ('_height.json', '_kept.json')))]
+    def whole(m):      # its entry, its height file, and the kept file its entry names (the Sevii caves and the harbour name none)
+        kept = held[m].get('kept') if isinstance(held[m], dict) else None
+        return os.path.exists(os.path.join(out, m + '_height.json')) and (not kept or os.path.exists(os.path.join(out, os.path.basename(kept))))
+    return [m for m in order if m not in named and (m not in held or not whole(m))]
 
 
 def in_whole_order(out, order):

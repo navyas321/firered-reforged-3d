@@ -109,13 +109,15 @@ def test_only_the_maps_after_a_named_map_that_read_it_are_added_not_the_ones_bef
 
 def test_maps_not_made_whose_files_the_game_lacks_are_made_too():
     with tempfile.TemporaryDirectory() as d:
-        json.dump({'a': {}, 'b': {}}, open(os.path.join(d, 'scenery.json'), 'w'))
+        json.dump({'a': {'kept': 'letsgo/a_kept.json'}, 'b': {}}, open(os.path.join(d, 'scenery.json'), 'w'))
         open(os.path.join(d, 'a_height.json'), 'w').write('{}')
         open(os.path.join(d, 'a_kept.json'), 'w').write('{}')
         assert f.unmade_without_files(d, ['a', 'b', 'c'], ['c']) == ['b'], 'b has an entry but no height file; a is whole; c is named'
         assert f.unmade_without_files(d, ['a', 'c'], []) == ['c'], 'c has no entry'
         os.remove(os.path.join(d, 'a_kept.json'))
-        assert f.unmade_without_files(d, ['a'], []) == ['a'], 'a has its entry and height but no kept file: the fills of the maps after it would take nothing from it'
+        assert f.unmade_without_files(d, ['a'], []) == ['a'], 'a has its entry and height but not the kept file its entry names: the fills of the maps after it would take nothing from it'
+        open(os.path.join(d, 'b_height.json'), 'w').write('{}')
+        assert f.unmade_without_files(d, ['b'], []) == [], 'b names no kept file (a Sevii cave or the harbour): whole with its entry and height'
 
 
 def test_a_game_without_the_released_maps_entries_is_named_not_made_by_area():
