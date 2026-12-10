@@ -1161,13 +1161,7 @@ pub(super) struct DeckRail {
     pub cap: Option<Handle<Scene>>,
     pub edges: Vec<(i32, i32, u8)>,
 }
-pub(super) struct RoomLook {
-    /// A material and how many cells one repeat of its picture covers.
-    pub floor: (Handle<StandardMaterial>, f32),
-    pub wall: (Handle<StandardMaterial>, f32),
-    /// Cells one repeat of the wall picture covers up the wall (Let's Go maps a wall picture on its own span along and up); the cells along when absent.
-    pub wall_rows: f32,
-    /// look-cerulean-gym-pool-water-black: a room's water as the Let's Go water material makes it: a flat body in the material's own colour
+/// look-cerulean-gym-pool-water-black: a room's water as the Let's Go water material makes it: a flat body in the material's own colour
 /// (Base_Color2, as the importer's glTF colour) with the net map (WaterNetTex01, a black picture with light ripple lines) laid over it
 /// as added light in the material's own net colour (WaterNetTex01_Color), `cells` cells to one repeat of the net.
 pub struct RoomWater {
@@ -1185,7 +1179,13 @@ pub fn water_record_colours(w: &serde_json::Value) -> Result<(Color, Color), Str
     };
     Ok((colour("color")?, colour("net_color")?))
 }
-/// The wall's second picture (a cabin's wood frame), when the room import found one.
+pub(super) struct RoomLook {
+    /// A material and how many cells one repeat of its picture covers.
+    pub floor: (Handle<StandardMaterial>, f32),
+    pub wall: (Handle<StandardMaterial>, f32),
+    /// Cells one repeat of the wall picture covers up the wall (Let's Go maps a wall picture on its own span along and up); the cells along when absent.
+    pub wall_rows: f32,
+    /// The wall's second picture (a cabin's wood frame), when the room import found one.
     pub trim: Option<RoomTrim>,
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
