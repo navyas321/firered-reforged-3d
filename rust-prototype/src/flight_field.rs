@@ -162,10 +162,10 @@ pub(super) struct Cloud;
 const BAND: f32 = 22.;
 /// The grid the bank is laid on: one puff in every `SPACING` cells each way, in each of three layers.
 const SPACING: f32 = 8.;
-/// What the puffs are made of: the horizontal radius in cells (the ellipsoid is `FLAT` as high as it is wide), from the middle of the
+/// What the puffs are made of: the horizontal radius in cells (the ellipsoid is `FLAT` as high as it is wide: a half, which keeps every size and bound an exact number), from the middle of the
 /// footprint outwards: large, medium, small.
 const SIZES: [f32; 3] = [6., 4., 2.5];
-const FLAT: f32 = 0.6;
+const FLAT: f32 = 0.5;
 /// How far from the middle of the footprint (0 in the middle, 1 at the nearest edge) each size ends.
 const RINGS: [f32; 2] = [0.4, 0.75];
 /// The puff's opacity (the plain box it replaces had the same).
