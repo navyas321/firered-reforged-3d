@@ -1478,8 +1478,6 @@ pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
     if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
-/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
-/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
 /// D-1007: whether the cell of FireRed's tile `tile` is drawn as a face (the cliff picture) over all its quads, from the rises of its quads
 /// (`rises`, tiles). A ledge cell (L: FireRed's jump behaviours) is a face when any of its quads rises at all; a blocked or water cell
 /// (X, W) when any rises over `steep`; a cell one walks on is never a face, at any slope.
@@ -1490,6 +1488,8 @@ pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep
         _ => false,
     }
 }
+/// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
+/// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
     if face { 2 } else if cave { 1 } else { 0 }
 }
