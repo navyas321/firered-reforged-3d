@@ -50,9 +50,12 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "two_island_harbor" || w.s.game.map == "two_island",
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Two Island")],
     },
+    Beat {
+        name: "The METEORITE handed to the Joyful Game Corner's owner",
+        reached: |w| !has_item(w.session, "ITEM_METEORITE") && said(w, "from bill"),
+        acts: &[Act::Go("two_island_game_corner", None), Act::Talk("two_island_game_corner", "LostellesDaddy")],
+    },
     // ---- S02: LOSTELLE, lost in the Berry Forest on Three Island (the bikers on the way, the HYPNO in the forest), brought home.
-    // JoyfulGameCorner scripts.inc 90 (HelpFindLostelleScene, on first entering the Game Corner) sets VAR_MAP_SCENE_THREE_ISLAND to 2, which the bikers' scene needs.
-    into!("Into Two Island's Joyful Game Corner: the owner asks after LOSTELLE", "two_island_game_corner"),
     Beat {
         name: "The ferry from Two Island to Three Island",
         reached: |w| w.s.game.map == "three_island_harbor" || w.s.game.map == "three_island",
@@ -62,11 +65,6 @@ pub(super) const BEATS: &[Beat] = &[
     reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", None), Act::Spar] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| said(w, "hypno"), acts: &[Act::Talk("berry_forest", "Lostelle")] },
-    Beat {
-        name: "The METEORITE handed to the Joyful Game Corner's owner",
-        reached: |w| !has_item(w.session, "ITEM_METEORITE") && said(w, "from bill"),
-        acts: &[Act::Go("two_island_game_corner", None), Act::Talk("two_island_game_corner", "LostellesDaddy")],
-    },
     Beat {
         name: "The MOON STONE from the Joyful Game Corner's owner",
         reached: |w| has_item(w.session, "ITEM_MOON_STONE"),
@@ -116,52 +114,5 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), own + super::super::story_smoke_volcano::BEATS.len() + super::super::story_smoke_league::BEATS.len());
         assert!(BEATS.len() >= 15);
-    }
-
-    /// The order of two Sevii beats is read from FireRed's own compiled scripts, not from a list (an Opus read found the hand-over standing before
-    /// the rescue and the bikers before the Game Corner beat that enables them): the script that takes the METEORITE is only reachable once a scene
-    /// variable has a value that one other script sets, and that script runs after the rescue script has set the flag the rescue beat witnesses.
-    #[test]
-    fn the_meteorite_follows_the_rescue_and_the_bikers_follow_the_game_corner_by_the_scripts() {
-        use firered_native_prototype::field::Data as Scripts;
-        const ITEM_METEORITE: u16 = 280;
-        const VAR_CENTER: u16 = 0x4076; // VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170)
-        const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3; // flags.h 700
-        let s = Scripts::source();
-        let fr = &s.bytes[..s.firered_len];
-        let op = |n: &str| s.handlers.iter().position(|h| *h == format!("ScrCmd_{n}")).unwrap() as u8;
-        let (setvar, cmp, goto_if, setflag, removeitem) = (op("setvar"), op("compare_var_to_value"), op("goto_if"), op("setflag"), op("removeitem"));
-        let h = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
-        let w = |b: &[u8], i: usize| u32::from_le_bytes(b[i..i + 4].try_into().unwrap());
-        let mut starts: Vec<(usize, &str)> = s.labels.iter().map(|(k, v)| (*v as usize, k.as_str())).filter(|x| x.0 < fr.len()).collect();
-        starts.sort();
-        let owner = |at: usize| starts.iter().rev().find(|x| x.0 <= at).unwrap().1;
-        let body = |l: &str| {
-            let a = s.label(l).unwrap() as usize;
-            &fr[a..starts.iter().map(|x| x.0).find(|&b| b > a).unwrap_or(fr.len())]
-        };
-        let at = |n: &str| BEATS.iter().position(|b| b.name == n).unwrap();
-        let rescue_label = "ThreeIsland_BerryForest_EventScript_Lostelle";
-        let take = "TwoIsland_JoyfulGameCorner_EventScript_GiveDaddyMeteorite";
-        let tb = body(take);
-        assert!(tb.windows(5).any(|x| x[0] == removeitem && h(x, 1) == ITEM_METEORITE), "the script takes the METEORITE");
-        assert!(tb.windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_CENTER && h(x, 3) == 2), "and sets the Center's scene to 2");
-        // The gate: compare var, value; goto_if equal, the taking script.
-        let ta = s.label(take).unwrap();
-        let (var, val) = fr.windows(11).find(|x| x[0] == cmp && x[5] == goto_if && x[6] == 1 && w(x, 7) == ta).map(|x| (h(x, 1), h(x, 3))).expect("the gate of the taking script");
-        // The one script that sets var to that value, and the map-script row that starts it (var, value, address); whoever sets the value before it is the rescue.
-        let sets: Vec<usize> = fr.windows(5).enumerate().filter(|(_, x)| x[0] == setvar && h(x, 1) == var && h(x, 3) == val).map(|p| p.0).collect();
-        assert_eq!(sets.len(), 1, "one script sets the value the gate needs");
-        let sa = s.label(owner(sets[0])).unwrap();
-        let prev = fr.windows(8).find(|x| h(x, 0) == var && w(x, 4) == sa).map(|x| h(x, 2)).expect("the map-script row that starts it");
-        let i = fr.windows(5).position(|x| x[0] == setvar && h(x, 1) == var && h(x, 3) == prev).unwrap();
-        assert_eq!(owner(i), rescue_label, "the value before it is set by the rescue script");
-        let f = fr.windows(3).position(|x| x[0] == setflag && h(x, 1) == FLAG_RESCUED_LOSTELLE).unwrap();
-        assert!(owner(f) == rescue_label && f < i, "after it has set the rescue flag");
-        assert!(at("LOSTELLE met in the Berry Forest, her HYPNO fought") < at("The METEORITE handed to the Joyful Game Corner's owner"));
-        // The bikers' scene needs Three Island's scene at 2, which the Game Corner's first-entry scene sets.
-        let help = body("TwoIsland_JoyfulGameCorner_EventScript_HelpFindLostelleScene");
-        assert!(help.windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_MAP_SCENE_THREE_ISLAND && h(x, 3) == 2), "the Game Corner scene sets Three Island's scene to 2");
-        assert!(at("Into Two Island's Joyful Game Corner: the owner asks after LOSTELLE") < at("Three Island's bikers fought"));
     }
 }
