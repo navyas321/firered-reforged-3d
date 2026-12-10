@@ -1,0 +1,9 @@
+{
+  "id": "room-wall-rows-thresholds",
+  "areas": [
+    "all"
+  ],
+  "changes": "In the rooms, a wall's picture rows up the wall are measured from each face's own axes at Let's Go's own rows (no lean cut), so back walls are no longer stretched or cut",
+  "gains": "room walls laid with Let's Go's own picture rows",
+  "at": "0.20.0"
+}

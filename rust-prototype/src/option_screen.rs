@@ -136,7 +136,12 @@ pub(super) fn help_for(row: &Row, changed_since_start: bool) -> String {
 }
 
 /// Rows that do something once instead of switching: no ON / OFF is shown.
-pub(super) const ACTIONS: [KeyCode; 3] = [KeyCode::KeyU, KeyCode::F18, KeyCode::F29];
+pub(super) const ACTIONS: [KeyCode; 4] = [KeyCode::KeyU, KeyCode::F18, KeyCode::F29, KeyCode::F19];
+
+/// Whether the row at `i` does something once (an action) and holds no value: only A, Space or Enter runs it; Left and Right change values, so they do nothing here.
+pub(super) fn is_action(i: usize) -> bool {
+    ACTIONS.contains(&at(i).key)
+}
 /// Rows on screen at once (the ADVANCED group scrolls).
 pub(super) const ROWS_SHOWN: usize = 7;
 
@@ -241,9 +246,47 @@ fn story() -> bool {
     STORY.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8).
-pub(super) fn visible(row: &Row, story: bool) -> bool {
-    !(story && row.label == STORY_HIDES)
+/// The three movement switches as the player set them (D-1053), set each frame OPTION runs (`controls`, `draw`).
+static SWITCHES: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+const SW_FREE: u8 = 1;
+const SW_THIRD: u8 = 2;
+
+fn set_switches(free_move: bool, third_person: bool) {
+    SWITCHES.store(u8::from(free_move) * SW_FREE | u8::from(third_person) * SW_THIRD, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// What the switches do to walking (`Walk`): whether the game walks freely (`free_walk_active`), and so which of the two rows change a step.
+/// The answers come from the movement code's own functions (main.rs), never restated here.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub(super) struct Walk {
+    pub free_move: bool,
+    pub third_person: bool,
+}
+
+impl Walk {
+    fn now() -> Walk {
+        let v = SWITCHES.load(std::sync::atomic::Ordering::Relaxed);
+        Walk { free_move: v & SW_FREE != 0, third_person: v & SW_THIRD != 0 }
+    }
+    fn free_active(self) -> bool {
+        super::free_walk_active(self.free_move, self.third_person)
+    }
+}
+
+/// Rows shown exactly when toggling them changes movement (owner D-1053): DIAGONAL STEPS and SMOOTH MOVEMENT, each by the movement code's predicate.
+/// The saved values are kept while a row is not shown.
+const DIAGONAL_ROW: &str = "DIAGONAL STEPS";
+const SMOOTH_ROW: &str = "SMOOTH MOVEMENT";
+
+/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8), and not DIAGONAL STEPS
+/// when toggling it would change nothing (`walk`).
+pub(super) fn visible(row: &Row, story: bool, walk: Walk) -> bool {
+    let changes_walk = match row.label {
+        DIAGONAL_ROW => super::diagonal_steps_apply(walk.third_person, walk.free_active()),
+        SMOOTH_ROW => super::smooth_movement_applies(walk.free_active()),
+        _ => true,
+    };
+    !(story && row.label == STORY_HIDES) && changes_walk
 }
 
 pub(super) fn at(i: usize) -> &'static Row {
@@ -264,15 +307,15 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
 /// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
 /// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
-    step_in(i, d, story())
+    step_in(i, d, story(), Walk::now())
 }
-fn step_in(i: usize, d: i32, story: bool) -> usize {
+fn step_in(i: usize, d: i32, story: bool, walk: Walk) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
     let mut k = (i - first) as i32;
     for _ in 0..n {
         k = (k + d).rem_euclid(n);
-        if visible(&GROUPS[g].1[k as usize], story) {
+        if visible(&GROUPS[g].1[k as usize], story, walk) {
             break;
         }
         if d == 0 {
@@ -324,13 +367,13 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
-    shown_in(i, on, special, pad_ui, pad, story())
+    shown_in(i, on, special, pad_ui, pad, story(), Walk::now())
 }
-fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool) -> Shown {
-    let i = step_in(i % count(), 0, story);
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool, walk: Walk) -> Shown {
+    let i = step_in(i % count(), 0, story, walk);
     let (g, first) = group_of(i);
     // The group's rows the game shows (`visible`), the cursor counted among them.
-    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story, walk)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
     let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
@@ -371,25 +414,33 @@ fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Op
 /// group, left, right, Space or Enter change the highlighted row (the settings handler in `input` reads
 /// the pick the same frame). Tab, Esc and the R reset stay with `input`.
 pub(super) fn controls(p: Res<super::Preferences>, keys: Res<ButtonInput<KeyCode>>, mut pad: ResMut<Pad>) {
+    set_switches(p.free_move, p.third_person);
     if !p.menu {
         return;
     }
     for key in keys.get_just_pressed() {
-        match key {
-            KeyCode::ArrowUp => pad.row = step(pad.row, -1),
-            KeyCode::ArrowDown => pad.row = step(pad.row, 1),
-            KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
-            KeyCode::KeyE => pad.row = change_group(pad.row, 1),
-            KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
-                pad.option_dir = match key {
-                    KeyCode::ArrowLeft => -1,
-                    KeyCode::ArrowRight => 1,
-                    _ => 0,
-                };
-                pad.option_pick = Some(at(pad.row).key);
-            }
-            _ => {}
+        press(&mut pad, *key);
+    }
+}
+
+/// One key on OPTION, as `controls` reads it.
+fn press(pad: &mut Pad, key: KeyCode) {
+    match key {
+        KeyCode::ArrowUp => pad.row = step(pad.row, -1),
+        KeyCode::ArrowDown => pad.row = step(pad.row, 1),
+        KeyCode::KeyQ => pad.row = change_group(pad.row, -1),
+        KeyCode::KeyE => pad.row = change_group(pad.row, 1),
+        // Left and Right change values: on an action row (no value) they do nothing.
+        KeyCode::ArrowLeft | KeyCode::ArrowRight if is_action(pad.row) => {}
+        KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter => {
+            pad.option_dir = match key {
+                KeyCode::ArrowLeft => -1,
+                KeyCode::ArrowRight => 1,
+                _ => 0,
+            };
+            pad.option_pick = Some(at(pad.row).key);
         }
+        _ => {}
     }
 }
 
@@ -490,6 +541,7 @@ pub(super) fn draw(
         "SOUND VOLUME" => Some(p.sound_volume.to_string()),
         _ => special_value(label, p.battle_set, p.game_speed, p.roaming, rules),
     };
+    set_switches(p.free_move, p.third_person);
     let mut shown = shown(pad.row, |k| super::setting_on(&p, k), special, pad.shows_pad(), &pad);
     if at(pad.row).label == "GPU PREPROCESSING" {
         shown.help = help_for(at(pad.row), p.gpu_preprocessing != p.gpu_preprocessing_at_start);
@@ -556,17 +608,44 @@ mod tests {
     fn a_story_game_does_not_show_map_scenes() {
         let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
         let (g, first) = group_of(m);
-        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story, Walk::default()).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
         assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
         assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
         let n = GROUPS[g].1.len();
         let mut i = first;
         for _ in 0..2 * n {
-            i = step_in(i, 1, true);
+            i = step_in(i, 1, true, Walk::default());
             assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
         }
-        assert_ne!(step_in(m, 0, true), m, "a cursor left on it moves off");
-        assert_eq!(step_in(m, 0, false), m);
+        assert_ne!(step_in(m, 0, true, Walk::default()), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false, Walk::default()), m);
+    }
+
+    /// D-1053: each of the two rows is shown exactly when the movement code's own predicate says toggling it changes movement, over every
+    /// combination of MOVE FREELY, the third-person camera and the row's own switch; the cursor never stops on a row not shown.
+    #[test]
+    fn walk_rows_are_shown_exactly_when_they_change_movement() {
+        let d = all().position(|r| r.label == DIAGONAL_ROW).expect("DIAGONAL STEPS");
+        let sm = all().position(|r| r.label == SMOOTH_ROW).expect("SMOOTH MOVEMENT");
+        let (g, first) = group_of(d);
+        assert_eq!(g, group_of(sm).0);
+        for free_move in [false, true] {
+            for third_person in [false, true] {
+                let walk = Walk { free_move, third_person };
+                let free_active = free_move && third_person;
+                let labels = shown_in(first, |_| false, |_| None, false, &Pad::default(), false, walk).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+                let has = |l: &str| labels.iter().any(|x| x == l);
+                assert_eq!(has("DIAGONAL STEPS"), third_person && !free_active, "{walk:?}");
+                assert_eq!(has("SMOOTH MOVEMENT"), !free_active, "{walk:?}");
+                assert!(has("MOVE FREELY"), "{walk:?}: the other rows stay");
+                let mut i = first;
+                for _ in 0..2 * GROUPS[g].1.len() {
+                    i = step_in(i, 1, false, walk);
+                    assert!(i != d || has("DIAGONAL STEPS"), "{walk:?}: the cursor stops on DIAGONAL STEPS only when shown");
+                    assert!(i != sm || has("SMOOTH MOVEMENT"), "{walk:?}: the cursor stops on SMOOTH MOVEMENT only when shown");
+                }
+            }
+        }
     }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
@@ -596,6 +675,32 @@ mod tests {
         assert_eq!(help_for(r, false), r.help);
         assert_eq!(help_for(r, true), "This takes effect the next time you start the game.");
         assert!(!ACTIONS.contains(&KeyCode::F20));
+    }
+
+    /// Owner 12-10 (OPTION > HELP): Left or Right on I'M STUCK ran it. An action row runs only on A / Space / Enter and shows no value, on every page:
+    /// Left and Right on every action row of every page pick nothing, on the keyboard and on the pad, and an action row's value is empty.
+    #[test]
+    fn left_and_right_do_nothing_on_an_action_row_and_it_shows_no_value() {
+        let mut found = 0;
+        for i in 0..count() {
+            if !is_action(i) {
+                continue;
+            }
+            found += 1;
+            for arrow in [KeyCode::ArrowLeft, KeyCode::ArrowRight] {
+                let mut pad = Pad::default();
+                pad.row = i;
+                press(&mut pad, arrow);
+                assert_eq!((pad.option_pick, pad.option_dir), (None, 0), "{arrow:?} on {}", at(i).label);
+            }
+            let mut pad = Pad::default();
+            pad.row = i;
+            press(&mut pad, KeyCode::Enter);
+            assert_eq!(pad.option_pick, Some(at(i).key), "Enter runs {}", at(i).label);
+            let shown = shown(i, |_| true, |_| None, false, &Pad::default());
+            assert_eq!(shown.rows.iter().find(|r| r.0 == at(i).label).map(|r| r.1.as_str()), Some(""), "{} shows no value", at(i).label);
+        }
+        assert_eq!(found, ACTIONS.len(), "every action key is a row");
     }
 
     /// DENSE PARTICLES is not on the menu until it draws in a battle: no row names it, and the key it had is on no row.

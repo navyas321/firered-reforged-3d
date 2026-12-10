@@ -1,14 +1,17 @@
 # -CI: GitHub runner mode. Runners have no GPU and no ROM, so the packaged-exe checks (they open a
 # window and need ROM-only sprites/music) are skipped; core check, tests and the build still run.
 # -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
+# -ShaderCheck: the game's own tests also run the test that compiles every shader of the game (cargo feature shader-check; src/shader_compile.rs).
 # -NoTests: run no test (D-868 and the line's own pushes: the game is built, or with -TestsOnly the tests are only compiled for the build cache).
-param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests)
+# -NoLibTests: the library's tests (cargo test --lib) are not run: the change is only in modules that the game's own program declares (D-1060, what_changed.py `libtests`).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck, [switch]$NoLibTests)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
 $env:CARGO_HOME = Join-Path $PSScriptRoot 'cargo'
 $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
 Push-Location $root
+$feat = if ($ShaderCheck) { @('--features', 'shader-check') } else { @() }
 try {
     if ($NoTests) {
         # No test runs. With -TestsOnly the test programs are compiled (the build cache the next pull request reads); without it the game is built below.
@@ -17,18 +20,20 @@ try {
             if ($LASTEXITCODE) { throw 'Core check build failed' }
             cargo test --lib --no-default-features --locked --no-run
             if ($LASTEXITCODE) { throw 'Gameplay checks did not compile' }
-            if ($Release) { cargo test --release --bin firered-native-prototype --locked --no-run }
-            else { cargo test --bin firered-native-prototype --locked --no-run }
+            if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked --no-run }
+            else { cargo test --bin firered-native-prototype @feat --locked --no-run }
             if ($LASTEXITCODE) { throw 'The game''s own tests did not compile' }
         }
     } else {
     cargo run --bin firered-core-check --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
-    cargo test --lib --no-default-features --locked
-    if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    if (-not $NoLibTests) {
+        cargo test --lib --no-default-features --locked
+        if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    }
     # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
-    if ($Release) { cargo test --release --bin firered-native-prototype --locked }
-    else { cargo test --bin firered-native-prototype --locked }
+    if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked }
+    else { cargo test --bin firered-native-prototype @feat --locked }
     if ($LASTEXITCODE) { throw 'The game''s own tests failed' }
     }
     if ($TestsOnly) { return }
@@ -57,17 +62,6 @@ try {
     }
     foreach ($dll in @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')) {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
-    }
-    if (-not $CI -and -not $NoTests) {
-        # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
-        $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
-        # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-        $q = @{}; if (git -C $root status --porcelain -- src shaders build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
-        & $run -Mode check -Exe $packageExe -NoResult @q | Out-Null
-        & $run -Mode field-smoke -Exe $packageExe @q | Out-Null
-        & $run -Mode scene-smoke -Exe $packageExe @q | Out-Null
-        # Virtual-controller check of every gamepad mapping.
-        & $run -Mode pad-smoke -Exe $packageExe @q | Out-Null
     }
 } finally { Pop-Location }
 

@@ -22,6 +22,8 @@ pub(super) enum Entry {
     Pokedex,
     Pokemon,
     Bag,
+    /// Modern only (owner D-1056): the Town Map, once it is held.
+    TownMap,
     Player,
     Save,
     Option,
@@ -35,6 +37,7 @@ impl Entry {
             Entry::Pokedex => "POKéDEX",
             Entry::Pokemon => "POKéMON",
             Entry::Bag => "BAG",
+            Entry::TownMap => "TOWN MAP",
             // The menu shows the save's own name (draw: State::player_name); this is the default's.
             Entry::Player => firered_native_prototype::core::DEFAULT_PLAYER_NAME,
             Entry::Save => "SAVE",
@@ -48,6 +51,7 @@ impl Entry {
             Entry::Pokedex => (Icon::Pokedex, Accent::Leaf),
             Entry::Pokemon => (Icon::Pokemon, Accent::Flame),
             Entry::Bag => (Icon::Bag, Accent::Sky),
+            Entry::TownMap => (Icon::KeyItem, Accent::Teal),
             Entry::Player => (Icon::Trainer, Accent::Gold),
             Entry::Save => (Icon::Save, Accent::Teal),
             Entry::Option => (Icon::Options, Accent::Slate),
@@ -62,6 +66,7 @@ impl Entry {
             Entry::Pokedex => "A device that records POKéMON secrets upon meeting or catching them.",
             Entry::Pokemon => "Check and organize POKéMON that are traveling with you in your party.",
             Entry::Bag => "Equipped with pockets for storing items you bought, received, or found.",
+            Entry::TownMap => "Look at the map of KANTO. With FLY, choose a place you have been to and fly there.",
             Entry::Player => "Check your money and other game data.",
             Entry::Save => "Save your game with a complete record of your progress to take a break.",
             Entry::Option => "Adjust various game settings such as text speed, game rules, etc.",
@@ -98,10 +103,16 @@ pub(super) fn menu_entries(has_team: bool, has_dex: bool) -> Vec<Entry> {
 
 /// The entries the menu shows in the field: in the Safari Zone game FireRed's own list (SetUpStartMenu_SafariZone: RETIRE first, no
 /// SAVE), else the ordinary one.
-pub(super) fn menu_list(state: &firered_native_prototype::core::State) -> Vec<Entry> {
+pub(super) fn menu_list(state: &firered_native_prototype::core::State, data: &firered_native_prototype::core::Data) -> Vec<Entry> {
     let (has_team, has_dex) = (!state.party.is_empty(), state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG));
     if !state.events.flag_get(firered_native_prototype::safari::SAFARI_MODE_FLAG) {
-        return menu_entries(has_team, has_dex);
+        let mut v = menu_entries(has_team, has_dex);
+        // Owner D-1056 (Modern): TOWN MAP follows the BAG once the Town Map is held.
+        if state.rules().town_map_menu() && state.has_town_map(data) {
+            let at = v.iter().position(|e| *e == Entry::Bag).map_or(v.len(), |i| i + 1);
+            v.insert(at, Entry::TownMap);
+        }
+        return v;
     }
     let mut v = vec![Entry::Retire];
     if has_dex {
@@ -440,7 +451,7 @@ pub(super) fn controls(
     mut p: ResMut<Preferences>,
     mut s: ResMut<Simulation>,
     battle: Res<battle_screen::Screen>,
-    field: Res<field_screen::Field>,
+    mut field: ResMut<field_screen::Field>,
     mut session: ResMut<persistence::Session>,
     mut team: ResMut<team_screen::Team>,
     director: Res<super::battle_director::Director>,
@@ -511,7 +522,7 @@ pub(super) fn controls(
     if hand.keys_used() {
         return;
     }
-    let list = menu_list(&session.state);
+    let list = menu_list(&session.state, &session.data);
     if !menu.open {
         if keys.just_pressed(KeyCode::Enter) && !boxes.blocks_field() && can_open(&p, &s, &battle, director.returning(), &field, &session, &team) {
             menu.open = true;
@@ -693,6 +704,14 @@ pub(super) fn controls(
                 bag.open_bag();
                 menu.back_to = Some(Back::Bag);
             }
+            // The TOWN MAP (owner D-1056): the map opens as the bag's item opens it; choosing a place flies there only where the technique is on
+            // and FireRed allows FLY (`field_move::menu_fly`); B is the field.
+            Action::Open(Entry::TownMap) => {
+                field.town_map = 1;
+                field.town_map_item = true;
+                field.town_map_menu_fly = firered_native_prototype::field_move::menu_fly(&session.data, &session.state, &s.world, &s.game.map).is_some();
+                menu.leave_for_field();
+            }
             Action::Open(Entry::Option) => {
                 menu.open = false;
                 menu.just_changed = true;
@@ -718,6 +737,12 @@ pub(super) fn place(s: &Simulation) -> String {
     s.world.maps.iter().find(|m| m.id == s.game.map).map_or_else(|| s.game.map.to_uppercase(), |m| m.name.to_uppercase())
 }
 
+/// The picture of party member `m`, on the card of row `i`: by the Pokemon's kind, as the party screen does. After a swap the set still holds its
+/// pictures in the old slot order (`portraits_for_team` draws nothing again for a reorder), so the row's slot says nothing of its picture.
+pub(super) fn card_portrait(portraits: &portraits::Portraits, server: &AssetServer, data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon, i: usize) -> parts::Portrait {
+    portraits.picture_of(server, i, &if m.is_egg { "egg".to_string() } else { super::models::pokemon_key(data, m) })
+}
+
 /// Draws the menu while it is open (and its portraits once per team), removes it when it closes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn draw(
@@ -729,6 +754,7 @@ pub(super) fn draw(
     icons: Option<Res<Icons>>,
     pad: Res<super::gamepad::Pad>,
     portraits: Res<portraits::Portraits>,
+    server: Res<AssetServer>,
 ) {
     let menu = &mut *menu;
     if !menu.open {
@@ -739,7 +765,7 @@ pub(super) fn draw(
         return;
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
-    let list = menu_list(&session.state);
+    let list = menu_list(&session.state, &session.data);
     let cursor = menu.cursor.min(list.len().saturating_sub(1));
     let pad_ui = pad.shows_pad();
     let state = format!(
@@ -773,7 +799,7 @@ pub(super) fn draw(
             max_hp: m.stats[0],
             gender: gender(&session.data, m),
             status: firered_native_prototype::pokerus::ailment(m.hp, m.status, m.pokerus),
-            portrait: Some(portraits.picture(i)),
+            portrait: Some(card_portrait(&portraits, &server, &session.data, m, i)),
             tag: None,
             held: firered_native_prototype::held_items::mark(&session.data, m.held_item),
         }))
@@ -1070,6 +1096,25 @@ mod tests {
         for e in all {
             assert!(!e.label().chars().any(|c| c.is_ascii_lowercase()), "{:?}", e.label());
         }
+    }
+
+    /// Owner D-1056: TOWN MAP is a main-menu entry right after BAG, only under Modern and only once the Town Map is held.
+    #[test]
+    fn town_map_is_a_menu_entry_only_in_modern_and_once_the_map_is_held() {
+        use firered_native_prototype::core::{Data, Rules, State};
+        let d = Data::source();
+        let mut state = State::new(&d, 1, 2);
+        let mut rng = firered_native_prototype::core::Rng { state: 3, calls: 0 };
+        state.party = vec![firered_native_prototype::core::Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 5, 31, Some(0), firered_native_prototype::core::OtId::Player, 1).unwrap()];
+        assert!(!menu_list(&state, &d).contains(&Entry::TownMap), "no map yet");
+        let id = d.ids["ITEM_TOWN_MAP"];
+        state.bag.add(&d, &mut state.events, id, 1);
+        let list = menu_list(&state, &d);
+        let bag = list.iter().position(|e| *e == Entry::Bag).expect("BAG");
+        assert_eq!(list[bag + 1], Entry::TownMap, "right after BAG");
+        assert_eq!(list.iter().filter(|e| **e == Entry::TownMap).count(), 1);
+        state.rules = Some(Rules::firered());
+        assert!(!menu_list(&state, &d).contains(&Entry::TownMap), "FireRed original keeps the map in the bag");
     }
 
     /// FireRed's box beside SAVE's question (BL-3025 point 6): the game being saved, in FireRed's order.
