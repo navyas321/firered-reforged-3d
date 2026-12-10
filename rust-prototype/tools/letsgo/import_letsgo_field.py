@@ -3521,14 +3521,95 @@ NO_LETSGO_ROW = {
 def field_order(wanted=None):
     """The maps this importer makes, and the order: the unreleased rows, then the harbours, then the Sevii maps made by rule. `wanted` is
     FR3D_LETSGO_FIELD_MAPS, for developers trying a change on a few maps (a census of a few maps): it names the maps to make and cuts the Sevii
-    list too. Unset or empty, nothing is cut and the order is the whole run's, which is all Setup ever asks for (Setup sets no such variable)."""
+    list too. Unset or empty, nothing is cut and the order is the whole run's, which is what a whole import asks for (Setup passes the variable only for an update of named areas, and removes it from every other run)."""
     only = [m for m, v in MAPS.items() if not v.get('released')]
     sevii = sevii_made(world())
     if wanted:
         names = wanted.split(',')
+        unknown = [n for n in names if n not in MAPS and n not in HARBOURS and n not in sevii]
+        if unknown:
+            raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS names no map this importer makes: {unknown}')
         only = [m for m in only if m in names]
         sevii = [m for m in sevii if m in names]
     return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
+
+
+def neighbours_of(mid, maps):
+    """The maps `mid` reads files of (R1): those it is connected to and those it takes fills from; the ones before it in the table are read."""
+    return {c['map'] for c in maps[mid]['connections']} | set(fill_sources(mid, maps))
+
+
+def with_dependents(names, order, maps):
+    """`names` and every map of `order` (the whole run's order) that reads a file of one of them, again for each map added: a map is made
+    against the files of the maps before it, so one made again changes what the maps after it were made against. Returns the maps in `order`'s
+    order, then any name `order` does not hold."""
+    chosen = set(names)
+    place = {m: i for i, m in enumerate(order)}
+    for mid in order:
+        if mid not in chosen and any(place.get(n, -1) < place[mid] and n in chosen for n in neighbours_of(mid, maps)):
+            chosen.add(mid)
+    return [m for m in order if m in chosen] + [m for m in names if m not in order]
+
+
+def held_entries(out):
+    """The entries of the scenery.json in `out`; a manifest that is gone is no entries."""
+    path = os.path.join(out, 'scenery.json')
+    return json.load(open(path, encoding='utf-8')) if os.path.exists(path) else {}
+
+
+def released_without_entries(out):
+    """The released maps the scenery.json in `out` holds no entry for."""
+    held = held_entries(out)
+    return [m for m, v in MAPS.items() if v.get('released') and m not in held]
+
+
+def unmade_without_files(out, order, named):
+    """The maps of `order` this run does not make whose files the maps it makes may read (R1: the height of each, and its scenery.json entry) are not
+    all in `out`: they are made too, as a whole import makes them, not read as missing."""
+    held = held_entries(out)
+    def whole(m):      # its entry, its height file, and the kept file its entry names (the Sevii caves and the harbour name none)
+        kept = held[m].get('kept') if isinstance(held[m], dict) else None
+        return os.path.exists(os.path.join(out, m + '_height.json')) and (not kept or os.path.exists(os.path.join(out, os.path.basename(kept))))
+    return [m for m in order if m not in named and (m not in held or not whole(m))]
+
+
+def in_whole_order(out, order):
+    """scenery.json as a whole import writes it: the maps the released importer made first (as they stand), then the maps of `order` in its order."""
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8'))
+    ordered = {k: v for k, v in held.items() if k not in order}
+    ordered.update({k: held[k] for k in order if k in held})
+    json.dump(ordered, open(path, 'w'), indent=1)
+
+
+def keep_entries(base, made):
+    """A manifest that holds `base`'s entries in its order with `made`'s put over them (new ones last): the manifest after a run that made some maps."""
+    out = dict(base)
+    out.update(made)
+    return out
+
+
+def map_files(out, mid):
+    """The files of one map in `out`: what this importer writes for it (<map>_<n>.glb, _fills.glb, _things.glb, _height.json, _kept.json,
+    _walls.json; the map's name alone before the underscore, so route2 is not route24 and viridian is not viridian_forest) and the files its
+    scenery.json entry names (its scenes, heights and kept file)."""
+    mine = re.compile('^' + re.escape(mid) + r'_(\d+\.glb|fills\.glb|things\.glb|height\.json|kept\.json|walls\.json)$')
+    found = {f for f in os.listdir(out) if mine.match(f)}
+    path = os.path.join(out, 'scenery.json')
+    entry = json.load(open(path, encoding='utf-8')).get(mid) if os.path.exists(path) else None
+    for named in [s.get('path') for s in (entry or {}).get('scenes', [])] + [(entry or {}).get('heights'), (entry or {}).get('kept')]:
+        if named and os.path.exists(os.path.join(out, os.path.basename(named))):
+            found.add(os.path.basename(named))
+    return sorted(found)
+
+
+def clear_maps(out, mids):
+    """A run of some maps starts with those maps empty, as a whole run (which clears the whole folder) does: a file a map's new rows no longer make
+    must not stay behind. Returns the files removed."""
+    gone = [f for mid in mids for f in map_files(out, mid)]
+    for f in gone:
+        os.remove(os.path.join(out, f))
+    return gone
 
 
 def add_roof_heights(out, mid):
@@ -3589,27 +3670,56 @@ def main(romfs, out, work, only=None, log=print):
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
+        named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
+        whole = None
+        if named:
+            # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
+            # import makes them against its new files.
+            field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
+            gone = released_without_entries(out)
+            if gone:      # the released maps are made only when a row names one: a game that lacks their entries is made whole, not by area
+                raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS: scenery.json holds no entry for the released maps {gone}; make the whole scenery')
+            whole = field_order(None)[1]
+            # A map this run does not make but whose height file or entry the game lacks is made too (a whole import would have made it).
+            named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]
+            wider = with_dependents(named, whole, world())      # the released maps' files are frozen: none is made again for a neighbour
+            if wider != named:
+                print(f'field: also made again, for they read {", ".join(named)}: {", ".join(m for m in wider if m not in named)}', flush=True)
+            named = wider
+            os.environ['FR3D_LETSGO_FIELD_MAPS'] = ','.join(named)
         only, order = field_order(os.environ.get('FR3D_LETSGO_FIELD_MAPS'))
+        # SETUP-BY-AREA: an update whose rows name some maps makes those maps over what the game has (Setup copies it into `out`); every
+        # other map keeps its files. A named map that is released is made by the released importer, which makes every released map.
+        released_named = [m for m in named if MAPS.get(m, {}).get('released')]
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
-        if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
-            subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
-        # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
-        # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
-        for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-            for f in sorted(os.listdir(out)):
-                if f.startswith(mid + '_') and f.endswith('.glb'):
-                    print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
-        # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
-        # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
-        # the released importer wrote.
-        for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-            add_roof_heights(out, mid)
-        # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
-        # entries kept the released bytes' hashes).
-        for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
-            print(f'scenery.json: {p} hashed again', flush=True)
-        open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
+            if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+                path_ = os.path.join(out, 'scenery.json')
+                held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+                if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
+                    json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+            # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
+            # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
+            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                for f in sorted(os.listdir(out)):
+                    if f.startswith(mid + '_') and f.endswith('.glb'):
+                        print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+            # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
+            # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
+            # the released importer wrote.
+            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                add_roof_heights(out, mid)
+            # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
+            # entries kept the released bytes' hashes).
+            for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
+                print(f'scenery.json: {p} hashed again', flush=True)
+            open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        if named:
+            # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
+            for f in clear_maps(out, [m for m in named if not MAPS.get(m, {}).get('released')]):
+                print(f'field: {f} is made again', flush=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
         # the maps are put into parts, and how many parts run at once, changes no file.
@@ -3625,6 +3735,8 @@ def main(romfs, out, work, only=None, log=print):
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
             write_walls(out, log=log)
+            if whole:
+                in_whole_order(out, whole)
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         write_walls(out, log=log)
@@ -3636,8 +3748,10 @@ def main(romfs, out, work, only=None, log=print):
         maps_ = world()
         # R1: what a part reads of another is the height file and the kept file of each map one of its maps is levelled to or
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
-        field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} | set(fill_sources(m, maps_)) for m in order}, out, work, launch,
+        field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+        if whole:
+            in_whole_order(out, whole)
         return
     maps = world()
     models = Models(romfs, work)
