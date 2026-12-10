@@ -236,6 +236,19 @@ def squeeze(e, quarter, want):
     return sx, sz, fits
 
 
+def squeeze_every(e, quarter, want, wants):
+    """RC-19: `squeeze` of a part on the largest piece's size `want` (a cut group's whole box is one) and on every other piece's size in
+    `wants`: the worst of each side, and it fits only where it fits each (the bound holds for every piece of the kind, as `worst` reads it)."""
+    sqs = [squeeze(e, quarter, w) for w in dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants])]
+    return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+
+
+def counted_cells(groups, kind, joins_kind, want):
+    """RC-19, RC-13: the cells a chosen piece's squeeze is counted on: a piece joined to another kind is laid over both kinds' touching cells
+    (the pick's own `cells`), any other on its `want`."""
+    return (neighbours(groups, kind, joins_kind) if joins_kind else None) or want
+
+
 def repeat_squeeze(e, quarter, want):
     """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
     side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
@@ -2445,9 +2458,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and cells is want and (name, kind) not in whole and not info.get("group"):
                                 sqs = [repeat_squeeze(ext_m, q, w) for w in (wants_of.get(kind) or [want])]
                                 sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
-                            elif cells is want and len(wants_of.get(kind, [])) > 1:
-                                sqs = [squeeze(ext_m, q, w) for w in wants_of[kind]]
-                                sq = (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
+                            elif cells is want and wants_of.get(kind):
+                                # RC-19: the largest piece's size (`want`: a cut group's whole box is one) and every other piece's, each within the bound
+                                # (a kind with one plain piece and a group piece was checked on the one plain size only: worst below the bound, not unbound).
+                                sq = squeeze_every(ext_m, q, want, wants_of[kind])
                             else:
                                 sq = squeeze(ext_m, q, cells)
                             scale = 1.0 if info["class"] in ("wall", "cover", "cushion") else min(sq[0], sq[1])
@@ -2499,7 +2513,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
-            counted = squeeze(e_c, q_c, want)[:2] if e_c else (1.0, 1.0)
+            # RC-19: a piece joined to another kind (RC-13) is laid over both kinds' cells, and the pick counted it on them: so is `counted`.
+            counted = squeeze(e_c, q_c, counted_cells(room_kinds.groups, kind, joins_kind, want))[:2] if e_c else (1.0, 1.0)
             # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
             # Let's Go raised (a floor cushion on its alcove step, the Pewter rock's lump from the upper heap) is lowered
             # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
@@ -2601,7 +2616,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 # (a group laid as one piece over its box is squeezed as the box says, RC-11k)
                 if info.get("repeat") and not (frozen(name) and (name, kind) not in thawed) and (name, kind) not in whole:
                     item["repeat"] = True
-                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])]), 3)
+                item["worst"] = round(min(min(repeat_squeeze(e, q, w)[:2]) for w in (wants_of.get(kind) or [want_of.get(kind, (1, 1))])) if item.get("repeat") else min(whole[(name, kind)]) if (name, kind) in whole else min([min(ch["counted"])] + ([] if kind in joins else [min(squeeze(e, q, w)[:2]) for w in wants_of.get(kind, [])])), 3)
             if (name, kind) in whole:
                 # RC-11k: one piece over the group's bounding box; the game lays it there with this squeeze.
                 item["whole"] = True
