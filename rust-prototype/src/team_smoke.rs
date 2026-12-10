@@ -308,7 +308,7 @@ pub(super) fn drive(
     let hung = sm.frames > limit;
     if !hung {
         if let Some(since) = sm.since {
-            if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() {
+            if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() || (team.open && screen.hp_behind(&session.state.party.iter().map(|m| (m.species, m.hp)).collect::<Vec<_>>())) {
                 return;
             }
             sm.since = None;
@@ -621,7 +621,8 @@ pub(super) fn drive(
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
             // Not during text.
-            s.game.dialogue = Some(("SIGN".into(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
+            // No speaker, as the field's own system lines have none (the SIGN tag on the prize line was this fixture's, not the game's).
+            s.game.dialogue = Some((String::new(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
             sm.since = Some(pressed_at);
@@ -1008,6 +1009,13 @@ pub(super) fn drive(
             let words: Vec<&str> = shown.judge.iter().map(|(_, w)| w.as_str()).collect();
             let ok = team.mode == team_screen::Mode::Summary(1) && words == ["No good", "Decent", "Best", "Best", "Decent", "No good"];
             sm.check("the JUDGE shows No good, Decent and Best for IVs 0, 15 and 31", ok, format!("{words:?}"));
+            // JE-3a: under the JUDGE the chart draws the IVs (a 31 is its sparkle), labelled IV, so it agrees with the words.
+            let m = &session.state.party[team.cursor];
+            let want: Vec<(String, u8, bool)> = firered_native_prototype::judge::CHART_ORDER
+                .iter()
+                .map(|&k| (firered_native_prototype::judge::STAT_LABELS[k].to_string(), m.ivs[k], m.ivs[k] >= 31))
+                .collect();
+            sm.check("under the JUDGE the chart draws the IVs, labelled IV, a 31 at its limit", shown.chart_label == "IV" && shown.chart == want, format!("{} {:?} want {want:?}", shown.chart_label, shown.chart));
             let wide = overflow(screen.root);
             sm.check("the JUDGE page: no text wider than its box", wide.is_empty(), format!("{wide:?}"));
             shot(sm, &mut c, "team-summary-judge");
@@ -1021,6 +1029,12 @@ pub(super) fn drive(
         }
         171 => {
             sm.check("A again brings the numbers back", shown.judge.is_empty() && !team.judge, format!("{:?}", shown.judge));
+            let m = &session.state.party[team.cursor];
+            let want: Vec<(String, u8, bool)> = firered_native_prototype::judge::CHART_ORDER
+                .iter()
+                .map(|&k| (firered_native_prototype::judge::STAT_LABELS[k].to_string(), m.evs[k], m.evs[k] >= firered_native_prototype::judge::EV_LIMIT))
+                .collect();
+            sm.check("with the JUDGE off the chart is the EV chart again, labelled EV", shown.chart_label == "EV" && shown.chart == want, format!("{} {:?} want {want:?}", shown.chart_label, shown.chart));
             sm.step = 39;
             sm.since = Some(pressed_at);
         }

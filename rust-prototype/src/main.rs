@@ -146,6 +146,7 @@ mod look_sheet;
 mod dense;
 mod dense_smoke;
 mod walk_check;
+mod long_run;
 mod world_shots;
 mod world_fill;
 mod portraits;
@@ -474,6 +475,10 @@ fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f3
 }
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // `--long-run-report <dir>`: the verdict on the files a long run left (also one that died), no window (long_run.rs).
+    if let Some(dir) = args.iter().position(|a| a == "--long-run-report").and_then(|i| args.get(i + 1)) {
+        std::process::exit(long_run::report_dir(std::path::Path::new(dir)));
+    }
     // The panic hook comes first, before the asset threads or any pool exist: a panic on any thread of the game (the IO and compute pools too)
     // writes its entry into crash-log.txt.
     let default_hook = std::panic::take_hook();
@@ -505,7 +510,19 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
-    firered_native_prototype::crash_log::set_dir(&base);
+    // A long run keeps the game's crash log in its own folder, where its verdict reads it (long_run.rs).
+    let long_dir = args.iter().position(|a| a == "--long-run").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    if args.iter().any(|a| a == "--long-run") && long_dir.as_ref().is_none_or(|d| d.to_string_lossy().starts_with("--")) {
+        eprintln!("long-run: --long-run wants a folder");
+        std::process::exit(2);
+    }
+    if let Some(d) = &long_dir {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("long-run: {}: {e}", d.display());
+            std::process::exit(2);
+        }
+    }
+    firered_native_prototype::crash_log::set_dir(long_dir.as_deref().unwrap_or(&base));
     // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
     if args.iter().any(|a| a == "--story-smoke") {
         story_watch::arm_panic_hook(&base);
@@ -952,6 +969,15 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+    }
+    if args.iter().any(|a| a == "--long-run") {
+        // The long run (long_run.rs): a player's settings, grid movement, battles from the grass, the START menu; its own config file.
+        prefs.path = base.join("long-run-config.ini");
+        prefs.quick_start = true;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = true;
+        prefs.roaming = false;
     }
     if stutter_smoke {
         // The player's own way of playing: free movement, the third-person camera, every setting as a player has it, nothing
@@ -1540,6 +1566,8 @@ fn main() {
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
+        .insert_resource(long_run::LongRun::from_args(&args))
+        .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
