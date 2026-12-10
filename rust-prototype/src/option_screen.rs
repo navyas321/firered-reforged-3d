@@ -234,28 +234,6 @@ pub(super) fn count() -> usize {
 }
 /// A Story game is being played (#110's read, point 2): a row it does not obey is not shown. Set by `follow_play`.
 static STORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// MOVE FREELY and the camera (third person) as the player has them: the two rows that only matter in tile movement are listed by them
-/// (`free::smooth_row_shown`, `free::diagonal_row_shown`). Set by `set_movement` where the player's choice is made.
-static FREE_MOVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static THIRD_PERSON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub(super) fn set_movement(free_move: bool, third_person: bool) {
-    FREE_MOVE.store(free_move, std::sync::atomic::Ordering::Relaxed);
-    THIRD_PERSON.store(third_person, std::sync::atomic::Ordering::Relaxed);
-}
-
-/// What decides which rows OPTION lists.
-#[derive(Clone, Copy)]
-pub(super) struct View {
-    pub story: bool,
-    pub free_move: bool,
-    pub third_person: bool,
-}
-
-fn view() -> View {
-    use std::sync::atomic::Ordering::Relaxed;
-    View { story: STORY.load(Relaxed), free_move: FREE_MOVE.load(Relaxed), third_person: THIRD_PERSON.load(Relaxed) }
-}
 
 pub(super) fn set_story(story: bool) {
     STORY.store(story, std::sync::atomic::Ordering::Relaxed);
@@ -263,19 +241,14 @@ pub(super) fn set_story(story: bool) {
 
 /// The row a Story game does not show (its scenes are always on).
 const STORY_HIDES: &str = "MAP SCENES";
-const DIAGONAL_ROW: &str = "DIAGONAL STEPS";
-const SMOOTH_ROW: &str = "SMOOTH MOVEMENT";
 
+fn story() -> bool {
+    STORY.load(std::sync::atomic::Ordering::Relaxed)
+}
 
-/// Whether OPTION shows the row: every row but MAP SCENES in a Story game, which always has its scenes (Y-8); and DIAGONAL STEPS and
-/// SMOOTH MOVEMENT only where switching them changes how the player moves (the same `free` predicates the movement code uses).
-pub(super) fn visible(row: &Row, view: View) -> bool {
-    match row.label {
-        STORY_HIDES => !view.story,
-        DIAGONAL_ROW => firered_native_prototype::free::diagonal_row_shown(view.free_move, view.third_person),
-        SMOOTH_ROW => firered_native_prototype::free::smooth_row_shown(view.free_move, view.third_person),
-        _ => true,
-    }
+/// Whether OPTION shows the row: every row but MAP SCENES in a Story game (`story`), which always has its scenes (Y-8).
+pub(super) fn visible(row: &Row, story: bool) -> bool {
+    !(story && row.label == STORY_HIDES)
 }
 
 pub(super) fn at(i: usize) -> &'static Row {
@@ -296,15 +269,15 @@ pub(super) fn group_of(i: usize) -> (usize, usize) {
 /// Up (-1) or down (+1) inside the row's group to the next row shown, wrapping; 0 keeps the row, or moves off a row
 /// not shown.
 pub(super) fn step(i: usize, d: i32) -> usize {
-    step_in(i, d, view())
+    step_in(i, d, story())
 }
-fn step_in(i: usize, d: i32, view: View) -> usize {
+fn step_in(i: usize, d: i32, story: bool) -> usize {
     let (g, first) = group_of(i);
     let n = GROUPS[g].1.len() as i32;
     let mut k = (i - first) as i32;
     for _ in 0..n {
         k = (k + d).rem_euclid(n);
-        if visible(&GROUPS[g].1[k as usize], view) {
+        if visible(&GROUPS[g].1[k as usize], story) {
             break;
         }
         if d == 0 {
@@ -356,13 +329,13 @@ pub(super) struct OptionScreen {
 
 /// What the screen shows for the cursor `i`.
 pub(super) fn shown(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad) -> Shown {
-    shown_in(i, on, special, pad_ui, pad, view())
+    shown_in(i, on, special, pad_ui, pad, story())
 }
-fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, view: View) -> Shown {
-    let i = step_in(i % count(), 0, view);
+fn shown_in(i: usize, on: impl Fn(KeyCode) -> bool, special: impl Fn(&str) -> Option<String>, pad_ui: bool, pad: &Pad, story: bool) -> Shown {
+    let i = step_in(i % count(), 0, story);
     let (g, first) = group_of(i);
     // The group's rows the game shows (`visible`), the cursor counted among them.
-    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, view)).collect();
+    let rows: Vec<&Row> = GROUPS[g].1.iter().filter(|r| visible(r, story)).collect();
     let cursor = rows.iter().position(|r| std::ptr::eq(*r, &GROUPS[g].1[i - first])).unwrap_or(0);
     // RULES keeps its first row (PRESET) on top and scrolls the rules under it; the other groups scroll all their rows.
     let (pinned, n) = if GROUPS[g].0 == RULES_GROUP { (1, RULES_SHOWN) } else { (0, ROWS_SHOWN) };
@@ -595,48 +568,17 @@ mod tests {
     fn a_story_game_does_not_show_map_scenes() {
         let m = all().position(|r| r.label == STORY_HIDES).expect("MAP SCENES");
         let (g, first) = group_of(m);
-        let view = |story: bool| View { story, free_move: false, third_person: false };
-        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), view(story)).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
+        let labels = |story: bool| shown_in(first, |_| false, |_| None, false, &Pad::default(), story).rows.into_iter().map(|r| r.0).collect::<Vec<_>>();
         assert!(labels(false).iter().any(|l| l == "MAP SCENES"));
         assert!(!labels(true).iter().any(|l| l == "MAP SCENES"), "{:?}", labels(true));
         let n = GROUPS[g].1.len();
         let mut i = first;
         for _ in 0..2 * n {
-            i = step_in(i, 1, view(true));
+            i = step_in(i, 1, true);
             assert_ne!(i, m, "the cursor never stops on MAP SCENES in a Story game");
         }
-        assert_ne!(step_in(m, 0, view(true)), m, "a cursor left on it moves off");
-        assert_eq!(step_in(m, 0, view(false)), m);
-    }
-
-    /// DIAGONAL STEPS and SMOOTH MOVEMENT are listed exactly when switching them changes how the player moves, over every combination of
-    /// MOVE FREELY, camera (third person) and the row's own value. How the player moves is what main.rs moves by: free movement (`free::active`)
-    /// or tile steps with `free::diagonal_on` and the glide; the menu asks the same functions.
-    #[test]
-    fn tile_movement_rows_are_listed_only_when_they_change_movement() {
-        use firered_native_prototype::free;
-        // What the player's movement is: free, or tile steps (diagonal allowed, glide).
-        let moves = |fm: bool, tp: bool, diagonal: bool, smooth: bool| {
-            if free::active(fm, tp) { (true, false, false) } else { (false, free::diagonal_on(tp, diagonal), smooth) }
-        };
-        let listed = |label: &str, fm: bool, tp: bool| visible(at(all().position(|r| r.label == label).expect(label)), View { story: false, free_move: fm, third_person: tp });
-        for fm in [false, true] {
-            for tp in [false, true] {
-                for other in [false, true] {
-                    let diagonal_changes = moves(fm, tp, true, other) != moves(fm, tp, false, other);
-                    let smooth_changes = moves(fm, tp, other, true) != moves(fm, tp, other, false);
-                    assert_eq!(listed(DIAGONAL_ROW, fm, tp), diagonal_changes, "DIAGONAL STEPS: free {fm} camera {tp}");
-                    assert_eq!(listed(SMOOTH_ROW, fm, tp), smooth_changes, "SMOOTH MOVEMENT: free {fm} camera {tp}");
-                }
-            }
-        }
-        // The shown screen agrees: the labels it lists.
-        let labels = |fm: bool, tp: bool| {
-            let first = all().position(|r| r.label == DIAGONAL_ROW).expect("row");
-            shown_in(first, |_| false, |_| None, false, &Pad::default(), View { story: false, free_move: fm, third_person: tp }).rows.into_iter().map(|r| r.0).collect::<Vec<_>>()
-        };
-        assert!(labels(false, true).iter().any(|l| l == DIAGONAL_ROW));
-        assert!(!labels(true, true).iter().any(|l| l == DIAGONAL_ROW || l == SMOOTH_ROW));
+        assert_ne!(step_in(m, 0, true), m, "a cursor left on it moves off");
+        assert_eq!(step_in(m, 0, false), m);
     }
 
     /// D-185 (BL-3067): every group and row name is in capitals, as FireRed has them.
