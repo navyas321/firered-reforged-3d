@@ -725,6 +725,21 @@ mod tests {
         assert!(seen.iter().any(|(t, s)| t == "MAP_TYPE_INDOOR" && !s) && seen.iter().any(|(t, _)| t == "MAP_TYPE_UNDERGROUND"), "{seen:?}");
     }
 
+    /// Routes whose boxes are several cells, on the real data, worked by hand from region_map.c 3157-3170 (divisor = map size / box size, the
+    /// position divided by it, plus the box's corner):
+    /// Route 4: box (8, 3), 6 by 1 cells, layout 108 by 20. x divisor 108 / 6 = 18, y divisor 20 / 1 = 20.
+    ///   tile (17, 5): 17 / 18 = 0, 5 / 20 = 0 gives (8 + 0, 3 + 0) = (8, 3); tile (54, 19): 54 / 18 = 3, 19 / 20 = 0 gives (11, 3);
+    ///   tile (107, 10): 107 / 18 = 5, 10 / 20 = 0 gives (13, 3).
+    /// Route 1: box (4, 9), 1 by 2 cells, layout 24 by 40. x divisor 24 / 1 = 24, y divisor 40 / 2 = 20.
+    ///   tile (5, 19): 5 / 24 = 0, 19 / 20 = 0 gives (4, 9); tile (5, 20): 20 / 20 = 1 gives (4, 10).
+    #[test]
+    fn a_route_with_a_box_of_several_cells_puts_the_icon_on_the_decomps_cells() {
+        let (world, _) = real();
+        let at = |map: &str, p: (i32, i32)| player_icon(&world, map, p, None, None).unwrap_or_else(|e| panic!("{map}: {e}")).1;
+        assert_eq!([at("route4", (17, 5)), at("route4", (54, 19)), at("route4", (107, 10))], [(8, 3), (11, 3), (13, 3)]);
+        assert_eq!([at("route1", (5, 19)), at("route1", (5, 20))], [(4, 9), (4, 10)]);
+    }
+
     /// The scaling of one axis (region_map.c 3157-3170): the position divided by size / box cells (a zero quotient is 1), kept inside the box; a
     /// negative position is a u16 there and lands on the last cell.
     #[test]
