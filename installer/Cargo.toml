@@ -2,7 +2,7 @@
 name = "firered-setup"
 license = "PolyForm-Noncommercial-1.0.0"
 # Follows ../VERSION (CI checks it); the release pull request bumps both.
-version = "0.18.6"
+version = "0.19.3"
 edition = "2024"
 
 [dependencies]
