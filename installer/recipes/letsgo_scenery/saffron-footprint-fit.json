@@ -1,0 +1,10 @@
+{
+  "id": "saffron-footprint-fit",
+  "areas": [
+    "saffron",
+    "saffron_connection"
+  ],
+  "changes": "Saffron City: no walkable cell stands under a building wall but two under the Gym's (38,12) and (43,12), which a building with a door keeps (D-617). The Route 8 gate stands on its east-arrow warp's own face, each building keeps its own model node, and Silph Co. (no door node, 16 walkable cells under it) is left out and drawn as the kit's stand-in building",
+  "gains": "Saffron City without walls over the streets one walks",
+  "at": 59
+}

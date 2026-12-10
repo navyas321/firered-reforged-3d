@@ -221,7 +221,7 @@ def test_the_walking_height_never_ramps_across_a_one_way_wall():
     assert 0.0 < height(1.5, 0.6) < 1.0
 
 def test_a_warp_on_a_ladder_cell_keeps_its_ladder_wherever_it_leads():
-    """MC-3 (receipts 12-06 #6) on FireRed's real world.json (data/world.json, or FIRERED_WORLD_JSON; skipped without it): Mt. Moon B1F's
+    """MC-3 (receipts 12-06 #6) on FireRed's real world.json (FR3D_GAME_DATA's world.json, else data/world.json; skipped without it): Mt. Moon B1F's
     (45, 4) up to Route 4 and Rock Tunnel 1F's (17, 2) up to Route 10 stand on MB_LADDER cells, so their ladders stay; Rock Tunnel 1F's
     (18, 37) to Route 10 is its cave exit (not a ladder cell, not a cave floor) and has none."""
     import import_letsgo_field as f

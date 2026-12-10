@@ -10,9 +10,11 @@ Beyond that it prefers plain ground (no grass, no special tile), keeps two cells
 and stands each map's trainers at least four cells apart. A pending map (stretch 8's Route 23 and Victory Road, not in this
 tree's world) keeps `at` null until it lands. Running it again moves nobody who stands on a good cell already.
 """
-import json, os, collections
+import json, os, sys, collections
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'tools', 'letsgo'))
+import game_data  # noqa: E402
 FILE = os.path.join(ROOT, 'master-trainers.json')
 STEPS = ((0, -1), (0, 1), (-1, 0), (1, 0))
 FACING = {'north': (0, -1), 'south': (0, 1), 'west': (-1, 0), 'east': (1, 0)}
@@ -94,8 +96,8 @@ class Map:
 
 
 def main():
-    world = {m['id']: m for m in json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))['maps']}
-    actors = json.load(open(os.path.join(ROOT, 'data', 'actors.json'), encoding='utf-8'))['maps']
+    world = {m['id']: m for m in json.load(open(game_data.data_file('world.json', ROOT), encoding='utf-8'))['maps']}
+    actors = json.load(open(game_data.data_file('actors.json', ROOT), encoding='utf-8'))['maps']
     own = json.load(open(os.path.join(ROOT, 'own-scenes.json'), encoding='utf-8')).get('people', [])
     data = json.load(open(FILE, encoding='utf-8'))
     rows = data['battlers'] + data['show_me']
