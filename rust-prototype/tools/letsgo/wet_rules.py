@@ -14,12 +14,17 @@ W2  A FireRed water cell whose Let's Go ground is dry (Let's Go's water is not t
     already or the map's height file names a sea level (`water`: the game draws that sea itself). One kind of water per cell: where Let's Go draws water (the cells of W1's test) the sheet is not laid.
 
 Standard library and the importer's own readers (harbour_rules.classes / write_walk)."""
+import hashlib
+import json
 import math
-
-LIFT = 0.004      # the lift harbour_rules.write_walk puts a ground quad above the height it samples
+import os
+import struct
 
 import area_rules
+import glb_merge
 import harbour_rules
+import scenery_kinds
+import world_fit
 
 
 def _top(layers, j, i):
@@ -32,7 +37,7 @@ def _cell_samples(x, z, res):
 
 
 def plan(fm, files, grid, res):
-    """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, rates): see the module text. A walkable cell under
+    """-> dict(raised=[((x, z), level, material)], dry={(x, z)}, water=[((x, z), level, material)], rates, layers): see the module text. A walkable cell under
     water with no dry walkable cell to take its level from stops with its name."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = harbour_rules.classes(files, w, h, res)
@@ -71,53 +76,211 @@ def plan(fm, files, grid, res):
     missing = sorted({m for _, _, m in raised if m not in rates})
     if missing:
         raise ValueError("%s: the ground material(s) %s of the raised cells have no picture rate in the files" % (fm.get('id', '?'), missing))
-    # W2: the FireRed water cells whose Let's Go ground is dry.
+    # W2: the FireRed water cells Let's Go's water does not cover in every sample. They are drawn with the map's own water material (the body
+    # of its sea: FieldWaterShader01, its textures and parameters from the file) at the level of the nearest sample of that water; a map that has
+    # no such material gets no water here (named by the census).
+    body = {n for n, (_, path) in rates.items() if scenery_kinds.is_water(n.split('|')[0]) and _shader(path, n) == 'FieldWaterShader01'}
+    sea = {}
+    for (j, i), items in layers.items():
+        for y, cls, name in items:
+            if cls == 'water' and name in body:
+                sea.setdefault((i // res, j // res), []).append((y, name))
     dry = {(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] == 'W' and not all_water(x, z)}
-    return dict(raised=raised, dry=dry, rates=rates)
+    water = []
+    if sea:
+        for (x, z) in sorted(dry):
+            near = min(sorted(sea), key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))
+            y, name = min(sorted(sea[near]), key=lambda t: t[1])
+            water.append(((x, z), y, name))
+    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers)
+
+
+def _shader(path, name):
+    """The Let's Go shader a material of a file names (its `extras.lg.shader`), '' for none."""
+    j = harbour_rules._read(path)[0]
+    m = next((m for m in j['materials'] if m.get('name') == name), None)
+    return ((m or {}).get('extras', {}).get('lg') or {}).get('shader', '')
+
+
+def write_water(path, cells, rates):
+    """`<map>_water.glb`: a flat quad per water cell at its level, in the water material of the file it was taken from, copied whole (its picture(s),
+    sampler(s) and Let's Go extras: the game draws it as it draws that file's own water). `cells`: [((x, z), level, material name)]. The
+    picture rate of the material over the ground sets the quad's texture coordinates, as for the ground quads. Returns the manifest info."""
+    out = glb_merge.Out()
+    by_mat = {}
+    for cell, level, name in cells:
+        by_mat.setdefault(name, []).append((cell, level))
+    prims = []
+    for name, items in sorted(by_mat.items()):
+        rate, src = rates[name]
+        j, b = glb_merge.read(src)
+        mi = next(k for k, m in enumerate(j['materials']) if m.get('name') == name)
+        material = _copy_material(out, j, b, mi)
+        pos, uvs, idx = [], [], []
+        for (cx, cz), level in items:
+            base = len(pos)
+            for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
+                x, z = cx + dx, cz + dz
+                pos.append((x, level, z))
+                uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+        prims.append(dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
+                                          TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+                          indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
+    out.j['meshes'].append(dict(name='wet_water', primitives=prims))
+    out.j['nodes'].append(dict(name='wet_water', mesh=0))
+    out.j['scenes'][0]['nodes'].append(0)
+    out.save(path)
+    return dict(meshes=1, materials=len(out.j['materials']), images=len(out.j.get('images', [])), skipped=[])
+
+
+def _acc(out, rows, kind, component, target, minmax=False):
+    fmt = {5126: 'f', 5125: 'I'}[component]
+    n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[kind]
+    data = b''.join(struct.pack('<%d%s' % (n, fmt), *r) for r in rows)
+    a = dict(bufferView=out.view(data, dict(target=target)), componentType=component, count=len(rows), type=kind)
+    if minmax:
+        a['min'] = [min(r[k] for r in rows) for k in range(n)]
+        a['max'] = [max(r[k] for r in rows) for k in range(n)]
+    out.j['accessors'].append(a)
+    return len(out.j['accessors']) - 1
+
+
+def _copy_material(out, j, b, i):
+    """Material `i` of the file (j, b) into `out`, with the pictures and samplers it names (baseColorTexture and the Let's Go extras' `tex` and `cloud`)."""
+    def tex(k):
+        if k is None or k < 0:
+            return k
+        t = j['textures'][k]
+        img = j['images'][t['source']]
+        v = j['bufferViews'][img['bufferView']]
+        data = bytes(b[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']])
+        key = hashlib.sha256(data).hexdigest()
+        if key not in out.images:
+            out.j['images'].append(dict(bufferView=out.view(data, {}), mimeType=img.get('mimeType', 'image/png'), name=img.get('name', '')))
+            out.images[key] = len(out.j['images']) - 1
+        sampler = j['samplers'][t['sampler']] if 'sampler' in t else {}
+        sk = json.dumps(sampler, sort_keys=True)
+        if sk not in out.samplers:
+            out.j['samplers'].append(sampler)
+            out.samplers[sk] = len(out.j['samplers']) - 1
+        nt = dict(source=out.images[key], sampler=out.samplers[sk])
+        if nt not in out.j['textures']:
+            out.j['textures'].append(nt)
+        return out.j['textures'].index(nt)
+    m = json.loads(json.dumps(j['materials'][i]))
+    pbr = m.get('pbrMetallicRoughness', {})
+    if 'baseColorTexture' in pbr:
+        pbr['baseColorTexture']['index'] = tex(pbr['baseColorTexture']['index'])
+    lg = m.get('extras', {}).get('lg')
+    if lg:
+        lg['tex'] = [tex(t) for t in lg.get('tex', [])]
+        if 'cloud' in lg:
+            lg['cloud'] = tex(lg['cloud'])
+    out.j['materials'].append(m)
+    return len(out.j['materials']) - 1
+
+
+def cut_ground(path, level_of):
+    """The triangles of the file's ground (the materials `scenery_kinds.is_ground` says) whose middle lies on a cell of `level_of` ({(x, z): water
+    level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made shorter in place, nothing else of the file
+    moves). Returns the number of triangles dropped."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    dropped = 0
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                if not scenery_kinds.is_ground(name.split('|')[0]) or 'indices' not in p:
+                    continue
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                keep = []
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    cx = sum(pos[k][0] for k in ks) / 3
+                    cy = sum(pos[k][1] for k in ks) / 3
+                    cz = sum(pos[k][2] for k in ks) / 3
+                    cell = area_rules.cell_of(cx, cz)
+                    if cell in level_of and cy > level_of[cell]:
+                        dropped += 1
+                    else:
+                        keep += ks
+                if len(keep) != len(idx):
+                    a = j['accessors'][p['indices']]
+                    v = j['bufferViews'][a['bufferView']]
+                    fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+                    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+                    data = struct.pack('<%d%s' % (len(keep), fmt), *keep)
+                    b[off:off + len(data)] = data
+                    a['count'] = len(keep)
+                    if 'min' in a:
+                        a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    if dropped:
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        total = 12 + len(head) + 8 + len(binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + bytes(b[start - 8:start]) + binary)
+    return dropped
 
 
 def apply(out, mid, fm, log=print):
-    """The step on one map of `out`: the raised cells' samples set in its height file, the water cells Let's Go leaves dry added to its ponds, and
-    `<map>_wet.glb` written and named in scenery.json. A map whose entry already names the file is left (the step ran). True when it wrote."""
-    import hashlib
-    import json
-    import os
+    """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
+    drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
+    files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). A map whose entry already names
+    `<map>_wet.glb` or `<map>_water.glb` is left (the step ran). True when it changed anything."""
     mpath = os.path.join(out, 'scenery.json')
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
-    name = '%s_wet.glb' % mid
-    if any(os.path.basename(e['path']) == name for e in entry['scenes']):
+    names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
+    if any(os.path.basename(e['path']) in names for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
     files = [os.path.join(out, os.path.basename(e['path'])) for e in entry['scenes']]
     res = heights['res']
     got = plan(dict(fm, id=mid), files, heights['grid'], res)
-    held = {tuple(c) for q in heights.get('ponds', []) for c in q['cells']}
-    # A harbour's height file names the sea level (`water`): the game draws that sea itself on every water cell the ground leaves bare, so no sheet.
-    fresh = set() if heights.get('water') is not None else got['dry'] - held
-    added = area_rules.ponds(dict(fm, id=mid), lambda x, z: 0.0, fresh) if fresh else []
-    for q in added:
-        top = max(heights['grid'][j][i] for x, z in q['set'] for j, i in _cell_samples(x, z, res))
-        heights.setdefault('ponds', []).append(dict(level=round(top + LIFT, 3), cells=[list(c) for c in sorted(q['set'])]))
-    if not got['raised'] and not added:
-        log('%s: no walkable cell under water, no water cell with dry ground (wet rules)' % mid)
+    # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
+    water = [] if heights.get('water') is not None else got['water']
+    if not got['raised'] and not water:
+        log('%s: no walkable cell under water, no water cell to draw (wet rules)' % mid)
         return False
     for (x, z), lv, _ in got['raised']:
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
-    quads = [(c, m) for c, _, m in got['raised']]
-    dst = os.path.join(out, name)
-    info = harbour_rules.write_walk(dst, quads, got['rates'], files, heights['grid'], res)
-    if info:
-        entry['scenes'].append(dict(path='letsgo/%s' % name,
-                                source="the wet rules (W1): ground on the walkable cells Let's Go's water covers",
-                                sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+    covered = {c for c, _, _ in water}
+    heights['ponds'] = [q for q in [dict(q, cells=[c for c in q['cells'] if tuple(c) not in covered]) for q in heights.get('ponds', [])] if q['cells']]
+    cut = 0
+    for e, f in zip(entry['scenes'], files):
+        n = cut_ground(f, {c: lv for c, lv, _ in water}) if water else 0
+        if n:
+            e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+            cut += n
+    for name, make in ((names[0], lambda dst: harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)),
+                       (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
+        dst = os.path.join(out, name)
+        info = make(dst)
+        if info:
+            entry['scenes'].append(dict(path='letsgo/%s' % name,
+                                        source=("the wet rules (W1): ground on the walkable cells Let's Go's water covers" if name == names[0]
+                                                else "the wet rules (W2): the FireRed water cells Let's Go's water does not cover, in the map's own water material"),
+                                        sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
     with open(hpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(heights, f)
     os.replace(hpath + '.part', hpath)
     with open(mpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1)
     os.replace(mpath + '.part', mpath)
-    log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) given a pond' % (mid, len(got['raised']), sum(len(q['set']) for q in added)))
+    log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut' % (mid, len(got['raised']), len(water), cut))
     return True
