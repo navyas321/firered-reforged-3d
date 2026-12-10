@@ -138,7 +138,7 @@ def test_fit_moves_a_made_up_model_onto_the_rails_ground_vertex_by_vertex_and_a_
 
 
 def route17_cross_rows():
-    """FireRed's Route 17 at rows 8-10 and 136-139 as the layout has them (a 24-wide map): the east rail steps from x 15 to x 22 on row 9, and
+    """FireRed's Route 17 as the layout has it (rows 0-8, the east step on row 9, the wide road, the wall on row 137, the narrow road) (a 24-wide map): the east rail steps from x 15 to x 22 on row 9, and
     row 137 is a wall across with two gaps between the wide road and the narrow one."""
     wide = 'WX' + '.' * 20 + 'XW'
     tiles = ['WX' + '.' * 13 + 'X' + 'W' * 8] * 9 + ['WX' + '.' * 13 + 'X' * 8 + 'W'] + [wide] * 127

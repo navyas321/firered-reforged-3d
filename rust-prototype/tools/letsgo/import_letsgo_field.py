@@ -1759,7 +1759,7 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
-    {(x, z): why}. It is a REPORT, not a stop (v0.19.4: #700's exact census never held on the owner's real files, Route 17: rails 339 of 341, ground
+    {(x, z): why}. It is a REPORT, not a stop (v0.19.4: #700's exact census never held on the owner's real files, Route 17: rails 320 of 341, ground
     1970 of 2117 cells; it stops nothing until the cells are named): every cell that misses is said in the log under the prefix `lane census REPORT`,
     and the lines are returned (none when every cell holds)."""
     row = MAPS.get(mid, {})
