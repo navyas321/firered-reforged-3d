@@ -79,15 +79,17 @@ mod tests {
         write(&mut w, &still);
         let got = read(&still);
         let g = GlobalTransform::from(at);
-        let f = |d: Vec3| serde_json::json!([d.x, d.y, d.z]);
+        // The file holds each f32 as its shortest decimal; read back as f32 it is the camera's own value, bit for bit.
+        let v3 = |k: &str| got[k].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect::<Vec<f32>>();
+        let one = |k: &str| got[k].as_f64().unwrap() as f32;
         assert_eq!(got["kind"], "perspective");
-        assert_eq!(got["eye"], f(g.translation()));
-        assert_eq!(got["forward"], f(*g.forward()));
-        assert_eq!(got["up"], f(*g.up()));
-        assert_eq!(got["right"], f(*g.right()));
+        assert_eq!(v3("eye"), g.translation().to_array().to_vec());
+        assert_eq!(v3("forward"), (*g.forward()).to_array().to_vec());
+        assert_eq!(v3("up"), (*g.up()).to_array().to_vec());
+        assert_eq!(v3("right"), (*g.right()).to_array().to_vec());
         assert_eq!(got["size"], serde_json::json!([1600, 900]));
         let Projection::Perspective(p) = projection else { unreachable!() };
-        assert_eq!((got["fov_y"].clone(), got["aspect"].clone(), got["near"].clone(), got["far"].clone()), (serde_json::json!(p.fov), serde_json::json!(p.aspect_ratio), serde_json::json!(p.near), serde_json::json!(p.far)));
+        assert_eq!((one("fov_y"), one("aspect"), one("near"), one("far")), (p.fov, p.aspect_ratio, p.near, p.far));
     }
 
     #[test]
