@@ -3411,7 +3411,7 @@ fn step_events(
         // so a loaded game does not reshuffle it (RM-4).
         if previous.as_ref().is_some_and(|(map, _)| map != &cur_cell.0) {
             let moved = {
-                let Session { data, state, .. } = &mut *session;
+                let Session { data, state, .. } = &mut **session;
                 firered_native_prototype::roamer::map_changed(data, state, &cur_cell.0).and_then(|()| {
                     // The Sevii Islands' pair (Modern and Custom, once Hoenn is linked).
                     if state.rules().extra_legends() {
@@ -3497,7 +3497,7 @@ fn step_events(
                     }
                 }
                 // The happiness steps (UpdateHappinessStepCounter): every 128 steps, a chance of FRIENDSHIP_EVENT_WALKING for each Pokemon.
-                let Session { data, state, .. } = &mut *session;
+                let Session { data, state, .. } = &mut **session;
                 if let Err(e) = state.happiness_step(data) {
                     session.error = format!("Original step counter unavailable: {e}");
                     return true;
@@ -3520,7 +3520,7 @@ fn step_events(
             let mut poison_script = false;
             if session.state.field_poison_on(forced) {
                 let poison = match {
-                    let Session { data, state, .. } = &mut *session;
+                    let Session { data, state, .. } = &mut **session;
                     state.field_poison_step(data, secret_base)
                 } {
                     Ok(result) => result,
@@ -3544,7 +3544,7 @@ fn step_events(
                         .collect();
                     if session.state.party.iter().all(|mon| mon.hp == 0) {
                         let (more, problem) = {
-                            let Session { data, state, .. } = &mut *session;
+                            let Session { data, state, .. } = &mut **session;
                             white_out(&mut simulation, state, data, &mut field)
                         };
                         pages.extend(more);
@@ -3569,7 +3569,7 @@ fn step_events(
                 // Four Island's Day Care (breeding.rs; daycare.c ShouldEggHatch -> TryProduceOrHatchEgg): the egg roll and the egg cycles. An egg that
                 // hatches starts FireRed's script (field_control_avatar.c 664-675) in place of any encounter.
                 let hatching = {
-                    let Session { data, state, .. } = &mut *session;
+                    let Session { data, state, .. } = &mut **session;
                     firered_native_prototype::breeding::walk_step(data, state)
                 };
                 if let Some(slot) = hatching {
@@ -3651,7 +3651,7 @@ fn step_events(
                     encounter_data,
                     encounters,
                     ..
-                } = &mut *field;
+                } = &mut **field;
                 // StandardWildEncounter: a water tile (the encounter type of the player's own tile) draws from the map's water table.
                 // The map's tables are found by its FireRed name (fishing::table_key), as every wild lookup does; the Tanoby chambers
                 // give no header until FLAG_SYS_UNLOCKED_TANOBY_RUINS (wild_encounter.c UnlockedTanobyOrAreNotInTanoby).
@@ -3692,7 +3692,7 @@ fn step_events(
                 // slot gives (`fr_forms::unown`); anywhere else it has no chamber and is made as any wild kind (an error, as before).
                 let made = match firered_native_prototype::fr_forms::unown::chamber_of(&key) {
                     Some(chamber) if species_name.eq_ignore_ascii_case("unown") && terrain != WATER_TERRAIN => {
-                        let Session { data, state, .. } = &mut *session;
+                        let Session { data, state, .. } = &mut **session;
                         Some(firered_native_prototype::fr_forms::unown::wild(data, state, chamber, last_slot, level)?)
                     }
                     _ => None,
