@@ -3292,16 +3292,19 @@ mod message_identity_tests {
 
     #[test]
     fn the_same_pages_under_a_new_message_count_are_printed_again() {
-        let mut printer = crate::field_hud::BoxPrinter::default();
         let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        let mut fresh = crate::field_hud::BoxPrinter::default();
+        fresh.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let first_frame = fresh.progress().0;
+        let mut printer = crate::field_hud::BoxPrinter::default();
         for _ in 0..30 {
             printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
         }
         let before = printer.progress().0;
-        assert!(before > 3, "the first message has printed some letters: {before}");
+        assert!(before > first_frame, "the first message has printed on past its first frame: {before} letters");
         printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
-        assert!(printer.progress().0 >= before, "the same message goes on");
+        assert!(printer.progress().0 >= before, "the same message count goes on");
         printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
-        assert!(printer.progress().0 < before, "a new message count starts the printer again: {} letters", printer.progress().0);
+        assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
     }
 }

@@ -7493,6 +7493,61 @@ mod map_load_tests {
 mod sighting_turn_tests {
     use super::*;
 
+    /// TEXT SPEED message identity, through the field's own `item_pc_show`: each new thing the item PC says is one more message (the box's
+    /// printer starts again), the quantity question is one message however often an arrow changes the amount (item_pc.c 973 redraws the amount
+    /// alone), and the line after it is another.
+    #[test]
+    fn the_item_pc_counts_each_thing_it_says_as_a_message_and_an_arrow_as_none() {
+        use firered_native_prototype::core::{Play, Slot, PC_ITEMS_COUNT};
+        use firered_native_prototype::item_pc::{Flow, Phase, Press};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        let potion = session.data.ids["ITEM_POTION"];
+        session.state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        {
+            let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+            assert!(bag.add(&session.data, events, potion, 5));
+        }
+        field.item_pc = Some(Flow::new(true));
+        let count = |field: &Field| field.messages;
+        let start = count(&field);
+        item_pc_show(&mut field, &mut simulation, &session);
+        assert_eq!(count(&field), start + 1, "the top menu is a message");
+        // ITEM STORAGE, DEPOSIT ITEM, the POTION: the quantity is asked.
+        for row in [0, 1, 0] {
+            let flow = field.item_pc.as_mut().unwrap();
+            flow.answer(row, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert!(matches!(field.item_pc.as_ref().unwrap().phase, Phase::Ask { n: 1, .. }), "{:?}", field.item_pc.as_ref().unwrap().phase);
+        let asked = count(&field);
+        assert_eq!(asked, start + 4, "each of the four things said so far is one message, the question the fourth");
+        for press in [Press::Up, Press::Up] {
+            field.item_pc.as_mut().unwrap().ask_press(press, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert_eq!(field.item_pc.as_ref().unwrap().phase.amount(), Some(3), "the arrows changed the amount");
+        assert_eq!(count(&field), asked, "an arrow is no new message");
+    }
+
     /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
     /// rules included (the owner: Modern's turn is the one to keep everywhere).
     #[test]
