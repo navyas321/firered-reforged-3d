@@ -1036,8 +1036,10 @@ pub fn plan(map: &Map) -> Plan {
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
-        // cells of stairs are their landing: floor.
-        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
+        // cells of stairs are their landing: floor. An escalator is all the cells of its metatiles: the cell one steps on to be
+        // carried (its warp, MB_UP_ESCALATOR 0x6A / MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing.
+        let escalator = n.starts_with("escalator");
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator).collect();
         if all_feet.is_empty() {
             continue;
         }
@@ -1492,7 +1494,8 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
     for p in &plan.pieces {
         let Some((way, _)) = p.stairs else { continue };
         for w in stairs_warps_of(map, &p.cells) {
-            if !out.iter().any(|(c, _)| *c == w.at) {
+            // A warp cell an escalator covers is the piece's own cell, not a step beside it.
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.cells.contains(&w.at)) {
                 out.push((w.at, way));
             }
         }
@@ -1503,7 +1506,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
             .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
-            if !out.iter().any(|(c, _)| *c == w.at) {
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.stairs.is_some() && q.cells.contains(&w.at)) {
                 out.push((w.at, up));
             }
         }
@@ -3468,6 +3471,28 @@ mod tests {
         assert_eq!(way_of(Cell(29, 1)), Some(None), "the column between them is set dressing");
         let steps = stair_steps(m, &p);
         assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "each warp is its flight's step: {steps:?}");
+    }
+
+    /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
+    /// carried (its warp, MB_UP_ESCALATOR 0x6A, a walkable cell) as well as the blocked one beside it, one rule for every Center floor; the warp
+    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up.
+    #[test]
+    fn a_centers_escalator_covers_both_its_cells_the_warp_cell_included() {
+        let w = world();
+        let mut centers = 0;
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F")) {
+            let p = plan(m);
+            let Some(q) = p.pieces.iter().find(|q| q.kind == "escalator up") else { continue };
+            centers += 1;
+            let warps: Vec<Cell> = m.warps.iter().filter(|w| m.behavior(w.at) == 0x6A).map(|w| w.at).collect();
+            assert!(!warps.is_empty(), "{}: an escalator up has its 0x6A warp", m.source);
+            assert!(warps.iter().all(|c| q.cells.contains(c)), "{}: the warp cell {:?} is in the piece {:?}", m.source, warps, q.cells);
+            assert_eq!(q.cells.len(), 2, "{}: both metatiles' cells: {:?}", m.source, q.cells);
+            assert_eq!(q.stairs.map(|(up, _)| up), Some(true), "{}: it goes up", m.source);
+            let steps = stair_steps(m, &p);
+            assert!(warps.iter().all(|c| !steps.iter().any(|(s, _)| s == c)), "{}: the covered warp cell is no step beside it: {steps:?}", m.source);
+        }
+        assert!(centers >= 10, "the Centers were found ({centers})");
     }
 
     /// A stair warp leads onto the cell on the side it names, never the other: a warp made on Silph Co 2F's (28, 2) with each of the four stair
