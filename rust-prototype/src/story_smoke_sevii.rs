@@ -96,9 +96,15 @@ pub(super) const BEATS: &[Beat] = &[
     // scene to 3 and Cinnabar's to 3 and sails RED with BILL to Cinnabar Island, whose return scene (CinnabarIsland/scripts.inc 65-77) sets
     // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does.
     Beat {
+        name: "BILL's scene in One Island's Center",
+        reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(3),
+        acts: &[Act::Go("one_island_center", Some((12, 8)))],
+    },
+    // The scene sails RED to Cinnabar Island and Cinnabar's return scene runs: a script carries the player, no act is needed (the leg ends there).
+    Beat {
         name: "Back on Cinnabar Island with BILL",
         reached: |w| w.s.game.map == "cinnabar_island" && w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(4),
-        acts: &[Act::Go("one_island_center", Some((12, 8)))],
+        acts: &[],
     },
 ];
 

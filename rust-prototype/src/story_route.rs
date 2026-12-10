@@ -466,9 +466,9 @@ mod tests {
             ("PokemonTower_2F", "The rival on the Tower's second floor", "VAR_MAP_SCENE_POKEMON_TOWER_2F", 1, "K10"),
             ("SilphCo_7F", "The rival on 7F", "VAR_MAP_SCENE_SILPH_CO_7F", 1, "K14"),
         ];
-        let root = std::path::Path::new("reference/pokefirered/data/maps");
+        let root = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/data/maps");
         let mut fought_in: Vec<String> = Vec::new();
-        for d in std::fs::read_dir(root).unwrap_or_else(|e| panic!("the decomp's maps ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)")) {
+        for d in std::fs::read_dir(&root).unwrap_or_else(|e| panic!("the decomp's maps ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)")) {
             let d = d.unwrap_or_else(|e| panic!("reading {}: {e}", root.display()));
             // The maps folder also holds files (map_groups.json, .gitignore); each map is a folder.
             if !d.file_type().unwrap_or_else(|e| panic!("{}: {e}", d.path().display())).is_dir() {
