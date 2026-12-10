@@ -52,11 +52,12 @@ class SkyBand(unittest.TestCase):
         rows = S.horizon_rows(camera(0.0), W, H)
         self.assertEqual(list(rows), [H / 2.0] * W)
 
-    def test_the_horizon_row_of_a_camera_looking_down_by_a_pitch_is_the_pinhole_row_exactly(self):
+    def test_the_horizon_row_of_a_camera_looking_down_by_a_pitch_is_the_pinhole_row(self):
         # A level ray is tan(pitch) above the view axis (in units of the view plane's half height); the picture row is (1 - tan(pitch) / tan(fov_y / 2)) / 2 of the height.
         pitch = 0.42
         rows = S.horizon_rows(camera(pitch), W, H)
         want = (1.0 - math.tan(pitch) / math.tan(math.radians(60.0) / 2.0)) / 2.0 * H
+        # Equal to nine decimals, not bit for bit: this line and the code evaluate the same pinhole formula in a different order of floating-point operations, so the last bits differ; the row is a real number, not a pixel count.
         for r in rows:
             self.assertAlmostEqual(r, want, places=9)
 
@@ -94,6 +95,7 @@ class SkyBand(unittest.TestCase):
             a = (2.0 * (x + 0.5) / W - 1.0) * t * (W / H)
             b = -(math.cos(p) * math.sin(r) * a - math.sin(p)) / (math.cos(p) * math.cos(r))
             return (1.0 - b / t) / 2.0 * H
+        # Nine decimals, not bit for bit: the test writes the rolled pinhole formula in its own order of floating-point operations.
         self.assertAlmostEqual(rows[0], row(0), places=9)
         self.assertAlmostEqual(rows[-1], row(W - 1), places=9)
         self.assertNotEqual(rows[0], rows[-1], "the horizon is slanted")
