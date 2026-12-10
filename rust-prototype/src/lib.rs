@@ -3687,7 +3687,7 @@ mod tests {
             }
             sets
         };
-        let mut fresh = || crate::core::State::new(&core, 1, 2);
+        let fresh = || crate::core::State::new(&core, 1, 2);
         let doors: Vec<_> = (1..=6).map(|n| run(&mut fresh(), &format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}"))).collect();
         assert!(doors.iter().all(|d| !d.is_empty()));
         for n in 1..=6usize {
