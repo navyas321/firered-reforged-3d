@@ -151,6 +151,13 @@ impl PokemonScreen {
     pub(super) fn hp_rising(&self) -> bool {
         self.hp_shown.rise.iter().any(Option::is_some)
     }
+
+    /// The cards have not taken in the party's HP yet: the screen's own step (the next frame's) is what starts a bar's rise, so on the frame
+    /// the HP was given `hp_rising` is still false and a picture taken then shows the old HP beside the new one (C06 team-use-healed: RATTATA's
+    /// bar at 1/14 while the panel said 14/14). Only meaningful once the screen has stepped over this party (the same number of slots).
+    pub(super) fn hp_behind(&self, party: &[(u16, u16)]) -> bool {
+        self.hp_shown.seen.len() == party.len() && self.hp_shown.seen.iter().zip(party).any(|(s, p)| s != p)
+    }
 }
 
 #[derive(Resource, Default)]
@@ -1309,6 +1316,24 @@ pub(crate) mod tests {
     /// rises runs up from the HP it showed over several frames at FireRed's pace (one HP a frame, ending exactly on the new value); HP that
     /// falls, a new Pokemon in the slot and a first sight show at once. Every heal source reaches the card as an HP rise, so one rule serves
     /// a POTION, a REVIVE, an ETHER-less heal from a script, or a Pokemon Center's.
+    /// C06 team-use-healed: on the frame a heal is given, the cards have not stepped yet (`hp_rising` is false, the bar shows the old HP), so
+    /// the screen says it is behind the party until its step has taken the new HP in; a picture taken before that shows 1/14 beside 14/14.
+    #[test]
+    fn the_screen_is_behind_the_party_until_its_step_took_the_new_hp_in() {
+        let mut screen = PokemonScreen::default();
+        assert!(!screen.hp_behind(&[(19, 1)]), "before its first step the screen has no slots to compare");
+        screen.hp_shown.step(&[(19, 1, 14)], 1, None);
+        assert!(!screen.hp_behind(&[(19, 1)]) && !screen.hp_rising());
+        assert!(screen.hp_behind(&[(19, 14)]) && !screen.hp_rising(), "the heal is given: behind, though no bar is rising yet");
+        let mut frames = 0;
+        while screen.hp_behind(&[(19, 14)]) || screen.hp_rising() {
+            screen.hp_shown.step(&[(19, 14, 14)], 1, None);
+            frames += 1;
+            assert!(frames < 60, "the bar ends on the new HP");
+        }
+        assert_eq!(screen.hp_shown.seen, vec![(19, 14)]);
+    }
+
     #[test]
     fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
         let mut h = HpShown::default();

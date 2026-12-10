@@ -308,7 +308,7 @@ pub(super) fn drive(
     let hung = sm.frames > limit;
     if !hung {
         if let Some(since) = sm.since {
-            if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() {
+            if !uploads.settled_since(since) || !stills.is_empty() || screen.hp_rising() || (team.open && screen.hp_behind(&session.state.party.iter().map(|m| (m.species, m.hp)).collect::<Vec<_>>())) {
                 return;
             }
             sm.since = None;
@@ -621,7 +621,8 @@ pub(super) fn drive(
         13 => {
             sm.check("Esc closes", !team.open, format!("open = {}", team.open));
             // Not during text.
-            s.game.dialogue = Some(("SIGN".into(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
+            // No speaker, as the field's own system lines have none (the SIGN tag on the prize line was this fixture's, not the game's).
+            s.game.dialogue = Some((String::new(), vec!["You got \u{e000}3,608\nfor winning!".into()], 0));
             keys.press(KeyCode::KeyT);
             sm.step = 14;
             sm.since = Some(pressed_at);
