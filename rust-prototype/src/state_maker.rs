@@ -759,7 +759,6 @@ mod tests {
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
     }
 
-    /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
     /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; a carrier is in the team only
     /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the marker names the team.
     #[test]
@@ -819,6 +818,7 @@ mod tests {
         assert!(e.contains("`fast` only"), "{e}");
     }
 
+    /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
     /// flags say the game has been played to the warden's HM04 and no further, the team and the bag are what the story gives, the player
     /// stands where the recipe puts him, and the marker says it is made. The state in never being written, a made state is made again
     /// the same, and the game's own save names are refused.
