@@ -15,6 +15,7 @@ Stages:
 import hashlib
 import json
 import os
+import shutil
 
 import bdsp_reader as br
 
@@ -282,6 +283,34 @@ def merge_manifest(manifest, entries):
     keys = {e['key'] for e in entries}
     kept = [e for e in manifest if e['key'] not in keys]
     return kept + sorted(entries, key=lambda e: e['key'])
+
+
+def put_folder(folder, files):
+    """Puts a kind's files {name: bytes} in `folder` whole: they are written into a folder of their own beside it (`<folder>.new`) and that is moved into
+    the place only when every file is written. A write that fails leaves the old folder as it was; a look an earlier run made and this run drops
+    is not there after (the old folder is replaced, not added to)."""
+    new, old = folder + '.new', folder + '.old'
+    for stale in (new, old):
+        if os.path.isdir(stale):
+            shutil.rmtree(stale)
+    os.makedirs(new)
+    try:
+        for name, data in files.items():
+            with open(os.path.join(new, name), 'wb') as f:
+                f.write(data)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    if os.path.isdir(folder):
+        os.replace(folder, old)
+    try:
+        os.replace(new, folder)
+    except BaseException:
+        if os.path.isdir(old):
+            os.replace(old, folder)
+        raise
+    if os.path.isdir(old):
+        shutil.rmtree(old)
 
 
 def dumps(manifest):

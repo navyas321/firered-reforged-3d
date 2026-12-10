@@ -100,7 +100,7 @@ def finish(romfs, out, kinds, catalog, bu, bb):
                 raise ValueError('the tables hold no MotionTimingData row with a hit frame for the female look %s' % (key_f,))
             st.game_key(v['kind'], v['form'])                 # BD-23: a look the game has no key for fails here, named
             # BD-23: the size it is drawn at, by Let's Go's rule on its own height (bdsp_measure.py); measured on a scratch copy of the normal look and the
-            # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its files are on disk.
+            # entry made BEFORE a file is written to the model's folder: nothing that can fail a kind comes after its folder is put in place.
             with tempfile.TemporaryDirectory() as scratch:
                 probe = os.path.join(scratch, v['key'] + '.glb')
                 with open(probe, 'wb') as f:
@@ -108,11 +108,8 @@ def finish(romfs, out, kinds, catalog, bu, bb):
                 own = bm.own_height(probe)
             e = st.manifest_entry(v, kept, clips, numbers[key_n], hits[key_h], speed, female_hits=hits[key_f] if key_f else None,
                                   own_m=round(own, 4), drawn_m=lp.drawn_height(own))
-            folder = os.path.join(models, v['key'])
-            os.makedirs(folder, exist_ok=True)
-            for look, (data, _) in kept.items():
-                with open(os.path.join(folder, v['key'] + dict(st.LOOKS)[look] + '.glb'), 'wb') as f:
-                    f.write(data)
+            # The kind's folder is replaced whole, only when every file is written (st.put_folder).
+            st.put_folder(os.path.join(models, v['key']), {v['key'] + dict(st.LOOKS)[look] + '.glb': data for look, (data, _) in kept.items()})
             e['missing_roles'] = missing
             entries.append(e)
         except Exception as ex:      # BD-10: one bad kind is listed, never fatal

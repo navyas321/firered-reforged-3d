@@ -124,6 +124,34 @@ def test_a_kind_whose_height_cannot_be_measured_leaves_no_files_beside_an_older_
     assert not (tmp_path / 'models' / 'bd0152').exists()
 
 
+def test_a_write_that_fails_halfway_leaves_the_old_folder_byte_for_byte(tmp_path):
+    folder = tmp_path / 'models' / 'bd0152'
+    folder.mkdir(parents=True)
+    (folder / 'bd0152.glb').write_bytes(b'old normal')
+    (folder / 'bd0152_rare.glb').write_bytes(b'old shiny')
+    with pytest.raises(TypeError):      # the second file's data is no bytes: the write of it fails after the first was written
+        st.put_folder(str(folder), {'bd0152.glb': b'new normal', 'bd0152_rare.glb': 'not bytes'})
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152'], 'no scratch folder is left beside it'
+    assert (folder / 'bd0152.glb').read_bytes() == b'old normal' and (folder / 'bd0152_rare.glb').read_bytes() == b'old shiny'
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb', 'bd0152_rare.glb']
+    st.put_folder(str(folder), {'bd0152.glb': b'new normal'})
+    assert [(p.name, p.read_bytes()) for p in folder.iterdir()] == [('bd0152.glb', b'new normal')], 'a look this run drops is gone'
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
+
+
+def test_a_look_an_earlier_run_made_and_this_run_drops_is_not_there_after_the_run(tmp_path):
+    other = tr.tiny_png()[:-12] + b'\x00' * 12
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    bu = made_up_bu(lambda r: other if r['Rare'] else tr.tiny_png())
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 0
+    folder = tmp_path / 'models' / 'bd0152'
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb', 'bd0152_shiny.glb'], 'the first run made a shiny look'
+    bu = made_up_bu(lambda r: tr.tiny_png())      # now the shiny picture equals the normal one: the look is dropped
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 0
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb'], 'the dropped shiny look is not left behind'
+    assert sorted(p.name for p in folder.parent.iterdir() if p.is_dir()) == ['bd0152']
+
+
 def test_a_clip_speed_the_importer_could_not_measure_is_an_error():
     v = st.choose_variants([row(152)])[0]
     with pytest.raises(KeyError):
