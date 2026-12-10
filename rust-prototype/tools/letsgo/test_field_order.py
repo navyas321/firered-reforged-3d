@@ -39,6 +39,37 @@ def test_on_made_up_tables_unset_keeps_everything_and_named_cuts_the_sevii_list(
         f.MAPS, f.plan, f.HARBOURS, f.sevii_made, f.world = saved
 
 
+def with_fixture_sevii():
+    """The repo's own unreleased rows, row table and harbours, and a small world with rule-made Sevii maps in it (a cave and two islands),
+    so CI, which has no data/world.json, runs the same order code on real tables."""
+    import stand_in
+    sky = stand_in.ISLAND_TILESETS
+    world = {
+        'zz_cave': {'region_section': sorted(stand_in.SEVII_MAPSECS)[0], 'tilesets': ['primary/x', 'secondary/cave']},
+        'zz_island_b': {'region_section': sorted(stand_in.SEVII_MAPSECS)[0], 'tilesets': ['primary/x', sky[1]]},
+        'zz_island_a': {'region_section': sorted(stand_in.SEVII_MAPSECS)[0], 'tilesets': ['primary/x', sky[0]]},
+    }
+    saved = f.world
+    f.world = lambda: world
+    return saved
+
+
+def test_in_ci_unset_or_empty_is_the_old_order_on_the_repos_tables_with_sevii_maps():
+    saved = with_fixture_sevii()
+    try:
+        sevii = f.sevii_made(f.world())
+        assert sevii == ['zz_cave', 'zz_island_a', 'zz_island_b'], sevii
+        for wanted in (None, ''):
+            got = f.field_order(wanted)
+            assert got == old_order()
+            assert got[1][-3:] == sevii
+        assert len(got[1]) > 3 and 'route22' in got[1]
+        assert f.field_order('route22')[1] == [m for m in old_order()[1] if m == 'route22']
+        assert f.field_order('route22,zz_island_a')[1] == [m for m in old_order()[1] if m in ('route22', 'zz_island_a')]
+    finally:
+        f.world = saved
+
+
 def test_unset_or_empty_the_order_is_what_it_was():
     real_world_or_skip()
     for wanted in (None, ''):
