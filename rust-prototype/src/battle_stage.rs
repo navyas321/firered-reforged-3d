@@ -2314,6 +2314,7 @@ pub(super) fn backdrop(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<super::versus_backdrop::VersusMaterial>>,
     camera: Single<(Entity, &Projection), (With<SceneCamera>, Without<SpeedLines>)>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
     mut lines: Query<(&MeshMaterial3d<super::versus_backdrop::VersusMaterial>, &mut Visibility, &mut Transform), (With<SpeedLines>, Without<SceneCamera>)>,
     mut since: Local<Option<f32>>,
 ) {
@@ -2329,9 +2330,11 @@ pub(super) fn backdrop(
         *since = None;
     }
     let t = if versus { time.elapsed_secs() - *since.get_or_insert(time.elapsed_secs()) } else { 0. };
-    // The camera's own projection, read each frame: its vertical field of view and the view's shape (bevy keeps `aspect_ratio` at the view's).
+    // The camera's own vertical field of view, read each frame, and the window's shape: the trainer shots (`camera`) write a fresh projection
+    // every frame whose `aspect_ratio` is bevy's default 1.0 until bevy's own camera system sets it later in the frame, so the projection's
+    // aspect is never read here (it made the panel square: 9/16 of the width at 16:9).
     let Projection::Perspective(projection) = camera.1 else { panic!("the stage camera is not a perspective camera: the versus panel cannot be sized from its field of view") };
-    let (fov, aspect) = (projection.fov, projection.aspect_ratio);
+    let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
         if *visibility != want {
