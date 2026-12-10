@@ -2501,6 +2501,13 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// The item PC's quantity box says "<question>  ×NN": the question and the amount (item_pc_show). `asking` false: the page whole and no amount.
+fn item_pc_question(page: &str, asking: bool) -> (&str, &str) {
+    match page.rfind("  \u{d7}").filter(|_| asking) {
+        Some(at) => page.split_at(at),
+        None => (page, ""),
+    }
+}
 /// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
 /// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
 /// what was already on screen.
@@ -2638,7 +2645,18 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
+            // The item PC (item_pc.c): the quantity question is printed once and the amount is in a window of its own, so an arrow that changes the
+            // amount is not a new message (the printer is given the question alone, the same message each press, and the amount is drawn after it); a
+            // list row's description is printed at once (speed 0 in its AddTextPrinterParameterized), not typed again for each row the cursor passes.
+            let (question, amount) = item_pc_question(&body[..said], field.item_pc_asking());
+            let mut keyed = pages.clone();
+            if question.len() != said {
+                keyed[*i] = question.to_string();
+            }
+            let at_once = field.item_pc_active() && field.choice().is_some() && !field.item_pc_asking();
+            // TEXT SPEED's INSTANT is the setting 3 (talk::SPEEDS).
+            let mut printed = printer.print(&keyed, *i, question, dt, if at_once { 3 } else { speed }, new_press, held);
+            printed.push_str(amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
@@ -3209,5 +3227,36 @@ mod with_printed_page_tests {
     fn a_box_of_a_line_is_the_printed_text_alone() {
         assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
         assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
+}
+
+/// TEXT SPEED on the item PC's quantity box (item_pc.c prints the question once and the amount in a window of its own): an arrow that changes
+/// the amount keeps the same message, so the printer goes on from where it was and does not type the question again.
+#[cfg(test)]
+mod item_pc_question_tests {
+    use super::item_pc_question;
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_amount_is_split_off_the_question_only_while_asking() {
+        assert_eq!(item_pc_question("Withdraw how many POTION(s)?  \u{d7}02", true), ("Withdraw how many POTION(s)?", "  \u{d7}02"));
+        assert_eq!(item_pc_question("Withdraw how many POTION(s)?  \u{d7}02", false), ("Withdraw how many POTION(s)?  \u{d7}02", ""));
+        assert_eq!(item_pc_question("Take out items from the PC.", true), ("Take out items from the PC.", ""));
+    }
+
+    #[test]
+    fn an_arrow_that_changes_the_amount_does_not_retype_the_question() {
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        let page = |n: u16| format!("Withdraw how many POTION(s)?  \u{d7}{n:02}");
+        let mut letters = Vec::new();
+        for n in [1u16, 1, 1, 2, 2, 3, 3, 4] {
+            let pages = vec![page(n)];
+            let (question, _) = item_pc_question(&pages[0], true);
+            let keyed = vec![question.to_string()];
+            printer.print(&keyed, 0, question, FRAME_SECS, MID_SETTING, false, false);
+            letters.push(printer.progress().0);
+        }
+        assert!(letters.windows(2).all(|w| w[1] >= w[0]), "the letters on the box never go back: {letters:?}");
+        assert!(letters[7] > letters[2], "it kept printing across the presses: {letters:?}");
     }
 }
