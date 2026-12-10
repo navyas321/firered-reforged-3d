@@ -3897,6 +3897,10 @@ fn spawn_scenery(
         let whole = rooms.scene(map).filter(|_| preferences.letsgo_scenery && map.indoor);
         if let Some((scene, at, turn)) = whole {
             c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
+            // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
+            for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
+                c.spawn((geo(), SceneRoot(piece.scene.clone()), piece.placed(origin())));
+            }
             // D-587: the deck's own handrail along the inner edge, where the player's cells meet scene floor FireRed blocks.
             if let Some(rail) = rooms.rails.get(&map.source) {
                 for place in firered_native_prototype::rooms::rail_places(&rail.edges, rail.cap.is_some()) {
