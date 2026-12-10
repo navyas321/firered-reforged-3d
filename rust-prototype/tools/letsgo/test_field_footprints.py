@@ -92,7 +92,7 @@ def test_silph_co_is_left_out_and_stood_in_and_no_building_of_saffron_stands_on_
 
 
 
-def test_check_footprints_passes_the_record_it_wrote_and_stops_by_name_on_a_different_hidden_building(tmp_path, monkeypatch):
+def test_check_footprints_passes_the_record_it_wrote_and_reports_by_name_a_different_hidden_building(tmp_path, monkeypatch):
     import import_letsgo_field as imp
     rec = doc()['maps']['saffron']
     path = tmp_path / 'f.json'

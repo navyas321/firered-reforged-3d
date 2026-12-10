@@ -1602,7 +1602,7 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
 
 # field-footprints.json (saffron-footprint-fit, lead 12-09): the cells each building of a map covers as the importer leaves it, the way
 # room-plans.json holds the room builder's plans. The importer writes a map's record with FR3D_WRITE_FIELD_FOOTPRINTS=1 and otherwise
-# checks it: a map the file holds whose buildings stand anywhere else stops the import by name (the file never drifts from the code).
+# checks it: a map the file holds whose buildings stand anywhere else is reported by name and the import goes on (D-966).
 # tools/letsgo/test_field_footprints.py checks the file against FireRed's own layout (world.json) in CI.
 FOOTPRINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field-footprints.json')
 
@@ -1615,7 +1615,7 @@ def cluster_footprint(cluster, ground, strict):
 
 def check_footprints(mid, record, log=print, path=None):
     """Writes (FR3D_WRITE_FIELD_FOOTPRINTS) or checks the map's record in field-footprints.json. A map the file holds whose record differs
-    stops the import, naming the map and the first building that differs; a map the file does not hold is not checked."""
+    is reported (D-966), a REPORT line for each building that differs, and the import goes on; a map the file does not hold is not checked."""
     path = path or FOOTPRINTS
     doc = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else dict(maps={})
     if os.environ.get('FR3D_WRITE_FIELD_FOOTPRINTS'):
