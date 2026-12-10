@@ -1417,6 +1417,15 @@ def wall_rows(model, texdir, t):
     return cells_per_repeat(m[3], t)
 
 
+def wall_rows_of(name, model, texdir, t):
+    """The wall rows of room `name`'s wall picture `t`: every room's entry carries them. A wall picture none of whose faces gives a measure
+    (no face with an area and a picture) stops the import by name."""
+    rows = wall_rows(model, texdir, t)
+    if not rows:
+        raise ValueError(f"{name}: the wall picture {t} has no face that measures its rows up the wall (wall.rows)")
+    return rows
+
+
 def wall_trim(model, texdir, trim_share=0.2):
     """The wall's second picture (a cabin's wood frame beside its paint): the runner-up material of wall_texture when it
     covers `trim_share` of the area or more, else None. Returns {texture, cells, share, band: [low, high] (cells above the
@@ -2197,9 +2206,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
-            rows = wall_rows(own, texdir, t)
-            if rows:
-                entry["wall"]["rows"] = rows
+            entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
             # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:

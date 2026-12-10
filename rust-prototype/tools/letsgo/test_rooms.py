@@ -251,6 +251,33 @@ class KindTable(unittest.TestCase):
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 
+    def test_a_wall_picture_that_measures_nothing_stops_the_import_by_name_and_one_that_measures_gives_its_rows(self):
+        import tempfile
+        import import_letsgo_rooms as R
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}]}
+
+            def __init__(self, uv):
+                self.uv = uv
+
+            def triangles(self, roots):
+                v = [(0.0, 0.0, 0.0), (600.0, 0.0, 0.0), (600.0, 250.0, 0.0), (0.0, 250.0, 0.0)]
+                for f in ((0, 1, 2), (0, 2, 3)):
+                    yield 0, f, ({0: v, 3: self.uv} if self.uv else {0: v}), None
+        tex = tempfile.mkdtemp()
+        open(os.path.join(tex, "paint.png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 600.0), (0.0, 600.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            self.assertAlmostEqual(R.wall_rows_of("Made_Room", Fake([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]), tex, "paint"), 2.5, places=2)
+            with self.assertRaisesRegex(ValueError, "Made_Room: the wall picture paint has no face that measures its rows"):
+                R.wall_rows_of("Made_Room", Fake(None), tex, "paint")
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
     def test_face_rates_are_exact_along_and_up_whatever_the_lean_or_the_turn_of_the_picture(self):
         """room-wall-rows-thresholds: a face's picture rate along it and up it is read from its own axes, with no lean cut and no fallback."""
         import import_letsgo_rooms as R
