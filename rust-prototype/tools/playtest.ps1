@@ -1562,7 +1562,8 @@ function Invoke-Round {
                     # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
                     $prev = $started[$started.Count - 1]
                     $seen = Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since
-                    Say ("round: {0} {1} at {2:HH:mm:ss}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), (Get-Date), $j.run_id)
+                    $lifeFile = Join-Path "$($prev.spec.dir)" 'story-progress.json'
+                    Say ("round: {0} {1}{2}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), $(if ($seen) { ", the file {0} written at {1:HH:mm:ss.fff}" -f $lifeFile, (Get-Item -LiteralPath $lifeFile).LastWriteTime } else { '' }), $j.run_id)
                     if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
