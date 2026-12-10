@@ -341,6 +341,16 @@ def test_an_entry_on_a_shared_building_with_no_placement_stops_the_import_by_nam
         field.shared_panel_job([], (rec, rec['doors'][1]), {(2, 0)}, 'town', dict(at=(5, 4), kind='house'))
 
 
+def test_an_entry_given_in_whole_number_floats_is_a_whole_cell_and_a_fraction_stops_the_import():
+    import pytest
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
+    jobs = field.panel_jobs([(pl, rec, dict(at=(3.0, 4.0), kind='house'), rec['doors'][0])])
+    assert jobs[0][5] == (3, 4) and all(type(c) is int for c in jobs[0][5])
+    with pytest.raises(field.door_panels.DoorPanelError, match=r'\[3.5, 4.0\].*town001_00.*not a whole cell'):
+        field.panel_jobs([(pl, rec, dict(at=(3.5, 4.0), kind='house'), rec['doors'][0])])
+
+
 def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     # the building's model unit (50, 50) from its root stands at (11, 22) in a map: scale 2, so cell = groot + 0.02 * unit
