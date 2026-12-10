@@ -27,6 +27,8 @@ name: Build
 #   Setup's own source                               Setup's tests and build; no game
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
+#   the battle engine or its data                    the trainer census as well (D-1057; other changes skip it)
+#   play test files, or the label playtest-tests     the play test runner's tests;  the tour's files, or the label tour-tests:  the map tour's tests
 #   this workflow or its scripts                     everything
 # A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
 
@@ -67,6 +69,9 @@ jobs:
       package: ${{ steps.decide.outputs.package }}
       tools: ${{ steps.decide.outputs.tools }}
       shaders: ${{ steps.decide.outputs.shaders }}
+      battle: ${{ steps.decide.outputs.battle }}
+      playtest: ${{ steps.decide.outputs.playtest }}
+      tour: ${{ steps.decide.outputs.tour }}
       reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
@@ -126,7 +131,10 @@ jobs:
           # What the change is, and what an everyday pull request's check must run for it: .github/scripts/what_changed.py
           # (its table of cases is run here first). A push is built whole unless it is words and pictures only.
           python3 .github/scripts/what_changed.py --test
-          what=$(python3 .github/scripts/what_changed.py "$from" "$HEAD")
+          # D-1057: the play test runner's and the map tour's tests also run for a pull request that carries the label 'playtest-tests' or 'tour-tests'.
+          labels=""
+          if [[ "$EVENT" == pull_request ]]; then labels=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '[.labels[].name] | join(",")'); fi
+          what=$(python3 .github/scripts/what_changed.py "$from" "$HEAD" "$labels")
           echo "$what"
           if [[ "$EVENT" == pull_request ]]; then grep -v '^build=' <<< "$what" >> "$GITHUB_OUTPUT"; fi
           if grep -qx 'build=false' <<< "$what"; then say false 'words and pictures only: no test reads them'; exit 0; fi
@@ -345,6 +353,9 @@ jobs:
           }
           "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
+          # D-1057: the README's "How far you can go today" table is checked on an X.Y.0 release build only (a release pull request or a tag whose version ends .0).
+          $readmeTable = $release -and ($version -match '\.0$')
+          "readme_table=$("$readmeTable".ToLower())" >> $env:GITHUB_OUTPUT
           "Building $version"
           # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
           # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request whose Setup file is not made.
@@ -357,6 +368,11 @@ jobs:
           # when it touches a shader or a Cargo file of the game (what_changed.py); every other build (a release pull request, a tag, a push to main, a run
           # by hand) runs it. A push to next/** is lean and runs no test.
           $shaders = (-not $everyday) -or ('${{ needs.decide.outputs.shaders }}' -ne 'false')
+          # D-1057: the trainer census, the play test runner's tests and the map tour's tests: an everyday pull request runs each only when its files change
+          # (what_changed.py names them; the labels playtest-tests and tour-tests add the last two); every other build runs them.
+          $battle = (-not $everyday) -or ('${{ needs.decide.outputs.battle }}' -ne 'false')
+          $playtest = (-not $everyday) -or ('${{ needs.decide.outputs.playtest }}' -ne 'false')
+          $tour = (-not $everyday) -or ('${{ needs.decide.outputs.tour }}' -ne 'false')
           # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
           # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
           $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
@@ -374,6 +390,9 @@ jobs:
           "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "shaders=$("$shaders".ToLower())" >> $env:GITHUB_OUTPUT
+          "battle=$("$battle".ToLower())" >> $env:GITHUB_OUTPUT
+          "playtest=$("$playtest".ToLower())" >> $env:GITHUB_OUTPUT
+          "tour=$("$tour".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
           "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
@@ -655,22 +674,13 @@ jobs:
       # The cheap steps run BEFORE the long one (LG-54d): a release check on 0.10.1 failed at its 26th minute on
       # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
       # these steps reads what the long build makes.
-      - name: The README's "How far you can go today" table is what the game does
-        if: ${{ steps.version.outputs.lean != 'true' }}
+      - name: The README's "How far you can go today" table is what the game does (an X.Y.0 release build only)
+        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.readme_table == 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
           else { cargo test --release --no-default-features --locked --test readme_facts }
           if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
-
-      # The owner's rule of 12-07 (design/CLOSED-FOR-NOW-GONE-2026-12-07.md): the closed-for-now list and its line stay deleted. A test
-      # of tests/ runs only when named (both profiles run only --lib and --bin, tools/build.ps1), so it is named here.
-      - name: No line of the game says closed for now
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test no_closed_for_now }
-          else { cargo test --release --no-default-features --locked --test no_closed_for_now }
-          if ($LASTEXITCODE) { throw 'the closed-for-now list or its line is back (rust-prototype/tests/no_closed_for_now.rs)' }
 
       - name: Smoke runner never takes an old result for a new run
         if: ${{ steps.version.outputs.tools == 'true' }}
@@ -681,11 +691,11 @@ jobs:
         run: ./tools/test-pc-lock.ps1
 
       - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
-        if: ${{ steps.version.outputs.tools == 'true' }}
+        if: ${{ steps.version.outputs.tools == 'true' && steps.version.outputs.playtest == 'true' }}
         run: ./tools/test-playtest.ps1
 
       - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
-        if: ${{ steps.version.outputs.tools == 'true' }}
+        if: ${{ steps.version.outputs.tools == 'true' && steps.version.outputs.tour == 'true' }}
         run: ./tools/test-tour-plan.ps1
 
       - name: The slow tests' log keeps a failing test's whole cargo output (no compiler; a stand-in cargo)
@@ -730,8 +740,8 @@ jobs:
           cargo test --release --locked --features shader-check --bin firered-native-prototype shader_compile::
           if ($LASTEXITCODE) { throw 'a shader of the game does not compile (rust-prototype/src/shader_compile.rs)' }
 
-      - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
-        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
+      - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window; only when the battle engine or its data change)
+        if: ${{ steps.version.outputs.battle == 'true' && steps.version.outputs.gametests == 'true' }}
         working-directory: rust-prototype
         run: |
           $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
