@@ -1822,7 +1822,7 @@ def door_panel_entry(mid, jobs, models, out, log):
     by_rec = {}
     drawn_at = set()
     for job in jobs:
-        key = (id(job[0]), job[1]['node'], tuple(job[2]))
+        key = (door_key(job[0], job[1]), tuple(job[2]))
         if key in drawn_at:      # one panel per drawn door: a door given twice at one place would stand doubled
             raise door_panels.DoorPanelError(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
         drawn_at.add(key)
