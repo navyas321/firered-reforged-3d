@@ -46,6 +46,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
@@ -1175,6 +1176,9 @@ class ModelRecord(dict):
     file, the same as the first read made them (the record itself, its doors and its file in the work folder stay)."""
 
     def __missing__(self, key):
+        if key in ('tmp', 'texdir'):      # a record handed over with the door table (Models.stand_in): its file and pictures are made when first asked for
+            self.models.realise(self)
+            return dict.__getitem__(self, key)
         if key not in HEAVY:
             raise KeyError(key)
         if key == 'aparts':
@@ -1191,6 +1195,7 @@ class Models:
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
     @step_clock.startup('texture export')
     def texdir(self, area):
@@ -1213,10 +1218,45 @@ class Models:
             open(rec['tmp'], 'wb').write(mdl)
             rec.update(doors=world_fit.doors(rec['wparts']), texdir=self.texdir(area))
             self.cache[key] = rec
-            # A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls.
-            for d in rec['doors']:
-                d['kind'] = wall_kind(d, self.aparts(rec))
+            self.door_kinds(rec)
         return self.cache[key]
+
+    def door_kinds(self, rec):
+        """A model whose doors are all called alike (Viridian's town002_00_doorway: Gym, Mart, Center and houses) is read by its walls."""
+        for d in rec['doors']:
+            d['kind'] = wall_kind(d, self.aparts(rec))
+
+    def doors_of(self, area, name, root):
+        """What `get` then `lighten` leave of a model for a stand-in candidate, made without keeping the model, its file or its pictures:
+        {'doors': the doors with their kinds, 'boxes': the boxes of its parts, None when it has no door}."""
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None)
+        rec.models = self
+        self.load(rec)
+        rec['doors'] = world_fit.doors(rec['wparts'])
+        self.door_kinds(rec)
+        return dict(doors=rec['doors'], boxes=self.boxes(rec) if rec['doors'] else None)
+
+    def stand_in(self, area, name, root):
+        """`get` for a model read only as a stand-in's door (candidates): when the door table was handed over, a record made from it, with
+        no model read; its file and pictures, and its vertices, are made when something asks for them (what a drawn building needs)."""
+        key = (area, name, root, None)
+        if self.handed is None or key in self.cache:
+            return self.get(area, name, root)
+        if key[:3] not in self.handed:
+            raise KeyError('the model %s/%s at %s is not in the door table handed over by this run' % (area, name, root))
+        h = self.handed[key[:3]]
+        rec = ModelRecord(area=area, name=name, root=root, lane_map=None, lane_log=print, lane=None, doors=h['doors'])
+        rec.models = self
+        if h['boxes'] is not None:
+            rec['boxes'] = h['boxes']
+        self.cache[key] = rec
+        return rec
+
+    def realise(self, rec):
+        """The file in the work folder and the pictures of a record made by stand_in, as `get` makes them."""
+        rec['tmp'] = os.path.join(self.work, rec['name'] + '.gfbmdl')
+        open(rec['tmp'], 'wb').write(self.load(rec))
+        rec['texdir'] = self.texdir(rec['area'])
 
     def load(self, rec):
         """Read a record's model from the game's file: its m, placed and wparts. Returns the model file's bytes."""
@@ -1291,7 +1331,7 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
             if (r['area'] in areas) == same:
                 ckey = (r['area'], r['model'], (r['root'][0], r['root'][1], SCALE))
                 fresh = ckey not in models.cache
-                rec = models.get(*ckey)
+                rec = models.stand_in(*ckey)
                 out += [(rec, d) for d in rec['doors'] if d['kind'] == kind and door_key(rec, d) not in owned]
                 if fresh:
                     # (A model of the table read here only for its doors: its vertices are let go and read again if it is drawn. Every
@@ -3279,6 +3319,31 @@ def add_roof_heights(out, mid):
     os.replace(path + '.part', path)
 
 
+DOOR_TABLE_ENV = 'FR3D_LETSGO_DOOR_TABLE'
+
+
+@step_clock.startup('door table')
+def door_table(models):
+    """The doors (with their kinds) and the boxes of every model of the world table, as a part process's `candidates` needs them:
+    {(area, model, root): Models.doors_of}. One model read at a time."""
+    keys = {(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows}
+    return {k: models.doors_of(*k) for k in sorted(keys)}
+
+
+def hand_over_doors(romfs, work, log=print):
+    """Once per run, before its part processes start: the door table is computed here and written to this run's work folder, and the
+    part processes (which inherit this environment) read it from there. Each part used to read every model of the table for it
+    (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
+    process's environment: no part reads a file an earlier run left."""
+    table = door_table(Models(romfs, work))
+    path = os.path.join(work, 'door-table.pickle')
+    door_table_file.write(path, table)
+    os.environ[DOOR_TABLE_ENV] = path
+    log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
+    log(step_clock.startup_line())
+    return path
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
@@ -3318,6 +3383,7 @@ def main(romfs, out, work, only=None, log=print):
         # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
         parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
         count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
+        hand_over_doors(romfs, work, log=log)
         if count <= 1:
             done = 0
             for part in parts:
@@ -3342,6 +3408,8 @@ def main(romfs, out, work, only=None, log=print):
         return
     maps = world()
     models = Models(romfs, work)
+    if os.environ.get(DOOR_TABLE_ENV):      # a part of a whole run: the door table its parent made (hand_over_doors)
+        models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV])
     path = os.path.join(out, 'scenery.json')
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
