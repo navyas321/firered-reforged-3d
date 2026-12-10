@@ -1696,8 +1696,7 @@ pub(super) fn camera(
         (battle_camera::holds_at_home(&args), battle_camera::pinned(&args))
     });
     // BATTLE CAMERA STATIC (BC-24): no arc, no paths; the camera stands at home as it did before the arc.
-    // Test-only probe (FR3D_SHOE_DETECTOR): a hidden run holds the camera at home (BC-7); the probe plays it as a player's game does.
-    let holds = (holds && std::env::var_os("FR3D_SHOE_DETECTOR").is_none()) || !director.player.battle_camera;
+    let holds = holds || !director.player.battle_camera;
     let people_n = if layout.pair { 3 } else { 2 };
     let people: Vec<Body> = (0..people_n).filter(|i| *i == 0 || heads.0[*i].is_some()).map(|i| Body::new(layout.person(i), trainer_height(heads.0[i]), Some(PERSON_RADIUS))).collect();
     let (win_w, win_h) = window_size();
@@ -1931,21 +1930,6 @@ pub(super) fn camera(
             boxes.join(" ")
         );
         let _ = out.flush();
-    }
-    // Test-only probe (FR3D_SHOE_DETECTOR, row battle-red-too-far-and-camera-static): while a move's look plays, every 10th frame says whether the
-    // move camera is held and what it is doing: the look, its path class, how far the path weighs, the shot, the eye and the point looked at.
-    if std::env::var_os("FR3D_SHOE_DETECTOR").is_some() {
-        static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        if let Some(l) = director.player.look.as_ref() {
-            let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            if n % 10 == 0 {
-                eprintln!(
-                    "[camera-probe] t {:.2} look {} t_in {:.2}/{:.2} holds {holds} pinned {:?} camera_dynamic {} scenes {:?} class {:?} move_k {:.3} shot {} side_k {:.3} eye {:.2},{:.2},{:.2} look_at {:.2},{:.2},{:.2}",
-                    time.elapsed_secs(), l.move_id, l.t, l.length, pin, director.player.battle_camera, director.player.battle_scenes, state.path.class, state.path.move_k,
-                    director.player.shot.is_some(), state.side_k, eye.x - STAGE.x, eye.y, eye.z - STAGE.z, look.x - STAGE.x, look.y, look.z - STAGE.z
-                );
-            }
-        }
     }
     *camera.0 = Transform::from_translation(world(eye)).looking_at(world(look), Vec3::Y);
     *camera.1 = Projection::Perspective(PerspectiveProjection { fov: FOV_Y_DEGREES.to_radians(), near: 0.05, far: 600., ..default() });
