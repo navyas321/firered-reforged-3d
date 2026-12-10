@@ -66,6 +66,7 @@ jobs:
       setup: ${{ steps.decide.outputs.setup }}
       package: ${{ steps.decide.outputs.package }}
       tools: ${{ steps.decide.outputs.tools }}
+      shaders: ${{ steps.decide.outputs.shaders }}
       reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
@@ -352,10 +353,14 @@ jobs:
           $package = (-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')
           $gameToo = (-not $everyday) -or ('${{ needs.decide.outputs.game }}' -ne 'false')
           $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
+          # The shader check (cargo feature shader-check: every shader of the game compiled as the game compiles it): an everyday pull request runs it only
+          # when it touches a shader or a Cargo file of the game (what_changed.py); every other build (a release pull request, a tag, a push to main, a run
+          # by hand) runs it. A push to next/** is lean and runs no test.
+          $shaders = (-not $everyday) -or ('${{ needs.decide.outputs.shaders }}' -ne 'false')
           # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
           # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
           $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
-          if ($lean) { $setup = $false; $package = $false; $tools = $false }
+          if ($lean) { $setup = $false; $package = $false; $tools = $false; $shaders = $false }
           # D-868: a release pull request whose tree a green full run already tested does not run the game's test suite again.
           $reuse = $release -and ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and "$env:GITHUB_HEAD_REF".StartsWith('release/') -and ('${{ needs.decide.outputs.reuse_game_tests }}' -eq 'true')
           $gameTests = (-not $lean) -and (-not $reuse)
@@ -368,6 +373,7 @@ jobs:
           "package=$("$package".ToLower())" >> $env:GITHUB_OUTPUT
           "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
+          "shaders=$("$shaders".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
           "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
           "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
@@ -491,7 +497,7 @@ jobs:
           # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
           $failed = $false
-          cargo clean --release -p firered-native-prototype
+          cargo clean --release -p firered-native-prototype -p fr3d-core
           if ($LASTEXITCODE) { $failed = $true }
           Push-Location ../installer
           cargo clean --release -p firered-setup
@@ -706,13 +712,23 @@ jobs:
 
       - name: Build and test the game (release)
         if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
-        run: ./tools/build.ps1 -Release -CI
+        run: ./tools/build.ps1 -Release -CI${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}
 
       # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
       # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
       - name: Build the game (release; its tests are not run in this check)
         if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' }}
         run: ./tools/build.ps1 -Release -CI -NoTests
+
+      # A release pull request that reuses a green run's tests (D-868) still runs the shader check: every release build does.
+      - name: The shaders of the game compile as the game compiles them (a release build that does not run the game's tests)
+        if: ${{ steps.version.outputs.shaders == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' }}
+        working-directory: rust-prototype
+        run: |
+          $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
+          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
+          cargo test --release --locked --features shader-check --bin firered-native-prototype shader_compile::
+          if ($LASTEXITCODE) { throw 'a shader of the game does not compile (rust-prototype/src/shader_compile.rs)' }
 
       - name: Every trainer battle ends (slow census, its own step; every trainer team under both presets, no window)
         if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
@@ -725,7 +741,7 @@ jobs:
 
       - name: Test the game (quick profile; an everyday pull request)
         if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' }}
-        run: ./tools/build.ps1 -CI -TestsOnly
+        run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}
 
       # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
       # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
