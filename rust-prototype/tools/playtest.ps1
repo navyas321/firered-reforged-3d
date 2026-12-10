@@ -108,7 +108,15 @@ $Folders = @('open', 'taken', 'fixed', 'closed')
 $LegSeconds = 840
 $RunTimeout = 1140
 $MaxLegRuns = 12
-$DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): the old default, tail-wt's output-smoke, has building boxes without a roof height,
+# so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
+function Get-AssetsDir {
+    if (-not $Assets) {
+        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the v0.19.4 install copy, FB\pt1\install-copy-0.19.4\FireRed Reforged 3D, read only, or the import output of the PR that ships new importer data). ' +
+            'There is no default: the old one, tail-wt\rust-prototype\output-smoke, has no roof heights and the game panics at models.rs:1968 on an outdoor map.')
+    }
+    $Assets
+}
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
@@ -229,8 +237,8 @@ function Use-Table([scriptblock]$Do) {
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-table')
     $got = $false
     try {
-        try { $got = $m.WaitOne(60000) } catch [System.Threading.AbandonedMutexException] { $got = $true }
-        if (-not $got) { throw 'playtest: the table was held by another process for a minute' }
+        # No time limit: a holder keeps the table for one read-and-save only, and a holder that dies releases it (an abandoned mutex is ours).
+        try { $got = $m.WaitOne() } catch [System.Threading.AbandonedMutexException] { $got = $true }
         $t = Read-Table
         Repair-Table $t
         Update-Starts $t
@@ -616,6 +624,9 @@ if ($RunOne) {
     $run = $null
     try {
         $args2 = @{ Mode = $s.mode; Arguments = @($s.arguments); TimeoutSeconds = [int]$s.timeout }
+        # The clock counts from the game's first life sign (it writes story-progress.json while it lives), not from the process start: a game that starts slowly on a loaded PC is not timed for its start.
+        # (A build from before this knob has a runner without it: it keeps its clock from the start.)
+        if ($s.mode -eq 'story-smoke' -and (Get-Command $s.runsmoke).Parameters.ContainsKey('ClockFromFile')) { $args2.ClockFromFile = 'story-progress.json' }
         if ($s.no_result) { $args2.NoResult = $true }
         if ($s.standin) {
             $shell = (Get-Command powershell.exe).Source
@@ -707,6 +718,17 @@ function Get-MissingAssets([string]$Dir) {
     }
     return @($paths.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ path = $_; line = $paths[$_] } })
 }
+# The lead's levels a run's walker reported in its Train act: story_smoke.rs notes "training on <map>: the lead is level N" in the run's error stream
+# (story-smoke-errors.log) once when the act's first step runs (the level the round began with) and again each time the level rises. In order.
+function Get-TrainLevels([string]$Dir) {
+    $p = Join-Path $Dir 'story-smoke-errors.log'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    $lv = @()
+    foreach ($line in [IO.File]::ReadLines($p)) {
+        if ((Get-Plain $line) -match 'training on \S+: the lead is level (\d+)\s*$') { $lv += [int]$Matches[1] }
+    }
+    return $lv
+}
 function Get-LogTail($Dir, $Result) {
     if ($Result -and $Result.PSObject.Properties['log'] -and @($Result.log).Count) { return @(@($Result.log) | Select-Object -Last 40) }
     $p = Join-Path $Dir 'story-smoke-errors.log'
@@ -739,7 +761,7 @@ function New-LostFault($Dir, $Lost, [string]$Map, $Cell, [string]$Beat, [string]
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
     $dir = $Job.dir
-    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beats = @(); ending = $null; extras = @(); leg_cut = $false
+    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beat_maps = @{}; beats = @(); ending = $null; extras = @(); leg_cut = $false
                      reached_end = $false; end_state = $null; resume_state = $null; progress = $null; assets = @(); commit = $Job.commit }
     $run = Read-Json (Join-Path $dir 'playtest-run.json')
     if ($null -eq $run) { $o.env_fault = 'the child of this game left no playtest-run.json'; return [pscustomobject]$o }
@@ -755,6 +777,9 @@ function Get-RunOutcome($Job) {
     if ($res) {
         $o.beats = @($res.beats)
         $o.reached = @(@($res.reached) | ForEach-Object { "$($_.beat)" })
+        # The map each beat's picture was taken on: the run's own result lists it with the beat (reached: beat, frame, map). The still of a beat is
+        # listed with that map, not with the map the leg stood on when the round ended.
+        foreach ($rb in @($res.reached)) { if ($rb.beat -and $rb.map) { $o.beat_maps["$($rb.beat)"] = "$($rb.map)" } }
         $o.leg_cut = [bool]$res.leg
         if ($res.commit) { $o.commit = "$($res.commit)" }
     }
@@ -904,20 +929,21 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
 # when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
 function Get-PreflightBuilds {
-    $assetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
     $buildExe = ''; $why = ''
     try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
-    $own = [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = $assetsDir; who = 'the build'; why = $why }
-    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @($own) }
-    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; $own.who = "the round's build"; return @($own) }
+    # The assets folder is asked for only where a game is played on this build (Get-AssetsDir stops by name without -Assets): a command that
+    # plays no game and reads no assets (a cargo-test check, a round with -NoLegs or no -Exe) is not refused for lacking them; a foot-slide check measures the made models in assets/models and names the folder.
+    $make = { param([string]$who) [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = (Get-AssetsDir); who = $who; why = $why } }
+    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @(& $make 'the build') }
+    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; return @(& $make "the round's build") }
     if ($Check -or $Prove) {
         $route = @(Get-Route)
         $f = $null
         $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
         $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
-        if ($Prove -and $f -and -not $checks.Count) { $own.who = "the proof of $Id"; return @($own) }
-        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @($own) }
+        if ($Prove -and $f -and -not $checks.Count) { return @(& $make "the proof of $Id") }
+        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @(& $make 'the build') }
     }
     return @()
 }
@@ -1019,7 +1045,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $timeout = if ($rec.PSObject.Properties['replay_timeout_seconds'] -and $rec.replay_timeout_seconds) { [int]$rec.replay_timeout_seconds } else { 0 }
             $jobs += (New-Job @{ kind = 'prove'; leg = $rec.leg; record = $rec.id; name = "prove-$($rec.id)"; run_id = "prove-$($rec.id)"; start_state = $start; after = $after
                 end = $rr.end; start_made = [bool]$rec.start_made; next_beat = "$($rec.next_beat)"; probe_seconds = $timeout; wait_file = $w.FullName
-                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { $script:AssetsDir }) })
+                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { Get-AssetsDir }) })
         }
     }
     # 2. A probe: a game stopped on purpose, one place.
@@ -1190,15 +1216,22 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $beats = @($Oc.beats)
     $map = ''
     if ($Oc.ending -and $Oc.ending.map) { $map = "$($Oc.ending.map)" } elseif ($Oc.progress) { $map = "$(Pick $Oc.progress @('map') '')" }
+    $beatMaps = if ($Oc.PSObject.Properties['beat_maps']) { $Oc.beat_maps } else { @{} }
     $rows = @()
     foreach ($f in $files) {
         $beat = ''
-        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') { $ix = [int]$Matches[1] - 1; if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" } }
+        $at = $map   # the map the picture was taken on: the ending's for the stopped picture and the rest; a beat picture's own below
+        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') {
+            $ix = [int]$Matches[1] - 1
+            if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" }
+            # A beat picture is taken when the beat is reached: the map of that moment is the one the result lists for the beat (none listed: none said).
+            $at = if ($beat -and $beatMaps.ContainsKey($beat)) { "$($beatMaps[$beat])" } else { '' }
+        }
         elseif ($Oc.ending) { $beat = "$($Oc.ending.beat)" }
         $name = "$rid`__$($job.run_id)`__$($f.Name)"
         $to = Join-Path $dest $name
         if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to }
-        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $map; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
+        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $at; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
     }
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
@@ -1431,9 +1464,15 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
         Set-Prop $Row 'resume_progress' $endProg
         $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        # A round inside the walker's Train act (its act text is Train(...)) moves by level: the lead's level at the round's end above the one it began
+        # with is progress (the walker trains in grass and adds no beat); a Train round that gained none is the bug, and its record says so.
+        $inTrain = ("$(Get-ActWord $Oc.progress)" -match '^Train\(')
+        $trainLevels = @(Get-TrainLevels $Job.dir)
+        if ($inTrain -and $trainLevels.Count -and $trainLevels[-1] -gt $trainLevels[0]) { $moved = $true }
         if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
-            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
+            $timeoutText = if ($inTrain) { "a Train round of $LegSeconds s from ""$($Job.after)"" gained no level (the lead stayed at level $(if ($trainLevels.Count) { $trainLevels[-1] } else { 'unknown: the walker reported none' }))" } else { "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg" }
+            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = $timeoutText; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
                 path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @(Get-LogTail $Job.dir $Oc.result) }
             $r = Add-Fault $f @{ leg = $Job.leg; commit = $Oc.commit; run_dir = $Job.dir; state_before = $Job.start_state; after = $Job.after; start_made = $Job.start_made; next_beat = '' }
@@ -1509,13 +1548,33 @@ function Write-ReadList {
     Save-Json $listPath @($rows) 6
     Say "read-list: $(@($rows).Count) pictures ($(@($rows | Where-Object { -not $_.read }).Count) not read yet) in $listPath"
 }
+# The first life sign of the game a started job runs: its run folder holds a story-progress.json written after the job began (the same signal as
+# run-smoke's -ClockFromFile), or the job has ended without one (a game that died first leaves the wait; the job's own result says why). The wait has
+# no time limit: it is bounded by the job, which ends when its game does. Returns $true for a life sign, $false for a job that ended without one.
+function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
+    $life = Join-Path $Dir 'story-progress.json'
+    $script:LifeSignAt = $null
+    while ($true) {
+        # The write time compared is kept in $script:LifeSignAt, the one value the round's log line prints (no second read of the file).
+        $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+        if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+        if ($Job.State -in 'Completed', 'Failed', 'Stopped') {
+            $at = if (Test-Path -LiteralPath $life) { (Get-Item -LiteralPath $life).LastWriteTimeUtc } else { $null }
+            if ($null -ne $at -and $at -ge $Since.ToUniversalTime()) { $script:LifeSignAt = $at; return $true }
+            return $false
+        }
+        $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
+    }
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
     $script:ProbeRound = [bool]$Probe
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $script:RoundExe = $null
     try { $script:RoundExe = Get-ExePath } catch { }
+    # Legs are played only with an exe and without -NoLegs: a round that plays none (only waiting proofs, which name their own folder or are given
+    # one below) never reads the round's assets and is not refused for lacking them.
+    $script:AssetsDir = if ($NoLegs -or -not $script:RoundExe) { "$Assets" } else { Get-AssetsDir }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
@@ -1544,8 +1603,12 @@ function Invoke-Round {
                 $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
                 if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
                 if ($i -gt 0) {
-                    Start-Sleep -Seconds 8
-                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
+                    # The first game holds its memory only once it lives: this job starts, and its free-memory check runs, after the first game's first
+                    # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
+                    $prev = $started[$started.Count - 1]
+                    $seen = Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since
+                    Say ("round: {0} {1}{2}; {3} starts now" -f $prev.spec.run_id, $(if ($seen) { 'showed its first life sign' } else { 'ended without a life sign' }), $(if ($seen) { ", the story-progress.json write time the gate compared: {0:HH:mm:ss.fff}" -f $script:LifeSignAt.ToLocalTime() } else { '' }), $j.run_id)
+                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
                 }
@@ -1557,8 +1620,9 @@ function Invoke-Round {
                 }
                 $specFile = Join-Path (Join-Path $PT '.tmp') ("spec-{0}.json" -f ($j.name))
                 Save-Json $specFile $specObj 6
+                $since = Get-Date
                 $job = Start-Job -ScriptBlock { param($self, $spec) & $self -RunOne -Spec $spec } -ArgumentList $PSCommandPath, $specFile
-                $started += [pscustomobject]@{ job = $job; spec = $j }
+                $started += [pscustomobject]@{ job = $job; spec = $j; since = $since }
                 $i++
             } catch {
                 $refused += [pscustomobject]@{ job = $j; why = "$($_.Exception.Message)" }
@@ -1756,8 +1820,9 @@ function Invoke-Close {
 # A check's record: the check is played again on the given build; no fault of that signature = fixed.
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+    # A cargo-test check reads no assets; a foot-slide check plays no game but measures the made models in assets/models, so it names the folder too.
+    $script:AssetsDir = if ($isTest -and "$(Pick $Rr.raw @('kind_of_run') 'smoke')" -ne 'foot-slide') { "$Assets" } else { Get-AssetsDir }
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
     $ranOn = ''
@@ -1968,7 +2033,7 @@ function Invoke-SeedsCommand {
     $ids = @(); if ($json.PSObject.Properties['seeds']) { $ids = @($json.seeds | ForEach-Object { "$($_.id)" }) }
     if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
     if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
@@ -2089,7 +2154,7 @@ function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get
 # The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
 function Invoke-TourCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
@@ -2190,7 +2255,7 @@ function Invoke-TourBatchChild {
     if (-not $b) { throw "tour: no batch $BatchNo in $PlanDir\plan.json" }
     # Two -Tour starts at once: a batch that already has its result is not made again.
     if (-not @(Get-MissingTourBatches $PlanDir $plan | Where-Object { [int]$_.n -eq $BatchNo }).Count) { Say "tour $($b.name): it has a result already; nothing to do"; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
@@ -2262,7 +2327,7 @@ function Invoke-TourBatchChild {
 # two seas, F walkable with the game's fall-back ground.
 function Invoke-CensusCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
@@ -2379,7 +2444,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $hold = Enter-PcLock -Slot heavy -Job "playtest skip $Leg"
@@ -2557,12 +2622,6 @@ function Invoke-OneCheck($Rr, $Build) {
     # Nothing an earlier run of this check left is read as this run's: its logs go aside first (a run refused before the game starts writes none).
     Move-OldRunLogs $dir @("$mode.log", "$mode-errors.log")
     $assetsForRun = "$($Build.assets)"
-    # A check that is about an install's own files (C18: the owner's bicycle) runs only on the assets it is given (-Assets, an install copy
-    # made from a published Setup), never on the builders' import the runner takes by default.
-    if ([bool](Pick $raw @('needs_assets') $false) -and -not $Assets) {
-        foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
-        return @{ verdict = "${cid}: NOT A RESULT, this check runs only on an install copy: give -Assets <the copy's folder holding assets>"; record = ''; passed = $false; env_fault = $true }
-    }
     # A paired check (D-824, C13): the build players have (-BaseCi, its worktree -BaseWt) walks the same smoke first, on the same assets,
     # with its own data and its own run-smoke (its shaders); the verdict is the pair's (tools\stutter_paired.py), not the smoke's own rule.
     $paired = [bool](Pick $raw @('paired') $false)
@@ -2628,8 +2687,8 @@ function Invoke-Check {
     Invoke-Init
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # The assets folder is asked for only by a check that plays the game (below): a cargo-test check reads none (a foot-slide check measures the made models in assets/models: it names the folder).
+    $build = [pscustomobject]@{ exe = ''; assets = ''; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }
@@ -2648,8 +2707,11 @@ function Invoke-Check {
                 Say "${cid}: NOT A RESULT, $($_.Exception.Message)"
                 continue
             }
+            if ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -eq 'foot-slide') { $script:AssetsDir = Get-AssetsDir; $build.assets = $script:AssetsDir }   # it measures the made models in assets/models
         } else {
             $build.exe = (Get-ExePath)
+            $script:AssetsDir = Get-AssetsDir
+            $build.assets = $script:AssetsDir
             $build.commit = Get-BuildStamp $build.exe
         }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
