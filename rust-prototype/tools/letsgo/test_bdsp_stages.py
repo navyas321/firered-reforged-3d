@@ -89,6 +89,90 @@ def test_a_missing_attack_column_is_an_error_not_a_motion_without_a_hit():
     assert 'Peck' in str(e.value)
 
 
+def test_a_timing_column_that_holds_no_number_is_an_error_not_a_motion_without_a_hit():
+    for bad in ('12', None, '', True):
+        with pytest.raises(st.TableError) as e:
+            st.hit_frames([timing(152, Kick=bad)])
+        assert 'Kick' in str(e.value) and 'not a number' in str(e.value)
+    assert st.hit_frames([timing(152, Kick=-1, Peck=0)]) == {(152, 0, 0): {'peck': 0}}, 'a negative number is no hit; a zero is one'
+
+
+def test_a_kind_the_tables_do_not_hold_leaves_no_files_and_keeps_no_older_entry_of_it(tmp_path):
+    """The tables are checked before a kind's files are written: a kind with no hit row fails with its folder never made, and the manifest of an
+    earlier run keeps no entry whose files this run changed (a rerun into the same folder never meets a sha256 that is another run's)."""
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    bu.read_motion_timing = lambda romfs: [timing(153, 0, Buturi01=7)]
+    cat = [info(row(152)), info(row(152, 0, 0, 1)), info(row(153)), info(row(153, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152, 153], cat, bu, NO_BALLS) == 1
+    failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
+    assert 'bd0152' in failed and 'bd0153' not in failed
+    assert not (tmp_path / 'models' / 'bd0152').exists(), 'a kind the tables fail has no folder and no .glb written'
+    assert (tmp_path / 'models' / 'bd0153').is_dir()
+
+
+def test_a_kind_whose_height_cannot_be_measured_leaves_no_files_beside_an_older_entry(tmp_path, monkeypatch):
+    """Nothing that can fail a kind comes after its files are on disk: the measure runs on a scratch copy, so a kind it fails has no folder
+    (and an older run's manifest entry of it is never beside this run's files)."""
+    def broken(path, clip='Idle'):
+        raise bm.MeasureError('%s has no Idle clip' % path)
+    monkeypatch.setattr(bm, 'own_height', broken)
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
+    failed = json.loads((tmp_path / 'bdsp-report.json').read_text())['failed']
+    assert 'MeasureError' in failed['bd0152']
+    assert not (tmp_path / 'models' / 'bd0152').exists()
+
+
+def test_a_write_that_fails_halfway_leaves_the_old_folder_byte_for_byte(tmp_path):
+    folder = tmp_path / 'models' / 'bd0152'
+    folder.mkdir(parents=True)
+    (folder / 'bd0152.glb').write_bytes(b'old normal')
+    (folder / 'bd0152_rare.glb').write_bytes(b'old shiny')
+    with pytest.raises(TypeError):      # the second file's data is no bytes: the write of it fails after the first was written
+        st.put_folder(str(folder), {'bd0152.glb': b'new normal', 'bd0152_rare.glb': 'not bytes'})
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152'], 'no scratch folder is left beside it'
+    assert (folder / 'bd0152.glb').read_bytes() == b'old normal' and (folder / 'bd0152_rare.glb').read_bytes() == b'old shiny'
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb', 'bd0152_rare.glb']
+    st.put_folder(str(folder), {'bd0152.glb': b'new normal'})
+    assert [(p.name, p.read_bytes()) for p in folder.iterdir()] == [('bd0152.glb', b'new normal')], 'a look this run drops is gone'
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
+
+
+def test_a_run_that_died_between_the_two_moves_leaves_the_old_folder_to_be_put_back(tmp_path):
+    folder = tmp_path / 'models' / 'bd0152'
+    (tmp_path / 'models' / 'bd0152.old').mkdir(parents=True)
+    (tmp_path / 'models' / 'bd0152.old' / 'bd0152.glb').write_bytes(b'only copy')
+    with pytest.raises(TypeError):
+        st.put_folder(str(folder), {'bd0152.glb': 'not bytes'})
+    assert (folder / 'bd0152.glb').read_bytes() == b'only copy', 'the failing kind keeps the old folder'
+    assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
+
+
+def test_a_kind_that_fails_early_still_gets_the_folder_a_killed_run_left_as_old_back(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    bu.read_motion_timing = lambda romfs: [timing(153, 0, Buturi01=7)]      # no hit row for 152: it fails its table check
+    (tmp_path / 'models' / 'bd0152.old').mkdir(parents=True)
+    (tmp_path / 'models' / 'bd0152.old' / 'bd0152.glb').write_bytes(b'only copy')
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
+    assert (tmp_path / 'models' / 'bd0152' / 'bd0152.glb').read_bytes() == b'only copy'
+    assert not (tmp_path / 'models' / 'bd0152.old').exists()
+
+
+def test_a_look_an_earlier_run_made_and_this_run_drops_is_not_there_after_the_run(tmp_path):
+    other = tr.tiny_png()[:-12] + b'\x00' * 12
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    bu = made_up_bu(lambda r: other if r['Rare'] else tr.tiny_png())
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 0
+    folder = tmp_path / 'models' / 'bd0152'
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb', 'bd0152_shiny.glb'], 'the first run made a shiny look'
+    bu = made_up_bu(lambda r: tr.tiny_png())      # now the shiny picture equals the normal one: the look is dropped
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 0
+    assert sorted(p.name for p in folder.iterdir()) == ['bd0152.glb'], 'the dropped shiny look is not left behind'
+    assert sorted(p.name for p in folder.parent.iterdir() if p.is_dir()) == ['bd0152']
+
+
 def test_a_clip_speed_the_importer_could_not_measure_is_an_error():
     v = st.choose_variants([row(152)])[0]
     with pytest.raises(KeyError):

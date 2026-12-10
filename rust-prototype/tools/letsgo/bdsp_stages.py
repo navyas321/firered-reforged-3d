@@ -15,6 +15,7 @@ Stages:
 import hashlib
 import json
 import os
+import shutil
 
 import bdsp_reader as br
 
@@ -201,7 +202,10 @@ def hit_frames(rows):
         frames = {}
         for col in TIMING_MOTIONS:
             v = field(r, col, 'MotionTimingData')      # a renamed or absent column is an error, not a motion without a hit
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0:
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                # a column that holds no number (a text, an empty cell) is a table that was not read right, not a motion without a hit
+                raise TableError('MotionTimingData: %s of MonsNo %s FormNo %s Sex %s holds %r, not a number' % (col, r['MonsNo'], r['FormNo'], r['Sex'], v))
+            if v >= 0:
                 frames[col.lower()] = int(v)
         if frames:
             out[(int(r['MonsNo']), int(r['FormNo']), int(r['Sex']))] = frames
@@ -279,6 +283,43 @@ def merge_manifest(manifest, entries):
     keys = {e['key'] for e in entries}
     kept = [e for e in manifest if e['key'] not in keys]
     return kept + sorted(entries, key=lambda e: e['key'])
+
+
+def restore_folder(folder):
+    """An earlier run that died between put_folder's two moves left the kind's folder missing and its old one as `<folder>.old`: the only copy, put back.
+    The import does this for every kind before anything can fail it."""
+    old = folder + '.old'
+    if not os.path.isdir(folder) and os.path.isdir(old):
+        os.replace(old, folder)
+
+
+def put_folder(folder, files):
+    """Puts a kind's files {name: bytes} in `folder` whole: they are written into a folder of their own beside it (`<folder>.new`) and that is moved into
+    the place only when every file is written. A write that fails leaves the old folder as it was; a look an earlier run made and this run drops
+    is not there after (the old folder is replaced, not added to)."""
+    new, old = folder + '.new', folder + '.old'
+    restore_folder(folder)
+    for stale in (new, old):
+        if os.path.isdir(stale):
+            shutil.rmtree(stale)
+    os.makedirs(new)
+    try:
+        for name, data in files.items():
+            with open(os.path.join(new, name), 'wb') as f:
+                f.write(data)
+    except BaseException:
+        shutil.rmtree(new, ignore_errors=True)
+        raise
+    if os.path.isdir(folder):
+        os.replace(folder, old)
+    try:
+        os.replace(new, folder)
+    except BaseException:
+        if os.path.isdir(old):
+            os.replace(old, folder)
+        raise
+    if os.path.isdir(old):
+        shutil.rmtree(old)
 
 
 def dumps(manifest):
