@@ -214,12 +214,12 @@ mod boulder_tests {
 
     /// Mt. Ember's exterior (data/maps/MtEmber_Exterior: five boulders, six rocks for ROCK SMASH and three item balls, which are picked up and so gone): from the
     /// way in at Kindle Road every exit on the lower half of the mountain is open, and from the Summit Path's way out the Summit's. The Rocket grunts of the Ruby Path's
-    /// mouth (FLAG_HIDE_MT_EMBER_EXTERIOR_ROCKETS) are the story's: the mouth (42,39) is a wall until the story's script opens it, when the grunts are gone, and it is
-    /// reached from the cell beside it. The two halves are not joined by this map: that way is through the Summit Path (the next test).
+    /// mouth (FLAG_HIDE_MT_EMBER_EXTERIOR_ROCKETS) are the story's and the game's world leaves them out (it holds the objects always there): the mouth (42,39) is a wall until
+    /// the story's script opens it, when the grunts are gone, and it is reached from the cell beside it. The two halves are not joined by this map: that way is through the Summit Path (the next test).
     #[test]
     fn mt_embers_exterior_has_a_way_to_each_exit_by_pushes_smashes_and_pickups() {
         let world = world();
-        let f = Floor::new(&world, "mt_ember_exterior").without_the_objects_hidden_by("FLAG_HIDE_MT_EMBER_EXTERIOR_ROCKETS");
+        let f = Floor::new(&world, "mt_ember_exterior");
         assert_eq!((f.boulder_count(), f.breakable_count()), (5, 9), "five boulders; six rocks and three item balls");
         let (kindle, kindle_2, summit_path, summit_path_out, summit, ruby_path) = (Cell(28, 48), Cell(29, 48), Cell(14, 24), Cell(39, 19), Cell(29, 7), Cell(42, 39));
         for at in [kindle, kindle_2, summit_path, summit_path_out, summit, ruby_path] {
@@ -249,7 +249,7 @@ mod boulder_tests {
             ("mt_ember_exterior", Cell(39, 19), Cell(29, 7)),
         ];
         for (i, (floor, way_in, exit)) in legs.iter().enumerate() {
-            let f = Floor::new(&world, floor).without_the_objects_hidden_by("FLAG_HIDE_MT_EMBER_EXTERIOR_ROCKETS");
+            let f = Floor::new(&world, floor);
             assert!(pushes_to_exit(&world, &f, floor, *way_in, *exit).is_some(), "{floor}: the warp at {exit:?} cannot be reached from the way in {way_in:?}");
             let warp = f.map().warps.iter().find(|w| w.at == *exit).unwrap_or_else(|| panic!("{floor}: no warp at {exit:?}"));
             match legs.get(i + 1) {

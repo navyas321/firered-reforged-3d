@@ -46,17 +46,16 @@ impl Floor {
             boulders.push((Cell(at[0].as_i64().unwrap() as i32, at[1].as_i64().unwrap() as i32), o["elevation"].as_u64().unwrap() as u8));
         }
         m.npcs.retain(|n| n.script != "EventScript_StrengthBoulder");
-        let clearable = |n: &Npc| n.script == "EventScript_RockSmash" || n.script == "EventScript_CutTree" || n.graphics == "OBJ_EVENT_GFX_ITEM_BALL";
-        let breakable: Vec<(Cell, u8)> = m.npcs.iter().filter(|n| clearable(n)).map(|n| (n.at, n.elevation)).collect();
-        m.npcs.retain(|n| !clearable(n));
+        // Every rock, tree and item ball of the table, too (the rocks carry a temporary flag and the items a hiding flag, so the world leaves them out like the
+        // objects a story event brings: at the player's arrival they are there).
+        let clearable = |o: &serde_json::Value| matches!(o["script"].as_str(), Some("EventScript_RockSmash" | "EventScript_CutTree")) || o["graphics"] == "OBJ_EVENT_GFX_ITEM_BALL";
+        let mut breakable = Vec::new();
+        for o in mine["npcs"].as_array().unwrap().iter().filter(|o| clearable(o)) {
+            let at = &o["at"];
+            breakable.push((Cell(at[0].as_i64().unwrap() as i32, at[1].as_i64().unwrap() as i32), o["elevation"].as_u64().unwrap() as u8));
+        }
+        m.npcs.retain(|n| !(n.script == "EventScript_RockSmash" || n.script == "EventScript_CutTree" || n.graphics == "OBJ_EVENT_GFX_ITEM_BALL"));
         Floor { id: id.into(), world: w, boulders, forbid: Vec::new(), breakable }
-    }
-    /// The floor as it is once the story has hidden every object whose hiding flag is `flag` (the people a story event brings and sends away again,
-    /// such as the Rocket grunts at Mt. Ember's cave): they are not in the way.
-    pub fn without_the_objects_hidden_by(mut self, flag: &str) -> Self {
-        let id = self.id.clone();
-        self.world.maps.iter_mut().find(|m| m.id == id).unwrap().npcs.retain(|n| n.flag != flag);
-        self
     }
     pub fn forbidding(mut self, cells: Vec<Cell>) -> Self {
         self.forbid = cells;
