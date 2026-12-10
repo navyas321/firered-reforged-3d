@@ -13,20 +13,25 @@ use firered_native_prototype::{
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
 /// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
-/// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
-/// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
-/// It never fails: a healing problem is returned for the text box, and the player is still moved.
+/// money by FireRed's rule, the team healed, the player moved to the last place they healed
+/// through Simulation::place, and FireRed's two lines.
+/// A healing problem is returned for the text box, and the player is still moved. A respawn place that
+/// is not loaded is returned the same way, as the only page, and nothing is moved, healed or charged.
 pub(super) fn white_out(
     simulation: &mut Simulation,
     state: &mut firered_native_prototype::core::State,
     data: &firered_native_prototype::core::Data,
     field: &mut Field,
 ) -> (Vec<String>, Option<String>) {
+    // The place first: a heal location whose map is not loaded stops here by name; nothing is moved, healed or charged.
+    let (map, cell) = match simulation.world.respawn(state.respawn) {
+        Ok(place) => place,
+        Err(e) => return (vec![e.clone()], Some(e)),
+    };
     let (loss, problem) = match state.whiteout(data) {
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
-    let (map, cell) = simulation.world.respawn(state.respawn);
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
@@ -6304,7 +6309,7 @@ pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Res
 pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<(), String> {
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
     // Free movement (the default) and grid movement, each for a Pokemon Center, home, a place this
-    // game does not have yet (Cinnabar) and an unknown index.
+    // game does not have yet (Cinnabar: the named error, no move) and an unknown index (the same).
     for (respawn, free_active) in [2u16, 1, 9, 99].into_iter().flat_map(|r| [(r, true), (r, false)]) {
         let mut game = Game::new(world, "route1");
         game.map = "route1".into();
@@ -6335,7 +6340,20 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
             let Session { data, state, .. } = &mut session;
             white_out(&mut simulation, state, data, &mut field)
         };
-        let (map, cell) = world.respawn(respawn);
+        let (map, cell) = match world.respawn(respawn) {
+            Ok(place) => place,
+            Err(e) => {
+                // A place the game does not have: the named error, and the player stays on Route 1, unhealed.
+                let g = &simulation.game;
+                if problem.as_deref() != Some(e.as_str()) || pages != vec![e.clone()] || g.map != "route1" || g.position != Cell(12, 30) {
+                    return Err(format!("whiteout {respawn}: expected the error {e:?} and no move, got {problem:?} at {} {:?}", g.map, g.position));
+                }
+                if session.state.party.iter().all(|m| m.hp != 0) {
+                    return Err(format!("whiteout {respawn}: the team was healed although the whiteout stopped"));
+                }
+                continue;
+            }
+        };
         let g = &simulation.game;
         if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
