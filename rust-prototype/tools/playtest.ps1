@@ -917,15 +917,23 @@ function Get-RunOutcome($Job) {
 
 # ---------------------------------------------------------------- preflight
 
-# The recipes table the exe carries (imports.rs: RECIPES = include_str!("../../installer/recipes.json")): a clean stamp is a commit, so the
-# table is that commit's installer\recipes.json, read from the worktree's repository at the stamp (never the worktree's file as it is now).
+# The recipes table the exe carries (lib.rs RECIPES, imports.rs): the join of installer\recipes that the build made (D-1039; no joined file is in a
+# commit). A clean stamp is a commit, so the table is the join of that commit's row files by that commit's own tools\join_recipes.py, taken out of
+# the worktree's repository at the stamp into a folder of its own (never the worktree's files as they are now). $null when the commit lacks them.
 function Get-ExeRecipes([string]$WtPath, [string]$Stamp) {
-    $keep = [Console]::OutputEncoding
-    [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
-    try { $text = (& git -C $WtPath show "${Stamp}:installer/recipes.json" 2>$null | Out-String); $ok = ($LASTEXITCODE -eq 0) }
-    finally { [Console]::OutputEncoding = $keep }
-    if (-not $ok -or -not $text.Trim()) { return $null }
-    try { return (ConvertFrom-Json $text) } catch { return $null }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ("exe-recipes-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force $tmp | Out-Null
+    try {
+        $zip = Join-Path $tmp 'tree.zip'
+        & git -C $WtPath archive --format=zip -o $zip $Stamp installer/recipes tools/join_recipes.py 2>$null
+        if ($LASTEXITCODE -ne 0) { return $null }
+        Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $tmp 'tree')
+        $out = Join-Path $tmp 'recipes.json'
+        & python (Join-Path $tmp 'tree\tools\join_recipes.py') --out $out 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $out)) { return $null }
+        try { return (ConvertFrom-Json ([IO.File]::ReadAllText($out, (New-Object Text.UTF8Encoding($false))))) } catch { return $null }
+    }
+    finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 }
 # The gains the game itself would say the import lacks: imports.rs still_missing_of, line for line. A group with no import.json, or a note
 # from a newer table (a recipe number past the last `was`, or a row this table does not list), says nothing; a row the import does not hold
@@ -971,7 +979,7 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
     if (-not (Test-Path -LiteralPath $assetsRoot -PathType Container)) { $misses += "${Who}: the import is not at ${assetsRoot}: give -Assets <a full install copy>, never a part of one" }
     elseif ($clean) {
         $table = Get-ExeRecipes $WtPath $stamp
-        if (-not $table) { $misses += "${Who}: the exe's commit $stamp (its installer\recipes.json) is not in the repository of ${WtPath}: -Wt must be the worktree the exe was built from" }
+        if (-not $table) { $misses += "${Who}: the exe's commit $stamp (its installer\recipes) is not in the repository of ${WtPath}: -Wt must be the worktree the exe was built from" }
         else {
             $groups = @(@($table.recipes) | Where-Object { $_.folder -and (Test-Path -LiteralPath (Join-Path (Join-Path $assetsRoot ("$($_.folder)" -replace '^assets/', '')) 'import.json')) })
             if (-not $groups.Count) { $misses += "${Who}: no import.json of any recipe group under ${assetsRoot}: it is not an install copy; give -Assets <a full install copy>" }
