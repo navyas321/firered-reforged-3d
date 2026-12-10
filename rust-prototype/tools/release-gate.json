@@ -1,0 +1,10 @@
+{
+ "_comment": "The release gate's fixed short list (row release-gate-launches-the-built-game, D-925). tools/release-gate.ps1 tours these maps and plays this one battle on the release's own built game and the proof copy; the fail rule is tools/release_gate_scan.py. Change the list here, nowhere else. A map name the game lacks stops the gate.",
+ "tour_maps": ["rival_home", "route4", "mt_moon_1f", "pallet"],
+ "battle": {
+  "smoke": "battle-flow-smoke",
+  "case": "sleep",
+  "timeout_seconds": 600,
+  "note": "the case that draws both battlers (the lead and the foe, asleep) in one picture; chosen from battle-flow-smoke's by name, its time is measured by the gate's first run"
+ }
+}

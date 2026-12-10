@@ -1451,6 +1451,9 @@ function Write-ReadList {
         } elseif ($name -match '__story-\d+[.]png$') {
             $kind = 'still'
             $expect = "Leg $leg at the beat '$beat' on $($m.map): the place and scene that beat names, drawn whole and right (ground, buildings, people, water, the player standing on a walkable cell)."
+        } elseif ($leg -like 'release-*') {
+            $kind = 'still'
+            $expect = "A release gate still ($leg, tools\release-gate.ps1), $name: the place or battle it names, drawn whole and right on the proof copy: ground, buildings, people, both battlers of a battle; Let's Go models drawn, no black, flat or missing parts."
         } elseif ($leg -eq 'C17') {
             $kind = 'still'
             $expect = "A trainer's walk-up or battle opening (BEN, Route 3): the trainer and the player only; no shoes or feet of another character model standing beside or inside either."
