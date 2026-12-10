@@ -783,8 +783,6 @@ Check ($msg -eq '' -and @(Get-Content -Raw $smIdx | ConvertFrom-Json).Count -eq 
 $ptText = Get-Content -Raw (Join-Path $PSScriptRoot 'playtest.ps1')
 $rsText = Get-Content -Raw (Join-Path $PSScriptRoot 'run-smoke.ps1')
 Check ($ptText -notmatch 'WaitOne\((?!\s*0?\s*\))' -and $rsText -notmatch 'WaitOne\((?!\s*0?\s*\))') 'no mutex is waited for with a time limit'
-if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
-Write-Output 'test-playtest: all passed'
 # row playtest-gate-held-until-first-life-sign: a round starts its second job only after the first game's first life sign (story-progress.json written
 # after the job began), not after a pause by the clock. The real function is read out of playtest.ps1 and run on made jobs: it returns at the life sign
 # while the job still runs; a file older than the job's start is no sign; a job that ends without a sign leaves the wait with false.
@@ -811,5 +809,7 @@ $lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
 Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
 Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
 
+if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
+Write-Output 'test-playtest: all passed'
 # The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
 exit 0

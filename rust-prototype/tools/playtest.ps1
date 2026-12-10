@@ -1519,7 +1519,7 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
     $life = Join-Path $Dir 'story-progress.json'
     while ($true) {
         if ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) { return $true }
-        if ($Job.State -ne 'Running') { return ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) }
+        if ($Job.State -in 'Completed', 'Failed', 'Stopped') { return ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) }
         $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
     }
 }
