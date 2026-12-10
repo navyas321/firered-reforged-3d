@@ -1178,6 +1178,10 @@ pub(super) struct RoomLook {
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
     pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
+    /// room-wall-corner-posts (D-1008): where Let's Go's own pillar parts stand (the room import's `pillars`). The game draws a trim post at
+    /// each and none at the ends of the wall's runs; empty (a room made before the import recorded them, or a model with no pillar part): the
+    /// wall's run ends are drawn as before.
+    pub pillars: Vec<firered_native_prototype::rooms::Pillar>,
 }
 /// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
 /// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
@@ -1410,7 +1414,21 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill });
+        let pillars = r["pillars"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| {
+                let n = |v: &serde_json::Value| v.as_f64().map(|x| x as f32);
+                Some(firered_native_prototype::rooms::Pillar {
+                    part: p["part"].as_str()?.to_string(),
+                    at: [n(&p["at"][0])?, n(&p["at"][1])?],
+                    size: [n(&p["size"][0])?, n(&p["size"][1])?, n(&p["size"][2])?],
+                    room: [n(&p["room"][0])?, n(&p["room"][1])?],
+                })
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill, pillars });
     }
     out
 }
@@ -3826,7 +3844,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), pillars: Vec::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
