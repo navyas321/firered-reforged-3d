@@ -2502,17 +2502,14 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
-/// The item PC's quantity box says "<question>  ×NN" (item_pc_show): the pages with the page `index` cut to the question, the question and the
-/// amount (with its separator). `asking` false: the page whole and no amount.
-fn item_pc_keyed(pages: &[String], index: usize, page: &str, asking: bool) -> (Vec<String>, String, String) {
-    let (question, amount) = match page.rfind("  \u{d7}").filter(|_| asking) {
-        Some(at) => page.split_at(at),
-        None => (page, ""),
-    };
+/// The item PC's quantity box says "<question><amount>" (`field_screen` builds the page with `item_pc::amount_text`): the pages with the page `index`
+/// cut to the question, the question and the amount. `amount` None (the quantity is not asked): the page whole and no amount. A page that does not
+/// end with the amount the game says it has is a fault in the game's own page and stops here.
+fn item_pc_keyed(pages: &[String], index: usize, page: &str, amount: Option<&str>) -> (Vec<String>, String, String) {
+    let Some(amount) = amount else { return (pages.to_vec(), page.to_string(), String::new()) };
+    let question = page.strip_suffix(amount).unwrap_or_else(|| panic!("the item PC's quantity page {page:?} does not end with its amount {amount:?}"));
     let mut keyed = pages.to_vec();
-    if !amount.is_empty() {
-        keyed[index] = question.to_string();
-    }
+    keyed[index] = question.to_string();
     (keyed, question.to_string(), amount.to_string())
 }
 /// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
@@ -2655,9 +2652,8 @@ fn hud(
             // The item PC (item_pc.c): the quantity question and the lists' lines (the storages' descriptions, "X is selected.", the WITHDRAW and
             // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
             // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
-            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_asking());
-            // TEXT SPEED's INSTANT is the setting 3 (talk::SPEEDS).
-            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { 3 } else { speed }, new_press, held);
+            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
+            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
             printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
@@ -3232,36 +3228,58 @@ mod with_printed_page_tests {
     }
 }
 
-/// TEXT SPEED on the item PC's quantity box (item_pc.c prints the question and the amount in a window of its own): an arrow that changes the
-/// amount keeps the same message, so the printer goes on from where it was and does not type the question again.
+/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question and the amount in a window of its own, and 973 the amount again at
+/// each arrow): an arrow that changes the amount keeps the same message, so the printer goes on from where it was and does not type the question again.
 #[cfg(test)]
 mod item_pc_question_tests {
     use super::item_pc_keyed;
-    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+    use firered_native_prototype::item_pc::amount_text;
+    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING, MID_SETTING};
 
-    #[test]
-    fn the_amount_is_split_off_the_question_only_while_asking() {
-        let split = |page: &str, asking| {
-            let (_, q, a) = item_pc_keyed(&[page.to_string()], 0, page, asking);
-            (q, a)
-        };
-        assert_eq!(split("Withdraw how many POTION(s)?  \u{d7}02", true), ("Withdraw how many POTION(s)?".to_string(), "  \u{d7}02".to_string()));
-        assert_eq!(split("Withdraw how many POTION(s)?  \u{d7}02", false), ("Withdraw how many POTION(s)?  \u{d7}02".to_string(), String::new()));
-        assert_eq!(split("Take out items from the PC.", true), ("Take out items from the PC.".to_string(), String::new()));
+    /// The game's own question (item_pc.rs `out`: "Withdraw how many\nPOTION(s)?") and page (field_screen.rs: the question and `amount_text`).
+    const QUESTION: &str = "Withdraw how many\nPOTION(s)?";
+    fn page(n: u16) -> String {
+        format!("{QUESTION}{}", amount_text(n))
     }
 
     #[test]
-    fn an_arrow_that_changes_the_amount_does_not_retype_the_question() {
+    fn the_amount_is_split_off_the_question_only_while_asking() {
+        let p = page(2);
+        let a = amount_text(2);
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
+        assert_eq!((keyed, q, amount), (vec![QUESTION.to_string()], QUESTION.to_string(), "  \u{d7}02".to_string()));
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
+        assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not end with its amount")]
+    fn a_quantity_page_without_its_amount_stops() {
+        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}02"));
+    }
+
+    /// The game prints the question at once (speed 0): every press shows it whole and unchanged, whatever the amount is.
+    #[test]
+    fn the_question_is_shown_whole_at_once_at_every_amount() {
         let mut printer = crate::field_hud::BoxPrinter::default();
-        let page = |n: u16| format!("Withdraw how many POTION(s)?  \u{d7}{n:02}");
-        let mut letters = Vec::new();
-        for n in [1u16, 1, 1, 2, 2, 3, 3, 4] {
-            let pages = vec![page(n)];
-            let (keyed, question, _) = item_pc_keyed(&pages, 0, &pages[0], true);
-            printer.print(&keyed, 0, &question, FRAME_SECS, MID_SETTING, false, false);
-            letters.push(printer.progress().0);
+        for n in [1u16, 1, 2, 3, 10] {
+            let (pages, question, amount) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
+            let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
+            assert_eq!((printed, amount), (QUESTION.to_string(), amount_text(n)), "amount {n}");
         }
-        assert!(letters.windows(2).all(|w| w[1] >= w[0]), "the letters on the box never go back: {letters:?}");
-        assert!(letters[7] > letters[2], "it kept printing across the presses: {letters:?}");
+    }
+
+    /// At TEXT SPEED the question is typed as one message across arrow presses: what is printed after each frame equals what a printer given the
+    /// question alone, with no arrow, prints.
+    #[test]
+    fn an_arrow_that_changes_the_amount_does_not_retype_the_question() {
+        let mut with_arrows = crate::field_hud::BoxPrinter::default();
+        let mut alone = crate::field_hud::BoxPrinter::default();
+        for n in [1u16, 1, 1, 2, 2, 3, 3, 4] {
+            let (pages, question, _) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
+            let typed = with_arrows.print(&pages, 0, &question, FRAME_SECS, MID_SETTING, false, false);
+            let reference = alone.print(&[QUESTION.to_string()], 0, QUESTION, FRAME_SECS, MID_SETTING, false, false);
+            assert_eq!(typed, reference, "amount {n}");
+        }
     }
 }
