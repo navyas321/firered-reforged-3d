@@ -70,7 +70,10 @@ def instances_of(b, names):
         if 4 not in zt:
             continue
         for w in _vec(b, zt[4]):
-            wt = _tab(b, _ref(b, _tab(b, w)[0]))
+            warp = _tab(b, w)
+            if 0 not in warp:
+                raise DoorPanelError('a warp in zone %s has no table' % name)
+            wt = _tab(b, _ref(b, warp[0]))
             if 10 not in wt:
                 continue
             v = _ref(b, wt[10])

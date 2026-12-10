@@ -74,6 +74,8 @@ def placement(zones):
 
     def warp(name, x, y, z, scale=(1.0, 1.0, 1.0)):
         def make():
+            if name is None:      # a warp with no table
+                return f.table({5: ('f', 0.0)})
             def wt():
                 def tr():
                     fields = {0: ('f', x), 1: ('f', y), 2: ('f', z)}
@@ -127,6 +129,7 @@ def test_a_placement_that_does_not_say_what_a_door_needs_stops_with_a_name():
     raises(lambda: dp.instances_of(placement([(None, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'no name hash')
     raises(lambda: dp.instances_of(placement([(0, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'ZoneNameHashTable')
     raises(lambda: dp.instances_of(placement([(11, [('town001_door01', None, 0.0, 2.0)])]), names), 'no transform')
+    raises(lambda: dp.instances_of(placement([(11, [(None, 0.0, 0.0, 0.0)])]), names), 'has no table')
     assert dp.instances_of(placement([(11, [('town001_cave01', None, 0.0, 2.0)])]), names) == {'town001': []}   # a warp that is no door needs no transform
     raises(lambda: dp.instances_of(placement([(99, [('town001_door01', 1.0, 0.0, 2.0)])]), names), 'ZoneNameHashTable')
 
