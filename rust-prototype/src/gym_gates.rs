@@ -9,6 +9,11 @@ use crate::{Cell, Map};
 /// The map the gates belong to.
 pub const MAP: &str = "cinnabar_gym";
 
+/// Whether `at` is a gate cell this module draws: the Cinnabar Gym's own cells of the room's kind `gate` (shut or opened), no other map's.
+pub fn draws(map: &Map, at: Cell) -> bool {
+    map.id == MAP && matches!(cell_kind(map, at), CellKind::Kind(ref k) if k == "gate")
+}
+
 /// The gate cells the map shows shut now: a cell of the room's kind `gate` that FireRed's collision blocks, row by row.
 pub fn shut(map: &Map) -> Vec<Cell> {
     if map.id != MAP {
@@ -18,7 +23,7 @@ pub fn shut(map: &Map) -> Vec<Cell> {
     for z in 0..map.height() as i32 {
         for x in 0..map.width() as i32 {
             let c = Cell(x, z);
-            if matches!(cell_kind(map, c), CellKind::Kind(ref k) if k == "gate") && !map.terrain_walkable(c) {
+            if draws(map, c) && !map.terrain_walkable(c) {
                 out.push(c);
             }
         }

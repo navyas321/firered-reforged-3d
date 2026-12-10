@@ -2076,7 +2076,7 @@ mod tests {
                         || (m.terrain_walkable(c) && p.floor.contains(&c))
                         || p.unseen.contains(&c)
                         // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
-                        || matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate");
+                        || crate::gym_gates::draws(m, c);
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2583,7 +2583,7 @@ mod tests {
                         // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
                         // a floor cell it draws open is the fault. An invisible wall (Plan::unseen, Koga's maze) is FireRed's blocked cell drawn as floor, on purpose.
                         // A quiz gate (kind gate) is floor under its panel, which gym_gates draws from the cell.
-                        let floor_free = p.floor.contains(&c) && on <= 0.5 && !matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate");
+                        let floor_free = p.floor.contains(&c) && on <= 0.5 && !crate::gym_gates::draws(m, c);
                         assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)) || p.unseen.contains(&c), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
@@ -2602,7 +2602,7 @@ mod tests {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
                     // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
-                    if m.terrain_walkable(c) || matches!(cell_kind(m, c), CellKind::Kind(ref k) if k == "gate") {
+                    if m.terrain_walkable(c) || crate::gym_gates::draws(m, c) {
                         continue;
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
@@ -3006,7 +3006,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !matches!(cell_kind(m, **c), CellKind::Kind(ref k) if k == "gate") && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !crate::gym_gates::draws(m, **c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
