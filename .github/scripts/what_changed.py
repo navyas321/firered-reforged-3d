@@ -72,7 +72,7 @@ CASES = [
     (['installer/src/ui.rs'], True, (1, 0, 1, 0, 0, 0)),               # Setup's own source: its tests and build, no game
     (['installer/src/ui.rs', 'rust-prototype/src/free.rs'], True, (1, 1, 1, 0, 0, 0)),
     (['installer/make_payload.py'], True, (1, 1, 1, 1, 0, 0)),         # what Setup ships: the whole Setup file
-    (['installer/recipes.json'], True, (1, 1, 1, 1, 0, 0)),
+    (['installer/recipes/letsgo_rooms/a-row.json'], True, (1, 1, 1, 1, 0, 0)),
     (['installer/test-setup.ps1'], True, (1, 1, 1, 1, 0, 0)),
     (['rust-prototype/tools/letsgo/rooms.py'], True, (1, 1, 1, 1, 0, 0)),
     (['rust-prototype/rooms.json'], True, (1, 1, 1, 1, 0, 0)),
