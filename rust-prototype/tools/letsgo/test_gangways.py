@@ -30,10 +30,11 @@ def test_every_gangway_is_a_south_arrow_warp_on_the_islands_pier_and_none_is_an_
         assert w['map'] not in {e['map'] for e in world_fit.entries(fm, maps)}, (mid, w)
 
 
-def test_birth_island_has_no_entry_and_the_islands_houses_keep_theirs():
+def test_the_piers_take_no_entry_and_the_islands_houses_keep_theirs():
     maps = register_areas.world()
-    assert world_fit.entries(maps['birth_island_exterior'], maps) == []
-    assert world_fit.entries(maps['navel_rock_exterior'], maps) == [e for e in world_fit.entries(maps['navel_rock_exterior'], maps) if e['map'] == 'navel_rock_1f']
-    one = world_fit.entries(maps['one_island'], maps)
-    indoor_warps = {w['map'] for w in maps['one_island']['warps'] if maps[w['map']].get('indoor') and not world_fit.is_gangway(maps[w['map']])}
-    assert indoor_warps and indoor_warps <= {e['map'] for e in one}
+    kinds = lambda mid: [(e['map'], e['kind']) for e in world_fit.entries(maps[mid], maps)]
+    # Birth Island and Navel Rock have nothing to enter but the pier (their harbour warps were entries before the fix).
+    assert kinds('birth_island_exterior') == []
+    assert kinds('navel_rock_exterior') == []
+    # One Island: the Pokemon Center and its two houses are entries; the harbour (its pier) is not.
+    assert kinds('one_island') == [('one_island_center', 'pc'), ('one_island_house1', 'house'), ('one_island_house2', 'house')]

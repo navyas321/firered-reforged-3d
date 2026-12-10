@@ -187,7 +187,7 @@ def is_gangway(to):
     """A warp into a ferry harbour (the map dict `to`, by FireRed's own tileset of LAYOUT_ISLAND_HARBOR, not by its name) is the end of the island's pier,
     entered by a south arrow warp: no door of a building, so no entry and no building stands on it (a Route 25 house stood on Birth Island's pier,
     its walls over cells the island's rock then lost)."""
-    return ISLAND_HARBOR_TILESET in (to.get('tilesets') or [])
+    return ISLAND_HARBOR_TILESET in to['tilesets']
 
 
 def entries(fm, maps):
