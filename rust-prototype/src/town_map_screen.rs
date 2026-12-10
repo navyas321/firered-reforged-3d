@@ -39,6 +39,32 @@ pub(super) struct TownMapScreen {
     drawn: Option<String>,
 }
 
+/// Which kind of map was asked for: a FLY chosen in a party card (a slot), the Town Map item in the bag, else a script's wall map.
+fn map_type(fly_slot: Option<usize>, item: bool) -> town_map::MapType {
+    if fly_slot.is_some() {
+        town_map::MapType::Fly
+    } else if item {
+        town_map::MapType::Item
+    } else {
+        town_map::MapType::Wall
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use town_map::MapType;
+
+    /// The three askers (party card FLY, the bag's Town Map, a wall script) get their own kind, and only the item's has the switch button.
+    #[test]
+    fn each_way_to_the_map_gets_its_own_kind() {
+        assert_eq!(map_type(Some(0), false), MapType::Fly);
+        assert_eq!(map_type(Some(3), true), MapType::Fly, "FLY wins whatever the item flag was");
+        assert_eq!(map_type(None, true), MapType::Item);
+        assert_eq!(map_type(None, false), MapType::Wall);
+    }
+}
+
 impl TownMapScreen {
     pub fn blocks_field(&self) -> bool {
         self.open || self.just_closed
@@ -66,9 +92,13 @@ pub(super) fn controls(
     if !screen.open {
         if field.town_map == 1 {
             let fly = field.town_map_fly.take();
-            let ty = if fly.is_some() { town_map::MapType::Fly } else if field.town_map_item { town_map::MapType::Item } else { town_map::MapType::Wall };
+            let ty = map_type(fly, field.town_map_item);
             let (nav, has_map) = match s.world.town_map.as_ref() {
-                Some(t) => (town_map::Nav::open(t, town_map::section_of(&s.world, &s.game.map).unwrap_or(town_map::NONE), ty), true),
+                Some(t) => {
+                    let (section, icon) = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())
+                        .unwrap_or_else(|e| panic!("the town map cannot place the player's icon: {e}"));
+                    (town_map::Nav::open(t, &section, icon, ty), true)
+                }
                 None => (town_map::Nav::default(), false),
             };
             if !has_map {
@@ -167,7 +197,8 @@ pub(super) fn controls(
             return;
         };
         let section = screen.nav.section(t, flag).to_string();
-        let standing = town_map::section_of(&s.world, &s.game.map).unwrap_or_else(|| panic!("map {}: no region_map_section, so no page to open the map on", s.game.map)).to_string();
+        let (standing, _) = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())
+            .unwrap_or_else(|e| panic!("the town map cannot place the player: {e}"));
         match town_map::fly_destination(&s.world, &standing, &section, |f| session.state.events.flag_get(f)) {
             Ok(dest) => {
                 // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
@@ -235,7 +266,6 @@ pub(super) fn draw(
     let page = screen.nav.page;
     let grid = map.pages.get(page).unwrap_or_else(|| panic!("the town map has no page {page}")).grid.as_slice();
     let kinds: Vec<Vec<Kind>> = grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
-    let here = town_map::section_of(&s.world, &s.game.map).map(str::to_string);
     let pad_ui = pad.shows_pad();
     // FL-19: the sections whose sky is open to him are tinted (only while he has FLY).
     let sky = firered_native_prototype::flight::open_sections(&s.world, &s.game.sky_pass);
@@ -247,7 +277,7 @@ pub(super) fn draw(
     let blink = if picture { (time.elapsed_secs() * 3.) as u32 % 2 } else { 0 };
     // The fly icon's two pictures (sAnim_FlyIcon: 30 frames, then 60).
     let flap = if picture && fly { town_map::fly_icon_frame((time.elapsed_secs() * 60.) as u32) } else { 0 };
-    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {here:?} {picture} {blink} {flap} {sky_list:?}", screen.nav);
+    let state = format!("{:?} {fly} {pad_ui} {kinds:?} {picture} {blink} {flap} {sky_list:?}", screen.nav);
     if screen.drawn.as_ref() == Some(&state) {
         return;
     }
@@ -299,7 +329,7 @@ pub(super) fn draw(
                             let (left, top) = at(ix, iy);
                             p.spawn((ImageNode::new(server.load(format!("battle/town_map_fly_{flap}.png"))), Node { position_type: PositionType::Absolute, left, top, width: px(16. * SCALE), height: px(16. * SCALE), ..default() }));
                         }
-                        if here.is_some() && page == nav.players_page {
+                        if page == nav.players_page {
                             {
                                 let (hx, hy) = nav.icon;
                                 let (left, top) = at(hx, hy);
@@ -317,7 +347,7 @@ pub(super) fn draw(
                                 let mut cell = r.spawn((Node { width: px(CELL), height: px(CELL), ..default() }, BackgroundColor(if sky.contains(sec) { Color::srgb_u8(0xF3, 0xF0, 0xA8) } else { colour(kinds[y][x]) })));
                                 if (x as i32, y as i32) == (cx, cy) {
                                     cell.insert(Outline::new(px(3), Val::ZERO, t::INK));
-                                } else if (x as i32, y as i32) == nav.icon && page == nav.players_page && here.is_some() {
+                                } else if (x as i32, y as i32) == nav.icon && page == nav.players_page {
                                     cell.insert(Outline::new(px(3), Val::ZERO, accent.main()));
                                 } else if (x as i32, y as i32) == town_map::SWITCH_CELL && map.has_switch(screen.nav.ty, |f| session.state.events.flag_get(f)) {
                                     cell.insert(BackgroundColor(accent.main()));

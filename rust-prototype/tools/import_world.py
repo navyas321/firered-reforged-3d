@@ -1515,7 +1515,12 @@ used={x for pg in pages for row in pg['grid'] for x in row if x!='MAPSEC_NONE'}
 # Navel Rock and Birth Island are not there to the cursor until FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR (GetMapsecUnderCursor 2932).
 unlock=dict(sevii_123=FLAGS['FLAG_SYS_SEVII_MAP_123'],sevii_4567=FLAGS['FLAG_SYS_SEVII_MAP_4567'])
 hidden_until=dict(MAPSEC_NAVEL_ROCK=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'],MAPSEC_BIRTH_ISLAND=FLAGS['FLAG_WORLD_MAP_NAVEL_ROCK_EXTERIOR'])
-town_map=dict(pages=pages,sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
+# sMapSectionTopLeftCorners and sMapSectionDimensions (region_map_entries.h, made from region_map_sections.json's x, y, width, height): where each section
+# sits on its page and its size in cells, for GetPlayerPositionOnRegionMap (region_map.c 3096-3171). A section with none of the four has no row (the
+# decomp reads zeros there, and divides by a zero width: the player is never there).
+boxes={e['id']:[e['x'],e['y'],e['width'],e['height']] for e in json.loads((REF/'src/data/region_map/region_map_sections.json').read_text(encoding='utf-8'))['map_sections'] if all(k in e for k in ('x','y','width','height'))}
+assert boxes['MAPSEC_PALLET_TOWN']==[4,11,1,1],boxes['MAPSEC_PALLET_TOWN']
+town_map=dict(pages=pages,boxes=boxes,sevii=_all_sections[_sevii_start:],names={k:sections[k] for k in sorted(used) if k in sections},visited_flag={k:v for k,v in visited_flag.items() if k in used},fly={k:v for k,v in fly_to.items() if k in used},unlock=unlock,hidden_until=hidden_until)
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
