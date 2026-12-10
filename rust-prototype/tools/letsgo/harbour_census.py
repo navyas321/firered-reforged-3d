@@ -113,7 +113,8 @@ def ship_rooms_in(plans, say=lambda line: None):
     """The count over some room plans (the file's `rooms` table): cabin doors, portholes kept and stairs of every S.S. ANNE room."""
     total = {'cabin door': 0, 'porthole': 0, 'stairs': 0}
     for name in sorted(n for n in plans if n.startswith('SSAnne_')):
-        count = {k: sum(1 for p in plans[name] if p['kind'] == k) for k in total}
+        # a stairs piece is named by the way its stair warps go (rooms.rs plan_kind, D-965): "stairs up" or "stairs down", or plain "stairs" (no warp onto it)
+        count = {k: sum(1 for p in plans[name] if p['kind'] == k or (k == 'stairs' and p['kind'] in ('stairs up', 'stairs down'))) for k in total}
         for k, v in count.items():
             total[k] += v
         say('  %-24s doors %2d  portholes %2d  stairs %d' % (name, count['cabin door'], count['porthole'], count['stairs']))
