@@ -10,6 +10,19 @@ scene is LISTED, never guessed. This module is the rule on the scene's own node 
 import scene_fit
 
 UNIT = 100.0
+WRAPPER = "letsgo_root"     # gf2glb's one wrapper node (cells to raw units): the only node of the importer's scene allowed a transform
+
+
+class PiecesError(Exception):
+    pass
+
+
+def check_untransformed(j):
+    """Every node but the wrapper is read as placed at the scene's origin (boxes and cuts read raw positions). A scene whose node carries a
+    translation, rotation, scale or matrix stops here, named: its parts' boxes would be wrong, never guessed."""
+    for nd in j["nodes"]:
+        if nd.get("name") != WRAPPER and any(k in nd for k in ("translation", "rotation", "scale", "matrix")):
+            raise PiecesError(f"scene_pieces: node {nd.get('name', '')!r} carries a transform ({sorted(k for k in ('translation', 'rotation', 'scale', 'matrix') if k in nd)}): its parts cannot be boxed or cut from raw positions")
 
 
 def subtree_meshes(j, i):
@@ -26,6 +39,7 @@ def node_boxes(path):
     """{node name: (min, max)} of every NAMED node of the glb that has a mesh at or under it, the box of those meshes' positions in cells (raw units
     over UNIT; the importer's scenes carry no node transform below the root). A name held by two nodes: the box that holds both."""
     j, _ = scene_fit._glb(path)
+    check_untransformed(j)
     out = {}
     for i, nd in enumerate(j["nodes"]):
         name = nd.get("name", "")
@@ -46,10 +60,14 @@ def node_boxes(path):
     return out
 
 
-def footprint(box):
-    """(width along x, depth along z) of a node box in cells."""
+def footprint(box, turn=0):
+    """(width along x, depth along z) of a node box in cells, as it stands in FireRed's frame: the scene is turned by `turn` degrees to meet
+    FireRed's cells (a quarter turn swaps the two sides). Only whole quarter turns (scene_fit.TURNS) exist."""
     lo, hi = box
-    return hi[0] - lo[0], hi[2] - lo[2]
+    w, d = hi[0] - lo[0], hi[2] - lo[2]
+    if turn % 90:
+        raise PiecesError(f"scene_pieces: a turn of {turn} degrees is not a quarter turn")
+    return (d, w) if turn % 180 == 90 else (w, d)
 
 
 def size_cost(have, want):
@@ -63,7 +81,7 @@ def size_cost(have, want):
     return cost
 
 
-def take(plan, kinds, boxes):
+def take(plan, kinds, boxes, turn=0):
     """(taken, listed): for each piece of the plan (`{"kind", "cells", "size", ...}` rows of room-plans.json) the part of its kind in this scene.
     `taken` = [{"kind", "cells", "part", "footprint"}] in the plan's order; `listed` = [{"kind", "cells", "why"}] of the pieces that took none:
     a kind with no Let's Go words (a made piece) or with no node of the scene named by them."""
@@ -74,12 +92,12 @@ def take(plan, kinds, boxes):
         if not words:
             listed.append({"kind": kind, "cells": piece["cells"], "why": "the kind names no part of Let's Go's (made, or a wall piece)"})
             continue
-        cands = sorted((size_cost(footprint(b), piece["size"]), n) for n, b in boxes.items() if any(w in n.lower() for w in words))
+        cands = sorted((size_cost(footprint(b, turn), piece["size"]), n) for n, b in boxes.items() if any(w in n.lower() for w in words))
         if not cands:
             listed.append({"kind": kind, "cells": piece["cells"], "why": f"no part of this scene is named by {words}"})
             continue
         part = cands[0][1]
-        taken.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "part": part, "footprint": [round(v, 3) for v in footprint(boxes[part])]})
+        taken.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "part": part, "footprint": [round(v, 3) for v in footprint(boxes[part], turn)]})
     return taken, listed
 
 
@@ -112,6 +130,7 @@ def cut_part(src, part, dst):
     the origin and its lowest point on y = 0. Returns {"footprint": (width, depth) in cells, "height": cells}. A part no node of the scene carries
     stops the cut (no guess)."""
     j, blob = _read_glb(src)
+    check_untransformed(j)
     nodes = [j["nodes"][m] for i, n in enumerate(j["nodes"]) if n.get("name") == part for m in subtree_meshes(j, i)]
     if not nodes:
         raise SystemExit(f"scene_pieces: the scene holds no part named {part}")
@@ -205,12 +224,13 @@ def cut_part(src, part, dst):
     return {"footprint": ((hi[0] - lo[0]) / UNIT, (hi[2] - lo[2]) / UNIT), "height": (hi[1] - lo[1]) / UNIT}
 
 
-def place(piece, cut):
+def place(piece, cut, turn=0):
     """The manifest entry of one taken piece, placed by FireRed's cell and nothing else: `at` is the middle of the piece's cells (cell units from the
     map's origin, x and z), `scale` the one scale that fits the part's footprint into the piece's size (the smaller of the two ratios), so the
-    piece stands inside its own cells whatever the scene's size. `cut` is `cut_part`'s answer for the part."""
+    piece stands inside its own cells whatever the scene's size. `cut` is `cut_part`'s answer for the part (its footprint in the scene's own frame); `turn` is the scene's turn to FireRed's cells: the game turns the piece by it, so
+    its footprint in FireRed's frame is the cut's turned by it."""
     cells = piece["cells"]
     at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
-    fw, fd = cut["footprint"]
-    return {"kind": piece["kind"], "cells": cells, "part": piece["part"], "at": at,
+    fw, fd = footprint(([0, 0, 0], [cut["footprint"][0], 0, cut["footprint"][1]]), turn)
+    return {"kind": piece["kind"], "cells": cells, "part": piece["part"], "at": at, "turn": turn,
             "scale": round(min(piece["size"][0] / fw, piece["size"][1] / fd), 4)}

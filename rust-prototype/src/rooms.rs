@@ -3940,6 +3940,8 @@ pub struct DeckPieceEntry {
     pub path: String,
     pub x: f32,
     pub z: f32,
+    /// The scene's turn to FireRed's cells in degrees (the piece was cut in the scene's own frame and is turned as the scene is).
+    pub turn: f32,
     pub scale: f32,
 }
 
@@ -3956,7 +3958,8 @@ pub fn deck_piece_entries(list: &serde_json::Value) -> Result<Vec<DeckPieceEntry
             let (x, z) = (at[0].as_f64(), at[1].as_f64());
             let (Some(x), Some(z)) = (x, z) else { return Err(format!("deck_pieces[{i}] ({kind}): at is not two numbers")) };
             let scale = e["scale"].as_f64().filter(|s| *s > 0.).ok_or(format!("deck_pieces[{i}] ({kind}) has no scale above zero"))?;
-            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, scale: scale as f32 })
+            let turn = e["turn"].as_f64().ok_or(format!("deck_pieces[{i}] ({kind}) has no turn"))?;
+            Ok(DeckPieceEntry { kind: kind.to_string(), path: path.to_string(), x: x as f32, z: z as f32, turn: turn as f32, scale: scale as f32 })
         })
         .collect()
 }
@@ -3969,15 +3972,15 @@ mod deck_piece_tests {
     #[test]
     fn the_importers_deck_pieces_read_back_exactly() {
         let list = serde_json::json!([
-            {"kind": "table", "cells": [[3, 4], [4, 4]], "part": "t006r0301_00_ship_table_group", "at": [3.5, 4.0], "scale": 0.8125, "path": "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"},
-            {"kind": "table", "cells": [[9, 2]], "part": "t006r0301_00_ship_table_group", "at": [9.0, 2.0], "scale": 0.5, "path": "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"}
+            {"kind": "table", "cells": [[3, 4], [4, 4]], "part": "t006r0301_00_ship_table_group", "at": [3.5, 4.0], "turn": 90, "scale": 0.8125, "path": "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"},
+            {"kind": "table", "cells": [[9, 2]], "part": "t006r0301_00_ship_table_group", "at": [9.0, 2.0], "turn": 0, "scale": 0.5, "path": "letsgo/rooms/SSAnne_Deck_piece_01_table.glb"}
         ]);
         let got = deck_piece_entries(&list).unwrap();
         assert_eq!(
             got,
             vec![
-                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, scale: 0.8125 },
-                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, scale: 0.5 },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_00_table.glb".into(), x: 3.5, z: 4.0, turn: 90., scale: 0.8125 },
+                DeckPieceEntry { kind: "table".into(), path: "letsgo/rooms/SSAnne_Deck_piece_01_table.glb".into(), x: 9.0, z: 2.0, turn: 0., scale: 0.5 },
             ]
         );
         assert_eq!(deck_piece_entries(&serde_json::json!([])).unwrap(), Vec::new(), "a room with no piece taken has none");
@@ -3992,6 +3995,8 @@ mod deck_piece_tests {
         assert_eq!(deck_piece_entries(&flat).unwrap_err(), "deck_pieces[0] (crate) has no scale above zero");
         let short = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0], "scale": 1.0}]);
         assert_eq!(deck_piece_entries(&short).unwrap_err(), "deck_pieces[0] (crate) has no at [x, z]");
+        let unturned = serde_json::json!([{"kind": "crate", "path": "a.glb", "at": [1.0, 2.0], "scale": 1.0}]);
+        assert_eq!(deck_piece_entries(&unturned).unwrap_err(), "deck_pieces[0] (crate) has no turn");
         assert_eq!(deck_piece_entries(&serde_json::json!({})).unwrap_err(), "deck_pieces is not a list");
     }
 }

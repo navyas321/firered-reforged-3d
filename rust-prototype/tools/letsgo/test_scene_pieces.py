@@ -101,9 +101,34 @@ class CutPieces(unittest.TestCase):
     def test_a_piece_is_placed_by_firereds_cell_and_fits_its_own_size(self):
         piece = {"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92], "part": "table02"}
         self.assertEqual(P.place(piece, {"footprint": (1.0, 2.0), "height": 0.8}),
-                         {"kind": "table", "cells": [[8, 7]], "part": "table02", "at": [8.0, 7.0], "scale": 0.46})
+                         {"kind": "table", "cells": [[8, 7]], "part": "table02", "at": [8.0, 7.0], "turn": 0, "scale": 0.46})
         wide = {"kind": "table", "cells": [[12, 7], [13, 7]], "size": [1.84, 0.92], "part": "t"}
         self.assertEqual(P.place(wide, {"footprint": (2.0, 1.0), "height": 1.0})["at"], [12.5, 7.0])
+
+    def test_a_scene_turned_a_quarter_meets_firereds_cells_with_its_sides_swapped(self):
+        """A part 1 wide and 2 deep in the scene stands 2 wide and 1 deep once the scene is turned a quarter: it takes the 2 x 1 table, not the 1 x 2 one,
+        and scales to fit 2 x 1 at full size; the entry carries the turn the game gives the piece."""
+        path = scene_with_parts([("table_tall", (30, 4), (1.0, 2.0)), ("table_wide", (40, 4), (2.0, 1.0))])
+        boxes = P.node_boxes(path)
+        self.assertEqual(P.footprint(boxes["table_tall"], 90), (2.0, 1.0))
+        self.assertEqual(P.footprint(boxes["table_tall"], 180), (1.0, 2.0))
+        plan = [{"kind": "table", "cells": [[12, 7], [13, 7]], "size": [2.0, 1.0]}]
+        self.assertEqual([t["part"] for t in P.take(plan, KINDS, {"table_tall": boxes["table_tall"]}, 90)[0]], ["table_tall"])
+        self.assertEqual(P.take(plan, KINDS, {"table_tall": boxes["table_tall"]}, 0)[0][0]["footprint"], [1.0, 2.0])
+        entry = P.place({"kind": "table", "cells": [[12, 7], [13, 7]], "size": [2.0, 1.0], "part": "table_tall"}, {"footprint": (1.0, 2.0), "height": 0.8}, 90)
+        self.assertEqual((entry["turn"], entry["scale"]), (90, 1.0))
+        with self.assertRaises(P.PiecesError):
+            P.footprint(boxes["table_tall"], 45)
+
+    def test_a_scene_with_a_node_transform_stops_named_not_boxed_wrongly(self):
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        j, blob = P._read_glb(path)
+        j["nodes"][1]["translation"] = [100.0, 0.0, 0.0]
+        P._write_glb(path, j, blob)
+        with self.assertRaisesRegex(P.PiecesError, "node 'table02' carries a transform"):
+            P.node_boxes(path)
+        with self.assertRaisesRegex(P.PiecesError, "node 'table02' carries a transform"):
+            P.cut_part(path, "table02", os.path.join(tempfile.mkdtemp(), "x.glb"))
 
 
 class DeckPiecesThroughTheImporter(unittest.TestCase):
@@ -121,6 +146,20 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
         self.assertTrue(any("NO PART for barrel at [[14, 5]]" in x for x in lines))
         self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 2 of 3", lines)
+        self.assertEqual([e["turn"] for e in out], [0, 0])
+        turned = R.deck_pieces(path, dest, "SSAnne_Deck", [{"kind": "table", "cells": [[8, 7], [9, 7]], "size": [2.0, 3.0]}], KINDS, lines.append, 90)
+        self.assertEqual([(e["part"], e["turn"], e["scale"]) for e in turned], [("table_big", 90, 1.0)],
+                         "the 3 x 2 part, turned a quarter, is 2 x 3 in FireRed's frame: it fits the 2 x 3 piece at full size")
+
+    def test_every_part_a_piece_was_taken_from_is_left_out_of_the_whole_scene_whatever_its_kind(self):
+        import json
+        import struct
+        import import_letsgo_rooms as R
+        path = scene_with_parts([("box_a", (30, 4), (1.0, 1.0)), ("table02", (40, 4), (1.0, 1.0))])
+        self.assertEqual(R.leave_out_nodes(path, names={"box_a"}), ["box_a", "table02"], "the table by the regex, the box by being taken")
+        data = open(path, "rb").read()
+        j = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+        self.assertEqual([n["name"] for n in j["nodes"] if "mesh" in n], [])
 
 
 if __name__ == "__main__":

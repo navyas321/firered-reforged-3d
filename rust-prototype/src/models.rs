@@ -1160,6 +1160,7 @@ pub(super) struct DeckPiece {
     pub scene: Handle<Scene>,
     pub x: f32,
     pub z: f32,
+    pub turn: f32,
     pub scale: f32,
 }
 /// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
@@ -1334,7 +1335,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             if !r["deck_pieces"].is_null() {
                 match firered_native_prototype::rooms::deck_piece_entries(&r["deck_pieces"]) {
                     Ok(list) => {
-                        let pieces = list.into_iter().map(|e| DeckPiece { scene: server.load(GltfAssetLabel::Scene(0).from_asset(e.path)), x: e.x, z: e.z, scale: e.scale }).collect();
+                        let pieces = list.into_iter().map(|e| DeckPiece { scene: server.load(GltfAssetLabel::Scene(0).from_asset(e.path)), x: e.x, z: e.z, turn: e.turn, scale: e.scale }).collect();
                         out.deck_pieces.insert(map.clone(), pieces);
                     }
                     Err(why) => warn!("[look] {map}: the deck's pieces are not drawn: {why}"),

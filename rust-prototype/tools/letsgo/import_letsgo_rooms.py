@@ -1807,9 +1807,10 @@ def glb_box(path):
 LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
 
 
-def leave_out_nodes(path, pattern=LOOSE_DECK):
+def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
     """S8.3: the nodes of a glb whose name matches `pattern` (and the nodes under them) no longer draw a mesh: the scene's loose furniture is left out
-    (the room plan's own pieces are made and drawn on FireRed's cells). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
+    (the room plan's own pieces are made and drawn on FireRed's cells), and so are the nodes named in `names` (the parts the deck's cut pieces were taken
+    from, whatever their kind: a taken part is never drawn twice). The glb is rewritten in place (its JSON chunk only); returns the names left out."""
     data = bytearray(open(path, "rb").read())
     jlen = struct.unpack_from("<I", data, 12)[0]
     j = json.loads(bytes(data[20:20 + jlen]))
@@ -1823,7 +1824,7 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
         for c in nodes[i].get("children", []):
             mark(c)
     for i, nd in enumerate(nodes):
-        if pattern.search(nd.get("name", "")):
+        if pattern.search(nd.get("name", "")) or nd.get("name") in names:
             mark(i)
     for i in sorted(gone):
         if "mesh" in nodes[i]:
@@ -1840,17 +1841,17 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
     return out
 
 
-def deck_pieces(dst, dest, map_name, plan, kinds, log):
+def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
     """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
-    (`scene_pieces`); run BEFORE `leave_out_nodes`, which takes the parts out of the scene. A piece with no part of its kind in this scene is listed
+    (`scene_pieces`) over the scene file `dst` BEFORE its parts are left out (`leave_out_nodes`); `turn` is the scene's turn to FireRed's cells. A piece with no part of its kind in this scene is listed
     in the log, never guessed. Returns the manifest list (`deck_pieces`)."""
     boxes = scene_pieces.node_boxes(dst)
-    taken, listed = scene_pieces.take(plan or [], kinds, boxes)
+    taken, listed = scene_pieces.take(plan or [], kinds, boxes, turn)
     out = []
     for i, piece in enumerate(taken):
         name = f"{map_name}_piece_{i:02d}_{piece['kind']}.glb"
         cut = scene_pieces.cut_part(dst, piece["part"], os.path.join(dest, name))
-        entry = scene_pieces.place(piece, cut)
+        entry = scene_pieces.place(piece, cut, turn)
         entry["path"] = "letsgo/rooms/" + name
         out.append(entry)
         log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
@@ -1870,9 +1871,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
-    pieces = deck_pieces(dst, dest, room["map"], plan, kinds or {}, log)
+    whole = os.path.join(work, room["map"] + "_whole.glb")      # the scene as converted: the pieces are cut from it, after the fit below has the turn
+    shutil.copyfile(dst, whole)
     left = leave_out_nodes(dst)
-    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     lo, hi = glb_box(dst)
     w = len(fr["tiles"][0])
     h = len(fr["cells"]) // w
@@ -1889,6 +1890,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     else:
         t, ax, az, covered, total = 0, w / 2 - (lo[0] + hi[0]) / 2 / UNIT, h / 2 - (lo[2] + hi[2]) / 2 / UNIT, 0, len(walk)
     turn = t if turn is None else turn
+    pieces = deck_pieces(whole, dest, room["map"], plan, kinds or {}, log, turn)
+    left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
+    log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
     log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
     entry = {
