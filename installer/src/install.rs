@@ -1264,27 +1264,22 @@ fn shortcut_action(leave_shortcuts: bool, wanted: bool) -> ShortcutAction {
     }
 }
 
-fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
-    if !plan.leave_shortcuts {
-        cx.activity("Adding shortcuts", None);
-    }
+/// Applies the plan's shortcut choice to Setup's own shortcut places under `start` (Start menu programs) and `desk` (Desktop).
+fn apply_shortcuts(plan: &Plan, start: Option<&Path>, desk: Option<&Path>) -> Result<(), String> {
     let dir = &plan.dir;
     let game = dir.join(GAME_EXE);
     let icon = dir.join(ICON_FILE);
     let setup = dir.join(SETUP_EXE);
-    let paths = system::shortcut_paths();
-    let start = system::start_menu_dir();
-    let desk = system::desktop_dir();
-    for lnk in paths {
-        let in_start = start.as_ref().is_some_and(|s| lnk.starts_with(s));
-        let in_desk = desk.as_ref().is_some_and(|d| lnk.starts_with(d));
+    for lnk in system::shortcut_paths_in(start, desk) {
+        let in_start = start.is_some_and(|s| lnk.starts_with(s));
+        let in_desk = desk.is_some_and(|d| lnk.starts_with(d));
         let wanted = (in_start && plan.start_menu) || (in_desk && plan.desktop);
         match shortcut_action(plan.leave_shortcuts, wanted) {
             ShortcutAction::Leave => continue,
             ShortcutAction::RemoveOurs => {
                 // Only remove our own shortcut (unticked box); one for another copy stays.
                 if system::shortcut_points_into(&lnk, dir) {
-                    let _ = std::fs::remove_file(&lnk);
+                    std::fs::remove_file(&lnk).map_err(|e| cx_err("removing a shortcut", &format!("{}: {e}", lnk.display())))?;
                 }
                 continue;
             }
@@ -1301,6 +1296,14 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
         }
         system::shortcut(&lnk, target, "", &icon, &desc).map_err(|e| cx_err("adding shortcuts", &e))?;
     }
+    Ok(())
+}
+
+fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
+    if !plan.leave_shortcuts {
+        cx.activity("Adding shortcuts", None);
+    }
+    apply_shortcuts(plan, system::start_menu_dir().as_deref(), system::desktop_dir().as_deref())?;
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
@@ -1657,6 +1660,42 @@ mod tests {
         // no flag: an unticked box removes Setup's own, a ticked one makes it
         assert_eq!(shortcut_action(false, false), ShortcutAction::RemoveOurs);
         assert_eq!(shortcut_action(false, true), ShortcutAction::Make);
+    }
+
+    /// The real shortcut step (`apply_shortcuts`, the one `finish_install` runs) on throwaway Start menu and Desktop folders:
+    /// with `--no-shortcuts` a shortcut Setup made earlier and one of another copy both stay and none is added; without the flag
+    /// an unticked box removes only the one that points into this install, and a ticked box makes it.
+    #[test]
+    fn the_shortcut_step_with_the_flag_touches_nothing_and_without_it_follows_the_boxes() {
+        let guard = crate::testdir::TestDir::new("shortcuts");
+        let dir = guard.path().join("game");
+        let other = guard.path().join("game 2");
+        let start = guard.path().join("start");
+        let desk = guard.path().join("desk");
+        for d in [&dir, &other, &start, &desk] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let source = Source::locate(Some(guard.path().join("none.zip"))).unwrap();
+        let plan = |leave: bool, start_menu: bool, desktop: bool| Plan { dir: dir.clone(), start_menu, desktop, leave_shortcuts: leave, register: false, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let ours_start = start.join(format!("{APP_NAME}.lnk"));
+        let ours_desk = desk.join(format!("{APP_NAME}.lnk"));
+        let theirs = start.join(format!("{APP_NAME} Setup.lnk"));
+        let icon = dir.join(ICON_FILE);
+        system::shortcut(&ours_start, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
+        system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
+        system::shortcut(&theirs, &other.join(SETUP_EXE), "", &other.join(ICON_FILE), "Setup").unwrap();
+        // the flag: nothing made, nothing removed, whatever the boxes say
+        for (sm, dk) in [(false, false), (true, true)] {
+            apply_shortcuts(&plan(true, sm, dk), Some(&start), Some(&desk)).unwrap();
+            assert!(ours_start.exists() && ours_desk.exists() && theirs.exists(), "--no-shortcuts boxes {sm}/{dk}: all three stay");
+        }
+        // no flag, both boxes unticked: ours go, another copy's stays
+        apply_shortcuts(&plan(false, false, false), Some(&start), Some(&desk)).unwrap();
+        assert!(!ours_start.exists() && !ours_desk.exists(), "an unticked box removes ours");
+        assert!(theirs.exists(), "a shortcut of another copy stays");
+        // no flag, only the Start menu ticked: that one is made, the Desktop one is not
+        apply_shortcuts(&plan(false, true, false), Some(&start), Some(&desk)).unwrap();
+        assert!(ours_start.exists() && !ours_desk.exists(), "a ticked box makes ours, an unticked one has none");
     }
 
     #[test]
