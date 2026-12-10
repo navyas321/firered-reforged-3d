@@ -172,14 +172,6 @@ def samples_inside(squares, res, width, height):
     return out
 
 
-def ladder_opening(foot, runs):
-    """G4: the opening a ladder is set in: the run of `runs` (hole_runs) that holds a cell of the ladder's own cell or the eight round it, else None (a ladder
-    with no opening under it, a way up)."""
-    c = cell_of(*foot)
-    near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-    return next((r for r in runs if r & near), None)
-
-
 def left_its_opening(run, warp_cell, res):
     """G4 under D-890: whether a ladder moved onto `warp_cell` has left the opening it was set in (True), or stands in it still (False; a ladder set in
     no opening has not left one). `run` is the ladder's opening (`opening_samples`, one run of hole samples at `res` per tile), or None: the one fact

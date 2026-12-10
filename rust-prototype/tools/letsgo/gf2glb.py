@@ -749,8 +749,9 @@ def mix_vertex(tri, ws, pos, nrm, colr, uv_ext, col_ext, src_cols, n_old):
         cs = [tuple(x / 255.0 for x in src_cols[7][v]) if v < n_old else col_ext[v - n_old] for v in tri]
         col_ext.append(tuple(sum(ws[q] * cs[q][r] for q in range(3)) for r in range(4)))
     else:
-        # the mesh has no stored colours: None, as for a missing set of pictures
-        col_ext.append(None)
+        # the mesh has no stored colours: the exporter's own base colour for such a mesh is white (`colours` below: white for every vertex when a light
+        # mask applies, none written otherwise), so an added vertex carries that same white
+        col_ext.append((1.0, 1.0, 1.0, 1.0))
     return i
 
 

@@ -1839,7 +1839,7 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
         if had and (now is None or (cell in moved_to and (not moved_to[cell] or not moved_to[cell] <= set(now)))):
             lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0))
     log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
-    area_rules.check_left_openings(mid, lefts, LADDERS_LEFT)
+    area_rules.check_left_openings(mid, lefts, listed)
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
