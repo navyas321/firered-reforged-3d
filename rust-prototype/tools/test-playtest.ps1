@@ -748,7 +748,7 @@ Check ($msg -eq '' -and @($rows1).Count -eq 1 -and @($rows1)[0].record -eq 'rec1
 $msg = Try-Save
 $rows2 = Get-Content -Raw $smIdx | ConvertFrom-Json
 Check ($msg -eq '' -and @($rows2).Count -eq 2) 'media index: a good index gains the run row after the earlier one'
-foreach ($bad in @(@('half-written', '[ { "leg": "K01", "path": "x" ,'), @('not json', 'this is not json'), @('empty', ''), @('a bare null', 'null'))) {
+foreach ($bad in @(@('half-written', '[ { "leg": "K01", "path": "x" ,'), @('not json', 'this is not json'), @('empty', ''), @('whitespace-only', "  `r`n "), @('a bare null', 'null'), @('object, not a list', '{}'), @('string, not a list', '"abc"'), @('number, not a list', '5'))) {
     [IO.File]::WriteAllText($smIdx, $bad[1], (New-Object Text.UTF8Encoding($false)))
     $before = (Get-FileHash $smIdx -Algorithm SHA256).Hash
     $msg = Try-Save
