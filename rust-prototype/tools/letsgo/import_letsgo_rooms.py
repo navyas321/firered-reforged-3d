@@ -145,8 +145,10 @@ def room_kinds(world_map, table, corrections):
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
     whole_cells = {k: set(v) for k, v in kinds.items()}  # with the tops, for RC-11k's box
     for k in list(kinds):
-        if k in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
+        if k in ("stairs", "stairs up", "stairs down"):
             kinds[k] = {c for c in kinds[k] if c in blocked}  # the open cell is the landing: floor
+        # An escalator is the cells of its metatiles, both of them: the one a player steps on (the warp, MB_UP_ESCALATOR 0x6A or
+        # MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing, so the piece is laid across the pair.
         if table["kinds"].get(k, {}).get("class") in ("piece", "structure"):
             kinds[k] = {c for c in kinds[k] if not (at.get((c[0], c[1] + 1)) == k and base_band((c[0], c[1] - 1)) and not base_foot((c[0], c[1] - 1)))}
     out, groups = {}, {}
