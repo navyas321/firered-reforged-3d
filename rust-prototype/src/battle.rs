@@ -3494,8 +3494,6 @@ impl Battle {
         b
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
-        let p_name = player_mon.name.to_uppercase();
-        let r_name = rival_mon.name.to_uppercase();
         let _ = data;
         let came_in = [Some(player_mon.clone()), Some(rival_mon.clone()), None, None];
         Self {
@@ -3513,10 +3511,9 @@ impl Battle {
             winner: None,
             last_ai: None,
             foe_decided: None,
-            log: vec![
-                format!("RIVAL sent out {r_name}! Go, {p_name}!"),
-                "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
-            ],
+            // Empty: a matchup says nothing of its own. The rival practice battle's two lines are its own (field_screen::practice_rival); every
+            // other battle's opening is the director's, and OAK speaks in the first rival battle only (battle_director::oak_first_battle_start).
+            log: Vec::new(),
             is_wild: false,
             smart_ai: Default::default(),
             seen: Default::default(),
@@ -7347,6 +7344,42 @@ pub(crate) mod tests {
             .log
             .iter()
             .any(|line| line == "It's super effective!"));
+    }
+
+    /// OAK's lines are not the engine's to write in a world battle (FireRed: the first-battle gates are set for trainers 326..328 only, and the world's
+    /// first rival battle gets its coaching from battle_director::oak_first_battle_start): a matchup logs nothing of its own; played to its end a
+    /// later battle says nothing of OAK, the first battle says FireRed's HP bar lesson (`gText_InflictingDamageIsKey`, engine.rs healthbarupdate)
+    /// once, page by page. (The practice rival battle writes its own two opening lines in field_screen::practice_rival; its test is
+    /// the_rival_battle_is_the_players_own_starter_against_its_rival.)
+    #[test]
+    fn only_the_practice_rival_battle_has_oak_in_the_engines_log() {
+        let data = Data::source();
+        let build = |first: bool| {
+            let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+            b.is_wild = false;
+            b.flags = 0;
+            b.first_battle = first;
+            b
+        };
+        let mut later = build(false);
+        let mut first = build(true);
+        assert!(later.log.is_empty() && first.log.is_empty(), "a matchup says nothing of its own: {:?} {:?}", later.log, first.log);
+        // Played to the end: the first battle's HP bar prompt (engine.rs healthbarupdate: FireRed's gText_InflictingDamageIsKey, written when the
+        // foe's HP bar first moves in a first battle) is the engine's one OAK text; a later battle has none of it.
+        for b in [&mut later, &mut first] {
+            for _ in 0..200 {
+                if b.winner.is_some() {
+                    break;
+                }
+                b.play(&data, 0).unwrap();
+            }
+            assert!(b.winner.is_some(), "the battle ended: {:?}", b.log);
+        }
+        let lesson = crate::engine::string_pages("gText_InflictingDamageIsKey", "");
+        assert!(!lesson.is_empty());
+        let said = |b: &Battle| b.log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
+        assert_eq!(said(&later), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", later.log);
+        assert_eq!(said(&first), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", first.log);
     }
 
     /// A kind of the released data by name, at a level, with these moves.
