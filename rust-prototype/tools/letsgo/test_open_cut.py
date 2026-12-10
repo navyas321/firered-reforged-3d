@@ -268,3 +268,33 @@ def test_a_moved_shape_with_no_sample_of_the_ground_is_listed_with_its_own_reaso
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     with pytest.raises(importer.area_rules.LadderOpeningError, match='the moved shape holds no sample of the ground'):
         importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
+
+
+def _made_floor(opening, feet):
+    """A made cave floor of 24 x 24 samples (two to a tile) with the hole samples `opening` and a ladder at each of `feet` (each with its own part)."""
+    holes = [[False] * 24 for _ in range(24)]
+    for i, j in opening:
+        holes[j][i] = True
+    md = dict(res=2, holes=holes, root=(3.0, -2.0), shift={}, row={'model': 'made_cave'})
+    return md, [dict(centre=f, parts=[dict(key=('ladder', k))]) for k, f in enumerate(feet)]
+
+
+def test_a_ladder_that_stays_in_its_opening_is_listed_when_another_ladders_opening_lands_beside_it_in_a_made_cave():
+    # Ladder 0 stands at its warp cell (1, 1), in its opening (an L of samples). Ladder 1 takes its own opening (the four samples at (16, 16)) to the
+    # warp (6, 4): it lands in the cells round ladder 0's warp, apart from its run, so there are two openings round it and none is its own.
+    md, lads = _made_floor([(2, 2), (2, 3), (2, 4), (3, 4), (16, 16), (17, 16), (16, 17), (17, 17)], [(1.0, 1.0), (8.0, 8.0)])
+    warps = [((1, 1), 'made_cave_b1f'), ((6, 4), 'made_cave_b2f')]
+    moves = {0: ((1, 1), (0, 0)), 1: ((6, 4), (-6, -8))}
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    with pytest.raises(importer.area_rules.LadderOpeningError, match=r'\[1, 1\]: no one opening at the warp cell \(2 runs round it\)'):
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
+
+
+def test_a_moved_shape_that_is_not_all_in_the_opening_at_the_warp_is_listed_with_the_count_in_a_made_cave():
+    # A C-shaped opening (five samples) moved by (-1.3, +0.05) tiles: the samples whose middle lies in the moved shape are not all in the one run at the warp.
+    md, lads = _made_floor([(2, 2), (2, 3), (2, 4), (3, 4), (3, 2)], [(1.0, 1.0)])
+    warps = [((7, 2), 'made_cave_b1f')]
+    moves = {0: ((7, 2), (-1.3, 0.05))}
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    with pytest.raises(importer.area_rules.LadderOpeningError, match=r'\[7, 2\]: \d+ of \d+ samples of the moved shape are not in the opening at the warp cell'):
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
