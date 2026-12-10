@@ -501,6 +501,37 @@ class Rules(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.R.hand_part(m, "vent01_03#5", (1, 1))
 
+    def test_a_window_of_lumps_a_row_names_takes_what_touches_it_never_half_a_flight(self):
+        # S.S. Anne 1F corridor: the staircase part holds two flights of many step lumps; a 2x3-cell window took the upper half of the up flight only.
+        # Lumps 0-1-2 are steps of one flight (each touches the next through lump_stack); lump 3 is another flight far away.
+        R = self.R
+        m = object.__new__(R.Model)
+        m.m = {"bones": [{"name": "stairs01", "parent": -1}]}
+        t = [("t0",), ("t1",), ("t2",), ("t3",)]
+        m.lump_cache = {0: [([0, 1, 0, 1], [t[0]]), ([1, 2, 0, 1], [t[1]]), ([2, 3, 0, 1], [t[2]]), ([9, 10, 0, 1], [t[3]])]}
+        m.near_cache = {("stack", 0): [[1], [0, 2], [1], []]}
+        m.objects, m.grouped, m.splits = {5: (0, [t[0]], "lumps0"), 6: (0, [t[3]], "lumps1")}, {5: "closed"}, {}
+        whole = m.whole_of_group(5)
+        self.assertNotEqual(whole, 5, "a new object: the shared group stays as it is")
+        self.assertEqual(m.objects[whole], (0, [t[0], t[1], t[2]], "lumps0"))
+        self.assertEqual(m.objects[5], (0, [t[0]], "lumps0"))
+        self.assertEqual(m.grouped[whole], "closed")
+        self.assertEqual(m.name(whole), "stairs01#lumps0", "the name a row gave")
+        self.assertEqual(m.whole_of_group(6), 6, "a group that touches nothing outside it comes back as it is")
+        # the one rule for every row: hand_part gives the whole of a lump group, not the group
+        m.lump_groups = lambda bone, cells, contain=True: [5, 6]
+        self.assertEqual(R.hand_part(m, "stairs01#lumps0", (2, 3)), whole)
+        self.assertEqual(R.hand_part(m, "stairs01#lumps1", (2, 3)), 6)
+
+    def test_the_corridors_own_staircase_is_its_whole_up_flight(self):
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t006r0302")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        m = self.R.Model(romfs, "t006r0302/t006r0302_00")
+        i = self.R.hand_part(m, "stairs01_t006r0302#lumps0", (2, 3))
+        (x0, x1), (y0, y1), _ = m.extent([i])
+        self.assertEqual((round(x0), round(x1), round(y0), round(y1)), (-210, 221, 0, 281), "the whole up flight (4.3 cells long, 2.81 high), not x -210..9")
+
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t003gym")):

@@ -927,6 +927,32 @@ class Model:
         self.splits[key] = ids
         return ids
 
+    def whole_of_group(self, i):
+        """The object a lump group `i` is cut from, whole: the group's lumps and every lump joined to them through lump_stack (overlapping on
+        the floor plan and touching from above or below), however far that goes: the steps of a flight touch one another, so a window of
+        the flight takes the whole flight and never half of it. A new object (the group itself is shared and stays as it is); the same
+        name. A group whose lumps touch nothing outside it comes back as it is."""
+        if ("whole", i) in self.splits:
+            return self.splits[("whole", i)]
+        bone, tris, k = self.objects[i]
+        lumps, stack = self.lumps(bone), self.lump_stack(bone)
+        have = {id(t) for t in tris}
+        members = {j for j, (_, trs) in enumerate(lumps) if any(id(t) in have for t in trs)}
+        seen, todo = set(members), list(members)
+        while todo:
+            for j in stack[todo.pop()]:
+                if j not in seen:
+                    seen.add(j)
+                    todo.append(j)
+        n = i
+        if seen != members:
+            n = len(self.m["bones"]) + len(self.objects)
+            self.objects[n] = (bone, [t for j in sorted(seen) for t in lumps[j][1]], k)
+            if i in self.grouped:
+                self.grouped[n] = self.grouped[i]
+        self.splits[("whole", i)] = n
+        return n
+
     def lump_stack(self, bone):
         """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
         key = ("stack", bone)
@@ -1096,7 +1122,8 @@ def hand_part(mdl, part_name, cells, contain=True):
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
     for i in groups:
         if mdl.name(i) == part_name:
-            return i
+            # A window of lumps is never half a thing: what touches the window's lumps comes with it (a flight of stairs: its steps).
+            return mdl.whole_of_group(i) if lump else i
     raise SystemExit(f"rooms: a correction names the part {part_name} of {mdl.key}, and that model has no such part, lump group or object")
 
 
