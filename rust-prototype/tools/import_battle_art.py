@@ -304,12 +304,20 @@ def town_map_art(rom,symbols,out):
     for name,data in pictures.items():(out/name).write_bytes(data)
     return dict(source='the region map as FireRed draws it',symbols={n:hex(where[n]+0x08000000) for n in TOWN_MAP_SYMBOLS},
         files={n:hashlib.sha256(d).hexdigest() for n,d in pictures.items()})
+class Symbols(dict):
+    """name -> every address (ROM offset) it has; `sizes` holds (name, address) -> the size the table gives it, in bytes."""
+    def __init__(self,*a):
+        super().__init__(*a)
+        self.sizes={}
 def town_map_symbols(path):
-    """Every address of every name in a symbol table file, as ROM offsets."""
-    every={}
+    """Every address of every name in a symbol table file, as ROM offsets, with each one's size."""
+    every=Symbols()
     for line in path.read_text().splitlines():
         f=line.split('\t')
-        if len(f)>=3 and not line.startswith('#'):every.setdefault(f[-1],[]).append(int(f[0],16)-0x08000000)
+        if len(f)>=3 and not line.startswith('#'):
+            at=int(f[0],16)-0x08000000
+            every.setdefault(f[-1],[]).append(at)
+            every.sizes[(f[-1],at)]=int(f[1],16)
     return every
 # ---- town map end ------------------------------------------------------------------------------------------------------------------
 # ---- weather fog (field_weather_effects.c FogHorizontal_*, field_weather.c) ----------------------------------------------------------
@@ -387,7 +395,9 @@ def pokedex_area_art(rom,symbols,out):
         pictures[f'pokedex_area_{name}.png']=png(wide*8,high*8,window(tiles(lz(rom,one(symbol))),wide,high))
     # The marker tiles: the sMarkerTiles CreatePokedexAreaMarkers loads is the one its own literal pool points at.
     pool=one('CreatePokedexAreaMarkers')
-    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+0x1C4,2)}
+    size=getattr(symbols,'sizes',{}).get(('CreatePokedexAreaMarkers',pool))
+    assert size,'the symbol map gives no size for CreatePokedexAreaMarkers'     # the function's own size from the symbol map, not a count kept here
+    words={struct.unpack_from('<I',rom,a)[0]-0x08000000 for a in range(pool,pool+size-3,2)}
     found=[a for a in symbols.get('sMarkerTiles',()) if a in words]
     assert len(found)==1,'sMarkerTiles is not in the literal pool of CreatePokedexAreaMarkers'
     marks=tiles(lz(rom,found[0]));assert len(marks)==AREA_MARKER_TILES,f'{len(marks)} marker tiles'

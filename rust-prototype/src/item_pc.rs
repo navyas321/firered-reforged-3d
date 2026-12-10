@@ -58,6 +58,32 @@ pub enum Phase {
     Done,
 }
 
+impl Phase {
+    /// What this phase says is printed at once (speed 0 in pret/pokefirered 037335f4 src/item_pc.c: the quantity question 960, a list row's description
+    /// 537, "X is selected." 846, the WITHDRAW header 580, and the "Withdrew X" and "no more room in the BAG" lines 904, 910); the top menu's own line and
+    /// the deposit lines are typed at TEXT SPEED.
+    pub fn prints_at_once(&self) -> bool {
+        matches!(self, Phase::Ask { .. } | Phase::Storage(_) | Phase::Withdraw(_) | Phase::WithdrawMenu { .. } | Phase::Deposit(_)) || self.is_withdraw_line()
+    }
+    /// The "Withdrew X" and "no more room in the BAG" lines (item_pc.c 904, 910).
+    fn is_withdraw_line(&self) -> bool {
+        matches!(self, Phase::Message(_, Next::Withdraw(_)))
+    }
+    /// The amount the quantity box shows (its own window, item_pc.c 964 and, on each arrow, 973), while the quantity is asked.
+    pub fn amount(&self) -> Option<u16> {
+        match self {
+            Phase::Ask { n, .. } => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+/// The quantity box's amount as the text box shows it after the question (gText_TimesStrVar1), three digits as item_pc.c 961, 972 and
+/// item_menu.c 1316, 1979 print it.
+pub fn amount_text(n: u16) -> String {
+    format!("  \u{d7}{n:03}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flow {
     /// The bedroom's PC (its TURN OFF runs the bedroom's own shut-down script) or {PLAYER}'s PC in a Center.
@@ -98,6 +124,10 @@ impl Flow {
     }
     pub fn done(&self) -> bool {
         self.phase == Phase::Done
+    }
+    /// The quantity box's text: the question and the amount, three digits as item_pc.c 961 prints it.
+    pub fn ask_text(question: &str, n: u16) -> String {
+        format!("{question}{}", amount_text(n))
     }
 
     /// The PC's items in their order (the list FireRed builds from pcItems), and the BAG's to deposit from: its ITEMS pocket alone.
@@ -270,6 +300,38 @@ mod tests {
         flow.answer(row, data, state);
     }
 
+    /// The quantity question is printed at once (item_pc.c 960; the deposit's is item_menu.c 1314) and its amount is apart (item_pc.c 964, 973; item_menu.c 1318): the phases that print at once, and what each
+    /// shows of the amount.
+    #[test]
+    fn the_quantity_question_is_printed_at_once_and_its_amount_is_apart() {
+        let data = CoreData::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); crate::core::PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            answer(&mut flow, row, &data, &mut state);
+        }
+        assert!(matches!(flow.phase, Phase::Ask { n: 1, way: Way::Deposit, .. }), "{:?}", flow.phase);
+        let Out::Ask { question, n } = flow.out(&data, &state) else { panic!("the quantity is asked") };
+        assert_eq!(format!("{question}{}", amount_text(n)), "Deposit how many\nPOTION(s)?  \u{d7}001");
+        assert_eq!((flow.phase.amount(), flow.phase.prints_at_once()), (Some(1), true));
+        flow.ask_press(Up, &data, &mut state);
+        assert_eq!(flow.phase.amount(), Some(2), "an arrow changes the amount alone");
+        // Every phase, as the game prints it: only the quantity question, the lists' lines and the withdraw lines are at once.
+        let at = |phase: Phase| (phase.prints_at_once(), phase.amount());
+        assert_eq!(at(Phase::Top), (false, None));
+        assert_eq!(at(Phase::Message("x".into(), Next::Deposit(0))), (false, None));
+        assert_eq!(at(Phase::Message("x".into(), Next::Withdraw(0))), (true, None));
+        assert_eq!(at(Phase::Storage(0)), (true, None));
+        assert_eq!(at(Phase::Withdraw(0)), (true, None));
+        assert_eq!(at(Phase::WithdrawMenu { from: 0 }), (true, None));
+        assert_eq!(at(Phase::Ask { way: Way::Withdraw, from: 0, item: 1, n: 7, max: 9 }), (true, Some(7)));
+        assert_eq!(at(Phase::Deposit(0)), (true, None));
+        assert_eq!(at(Phase::Done), (false, None));
+    }
+
     /// The quantity prompt and the PC's lists, FireRed's way: from the BAG, two of five POTIONs are deposited (up once, A); the lines
     /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves; and only the ITEMS pocket is offered.
     #[test]
@@ -322,6 +384,13 @@ mod tests {
         answer(&mut flow, 0, &data, &mut crowded);
         assert_eq!(flow.phase, Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0)));
         assert_eq!(crowded.pc_count(), 1, "the POTION stays in the PC");
+        assert!(flow.phase.prints_at_once(), "the no-room line is printed at once (item_pc.c 910)");
+        // A withdrawal that works (the one POTION a new game's PC holds, taken at once): the 'Withdrew' line is printed at once too (904).
+        let mut fresh = State::new(&data, 42, 1234);
+        let mut flow = Flow { bedroom: true, phase: Phase::WithdrawMenu { from: 0 } };
+        answer(&mut flow, 0, &data, &mut fresh);
+        assert!(matches!(flow.phase, Phase::Message(ref t, Next::Withdraw(_)) if t.starts_with("Withdrew")), "{:?}", flow.phase);
+        assert!(flow.phase.prints_at_once(), "the Withdrew line is printed at once (item_pc.c 904)");
     }
 
     /// The rules through FireRed's own script, headless: A on the bedroom's PC runs the script, the storage's WITHDRAW takes the
@@ -413,5 +482,21 @@ mod tests {
         assert_eq!(f.phase, Phase::Top);
         answer(&mut f, 2, &data, &mut state);
         assert!(f.done(), "TURN OFF (and B) ends it");
+    }
+
+    /// item_pc.c prints 'Withdrew' and 'no more room in the BAG' at speed 0 (904, 910): `instant`; the deposit lines and the rest go at
+    /// TEXT SPEED. The quantity box prints three digits (961).
+    #[test]
+    fn the_withdraw_lines_print_at_once_and_the_amount_has_three_digits() {
+        let mut flow = Flow { bedroom: true, phase: Phase::Message("Withdrew 2\nPOTION(s).".into(), Next::Withdraw(0)) };
+        assert!(flow.phase.prints_at_once());
+        flow.phase = Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0));
+        assert!(flow.phase.prints_at_once());
+        flow.phase = Phase::Message("Deposited 2\nPOTION(s).".into(), Next::Deposit(0));
+        assert!(!flow.phase.prints_at_once(), "the deposit line goes at TEXT SPEED");
+        flow.phase = Phase::Message("There's no MAIL here.".into(), Next::Top);
+        assert!(!flow.phase.prints_at_once());
+        assert_eq!(Flow::ask_text("Withdraw how many\nPOTION(s)?", 7), "Withdraw how many\nPOTION(s)?  \u{d7}007");
+        assert_eq!(Flow::ask_text("Q", 123), "Q  \u{d7}123");
     }
 }

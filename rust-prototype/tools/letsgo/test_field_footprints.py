@@ -1,6 +1,6 @@
 """field-footprints.json (saffron-footprint-fit) against FireRed's own layout: every building the importer leaves on a map the file holds covers
 no cell one walks on (world.json's tiles: not blocking, not water), but the door and warp cells it stands on. The file is the importer's own
-record of where it put each building (import_letsgo_field.check_footprints: a real import stops by name when its buildings stand elsewhere),
+record of where it put each building (import_letsgo_field.check_footprints: a real import reports by name (D-966) when its buildings stand elsewhere),
 so this test reads FireRed's layout against what the importer fits. No Let's Go files needed: world.json is the game's made data."""
 import json
 import os
@@ -92,16 +92,16 @@ def test_silph_co_is_left_out_and_stood_in_and_no_building_of_saffron_stands_on_
 
 
 
-def test_check_footprints_passes_the_record_it_wrote_and_stops_by_name_on_a_different_hidden_building(tmp_path, monkeypatch):
+def test_check_footprints_passes_the_record_it_wrote_and_reports_by_name_a_different_hidden_building(tmp_path, monkeypatch):
     import import_letsgo_field as imp
     rec = doc()['maps']['saffron']
     path = tmp_path / 'f.json'
     path.write_text(json.dumps(dict(maps=dict(saffron=rec))), encoding='utf-8')
     monkeypatch.delenv('FR3D_WRITE_FIELD_FOOTPRINTS', raising=False)
     imp.check_footprints('saffron', rec, log=lambda *a: None, path=str(path))
+    assert imp.check_footprints('saffron', rec, log=lambda *a: None, path=str(path)) is None
     other = dict(rec, hidden=[])
-    try:
-        imp.check_footprints('saffron', other, log=lambda *a: None, path=str(path))
-        raise AssertionError('a record with no hidden building must stop the import')
-    except SystemExit as e:
-        assert 'saffron' in str(e) and 'hidden[0]' in str(e), str(e)
+    lines = []
+    differs = imp.check_footprints('saffron', other, log=lines.append, path=str(path))
+    assert differs == ['hidden[0]'], differs
+    assert any('REPORT' in l and 'hidden[0]' in l for l in lines), lines

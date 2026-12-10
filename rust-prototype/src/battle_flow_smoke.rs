@@ -235,6 +235,8 @@ pub(super) struct BattleFlowSmoke {
     money_before: u32,
     stage: Stage,
     case: usize,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// The case being timed and the frame it began on: the time limit is each case's own.
     timed_case: Option<usize>,
@@ -409,11 +411,15 @@ pub(super) fn drive(
     evo: Res<super::evolution_screen::Evolution>,
     mut sound: ResMut<super::sound_device::SoundPlayer>,
     clocks: (Res<Time<Real>>, Res<Time<Virtual>>),
-    (ball_models, marks, dex_page): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>),
+    (ball_models, marks, dex_page, loading): (Query<(&super::battle_stage::BallModel, &Visibility)>, Query<&Node, With<battle_screen::CaughtMark>>, Res<super::after_catch::DexPage>, super::smoke_clock::Loading),
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.done {
+        return;
+    }
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
         return;
     }
     sm.ball_model_exists |= !ball_models.is_empty();
@@ -432,7 +438,7 @@ pub(super) fn drive(
         let case_name = sm.cases.get(sm.case).map(|c| case_name(*c)).unwrap_or_default();
         sm.beat_log.push((case_name, director.player.beat_name(), clocks.0.delta_secs(), clocks.1.relative_speed(), director.player.last_step.0, director.player.last_step.1));
     }
-    sm.frames += 1;
+    sm.frames = sm.clock.counted;
     sm.stage_frames += 1;
     // WS-11a: the case's timeline, each sound as it is asked for (no device opens in a hidden run: it is recorded,
     // never played) and each line as the director shows it.

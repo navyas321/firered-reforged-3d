@@ -28,6 +28,8 @@ pub(super) struct ReportSmoke {
     pub saves: PathBuf,
     step: u32,
     t: u32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     checks: Vec<serde_json::Value>,
     typed: bool,
@@ -89,10 +91,15 @@ pub(super) fn drive(
     session: Res<persistence::Session>,
     mut typing: MessageWriter<KeyboardInput>,
     mut exit: MessageWriter<AppExit>,
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::F8] {
         keys.release(k);
