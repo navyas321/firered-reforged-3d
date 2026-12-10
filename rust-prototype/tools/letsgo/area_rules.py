@@ -9,6 +9,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
+import collections
 import math
 import re
 
@@ -144,37 +145,30 @@ def check_left_openings(floor, lefts, listed):
         raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s' % (floor, got, want))
 
 
-def ladder_moves(ladders, warps):
-    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
-    to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go
-    has as many ladders on a floor as FireRed has ladder warps, and a ladder taken for no warp is taken away). A ladder stands ON its warp's cell
-    (D-890: a ladder and its opening are one thing, both go to the warp cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its
-    foot on the cell)}, [warps with no ladder])."""
-    n, m = len(ladders), len(warps)
-    dist = [[math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]) for c, _ in warps] for t in ladders]
-    # the least total over matching the smaller side into the larger, as a table over the subsets of the larger side used so far
-    small_is_ladder = n <= m
-    rows, cols = (n, m) if small_is_ladder else (m, n)
-    cost = (lambda r, c: dist[r][c]) if small_is_ladder else (lambda r, c: dist[c][r])
-    best = {0: (0.0, ())}
-    for r in range(rows):
-        nxt = {}
-        for used, (total, pick) in best.items():
-            for c in range(cols):
-                if used >> c & 1:
-                    continue
-                key, t = used | 1 << c, total + cost(r, c)
-                if key not in nxt or t < nxt[key][0] - 1e-12:
-                    nxt[key] = (t, pick + (c,))
-        best = nxt
-    pick = min(best.values(), key=lambda v: v[0])[1] if best else ()
-    pairs = [(r, c) if small_is_ladder else (c, r) for r, c in enumerate(pick)]
-    out, used_j = {}, set()
-    for i, j in pairs:
-        c = warps[j][0]
-        out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
-        used_j.add(j)
-    return out, [tuple(warps[j][0]) for j in range(m) if j not in used_j]
+def ladder_moves(ladders, warps, log=None):
+    """MC-3 under D-899: each FireRed ladder warp (`warps`: [(cell, destination map)], the ones to another floor of the same cave) is paired with the one
+    Let's Go ladder (a thing: `centre` is its foot in tiles) on or within one cell of the warp's cell (the cell its foot stands in, `cell_of`; one cell is
+    one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable; so is each of two
+    warps that have the same single ladder within one cell (it cannot stand on both). A warp that is not pairable is logged (`log(line)`) and skipped; a ladder
+    taken for no warp is taken away by the caller. A ladder stands ON its warp's cell (D-890: a ladder and its opening are one thing, both go to the warp
+    cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps not paired])."""
+    say = log or (lambda line: None)
+    feet = [cell_of(t['centre'][0], t['centre'][1]) for t in ladders]
+    near = [[i for i, f in enumerate(feet) if max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= 1] for c, _ in warps]
+    claims = collections.Counter(i for ns in near for i in ns if len(ns) == 1)
+    out, bare = {}, []
+    for (c, to), ns in zip(warps, near):
+        if len(ns) != 1:
+            say("ladder pairing: warp %s to %s is not pairable: %d Let's Go ladders on or within one cell (D-899), skipped" % (list(c), to, len(ns)))
+            bare.append(tuple(c))
+        elif claims[ns[0]] > 1:
+            say('ladder pairing: warp %s to %s is not pairable: its one ladder %s is also the only ladder within one cell of %d warps (D-899), skipped'
+                % (list(c), to, list(feet[ns[0]]), claims[ns[0]]))
+            bare.append(tuple(c))
+        else:
+            i = ns[0]
+            out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+    return out, bare
 
 
 def cell_of(x, z):
