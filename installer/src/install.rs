@@ -1687,18 +1687,25 @@ mod tests {
         system::shortcut(&ours_start, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
         system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
         system::shortcut(&theirs, &other.join(SETUP_EXE), "", &other.join(ICON_FILE), "Setup").unwrap();
-        // the flag: nothing made, nothing removed, whatever the boxes say
+        // the flag: nothing made, nothing removed, nothing rewritten, whatever the boxes say. The Desktop one is missing, so a ticked box
+        // that made it would show; the two that exist keep their exact bytes.
+        let (start_bytes, theirs_bytes) = (std::fs::read(&ours_start).unwrap(), std::fs::read(&theirs).unwrap());
+        std::fs::remove_file(&ours_desk).unwrap();
         for (sm, dk) in [(false, false), (true, true)] {
             apply_shortcuts(&plan(true, sm, dk), Some(&start), Some(&desk)).unwrap();
-            assert!(ours_start.exists() && ours_desk.exists() && theirs.exists(), "--no-shortcuts boxes {sm}/{dk}: all three stay");
+            assert!(!ours_desk.exists(), "--no-shortcuts boxes {sm}/{dk}: no shortcut is added");
+            assert_eq!(std::fs::read(&ours_start).unwrap(), start_bytes, "--no-shortcuts boxes {sm}/{dk}: ours is left as it was");
+            assert_eq!(std::fs::read(&theirs).unwrap(), theirs_bytes, "--no-shortcuts boxes {sm}/{dk}: another copy's is left as it was");
         }
+        system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
         // no flag, both boxes unticked: ours go, another copy's stays
         apply_shortcuts(&plan(false, false, false), Some(&start), Some(&desk)).unwrap();
         assert!(!ours_start.exists() && !ours_desk.exists(), "an unticked box removes ours");
         assert!(theirs.exists(), "a shortcut of another copy stays");
         // no flag, only the Start menu ticked: that one is made, the Desktop one is not
         apply_shortcuts(&plan(false, true, false), Some(&start), Some(&desk)).unwrap();
-        assert!(ours_start.exists() && !ours_desk.exists(), "a ticked box makes ours, an unticked one has none");
+        assert!(ours_start.exists() && system::shortcut_points_into(&ours_start, &dir), "a ticked box makes ours, and it points into this install");
+        assert!(!ours_desk.exists(), "an unticked box has none");
     }
 
     #[test]
