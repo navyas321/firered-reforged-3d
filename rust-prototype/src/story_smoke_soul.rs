@@ -73,7 +73,7 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Answer(true), Act::Go("safari_zone_entrance", None), Act::Go("safari_zone_center", None)],
     },
     Beat { name: "The Safari Zone's West area", reached: |w| w.s.game.map == "safari_zone_west", acts: &[Act::Go("safari_zone_west", None)] },
-    Beat { name: "The GOLD TEETH on the ground", reached: |w| has_item(w.session, "ITEM_GOLD_TEETH"), acts: &[Act::Take("ItemGoldTeeth")] },
+    Beat { name: "The GOLD TEETH on the ground", reached: |w| has_item(w.session, "ITEM_GOLD_TEETH"), acts: &[Act::Go("safari_zone_west", None), Act::Take("ItemGoldTeeth")] },
     Beat { name: "The Secret House's HM03 (SURF)", reached: |w| has_item(w.session, "ITEM_HM03"), acts: &[Act::Go("safari_secret_house", None), Act::Talk("safari_secret_house", "Attendant")] },
     Beat {
         name: "The warden's HM04 (STRENGTH) for the GOLD TEETH",
