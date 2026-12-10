@@ -64,6 +64,7 @@ mod heal_screen;
 mod pc_screen;
 mod exhibit;
 mod daynight_scene;
+mod braille_window;
 mod weather_screen;
 mod field_hud;
 mod field_screen;
@@ -189,7 +190,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use bevy::{
     prelude::*,
-    render::view::screenshot::{Screenshot, save_to_disk},
+    render::view::screenshot::Screenshot,
     winit::{UpdateMode, WinitSettings},
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
@@ -1504,6 +1505,7 @@ fn main() {
         .init_resource::<choice_screen::ChoiceDraw>()
         .init_resource::<slot_screen::SlotDraw>()
         .init_resource::<evolution_screen::Evolution>()
+        .init_resource::<evolution_screen::ClockHeld>()
         .add_systems(Update, after_catch::draw)
         .add_systems(Update, closing_card::draw)
         .add_systems(Update, keep_region_section)
@@ -1524,6 +1526,7 @@ fn main() {
         // 1674-1717), never before them by the scheduler's chance.
         .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
+        .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
         .add_systems(Update, fade::update.after(advance))
@@ -1536,7 +1539,16 @@ fn main() {
         .add_systems(PreUpdate, display::hotkeys.after(gamepad::translate))
         .insert_resource(motion_probe::MotionProbe::new(
             probe.clone(),
-            args.iter().position(|a| a == "--fps").and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
+            motion_probe::clock_fps(
+                args.iter().position(|a| a == "--fps").map(|i| {
+                    let v = args.get(i + 1).unwrap_or_else(|| panic!("--fps needs a number of frames a second after it"));
+                    let fps = v.parse::<f64>().unwrap_or_else(|e| panic!("--fps {v}: not a number of frames a second ({e})"));
+                    // 0, a negative number, NaN or infinity is no frame rate: stop with its name, never run on the real clock unsaid.
+                    assert!(fps.is_finite() && fps > 0., "--fps {v}: a number of frames a second is finite and above 0");
+                    fps
+                }),
+                team_smoke,
+            ),
         ))
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
@@ -1644,7 +1656,7 @@ fn main() {
         .insert_resource(looks_smoke::LooksSmoke::new(battle_looks, base.join("battle-looks-smoke-result.json")))
         .add_systems(PreUpdate, looks_smoke::drive.after(gamepad::translate))
         .insert_resource(team_smoke::TeamSmoke::new(team_smoke, base.join("team-smoke-result.json")))
-        .add_systems(PreUpdate, team_smoke::drive.after(gamepad::translate))
+        .add_systems(PreUpdate, (team_smoke::drive, team_smoke::hold_scene).chain().after(gamepad::translate))
         .insert_resource(service_smoke::ServiceSmoke::new(service_smoke, base.join("service-smoke-result.json")))
         .add_systems(PreUpdate, service_smoke::drive.after(gamepad::translate))
         .insert_resource(ride_smoke::RideSmoke::new(ride_smoke, base.join("ride-smoke-result.json")))
@@ -1777,7 +1789,7 @@ fn main() {
                 presentation::rebuild,
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),
@@ -2546,6 +2558,10 @@ fn hud(
     if let Some((_, rest)) = &split {
         body = field_hud::reading(rest, pad_ui, &pad, field.choice()).0;
     }
+    // A braille sign's page is drawn from FireRed's own braille font by braille_window, not as text.
+    if s.game.dialogue.as_ref().and_then(|(_, pages, i)| pages.get(*i)).is_some_and(|page| firered_native_prototype::braille::cells_of(page).is_some()) {
+        body.clear();
+    }
     let said = body.len();
     if p.speed_hint.left > 0. && !p.menu {
         let l3 = if pad_ui { pad.name(bevy::input::gamepad::GamepadButton::LeftThumb) } else { "L3" };
@@ -2980,7 +2996,6 @@ fn capture_frame(mut c: ResMut<Capture>, mut commands: Commands, mut exit: Messa
         let path = c.path.clone().unwrap();
         commands
             .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(path.clone()))
             .observe(flat_check::on_captured(path));
     }
     // Leave enough frames for GPU readback and PNG writing.

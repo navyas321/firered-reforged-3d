@@ -12,23 +12,9 @@
 use firered_native_prototype::field_move;
 use super::{Preferences, Simulation, bag_screen, battle_screen, field_screen, persistence, ride_field, team_screen};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured, save_to_disk};
 use firered_native_prototype::Cell;
 use firered_native_prototype::core::{OtId, Play, Pokemon};
 use std::path::PathBuf;
-
-/// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
-/// What --capture --shots really waits for (world_shots.rs): REAL seconds after the place is made, `FIRST` for the first place of the run (the area models and every
-/// texture load) and `NEW_MAP` for each next one (its pieces are made and drawn), counted on the clock and not in frames (a hidden run's frames are unpaced: 60
-/// of them drew sky). The places capture and the tour wait the same seconds.
-/// A next place's ground and textures land later than NEW_MAP's 5 s (the 5 s pictures had streaked or missing ground; the shots files that draw whole ask `wait: 10`):
-/// the places capture holds a place this long.
-const SETTLE_NEXT_SECS: f32 = 12.;
-
-/// Whether a place has been held long enough for the picture: `waited` real seconds since it was made, `first` for the run's first place.
-fn held_enough(waited: f32, first: bool) -> bool {
-    waited >= if first { super::world_shots::FIRST } else { SETTLE_NEXT_SECS }
-}
 
 /// The bicycle's pace, in hundredths of a tick a cell, measured from the tick the first cell was reached to the tick the last was: FireRed's
 /// bicycle is MOVE_SPEED_FAST_2, 6 frames a tile with no gap between two steps (event_object_movement.c 8896-8903), so exactly 600 (walking is 1600).
@@ -67,6 +53,7 @@ mod pace_tests {
         assert_ne!(over(16), BICYCLE_PACE);
     }
 }
+/// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
 use super::flat_check::flat_pictures;
 
 /// What the Easy Chat screen shows at a picture of the `easychat` ride smoke (easy_chat_flow.rs).
@@ -250,6 +237,9 @@ enum Step {
     SetHour(f32),
     /// The party's slot becomes the follower (follower::choose): the README's follower still.
     MakeFollower(usize),
+    /// battle-152-plus-pictures-census (`FR3D_RIDE_SMOKE=cards`): a Story game with an UNOWN of the letter B first (UNOWN's own personality
+    /// draw, fr_forms::unown::personality_for) and a CHIKORITA that follows him, on Route 1: two looks with no model, drawn as FireRed's pictures.
+    SetupCards,
     /// Hold a key for this many frames (a direction to fly).
     Hold(KeyCode, u32),
     /// Hold a key until the game answers: a line comes up or the map changes (not a fixed count, so the walk's length does not matter). A step
@@ -308,8 +298,11 @@ pub(super) struct RideSmoke {
     sub: u32,
     checks: Vec<serde_json::Value>,
     shots: Vec<String>,
-    /// The real-time clock (seconds) when the capture or tour made its current place.
-    placed_secs: f32,
+    /// The pictures asked for and not yet written (flat_check::captured): no step runs, and the run never finishes, while one is.
+    unsaved: Vec<PathBuf>,
+    /// TourAll: the view's camera has been turned (a cut asked for), and its picture asked for.
+    view_turned: bool,
+    view_shot: bool,
     walked: Option<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
@@ -362,6 +355,9 @@ impl RideSmoke {
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look45") {
             return Self { result: enabled.then_some(result), script: look45_script(), min_checks: 8, ..default() };
         }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look19") {
+            return Self { result: enabled.then_some(result), script: look19_script(), min_checks: 12, ..default() };
+        }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tour") {
             return Self { result: enabled.then_some(result), script: tour_script(), min_checks: 19 + 19 + 7, ..default() };
         }
@@ -379,6 +375,9 @@ impl RideSmoke {
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("readme") {
             return Self { result: enabled.then_some(result), script: readme_script(), min_checks: 1, ..default() };
+        }
+        if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("cards") {
+            return Self { result: enabled.then_some(result), script: cards_script(), min_checks: 3, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("follower") {
             return Self { result: enabled.then_some(result), script: follower_script(), min_checks: 6, ..default() };
@@ -440,7 +439,7 @@ impl RideSmoke {
         script.extend([Step::OpenCard(4), Step::Check("the ridden one's list reads GET OFF"), Step::Shot("ride-09-card-get-off"), Step::Pick(3), Step::Wait(40),
             Step::Check("on foot again"), Step::Shot("ride-10-off")]);
         // Indoors the BICYCLE is refused with FireRed's line.
-        script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Wait(60), Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
+        script.extend([Step::Place("viridian_center", 7, 8, Cell(0, -1)), Step::Scenery, Step::UseBicycle, Step::Wait(30), Step::Check("indoors FireRed's line"), Step::Shot("ride-11-refusal")]);
         // Last: ridden into a trainer's sight on Route 3.
         script.extend([Step::Press(KeyCode::Space), Step::Wait(30), Step::ScriptsOn, Step::Place("route3", 38, 6, Cell(-1, 0)), Step::Scenery, Step::OpenCard(1), Step::Pick(3), Step::Wait(30), Step::ToTrainer, Step::Wait(20)]);
         script.extend([Step::HoldUntilSeen(KeyCode::ArrowLeft, "ride-12-trainer"), Step::Wait(10)]);
@@ -507,7 +506,7 @@ fn seeker_script() -> Vec<Step> {
         v.push(Step::SkipIfBenReady(block.len()));
         v.extend(block);
     }
-    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Wait(10), Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
+    v.extend([Step::Check("BEN is ready for a rematch"), Step::Place("route3", 17, 5, Cell(0, -1)), Step::Scenery, Step::Shot("ride-seeker-04-ben-ready"), Step::FaceBen, Step::UntilBattle, Step::Check("A on him begins his stronger team's battle"), Step::WinBattle, Step::Wait(120),
         Step::Dismiss, Step::Check("the win sets the team's flag and takes his readiness away"), Step::Shot("ride-seeker-05-after"), Step::Wait(10)]);
     v
 }
@@ -601,7 +600,7 @@ fn tower0172_script() -> Vec<Step> {
     let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -643,6 +642,32 @@ fn look45_script() -> Vec<Step> {
     v
 }
 
+/// 0.19.0, the look row of Route 24's ledges (design/LOOK-route24-ledges.md) and of Route 17's lane (design/LOOK-route17-sparse.md): the player placed at each
+/// named cell once the map's scenery is fitted, and a picture (ride-look19-*.png). It fails when a named map's scenery is not loaded.
+fn look19_script() -> Vec<Step> {
+    const PLACES: [(&str, i32, i32, &str); 12] = [
+        ("route24", 8, 9, "ride-look19-r24-1-shelf"),
+        ("route24", 15, 8, "ride-look19-r24-2-lane"),
+        ("route24", 20, 9, "ride-look19-r24-3-east"),
+        ("route24", 11, 17, "ride-look19-r24-4-bridge"),
+        // design/LOOK-route17-sparse.md section 9: the Cycling Road fitted to FireRed's lane, and the two maps at its ends.
+        ("route17", 8, 6, "ride-look19-r17-1-top"),
+        ("route17", 11, 16, "ride-look19-r17-2-widen"),
+        ("route17", 12, 80, "ride-look19-r17-3-mid"),
+        ("route17", 3, 60, "ride-look19-r17-4-west"),
+        ("route17", 12, 142, "ride-look19-r17-5-narrow"),
+        ("route17", 12, 157, "ride-look19-r17-6-end"),
+        ("route18", 12, 4, "ride-look19-r18-1"),
+        ("route16", 8, 17, "ride-look19-r16-1"),
+    ];
+    // Every picture waits for the game's scenery signal (`Step::Scenery`), and nothing else: no frame count decides it.
+    let mut v = Vec::new();
+    for (map, x, y, name) in PLACES {
+        v.extend([Step::Place(map, x, y, Cell(0, -1)), Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
+    }
+    v
+}
+
 /// 0.18.0 (owner find C9, `FR3D_RIDE_SMOKE=trainerlook`): BEN's sight on Route 3: he walks up to the player and the battle begins; stills of the
 /// walk-up and of the battle's opening (ride-trainer-*.png) are read by the look read for "the shoes of another character model" (the shoes
 /// are a look; the checks are that he is unseen before, and that each walk-up picture is taken at its own point of the sighting, the camera still).
@@ -668,6 +693,18 @@ fn status_script() -> Vec<Step> {
     v.extend([Step::Check("status: still poisoned after the battle"), Step::OpenCard(0), Step::Wait(30), Step::Check("status: the team screen's card says PSN"), Step::Shot("ride-status-02-team"), Step::Back(3), Step::Wait(20)]);
     v.extend([Step::UseAntidote, Step::Wait(60), Step::Shot("ride-status-03-chooser"), Step::Press(KeyCode::Space), Step::Wait(90), Step::Shot("ride-status-04-used"), Step::Dismiss, Step::Wait(30),
         Step::Check("status: ANTIDOTE cures the poison and nothing else")]);
+    v
+}
+
+/// battle-152-plus-pictures-census (`FR3D_RIDE_SMOKE=cards`): the looks with no model stand as FireRed's pictures. The CHIKORITA follows him
+/// up Route 1 as its front picture, then walks to the camera's right (the picture mirrored); in a wild battle the UNOWN of the letter B stands
+/// as its own letter's back picture. Pictures ride-cards-*.png.
+fn cards_script() -> Vec<Step> {
+    let mut v = vec![Step::Wait(40), Step::SetupCards, Step::Wait(60), Step::Place("route1", 12, 30, Cell(0, -1)), Step::Scenery, Step::Wait(60)];
+    v.extend([Step::Hold(KeyCode::ArrowUp, 50), Step::Wait(40), Step::Check("cards: the CHIKORITA follows as its picture"), Step::Shot("ride-cards-01-follower")]);
+    v.extend([Step::Hold(KeyCode::ArrowRight, 40), Step::Wait(40), Step::Check("cards: the CHIKORITA walks to the right as its picture"), Step::Shot("ride-cards-02-follower-right")]);
+    v.extend([Step::Place("route1", 11, 8, Cell(0, -1)), Step::Scenery, Step::GrassUntilBattle, Step::Wait(240), Step::Check("cards: the UNOWN stands as the letter B"),
+        Step::Shot("ride-cards-03-battle"), Step::EndBattle, Step::Wait(60)]);
     v
 }
 
@@ -716,7 +753,7 @@ fn clock_script() -> Vec<Step> {
 /// Route 17, the cycling road, the hideout), stretch 8's tour, and the Vermilion harbour, its pier, Route 24 and Route 25 (the S.S. ANNE's outside;
 /// the owner's 2026-12-07 finds). Each place is entered as the game enters it and pictured (ride-tour-*.png), so the look sheet of the check
 /// shows them all. The cells are open ('.') cells of each map's collision grid.
-/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, which also holds the real seconds the pipelines need).
+/// Frames the tour waits for one map's scenery to settle (three times as many for the first map of a run, whose models all load first). The only count left in the tour: a map whose files never finish loading ends the run's wait for it, named (a picture is never taken early).
 const TOUR_MAP_FRAMES: u32 = 5400;
 fn tour_script() -> Vec<Step> {
     let mut v = look45_script();
@@ -732,7 +769,7 @@ fn tour_script() -> Vec<Step> {
     ];
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -779,7 +816,7 @@ fn look8_script() -> Vec<Step> {
     let mut v = Vec::new();
     for (map, x, y, name) in PLACES {
         v.push(Step::Place(map, x, y, Cell(0, -1)));
-        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name), Step::Wait(10)]);
+        v.extend([Step::Scenery, Step::Stands(map, x, y), Step::Shot(name)]);
     }
     v
 }
@@ -922,6 +959,13 @@ pub(super) fn shot_log(
     eprintln!("[shot-log] {name}: map {} cell {:?} displayed {:?}; {cam}; clear {:?}; scenery pieces {} (hidden {hidden}, in view {in_view}); meshes in view {meshes_in_view} of {} (asset missing {no_mesh}, not loaded with dependencies {not_loaded})", s.game.map, s.game.position, s.displayed, clear.0, roots.iter().count(), meshes.iter().count());
 }
 
+/// Whether the script holds this frame: a picture asked for is not yet taken (`asked`), or one taken is not yet written to its file (#750 third
+/// read: the run moved on, and ended, with its last still in flight). The pictures written since are let go.
+fn holds(sm: &mut RideSmoke, asked: bool) -> bool {
+    sm.unsaved.retain(|f| !super::flat_check::captured(f));
+    asked || !sm.unsaved.is_empty()
+}
+
 pub(super) fn drive(
     mut c: Commands,
     mut sm: ResMut<RideSmoke>,
@@ -936,7 +980,7 @@ pub(super) fn drive(
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
     (marks, camera, scenery, catalog): (Query<(&super::presentation::NpcPart, &Transform, &Visibility)>, Query<&Transform, With<super::SceneCamera>>, Res<super::models::Scenery>, Res<super::models::Catalog>),
-    (fame, weather, server): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>),
+    (fame, weather, server, mut view): (Res<super::fame_screen::FameScreen>, Res<super::weather_screen::Weather>, Res<AssetServer>, ResMut<super::world_shots::ViewOverride>),
     (mut pin, day_look, indoors, follow): (ResMut<super::daynight_scene::HourPin>, Res<super::daynight_scene::DayLook>, Res<super::daynight_scene::Indoors>, Res<super::follow_field::Follow>),
     drawn: (Query<(Entity, &super::models::Character, &Visibility, &GlobalTransform)>, Query<&Children>, Query<(&InheritedVisibility, &ViewVisibility, &GlobalTransform), With<Mesh3d>>, Res<Time<Real>>, Query<(&AnimationPlayer, &super::models::Playback)>),
 ) {
@@ -945,9 +989,9 @@ pub(super) fn drive(
     if sm.done {
         return;
     }
-    // A picture asked for waits for the render side's uploads (flat_check::release_shots): the script holds still till it is taken, so it shows
-    // the place it was asked for in.
-    if !asked.is_empty() {
+    // A picture asked for waits for the render side's uploads (flat_check::release_shots), then for its file to be written: the script holds
+    // still till it is saved, so it shows the place it was asked for in, and no step after it (nor the run's end) comes before it is on disk.
+    if holds(sm, !asked.is_empty()) {
         return;
     }
     sm.frames += 1;
@@ -955,6 +999,8 @@ pub(super) fn drive(
     for k in [KeyCode::Space, KeyCode::Enter, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ArrowLeft, KeyCode::ShiftLeft, KeyCode::KeyE, KeyCode::KeyX, KeyCode::KeyO, KeyCode::Tab] {
         keys.release(k);
     }
+    // The people, the follower and the ridden Pokemon in view whose models are still loading (world_shots::people_loading): a picture of a place waits for them.
+    let people = super::world_shots::people_loading(drawn.0.iter().map(|(_, ch, _, t)| (ch, t.translation())), &s);
     let shot = |sm: &mut RideSmoke, c: &mut Commands, name: &str| {
         // An older picture of the same name would pass for this one (the end waits for the file): it goes first, or the run fails naming it.
         let file = path.with_file_name(format!("{name}.png"));
@@ -963,7 +1009,8 @@ pub(super) fn drive(
         {
             sm.check(&format!("{name}: the old picture is removed"), false, format!("{}: {e}", file.display()));
         }
-        super::flat_check::shoot(c, file);
+        super::flat_check::shoot(c, file.clone());
+        sm.unsaved.push(file);
         sm.shots.push(format!("{name}.png"));
     };
     if field.sighting() && !sm.sighted && p.field_scripts {
@@ -1345,6 +1392,8 @@ pub(super) fn drive(
                 if let Some(c) = spot {
                     let id = s.game.map.clone();
                     s.place(&id, c, Some(Cell(0, -1)));
+                    // The camera goes there at once (presentation.rs takes the cut); Step::Scenery waits until it has.
+                    view.cut = true;
                     // A placement like Place's: the camera's steadiness is read afresh from here (the Scenery step after it waits for it).
                     sm.cam_last = None;
                 }
@@ -1754,8 +1803,45 @@ pub(super) fn drive(
             member(&mut session, "SPECIES_PIDGEY");
             let persistence::Session { state, .. } = &mut *session;
             let slot = state.party.len() - 1;
+            assert_eq!(firered_native_prototype::follower::choose(&mut state.party, slot), Some(firered_native_prototype::follower::Chosen::Follows), "the CHIKORITA is put to follow");
+            s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::SetupCards => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = true;
+            p.roaming = false;
+            let persistence::Session { state, data, .. } = &mut *session;
+            let unown = data.ids["SPECIES_UNOWN"];
+            let personality = firered_native_prototype::fr_forms::unown::personality_for(1, || state.rng.next16());
+            let m = Pokemon::create(data, &mut state.rng, unown, 20, 31, Some(personality), OtId::Player, state.trainer_id).expect("an UNOWN");
+            state.party.insert(0, m);
+            member(&mut session, "SPECIES_CHIKORITA");
+            let persistence::Session { state, .. } = &mut *session;
+            let slot = state.party.len() - 1;
             let _ = firered_native_prototype::follower::choose(&mut state.party, slot);
             s.place("route1", Cell(12, 36), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::Check(name) if name.starts_with("cards: ") => {
+            let (ok, detail) = match name {
+                "cards: the CHIKORITA follows as its picture" | "cards: the CHIKORITA walks to the right as its picture" => {
+                    let card = follow.card.as_ref().map(|(file, _)| file.clone());
+                    let shiny = session.state.party.last().is_some_and(|m| m.is_shiny());
+                    let want = if shiny { "battle/chikorita_front_shiny.png" } else { "battle/chikorita_front.png" };
+                    (card.as_deref() == Some(want) && follow.drawn.is_some_and(|d| d.pop >= 1.), format!("card {card:?} want {want} drawn {:?} hidden {:?}", follow.drawn.is_some(), follow.hidden))
+                }
+                "cards: the UNOWN stands as the letter B" => {
+                    let lead = battle.battle.mons.first();
+                    let key = lead.map(|m| m.picture_key());
+                    let shiny = lead.is_some_and(|m| m.is_shiny());
+                    let file = key.as_deref().and_then(|k| super::billboard::battle_file(super::billboard::exists, k, 0, shiny));
+                    let want = if shiny { "battle/unown_b_shiny.png" } else { "battle/unown_b.png" };
+                    (battle.active && key.as_deref() == Some("unown_b") && file.as_deref() == Some(want), format!("active {} key {key:?} file {file:?} want {want}", battle.active))
+                }
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
             sm.next();
         }
         Step::Check(name) if name.starts_with("follower: ") => {
@@ -1810,34 +1896,41 @@ pub(super) fn drive(
                 println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [cell.0 as f32, cell.1 as f32];
-                sm.placed_secs = drawn.3.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
                 sm.sub = 0;
             } else if sm.t > 1 && sm.sub == 0 {
-                // The game's own signal (scenery_loaded): the scenery of this place is drawn and has stayed so. No time decides it; the first place of
-                // the run is also held the real seconds the pipelines and the area models need.
-                let waited = drawn.3.elapsed_secs() - sm.placed_secs;
+                // The game's own signal (scenery_loaded): the scenery of this place is drawn and all of it is on the GPU. No time decides it.
                 if !loaded.failed.is_empty() {
                     sm.tour_failed.push((name, format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true)) {
+                } else if loaded.settled(&s.game.map) && people == 0 {
                     sm.sub = 1;
                     sm.walked = Some(u64::from(sm.t));
+                    view.cut = true;
+                } else if sm.t % 600 == 0 {
+                    // What the place still waits for, in the log now and then, as the Scenery step says it: a place that never settles is
+                    // named with its reason, not only by the last "placed" line (#685's route16 sat 20 min with nothing after "placed").
+                    eprintln!(
+                        "[ride-smoke] capture {name}: still waiting for the scenery of {} (loaded {}, on the GPU {}): {:?}",
+                        s.game.map, loaded.is(&s.game.map), loaded.uploaded, loaded.waiting
+                    );
                 }
                 // No cap and no "photograph anyway" (D-630 is gone): a place is pictured when its scenery reports loaded, however long that takes;
                 // a place that never does ends the batch at the runner's own time limit, the batch has no result, and a restart makes it again.
             } else if sm.sub == 1 {
-                let local = sm.t - sm.walked.unwrap_or(0) as u32;
-                if local == 12 {
+                // The camera has taken its cut (it stands where it was sent, at rest): the picture.
+                if !view.cut {
                     shot(sm, &mut c, &name);
-                } else if local >= 20 {
-                    sm.tour_reached.push(name);
-                    sm.tour_i += 1;
-                    sm.t = 0;
+                    sm.sub = 2;
                 }
+            } else {
+                // Its picture is saved (`holds` kept every frame till then): the next place.
+                sm.tour_reached.push(name);
+                sm.tour_i += 1;
+                sm.t = 0;
             }
         }
         Step::TourAll => {
@@ -1890,10 +1983,10 @@ pub(super) fn drive(
                 sm.next();
                 return;
             };
-            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view takes 14 frames.
-            let waited = drawn.3.elapsed_secs() - sm.placed_secs;
-            // The game's own signal (scenery_loaded): drawn and steady. No time decides it; the run's first place also holds the real seconds the pipelines need.
-            let ready = |s: &Simulation, sm: &RideSmoke| loaded.settled(&s.game.map) && (sm.tour_i != 0 || held_enough(waited, true));
+            // sm.t counts the frames on this map: 1 places him, then the scenery is waited for, then each view: the camera cut to it, the picture
+            // once the cut is taken, the next view once the picture is saved (no count of frames).
+            // The game's own signal (scenery_loaded): drawn and all of it on the GPU. No time decides it.
+            let ready = |s: &Simulation| loaded.settled(&s.game.map) && people == 0;
             const VIEWS: [(&str, f32, f32); 5] = [("n", 0., 0.42), ("e", std::f32::consts::FRAC_PI_2, 0.42), ("s", std::f32::consts::PI, 0.42), ("w", 4.712_389, 0.42), ("top", 0., 1.5)];
             if sm.t == 1 {
                 let spawn = s.world.map(&map).spawn;
@@ -1901,7 +1994,6 @@ pub(super) fn drive(
                 println!("ride-smoke placed: {map}");
                 // The third-person camera follows the FREE position, not the cell: --capture --shots sets it too (world_shots.rs). Without it the camera stayed where the last place left it: sky.
                 s.free.position = [spawn.0 as f32, spawn.1 as f32];
-                sm.placed_secs = drawn.3.elapsed_secs();
                 s.free.yaw = std::f32::consts::PI;
                 p.angle = 0.;
                 p.pitch = 0.42;
@@ -1911,7 +2003,7 @@ pub(super) fn drive(
                     sm.tour_failed.push((map.clone(), format!("scenery failed to load: {:?}", loaded.failed)));
                     sm.tour_i += 1;
                     sm.t = 0;
-                } else if ready(&s, sm) {
+                } else if ready(&s) {
                     sm.sub = 1;
                     sm.cell_from = None;
                     sm.walked = Some(u64::from(sm.t));
@@ -1949,17 +2041,23 @@ pub(super) fn drive(
                     sm.t = 0;
                 }
             } else if sm.sub >= 1 {
-                // sub 1..=5: the view being taken; its frame inside is t minus where the scenery was ready.
-                let base = sm.walked.unwrap_or(0) as u32;
-                let view = (sm.sub - 1) as usize;
-                let (name, angle, pitch) = VIEWS[view];
-                let local = sm.t - base - 14 * (sm.sub - 1);
-                if local == 1 {
+                // sub 1..=5: the view being taken.
+                let (name, angle, pitch) = VIEWS[(sm.sub - 1) as usize];
+                if !sm.view_turned {
                     p.angle = angle;
                     p.pitch = pitch;
-                } else if local == 12 {
-                    shot(sm, &mut c, &format!("tour-{map}-{name}"));
-                } else if local >= 14 {
+                    view.cut = true;
+                    sm.view_turned = true;
+                } else if !sm.view_shot {
+                    // The camera has taken its cut: at rest on this view.
+                    if !view.cut {
+                        shot(sm, &mut c, &format!("tour-{map}-{name}"));
+                        sm.view_shot = true;
+                    }
+                } else {
+                    // The view's picture is saved (`holds`): the next view, or the next map.
+                    sm.view_turned = false;
+                    sm.view_shot = false;
                     if sm.sub as usize == VIEWS.len() {
                         // D-563: every warp of the map shows a door or a marker; the gaps go to tour-result.json for the playtest to file.
                     if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(&s.world, s.world.map(&map)) {
@@ -2085,6 +2183,9 @@ pub(super) fn drive(
         }
         Step::Place(map, x, y, facing) => {
             s.place(map, Cell(x, y), Some(facing));
+            // The camera goes to the new place at once, with no easing (presentation.rs takes the cut on the next camera update): a place three
+            // tiles or less from the last one would otherwise ease in under the next picture. Step::Scenery waits until the cut is taken.
+            view.cut = true;
             // The camera of the place before is not this place's: its steadiness is read afresh from here.
             sm.cam_last = None;
             sm.next();
@@ -2258,7 +2359,8 @@ pub(super) fn drive(
                 // The third-person camera eases toward the player the script put in this place and then stops (CamSteady): a picture taken while it is
                 // still on its way shows sky, so the place is ready only once the camera stood where it was a frame ago. Every script's Place + Scenery gets it.
                 // A place's shaders are made on first sight (a picture before that shows sky): no pipeline may still wait to be made
-                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal).
+                // (title_gate's PipelinesIdle, Bevy's own loading-screen signal). The place's camera cut (Place) is taken, and every person, the
+                // follower and the ridden Pokemon in view is loaded (the scenery signal leaves them out; a place the script makes has no arrival fade).
                 let now = match camera.single() {
                     Ok(t) => Some(t.translation),
                     Err(e) => {
@@ -2269,11 +2371,11 @@ pub(super) fn drive(
                 };
                 let camera_arrived = now.is_some() && now == sm.cam_last;
                 sm.cam_last = now;
-                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 {
+                if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
                     sm.cam_last = None;
                     sm.next();
                 } else if sm.t % 600 == 0 {
-                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}", s.game.map, loaded.waiting, pipes.0);
+                    eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", s.game.map, loaded.waiting, pipes.0, view.cut);
                 }
             }
         }
@@ -2449,5 +2551,47 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #750 third read: a picture asked for holds the script (and its end) until its file is written, not only until it is taken. Through the
+    /// real path: the still is asked for with `flat_check::shoot` (as the script's `shot` does), `flat_check::release_shots` takes it as a
+    /// `Screenshot` carrying the capture observer, and the render side's `ScreenshotCaptured` is triggered on that entity; once the observer has
+    /// written and noted the file, the script goes on.
+    #[test]
+    fn the_script_holds_till_its_picture_is_saved() {
+        use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+        let dir = std::env::temp_dir().join("fr3d-ride-smoke-hold-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("ride-hold-still.png");
+        // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.
+        if let Err(e) = std::fs::remove_file(&file) {
+            assert_eq!(e.kind(), std::io::ErrorKind::NotFound, "{}: {e}", file.display());
+        }
+        assert!(!file.exists());
+        let mut app = App::new();
+        app.add_systems(Last, super::super::flat_check::release_shots);
+        let mut sm = RideSmoke::default();
+        super::super::flat_check::shoot(&mut app.world_mut().commands(), file.clone());
+        app.world_mut().flush();
+        sm.unsaved.push(file.clone());
+        let asked = |app: &mut App| app.world_mut().query::<&super::super::flat_check::PendingShot>().iter(app.world()).next().is_some();
+        assert!(asked(&mut app));
+        assert!(holds(&mut sm, asked(&mut app)), "asked and not taken");
+        app.update();
+        assert!(!asked(&mut app), "taken: release_shots made the screenshot");
+        let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).expect("one screenshot taken");
+        assert!(holds(&mut sm, asked(&mut app)), "taken and not yet written: the next step (or the run's end) waits");
+        assert!(!file.exists());
+        // A drawn picture (never flat), as the render side hands it over.
+        let image = super::super::flat_check::tests::a_picture();
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image });
+        assert!(file.exists(), "the capture observer wrote the picture");
+        assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
+        assert!(sm.unsaved.is_empty());
     }
 }

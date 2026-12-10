@@ -40,7 +40,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Buildings: Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
 - Battle: In battle, each move's own sound is still missing.
 - Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
-- Story: The Braille signs in the Dotted Hole and the Tanoby Ruins do not open.
 - Options: There is no TEXT SPEED option.
 - Pokédex: The Pokédex has no AREA page.
 - Field: There is no weather in the field.
