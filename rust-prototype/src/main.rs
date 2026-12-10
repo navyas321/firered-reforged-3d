@@ -951,7 +951,7 @@ fn main() {
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
         }
@@ -959,13 +959,13 @@ fn main() {
     // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_scenery(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_items(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     let pos = cell_position(game.position);
@@ -1839,8 +1839,9 @@ fn input(
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
         if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         }
         let world = s.world.clone();
         title_screen.open_on(session.folder(), &world);
@@ -1853,7 +1854,7 @@ fn input(
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
-            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), crate::persistence::NOTE_FRAMES)),
         }
     }
     if let Some(act) = title_screen.pending.take() {
@@ -1972,7 +1973,7 @@ fn input(
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
-            Err(line) => session.notice = Some((line, 4.)),
+            Err(line) => session.notice = Some((line, crate::persistence::NOTE_FRAMES)),
         }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
@@ -1995,8 +1996,9 @@ fn input(
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;
