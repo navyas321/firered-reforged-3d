@@ -10,6 +10,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
 import math
+from fractions import Fraction
 import re
 
 import scenery_kinds
@@ -119,11 +120,17 @@ def hole_runs(holes, res):
 
 
 def opening_samples(foot, runs, res):
-    """G4: the run of samples (hole_sample_runs) a ladder at `foot` is set in: the first that holds a sample in the ladder's own cell or one of the
-    eight round it; None for a ladder with no opening under it."""
+    """G4: the run of samples (hole_sample_runs) a ladder at `foot` is set in: of the runs that hold a sample in the ladder's own cell or one of the
+    eight round it, the one with the sample nearest the foot (the ladder is set in the opening it stands closest to; the first of two at the same
+    distance in `runs`' own order); None for a ladder with no opening under it."""
     c = cell_of(*foot)
     near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-    return next((r for r in runs if any((i // res, j // res) in near for i, j in r)), None)
+    best = None
+    for k, r in enumerate(runs):
+        d = [(sample_centre(i, j, res)[0] - foot[0]) ** 2 + (sample_centre(i, j, res)[1] - foot[1]) ** 2 for i, j in r if (i // res, j // res) in near]
+        if d and (best is None or min(d) < best[0]):
+            best = (min(d), k)
+    return None if best is None else runs[best[1]]
 
 
 def sample_centre(i, j, res):
@@ -131,26 +138,34 @@ def sample_centre(i, j, res):
     return (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
 
 
+def exact_centre(i, j, res):
+    """`sample_centre` as exact fractions: the opening's shape and the samples it holds are decided on these, so no rounding of a float sum
+    can put a sample's middle on the wrong side of an edge."""
+    return Fraction(2 * i + 1, 2 * res) - Fraction(1, 2), Fraction(2 * j + 1, 2 * res) - Fraction(1, 2)
+
+
 def shifted_squares(run, res, dx, dz):
-    """The shape of an opening moved by (dx, dz) tiles: one square (x0, x1, z0, z1), in tile coordinates, for each sample of `run`."""
-    half = 0.5 / res
+    """The shape of an opening moved by (dx, dz) tiles (the floats' own exact values): one square (x0, x1, z0, z1), in tile coordinates, as exact
+    fractions, for each sample of `run`. A sample's edges are the same fractions wherever they are named, so two squares of the shape share
+    an edge exactly."""
+    half, mx, mz = Fraction(1, 2 * res), Fraction(dx), Fraction(dz)
     out = []
     for i, j in sorted(run):
-        x, z = sample_centre(i, j, res)
-        out.append((x + dx - half, x + dx + half, z + dz - half, z + dz + half))
+        x, z = exact_centre(i, j, res)
+        out.append((x + mx - half, x + mx + half, z + mz - half, z + mz + half))
     return out
 
 
 def samples_inside(squares, res, width, height):
     """The samples (i, j) of a `width` x `height` tile map whose middle lies inside the shape of `squares` (half open: x0 <= x < x1, z0 <= z < z1):
-    the hole samples an opening cut as exactly that shape leaves, whatever fraction of a sample it was moved by."""
+    the hole samples an opening cut as exactly that shape leaves, whatever fraction of a sample it was moved by. Exact (fractions)."""
     out = set()
     for x0, x1, z0, z1 in squares:
-        i0, i1 = max(0, math.floor((x0 + 0.5) * res - 0.5)), min(width * res - 1, math.ceil((x1 + 0.5) * res - 0.5))
-        j0, j1 = max(0, math.floor((z0 + 0.5) * res - 0.5)), min(height * res - 1, math.ceil((z1 + 0.5) * res - 0.5))
+        i0, i1 = max(0, math.floor((x0 + Fraction(1, 2)) * res - Fraction(1, 2))), min(width * res - 1, math.ceil((x1 + Fraction(1, 2)) * res - Fraction(1, 2)))
+        j0, j1 = max(0, math.floor((z0 + Fraction(1, 2)) * res - Fraction(1, 2))), min(height * res - 1, math.ceil((z1 + Fraction(1, 2)) * res - Fraction(1, 2)))
         for j in range(j0, j1 + 1):
             for i in range(i0, i1 + 1):
-                cx, cz = sample_centre(i, j, res)
+                cx, cz = exact_centre(i, j, res)
                 if x0 <= cx < x1 and z0 <= cz < z1:
                     out.add((i, j))
     return out

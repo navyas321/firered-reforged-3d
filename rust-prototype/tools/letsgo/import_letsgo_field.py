@@ -37,6 +37,7 @@ import gc
 import hashlib
 import json
 import math
+from fractions import Fraction
 import os
 import re
 import shutil
@@ -2192,7 +2193,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             moves, no_ladder = area_rules.ladder_moves(lads, cave_warps)
             runs = area_rules.hole_runs(md['holes'], md['res'])
             sruns = area_rules.hole_sample_runs(md['holes'], md['res'])
-            lefts, had_opening = [], []
+            lefts, had_opening, claimed, moved_to = [], [], {}, {}
             mres_, mtx, mtz = md['res'], md['root'][0], md['root'][1]
             for i, (cell, (dx, dz)) in sorted(moves.items()):
                 for p in lads[i]['parts']:
@@ -2206,11 +2207,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 had_opening.append((i, cell, area_rules.opening_samples(lads[i]['centre'], sruns, mres_) is not None))
                 ladders_kept.append(dict(warp=list(cell), to=to, move=[round(dx, 3), round(dz, 3)], model=md['row']['model'], opening_moved=left))
                 if left:
-                    squares = area_rules.shifted_squares(area_rules.opening_samples(lads[i]['centre'], sruns, mres_), mres_, dx, dz)
-                    md.setdefault('open_cut', []).extend(((x0 - mtx) / SCALE, (x1 - mtx) / SCALE, (z0 - mtz) / SCALE, (z1 - mtz) / SCALE) for x0, x1, z0, z1 in squares)
-                    for si, sj in area_rules.samples_inside(squares, mres_, w, h):
+                    run = area_rules.opening_samples(lads[i]['centre'], sruns, mres_)
+                    # One opening goes with one ladder: a second ladder that stands in the same run would cut the same shape again at another move.
+                    if id(run) in claimed:
+                        raise ValueError(f'{mid}: the ladders at {list(claimed[id(run)])} and {list(cell)} both stand in one opening of the model: it cannot move with both')
+                    claimed[id(run)] = cell
+                    squares = area_rules.shifted_squares(run, mres_, dx, dz)
+                    # The cut is made in the model's own units: tile = model * SCALE + root (the exact values of those floats).
+                    fs, fx, fz = Fraction(SCALE), Fraction(mtx), Fraction(mtz)
+                    md.setdefault('open_cut', []).extend(((x0 - fx) / fs, (x1 - fx) / fs, (z0 - fz) / fs, (z1 - fz) / fs) for x0, x1, z0, z1 in squares)
+                    inside = area_rules.samples_inside(squares, mres_, w, h)
+                    for si, sj in inside:
                         md['holes'][sj][si] = True
                         open_cells.add((si // mres_, sj // mres_))
+                    moved_to[cell] = inside
                     log(f'{mid}: G4 OPENING MOVED WITH ITS LADDER: ladder {list(cell)} to {to} ({floor_way(mid, to)}) moved ({dx:+.2f}, {dz:+.2f}), {len(squares)} sample(s) of opening')
                 else:
                     ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
@@ -2218,7 +2228,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
             nruns = area_rules.hole_sample_runs(md['holes'], mres_)
             for i, cell, had in had_opening:
-                if had and area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_) is None:
+                # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
+                now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
+                if had and (now is None or (cell in moved_to and (not moved_to[cell] or not moved_to[cell] <= set(now)))):
                     lefts.append(dict(floor=mid, warp=list(cell), way=floor_way(mid, next(m2 for c2, m2 in cave_warps if c2 == cell)), moved=0.0))
             log(f'{mid}: G4 {sum(1 for _, _, h_ in had_opening if h_)} of {len(lads)} ladder(s) set in an opening before; {len(lefts)} without one after')
             area_rules.check_left_openings(mid, lefts, LADDERS_LEFT)

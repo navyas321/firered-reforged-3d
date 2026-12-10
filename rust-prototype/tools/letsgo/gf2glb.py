@@ -723,16 +723,22 @@ def _keep_side(poly, xz, f):
 
 def cut_outside_squares(xz, squares):
     """Open cut (cave-ladder-openings-move-with-the-ladder): the triangle with corners `xz` ((x, z) each) minus the shape that is the union of
-    `squares` ((x0, x1, z0, z1) each), exactly: convex pieces, each a list of barycentric weight triples over the corners (a corner's weights
-    are (1, 0, 0), (0, 1, 0), (0, 0, 1); heights, normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False,
-    and the one piece the whole triangle, when no square covers any area of it. Pieces of no area are dropped."""
-    pieces = [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]]
+    `squares` ((x0, x1, z0, z1) each), exactly: the arithmetic is rational (every float is the exact fraction it stands for), so a square
+    that only touches the triangle's edge or corner has an overlap of exactly no area and no tolerance decides anything. Convex pieces, each a
+    list of barycentric weight triples over the corners (a corner's weights are (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0); heights,
+    normals and pictures are interpolated by them). Returns (pieces, changed): `changed` is False, and the one piece the whole triangle, when no
+    square covers any area of it. Pieces of no area are dropped."""
+    from fractions import Fraction as F
+    xz = [(F(x), F(z)) for x, z in xz]
+    squares = [tuple(F(v) for v in sq) for sq in squares]
+    one, zero = F(1), F(0)
+    pieces = [[(one, zero, zero), (zero, one, zero), (zero, zero, one)]]
     changed = False
     for x0, x1, z0, z1 in squares:
         nxt = []
         for poly in pieces:
             inside = _keep_side(_keep_side(_keep_side(_keep_side(poly, xz, lambda x, z: x - x0), xz, lambda x, z: x1 - x), xz, lambda x, z: z - z0), xz, lambda x, z: z1 - z)
-            if len(inside) < 3 or _poly_area(inside, xz) <= 1e-12:
+            if len(inside) < 3 or _poly_area(inside, xz) == 0:
                 nxt.append(poly)
                 continue
             changed = True
@@ -740,13 +746,15 @@ def cut_outside_squares(xz, squares):
             for out_f, in_f in ((lambda x, z: x0 - x, lambda x, z: x - x0), (lambda x, z: x - x1, lambda x, z: x1 - x),
                                 (lambda x, z: z0 - z, lambda x, z: z - z0), (lambda x, z: z - z1, lambda x, z: z1 - z)):
                 part = _keep_side(rest, xz, out_f)
-                if len(part) >= 3 and _poly_area(part, xz) > 1e-12:
+                if len(part) >= 3 and _poly_area(part, xz) > 0:
                     nxt.append(part)
                 rest = _keep_side(rest, xz, in_f)
                 if len(rest) < 3:
                     break
         pieces = nxt
-    return pieces, changed
+    if not changed:
+        return [[(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)]], False
+    return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
@@ -1010,7 +1018,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):
                     tri = (f[t], f[t + 1], f[t + 2])
-                    if tri[0] in gone or (pi, t) in flagged or (pi, t) in cuts:
+                    if tri[0] in gone:
                         continue
                     if not cut_ground(mat_name, sum(nrm[v][1] for v in tri) / 3):
                         continue
@@ -1022,6 +1030,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     pieces, changed = cut_outside_squares(xz, near)
                     if not changed:
                         continue
+                    # A ground face the game's own rules re-cut or re-dress (the soil split, rock turned to ground) is drawn by its own branch below,
+                    # which knows nothing of an opening: where an opening lies on one the import stops by name, never draws it uncut.
+                    if (pi, t) in flagged or (pi, t) in cuts:
+                        raise ValueError(f"open_cut: a ground face of {mat_name!r} (polygon {pi}, face {t}) that the import re-cuts or re-dresses lies under a moved opening")
                     out_tris = []
                     for piece in pieces:
                         ids = [_mix(tri, ws) for ws in piece]

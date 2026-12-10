@@ -1,5 +1,6 @@
 """cave-ladder-openings-move-with-the-ladder: an opening moved with its ladder is cut exactly (gf2glb.cut_outside_squares) and its hole samples are
 those whose middle lies in the moved shape (area_rules.samples_inside), whatever fraction of a sample the move is."""
+from fractions import Fraction
 import math
 import os
 import random
@@ -13,47 +14,61 @@ TRI = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
 
 
 def area(xz):
-    (x0, z0), (x1, z1), (x2, z2) = xz
+    (x0, z0), (x1, z1), (x2, z2) = [(Fraction(x), Fraction(z)) for x, z in xz]
     return abs((x1 - x0) * (z2 - z0) - (x2 - x0) * (z1 - z0)) / 2
 
 
-def pts(piece):
-    return [(sum(w * c[0] for w, c in zip(ws, TRI)), sum(w * c[1] for w, c in zip(ws, TRI))) for ws in piece]
+def pts(piece, tri=TRI):
+    return [(sum(Fraction(w) * Fraction(c[0]) for w, c in zip(ws, tri)), sum(Fraction(w) * Fraction(c[1]) for w, c in zip(ws, tri))) for ws in piece]
 
 
-def piece_area(piece):
-    p = pts(piece)
+def piece_area(piece, tri=TRI):
+    p = pts(piece, tri)
     return abs(sum(p[k][0] * p[(k + 1) % len(p)][1] - p[(k + 1) % len(p)][0] * p[k][1] for k in range(len(p)))) / 2
+
+
+def total(pieces, tri=TRI):
+    return sum(piece_area(p, tri) for p in pieces)
 
 
 def test_a_triangle_no_square_covers_is_left_whole():
     pieces, changed = gf2glb.cut_outside_squares(TRI, [(20.0, 21.0, 20.0, 21.0), (8.0, 9.0, 8.0, 9.0)])
-    assert not changed and len(pieces) == 1 and abs(piece_area(pieces[0]) - area(TRI)) < 1e-9
+    assert not changed and len(pieces) == 1 and total(pieces) == area(TRI)
+
+
+def test_a_square_that_only_touches_the_triangle_changes_nothing_with_no_tolerance():
+    # along the leg, at a corner, and along the far edge: an overlap of exactly no area is no overlap, however small the square
+    for sq in ((-2.0, 0.0, 2.0, 4.0), (-1.0, 0.0, -1.0, 0.0), (5.0, 6.0, 5.0, 6.0), (0.0, 1e-9, 20.0, 21.0)):
+        pieces, changed = gf2glb.cut_outside_squares(TRI, [sq])
+        assert not changed and total(pieces) == area(TRI), sq
+    # a sliver far below any tolerance that does overlap is cut
+    pieces, changed = gf2glb.cut_outside_squares(TRI, [(-1.0, 1e-9, 2.0, 3.0)])
+    assert changed and total(pieces) < area(TRI)
 
 
 def test_the_pieces_are_the_triangle_minus_the_squares_exactly():
     squares = [(1.0, 3.5, 1.0, 3.0), (3.5, 5.0, 1.0, 3.0), (2.0, 4.0, 5.0, 6.0)]     # two squares side by side and one apart
     pieces, changed = gf2glb.cut_outside_squares(TRI, squares)
     assert changed
-    inside = 2.5 * 2.0 + 1.5 * 2.0 + 2.0 * 1.0       # all three lie wholly inside the triangle (x + z <= 10): their area is the loss
-    assert abs(sum(piece_area(p) for p in pieces) - (area(TRI) - inside)) < 1e-9
-    rnd = random.Random(7)
+    inside = Fraction(5, 2) * 2 + Fraction(3, 2) * 2 + 2 * 1       # all three lie wholly inside the triangle (x + z <= 10): their area is the loss
+    assert abs(float(total(pieces) - (area(TRI) - inside))) < 1e-9      # the cut is exact; only the returned float weights round
     for p in pieces:
         c = pts(p)
         mid = (sum(x for x, _ in c) / len(c), sum(z for _, z in c) / len(c))
         assert not any(x0 < mid[0] < x1 and z0 < mid[1] < z1 for x0, x1, z0, z1 in squares)
-    for _ in range(300):        # a point of the triangle is in a piece, or in a square, never both
-        x, z = rnd.uniform(0, 10), rnd.uniform(0, 10)
-        if x + z > 10:
-            continue
-        in_sq = any(x0 < x < x1 and z0 < z < z1 for x0, x1, z0, z1 in squares)
-        in_piece = 0
-        for p in pieces:
-            c = pts(p)
-            if all((c[(k + 1) % len(c)][0] - c[k][0]) * (z - c[k][1]) - (c[(k + 1) % len(c)][1] - c[k][1]) * (x - c[k][0]) * 1 >= -1e-9 for k in range(len(c))) or \
-               all((c[(k + 1) % len(c)][0] - c[k][0]) * (z - c[k][1]) - (c[(k + 1) % len(c)][1] - c[k][1]) * (x - c[k][0]) <= 1e-9 for k in range(len(c))):
-                in_piece += 1
-        assert in_piece >= (0 if in_sq else 1)       # (a point on a shared edge is in two pieces)
+
+
+def test_a_square_that_splits_a_triangle_leaves_the_rest_exactly():
+    pieces, changed = gf2glb.cut_outside_squares(TRI, [(4.0, 7.0, 2.0, 5.0)])     # its far corner (7, 5) lies outside: x + z > 10 for part of it
+    assert changed
+    # x in [4, 5]: z runs 2 to 5 (3 high, 1 wide); x in [5, 7]: the edge z = 10 - x falls from 5 to 3, so the height above z = 2 goes 3 to 1 (a trapezoid, 2 wide)
+    overlap = Fraction(3) + Fraction(3 + 1, 2) * 2
+    assert abs(float(total(pieces) - (area(TRI) - overlap))) < 1e-9
+
+
+def test_a_triangle_wholly_inside_a_square_is_removed():
+    pieces, changed = gf2glb.cut_outside_squares(TRI, [(-1.0, 11.0, -1.0, 11.0)])
+    assert changed and pieces == []
 
 
 def test_a_square_over_a_corner_keeps_the_weights_that_interpolate():
@@ -61,6 +76,23 @@ def test_a_square_over_a_corner_keeps_the_weights_that_interpolate():
     for p in pieces:
         for ws in p:
             assert abs(sum(ws) - 1.0) < 1e-9 and min(ws) > -1e-9
+
+
+def test_the_squares_of_a_shape_share_their_edges_exactly():
+    run = {(8, 8), (9, 8), (8, 9)}
+    for dx, dz in ((0.30, -0.95), (0.1, 0.7)):
+        sq = a.shifted_squares(run, 4, dx, dz)
+        by = {(i, j): s for (i, j), s in zip(sorted(run), sq)}
+        assert by[(8, 8)][1] == by[(9, 8)][0]          # the right edge of one is the left edge of the next, the same number
+        assert by[(8, 8)][3] == by[(8, 9)][2]
+
+
+def test_a_centre_that_sits_on_an_edge_belongs_to_the_square_it_starts():
+    res = 4
+    # a move by half a sample puts the shape's edges on the samples' middles: half open, each middle is in exactly one square
+    run = {(8, 8), (9, 8)}
+    got = a.samples_inside(a.shifted_squares(run, res, 0.125, 0.0), res, 6, 6)
+    assert got == run          # each middle is in the square that starts at it, and in no other
 
 
 def test_a_move_by_a_fraction_of_a_sample_sets_the_samples_whose_middle_is_inside():
@@ -72,7 +104,7 @@ def test_a_move_by_a_fraction_of_a_sample_sets_the_samples_whose_middle_is_insid
         want = set()
         for j in range(6 * res):
             for i in range(6 * res):
-                cx, cz = a.sample_centre(i, j, res)
+                cx, cz = a.exact_centre(i, j, res)
                 if any(x0 <= cx < x1 and z0 <= cz < z1 for x0, x1, z0, z1 in squares):
                     want.add((i, j))
         assert got == want
@@ -91,3 +123,15 @@ def test_hole_sample_runs_and_the_opening_a_ladder_is_set_in():
     assert a.opening_samples((1.0, 1.0), runs, res) == runs[0]
     assert a.opening_samples((3.2, 3.1), runs, res) == runs[1]
     assert a.opening_samples((5.0, 0.0), runs, res) is None
+
+
+def test_a_ladder_is_set_in_the_opening_it_stands_nearest():
+    res = 2
+    holes = [[False] * 12 for _ in range(12)]
+    for i, j in ((2, 2), (3, 2), (6, 2), (7, 2)):
+        holes[j][i] = True
+    runs = a.hole_sample_runs(holes, res)
+    assert len(runs) == 2
+    # a ladder on the cell between the two runs: the 3x3 reaches both; it is set in the nearer one
+    assert a.opening_samples((1.9, 1.0), runs, res) == {(2, 2), (3, 2)}
+    assert a.opening_samples((2.1, 1.0), runs, res) == {(6, 2), (7, 2)}
