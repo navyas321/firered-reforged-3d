@@ -268,6 +268,17 @@ pub fn shoot(c: &mut Commands, file: impl Into<PathBuf>) {
     });
 }
 
+/// `shoot`, and when the still is taken `then` runs too (a sheet's still writes the screen box of its two Pokemon beside it). Through the same queue,
+/// so it too is taken one a frame, in the order asked.
+pub fn shoot_then(c: &mut Commands, file: impl Into<PathBuf>, then: impl FnMut(On<ScreenshotCaptured>) + Send + Sync + 'static) {
+    let file = file.into();
+    ask(c, file.clone(), move |c| {
+        let sky = file.clone();
+        c.queue(move |w: &mut World| super::sky_band::check(w, &sky));
+        c.spawn(Screenshot::primary_window()).observe(on_captured(file)).observe(then);
+    });
+}
+
 /// Saves the window's picture of a menu or screen (a shop, the PC, the team, the launcher) to `file`: judged on the whole frame for blank only.
 pub fn shoot_screen(c: &mut Commands, file: impl Into<PathBuf>) {
     let file = file.into();
