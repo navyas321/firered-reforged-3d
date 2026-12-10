@@ -71,13 +71,19 @@ impl Rod {
 /// the player stands at height 3 where the water is lower (a collision of the elevation kind). The player never surfs or
 /// dives in this game, so those branches do not apply.
 pub fn can_fish(world: &World, map: &str, at: Cell, facing: Cell, elevation: u8) -> bool {
+    can_fish_at(world, map, at, facing, elevation, elevation)
+}
+
+/// [`can_fish`] with the two elevations FireRed keeps apart (field_player_avatar.c 1216-1219): the step is checked with `current` (currentElevation:
+/// 0 on a 0 cell) and the height 3 is PlayerGetElevation's, `kept` (previousElevation).
+pub fn can_fish_at(world: &World, map: &str, at: Cell, facing: Cell, kept: u8, current: u8) -> bool {
     let Some((target, q)) = world.destination(map, at.offset(facing)) else { return false };
-    elevation == 3 && collision(world, map, at, elevation, facing) == Collision::Elevation && world.map(&target).water(q)
+    kept == 3 && collision(world, map, at, current, facing) == Collision::Elevation && world.map(&target).water(q)
 }
 
 /// [`can_fish`] for the game's own player.
 pub fn can_fish_now(world: &World, game: &Game) -> bool {
-    can_fish(world, &game.map, game.position, game.facing, game.elevation)
+    can_fish_at(world, &game.map, game.position, game.facing, game.elevation, game.collision_elevation(world))
 }
 
 /// The key of a map in the wild tables (encounters.json): the map's FireRed name in snake case (ViridianCity ->

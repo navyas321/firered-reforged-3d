@@ -29,8 +29,6 @@ fn emitters() -> usize {
 
 const SEGMENT: f32 = 5.0;
 const WARM: f32 = 1.0;
-const LOAD_TIMEOUT: f32 = 60.;
-const RUN_LIMIT: f32 = 300.;
 const KINDS: [(DenseKind, &str); 4] = [(DenseKind::Fire, "fire"), (DenseKind::Smoke, "smoke"), (DenseKind::Spray, "spray"), (DenseKind::Sparks, "sparks")];
 /// The most a frame may cost over the plain run for dense particles to be on by default (milliseconds).
 const BUDGET_MS: f32 = 8.;
@@ -57,7 +55,11 @@ pub(super) struct DenseSmoke {
     stage: Stage,
     sub: u8,
     since: f32,
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
+    /// The wait the run is in, named once to the log when it starts (a true hang is the runner's to end, and its log says what it waited for).
+    waiting: String,
     ms: Vec<f32>,
     off: Option<serde_json::Value>,
     warm: Option<serde_json::Value>,
@@ -90,6 +92,19 @@ impl DenseSmoke {
         self.sub = 0;
         self.since = 0.;
         self.ms.clear();
+        self.waiting.clear();
+    }
+    /// The run waits for `what` (its work's own done signal): named once when the wait starts.
+    fn wait_for(&mut self, what: &str) {
+        if self.waiting != what {
+            eprintln!("[smoke] waiting for {what}");
+            self.waiting = what.to_string();
+        }
+    }
+    /// A failure with its name: the run ends here and the result says what failed.
+    fn fail(&mut self, what: String) {
+        self.notes.push(what);
+        self.next(Stage::Done);
     }
 }
 
@@ -118,27 +133,28 @@ pub(super) fn drive(
     mut dense: Dense,
     models_q: Query<(Entity, &models::Character)>,
     (mut exit, effects, info): (MessageWriter<AppExit>, Query<Entity, With<ParticleEffect>>, Option<Res<RenderAdapterInfo>>),
+    loading: super::smoke_clock::Loading,
 ) {
     let smoke = &mut *smoke;
     let Some(dir) = smoke.dir.clone() else { return };
     if smoke.stage == Stage::Done {
         return;
     }
-    smoke.frames += 1;
+    // The frame counts and the measured seconds are the game's own: a frame with scene files or people still loading is not one (the load's done
+    // or failed signal is the title cover's own, smoke_clock.rs, D-946).
+    if !smoke.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    smoke.frames = smoke.clock.counted;
     let dt = time.delta_secs();
     smoke.since += dt;
     for k in [KeyCode::Digit1, KeyCode::Digit5, KeyCode::Space] {
         keys.release(k);
     }
-    if time.elapsed_secs() > RUN_LIMIT && smoke.stage != Stage::Done {
-        smoke.notes.push(format!("ran out of time at {:?} {}", smoke.stage, smoke.sub));
-        smoke.next(Stage::Done);
-        finish(smoke, dense.usable(), info.as_deref(), &mut exit);
-        return;
-    }
     match smoke.stage {
         Stage::Starter => {
             if session.state.party.is_empty() {
+                smoke.wait_for("the first Pokemon to be chosen (the opening's key presses)");
                 if smoke.frames > 10 {
                     keys.press(KeyCode::Digit1);
                 }
@@ -147,31 +163,37 @@ pub(super) fn drive(
             std::fs::create_dir_all(&dir).ok();
             s.place("route1", Cell(11, 6), Some(Cell(11, 5)));
             smoke.next(Stage::Battle);
-            smoke.since = -1.5;
         }
         // A wild Pidgey, the same each run; the menu up and the two models loaded.
         Stage::Battle => match smoke.sub {
-            0 if smoke.since > 0. && !battle.active && director.player.idle_or_done() => {
+            // The placement is built (`dirty` is the simulation's own "not yet drawn" flag) and the stage is at rest.
+            0 if s.dirty || battle.active || !director.player.idle_or_done() => smoke.wait_for("the placed map to be built and the stage to be at rest"),
+            0 => {
                 if let Err(e) = field_screen::begin_wild_battle("PIDGEY", 5, 0, &mut field, &mut s, &mut session, &mut battle) {
-                    smoke.notes.push(format!("the battle did not start: {e}"));
-                    smoke.next(Stage::Done);
+                    smoke.fail(format!("the battle did not start: {e}"));
                     finish(smoke, dense.usable(), info.as_deref(), &mut exit);
                     return;
                 }
                 smoke.sub = 1;
                 smoke.since = 0.;
             }
-            // The wild battle's text pages wait for A (Space or Enter) as for a player; its menu comes up after them.
-            1 if !director.choosing() && smoke.frames % 15 == 0 => keys.press(KeyCode::Space),
-            1 if (director.choosing() && smoke.since > 3.0) || smoke.since > LOAD_TIMEOUT => {
-                smoke.menu_up = director.choosing();
-                if !smoke.menu_up {
-                    // Informational: the counts are taken on the battle stage with its models either way.
-                    smoke.notes.push(format!("the battle's menu was not up when the counts began (it stood at {})", director.player.standing_at()));
+            // The wild battle's text pages wait for A (Space or Enter) as for a player; its menu comes up after them. Done: the menu is up.
+            // Failed: the battle is over before its menu came up (named).
+            1 if !director.choosing() => {
+                if !battle.active {
+                    smoke.fail("the battle ended before its menu came up".into());
+                    finish(smoke, dense.usable(), info.as_deref(), &mut exit);
+                    return;
                 }
-                if models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).count() < 2 {
-                    smoke.notes.push("fewer than two models on the battle stage".into());
+                smoke.wait_for("the battle's menu (A is pressed through its text pages)");
+                if smoke.frames % 15 == 0 {
+                    keys.press(KeyCode::Space);
                 }
+            }
+            // The two models are on the stage (no failed signal exists for a model that never comes: the runner ends it, and the log names it).
+            1 if models_q.iter().filter(|(_, m)| m.is_battle(0) || m.is_battle(1)).count() < 2 => smoke.wait_for("the two battle models on the stage"),
+            1 => {
+                smoke.menu_up = true;
                 smoke.next(Stage::Off);
             }
             _ => {}
@@ -306,7 +328,10 @@ pub(super) fn drive(
                     smoke.sub = 2;
                     smoke.since = 0.;
                 }
-                2 if smoke.since > 0.8 => {
+                // The picture is saved (flat_check ends the run, naming the picture, when its write fails).
+                2 if !smoke.pictures.last().is_some_and(|f| crate::flat_check::captured(&dir.join(f))) => smoke.wait_for("the still's picture to be saved"),
+                2 => {
+                    smoke.waiting.clear();
                     for e in smoke.emitters.drain(..) {
                         c.entity(e).despawn();
                     }
