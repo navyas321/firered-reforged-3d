@@ -142,21 +142,7 @@ impl DenseSpec {
     }
 }
 
-/// Whether DENSE PARTICLES is on for a player who has no saved choice: decided by the frame-time counts (dense_smoke.rs,
-/// 0.11.0 L7 point 2): on only if no frame costs more than 8 ms over the plain run on this PC (see dense_smoke.rs for the
-/// numbers and what still stalls).
-pub const DENSE_DEFAULT: bool = false;
-
-/// The row's value from config.ini: the saved line, else [`DENSE_DEFAULT`].
-pub fn from_ini(ini: &str) -> bool {
-    if ini.contains("dense_particles=1") {
-        true
-    } else if ini.contains("dense_particles=0") {
-        false
-    } else {
-        DENSE_DEFAULT
-    }
-}
+pub use fr3d_app_base::dense_setting::{DENSE_DEFAULT, from_ini};
 
 /// What this run may do with dense particles.
 #[derive(Resource, Clone, Copy, Debug, Default)]

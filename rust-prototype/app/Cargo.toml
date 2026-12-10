@@ -7,7 +7,7 @@ autobins = false
 
 [features]
 default = ["renderer"]
-renderer = ["dep:bevy", "dep:bevy_hanabi"]
+renderer = ["dep:bevy", "dep:bevy_hanabi", "dep:fr3d_app_base"]
 # The test that compiles every shader of the game as the game does (src/shader_compile.rs). Off by default: CI turns it on for a pull request that
 # touches a shader or a Cargo file, and for every release build (build.yml, tools/build.ps1 -ShaderCheck). A run without it compiles none of it.
 shader-check = ["dep:naga"]
@@ -20,6 +20,8 @@ required-features = ["renderer"]
 [dependencies]
 # The simulation (the package fr3d-core at the workspace root): its lib is still called firered_native_prototype, so no `use` changes.
 firered_native_prototype = { package = "fr3d-core", path = ".." }
+# The types every module of the game shares (Simulation and the markers of the drawing): below all of them, moved out of main.rs (crate split step 1).
+fr3d_app_base = { package = "fr3d-app-base", path = "../app-base", optional = true }
 # Validates every shader of the game the way the game does (shader_compile.rs, feature shader-check); already in the build through wgpu.
 naga = { version = "=26.0.0", optional = true }
 serde = { version = "1", features = ["derive"] }
@@ -29,10 +31,6 @@ bevy = { version = "=0.17.2", optional = true, default-features = false, feature
 # only its 3D side (no serde, no 2D, no GPU test cases).
 bevy_hanabi = { version = "=0.17.0", optional = true, default-features = false, features = ["3d"] }
 
-# The game's own graphics memory and its budget (DXGI QueryVideoMemoryInfo) and the game instances running, logged by gpu_watch
-# (gpu-device-lost-under-load, 12-08); the version already in the build through wgpu.
-[target.'cfg(windows)'.dependencies]
-windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Dxgi", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Memory"] }
 
 [dev-dependencies]
 # Reads the embedded menu font's glyph table in tests (already in the build through bevy_text).
