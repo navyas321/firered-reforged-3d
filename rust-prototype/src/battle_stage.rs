@@ -199,8 +199,8 @@ impl StageState {
 /// and RED clear of them (`red_clear`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct ArcTable {
-    /// Where the arc starts, in degrees from home (BC-30): the first place of the arc at which RED is clear without backing away; 0 when
-    /// there is none (the distances are then backed away as little as RED needs).
+    /// Where the arc starts, in degrees from home (BC-30): the first place of the arc at which RED is clear without backing away; with none,
+    /// the first place that is good with the distance backed away as little as RED needs (D-1051), else 0.
     pub near: f32,
     /// How far the arc goes past `near` (BC-4); 0: none, the distance breathes instead.
     pub far: f32,
@@ -1481,9 +1481,11 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let start = made.iter().enumerate().position(|(n, m)| m.1 && (n == 0 || (m.0 && n as f32 * battle_camera::ARC_STEP <= room)));
     let (near_n, dist_at): (usize, Vec<(bool, f32)>) = match start {
         Some(n0) => (n0, made[n0..].iter().map(|m| (m.0 && m.1, m.2)).collect()),
-        None => (
-            0,
-            homes
+        None => {
+            // No place is clear at the battlers' own distance: each place is backed away as RED needs (`least_clear`), and the arc starts at the
+            // first place that is good that way and within the ground's room (a big pair has none at home: RED is cut or over a battler there);
+            // with none it starts at home.
+            let backed: Vec<(bool, f32)> = homes
                 .iter()
                 .zip(&made)
                 .map(|(home, m)| match red.map(|r| least_clear(*home, aim, m.2, subjects, r, cards)) {
@@ -1491,8 +1493,10 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
                     Some(None) => (false, m.2),
                     None => (m.0, m.2),
                 })
-                .collect(),
-        ),
+                .collect();
+            let n0 = backed.iter().enumerate().position(|(n, m)| m.0 && n as f32 * battle_camera::ARC_STEP <= room).unwrap_or(0);
+            (n0, backed[n0..].to_vec())
+        }
     };
     let near = near_n as f32 * battle_camera::ARC_STEP;
     let far = battle_camera::far_end(range - near, |degrees| near + degrees <= room && dist_at.get((degrees / battle_camera::ARC_STEP).round() as usize).is_some_and(|m| m.0));
@@ -1502,10 +1506,14 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     // BC-2: while the game waits the eye never moves more than 0.4 m a second, for every arc: one that starts at home as well as one that
     // starts past it (turned for RED), whose clock is the shortest (`half_secs`). Far back for a big Pokemon (a 4.5 m foe against a 0.25 m
     // one moved the eye about 0.67 m/s) the eye would move faster: then there is no arc, the eye stands at the arc's start and the
-    // distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
-    if table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
-        let first = table.dist[0];
-        return ArcTable { near, far: 0., range, dist: vec![first] };
+    // distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon). D-1051: with RED kept whole the eye stands far back for a small wild pair
+    // too, so the arc is shortened a step at a time until its eye is slow enough (none under `ARC_LEAST`), never dropped whole.
+    let mut table = table;
+    while table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
+        let far = table.far - battle_camera::ARC_STEP;
+        let far = if far < battle_camera::ARC_LEAST { 0. } else { far };
+        let keep = (far / battle_camera::ARC_STEP).round() as usize + 1;
+        table = ArcTable { near, far, range, dist: table.dist[..keep].to_vec() };
     }
     table
 }
@@ -2818,10 +2826,12 @@ mod tests {
                     assert!((0.96..=1.04).contains(&ratio), "{what}: the distance changes by {ratio} between {} and {degrees} degrees", degrees - battle_camera::ARC_STEP);
                 }
             }
-            // Wild single battles with the usual sizes get most of the arc (the full 36 with no trainer's head to keep clear of).
+            // Wild single battles with the usual sizes keep an arc of the length D-1051 leaves them (below).
             // (BC-30: an arc turned for RED starts past home; its reach is counted from home.)
             if !layout.double && people_n == 1 && heights.iter().all(|h| (0.6..=0.7).contains(h)) {
-                assert!(table.near + table.far >= 24., "{what}");
+                // D-1051: RED stays whole, so the eye stands far back and BC-2's eye speed limit shortens the arc to 14 degrees from home for these
+                // sizes (BC-30's 24 counted a RED out of the picture as clear).
+                assert!(table.near + table.far >= 14., "{what}: near {} far {}", table.near, table.far);
             }
             // Sixty seconds at sixty frames a second.
             let aim = layout.aim();
