@@ -2059,6 +2059,8 @@ version = "0.18.6"
 dependencies = [
  "bevy",
  "bevy_hanabi",
+ "fr3d-core",
+ "naga",
  "serde",
  "serde_json",
  "ttf-parser 0.21.1",
@@ -2158,6 +2160,14 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
+
+[[package]]
+name = "fr3d-core"
+version = "0.18.6"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "futures-channel"

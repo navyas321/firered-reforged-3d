@@ -114,11 +114,12 @@ def test_g4_a_ladder_that_left_its_opening_is_listed_and_only_those():
     for j in (2, 3):
         for i in (2, 3):
             holes[j][i] = True           # one opening, res 1: cells (2,2) (3,2) (2,3) (3,3)
-    runs = a.hole_runs(holes, 1)
+    runs = a.hole_sample_runs(holes, 1)
     assert runs == [{(2, 2), (3, 2), (2, 3), (3, 3)}]
-    assert not a.left_its_opening((2.2, 2.1), (3, 3), runs)        # moved inside the same opening
-    assert a.left_its_opening((2.2, 2.1), (6, 6), runs)            # moved away
-    assert not a.left_its_opening((6.0, 6.0), (1, 1), runs)        # set in no opening: has left none
+    op = lambda foot: a.opening_samples(foot, runs, 1)
+    assert not a.left_its_opening(op((2.2, 2.1)), (3, 3), 1)        # moved inside the same opening
+    assert a.left_its_opening(op((2.2, 2.1)), (6, 6), 1)            # moved away
+    assert not a.left_its_opening(op((6.0, 6.0)), (1, 1), 1)        # set in no opening: has left none
     listed = dict(checked=True, left=[dict(floor='f', warp=[6, 6], way='down', moved=5.1)])
     a.check_left_openings('f', [dict(floor='f', warp=[6, 6], way='down', moved=5.1)], listed)
     a.check_left_openings('other', [], listed)

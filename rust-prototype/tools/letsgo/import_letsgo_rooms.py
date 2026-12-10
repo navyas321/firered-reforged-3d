@@ -97,6 +97,11 @@ def building_of(folder):
 
 # ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
 
+# MB_COUNTER (pokefirered include/constants/metatile_behaviors.h:91; MetatileBehavior_IsCounter, src/metatile_behavior.c:390-396; used by
+# GetInteractedObjectEventScript, src/field_control_avatar.c:432-446): the cell one talks across to the person behind it.
+MB_COUNTER = 0x80
+
+
 def room_kinds(world_map, table, corrections):
     """{kind: (largest piece's width, depth in cells, tall)} of the fixture kinds of one map, and the cells with no row
     or not named. Pieces are counted as touching cells of one kind (the room builder's rule); a piece is tall when
@@ -120,7 +125,8 @@ def room_kinds(world_map, table, corrections):
                 if k is not None and table["kinds"].get(k, {}).get("class") in ("cover", "cushion"):
                     kinds.setdefault(k, set()).add((x, z))
                 continue
-            k = fixed.get((x, z)) or by.get((ts, mid))
+            # FireRed's behaviour names a counter whatever its picture (MB_COUNTER, 0x80: one talks across it; rooms.rs cell_kind).
+            k = fixed.get((x, z)) or ("counter" if world_map["behaviors"][i] == MB_COUNTER else None) or by.get((ts, mid))
             if k is None or table["kinds"].get(k, {}).get("class") in (None, "unclear"):
                 missing.append((x, z, "%03x" % mid, k))
                 continue
@@ -2806,6 +2812,8 @@ def fr_kind_at(fr, table, at, corrections=(), name=None):
             return c["kind"]
     w = len(fr["tiles"][0])
     v = fr["cells"][at[1] * w + at[0]]
+    if fr["behaviors"][at[1] * w + at[0]] == MB_COUNTER:
+        return "counter"   # FireRed's behaviour names a counter (rooms.rs cell_kind)
     mid = v & 0x3FF
     ts = fr["tilesets"][1 if mid >= PRIMARY_COUNT else 0]
     for row in table["rows"]:
