@@ -1581,7 +1581,11 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
 /// D-1020: the cells of a map's <map>_blocks.json (`{"cells": [[x, z], ...]}`); none when the map has no such file. A file that is there and is
 /// not that (not JSON, no `cells`, a cell that is not two whole numbers) stops the game with its name: the import made it.
 fn blocks_from(path: &std::path::Path) -> Vec<firered_native_prototype::Cell> {
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => panic!("{}: cannot be read: {e}", path.display()),
+    };
     let file: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: not JSON: {e}", path.display()));
     let cells = file["cells"].as_array().unwrap_or_else(|| panic!("{}: no `cells` list", path.display()));
     cells.iter().map(|c| match (c[0].as_i64(), c[1].as_i64()) {
@@ -5149,7 +5153,7 @@ mod foe_hiding_tests {
         // (the collision check puts terrain, direction and elevation before the NPC claim, so Npc here means those passed) and by no other person.
         assert!(walkable(&world, girl.at) && !basin.contains(&girl.at), "her home cell is walkable and not a blocked cell");
         assert_eq!(collision(&world, "celadon", at, girl.elevation, Cell(0, -1)), Collision::Npc, "only her own claim stands in the step into her home cell");
-        assert_eq!(world.map("celadon").npcs.iter().filter(|n| n.claims(girl.at)).count(), 1, "nobody but her claims her home cell");
+        assert_eq!(world.map("celadon").npcs.iter().filter(|n| n.claims(girl.at)).map(|n| n.local_id).collect::<Vec<_>>(), vec![girl.local_id], "nobody but her claims her home cell");
         assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
         // With the scenery off again the cells are FireRed's own.
         for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
