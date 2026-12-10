@@ -2645,7 +2645,8 @@ mod tests {
     fn a_passage_through_a_thick_wall_has_its_door() {
         let w = world();
         let mut fired = std::collections::BTreeMap::new();
-        for m in built_maps(&w) {
+        // every room with a plan, built or not: the rule runs in `plan` whether or not the room is complete
+        for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
             let p = plan(m);
             if !p.passage_doors.is_empty() {
                 for d in p.doors.iter().filter(|d| d.row.iter().any(|c| p.passage_doors.contains(c))) {
