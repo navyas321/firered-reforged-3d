@@ -1057,10 +1057,23 @@ pub(super) fn images(
             lg_images.gpu.insert(id);
         }
     }
-    let ids: Vec<AssetId<Image>> = events.read().filter_map(|e| match e {
-        AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => Some(*id),
-        _ => None,
-    }).collect();
+    let mut ids: Vec<AssetId<Image>> = Vec::new();
+    for e in events.read() {
+        match e {
+            AssetEvent::Added { id } | AssetEvent::LoadedWithDependencies { id } => ids.push(*id),
+            // A picture the render world took out of the main world (its extraction, `Assets::remove`) is gone with what was done for it:
+            // if its file is read again the fresh copy arrives as an `Added` of the same id, and when it has one level (a .glb written
+            // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
+            // (A copy that comes with its chain is `arrived_with_chain`'s, which has no done check.)
+            AssetEvent::Removed { id } => {
+                lg_images.done.remove(id);
+                lg_images.clamped.remove(id);
+                lg_images.gpu.remove(id);
+                lg_images.from_file.remove(id);
+            }
+            _ => {}
+        }
+    }
     for id in ids {
         // Only file / glTF textures (never font atlases or render targets).
         if lg_images.done.contains(&id) || queued.contains(&id) || jobs.iter().any(|j| j.id == id) || server.get_path(id).is_none() {
@@ -1879,6 +1892,66 @@ mod chain_tests {
         }
         app.update();
         assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// Row find-old-glb-reread-stays-in-main-world: a .glb written before its pictures carried their chains, whose pictures were mipped by
+    /// `images` and made GPU-only (and so taken out of the main world by the render world's extraction), is read again (a reload, Bevy's
+    /// double read, `hold_textures`' second read): the fresh copy has one level again and the same id. It is mipped, clamped (the ramp,
+    /// registered) and made GPU-only again, not left in the main world at full size because `done` still held the id.
+    #[test]
+    fn an_old_picture_read_again_after_its_extraction_is_mipped_and_made_gpu_only_again() {
+        let (mut app, dir, file, leaf, ramp) = tree_app("--write-old");
+        {
+            // The ramp is held by a material (seen) and clamps, as `register` says for a field material's texture.
+            let mut lg = app.world_mut().resource_mut::<LgImages>();
+            lg.seen.insert(leaf.id());
+            lg.seen.insert(ramp.id());
+            lg.clamp.insert(ramp.id());
+        }
+        let ids = [leaf.id(), ramp.id()];
+        let settled = |app: &App| {
+            let lg = app.world().resource::<LgImages>();
+            ids.iter().all(|id| lg.done.contains(id) && lg.gpu.contains(id))
+        };
+        for _ in 0..600 {
+            if settled(&app) { break; }
+            app.update();
+        }
+        assert!(settled(&app), "the first read's pictures were mipped and made GPU-only");
+        // The render world's extraction takes the GPU-only copies out of the main world (Assets::remove): a Removed each.
+        {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            assert!(images.remove(&leaf).is_some() && images.remove(&ramp).is_some(), "the first copies were in the main world to take");
+        }
+        app.update();
+        {
+            let lg = app.world().resource::<LgImages>();
+            assert!(ids.iter().all(|id| !lg.done.contains(id) && !lg.gpu.contains(id) && !lg.clamped.contains(id)), "what was done for a picture is forgotten with it");
+        }
+        // The file read again: each fresh copy is a one-level Added of the same id.
+        let server = app.world().resource::<AssetServer>().clone();
+        app.world_mut().resource_mut::<Sent>().0.clear();
+        server.reload("tree.glb");
+        let arrived = |app: &App, id: AssetId<Image>| app.world().resource::<Sent>().0.iter().any(|e| matches!(e, AssetEvent::Added { id: i } if *i == id));
+        for _ in 0..600 {
+            if arrived(&app, leaf.id()) && arrived(&app, ramp.id()) { break; }
+            app.update();
+        }
+        assert!(arrived(&app, leaf.id()) && arrived(&app, ramp.id()), "both pictures arrived again: {:?}", server.load_state(&file));
+        for _ in 0..600 {
+            if settled(&app) { break; }
+            app.update();
+        }
+        assert!(settled(&app), "the second read's pictures were mipped and made GPU-only again");
+        let images = app.world().resource::<Assets<Image>>();
+        for (name, h) in [("leaf", &leaf), ("ramp", &ramp)] {
+            let again = images.get(h).expect("the fresh copy is in the main world until the render world takes it");
+            assert!(again.texture_descriptor.mip_level_count > 1, "the second read's {name} has its chain");
+            assert_eq!(again.asset_usage, RenderAssetUsages::RENDER_WORLD, "the second read's {name} is the render world's alone, not left in the main world");
+        }
+        let ImageSampler::Descriptor(r) = &images.get(&ramp).expect("the ramp").sampler else { panic!("the ramp has its chain's sampler") };
+        assert_eq!((r.address_mode_u, r.address_mode_v), (ImageAddressMode::ClampToEdge, ImageAddressMode::ClampToEdge), "the second read's ramp is clamped");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
 
