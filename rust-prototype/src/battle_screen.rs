@@ -2370,8 +2370,8 @@ pub(super) fn chooser_hint(
     screen: Res<Screen>,
     director: Res<super::battle_director::Director>,
     pad: Res<super::gamepad::Pad>,
-    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>)>,
-    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>)>, Without<ChooserHint>)>,
+    mut boxes: Query<&mut Node, (With<ChooserHint>, Without<SlotRow>, Without<NextRow>, Without<BagRow>)>,
+    mut slots: Query<&mut Node, (Or<(With<SlotRow>, With<NextRow>, With<BagRow>)>, Without<ChooserHint>)>,
     mut texts: Query<&mut Text, With<ChooserHintText>>,
 ) {
     let open = screen.active && screen.integrated && director.choosing();
@@ -4705,6 +4705,39 @@ mod tests {
         let keys = super::bag_help(false, &pad);
         assert!(keys.contains("Pocket") && keys.contains("Use") && keys.contains("Back"), "{keys}");
         assert!(!bag.contains("Space") && !bag.contains("Pocket"), "no keys in the question");
+    }
+
+    /// look-c04-lesson-trade-evolution: the bottom hint bar stands over the rows of buttons, so each row that can be up with it is lifted above it:
+    /// the team's slots, the YES / NO and the BAG's items (the catch lesson's bag had its POKe BALL and BACK buttons under the bar).
+    #[test]
+    fn the_bag_row_stands_above_the_hint_bar_like_the_other_rows() {
+        use bevy::prelude::*;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.add_systems(Startup, super::setup);
+        let mut screen = super::Screen::new(true);
+        screen.active = true;
+        screen.integrated = true;
+        screen.bag = Some(super::BagPick::default());
+        app.insert_resource(screen);
+        let mut director = super::super::battle_director::Director::default();
+        director.buttons_up();
+        app.insert_resource(director);
+        app.insert_resource(super::super::gamepad::Pad::default());
+        app.add_systems(Update, super::chooser_hint);
+        app.update();
+        app.update();
+        let world = app.world_mut();
+        let bar = world.query_filtered::<&Node, With<super::ChooserHint>>().single(world).unwrap().clone();
+        assert_ne!(bar.display, Display::None, "the bar is up with the BAG");
+        let lift = px(super::super::ui_tokens::PROMPT_H);
+        let bag = world.query_filtered::<&Node, With<super::BagRow>>().single(world).unwrap().margin.bottom;
+        assert_eq!(bag, lift, "the bag's row is lifted by the bar's height, so its bottom edge is above the bar");
+        assert_eq!(bar.height, lift, "and the bar is that high");
+        let slots = world.query_filtered::<&Node, With<super::SlotRow>>().single(world).unwrap().margin.bottom;
+        let next = world.query_filtered::<&Node, With<super::NextRow>>().single(world).unwrap().margin.bottom;
+        assert_eq!((slots, next), (lift, lift), "the other rows are lifted the same way");
     }
 
     /// The battle BAG lists only items with a battle use (owner 2026-12-07): over every item of the table, an item is listed in
