@@ -1846,6 +1846,11 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
             now = next((r for r in nruns if r & moved_to[cell]), None)
         else:
             now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
+        # Every other opening of the ground round the warp cell is named (tiles of its samples, how many samples), so it can be read against FireRed's own cell.
+        for other in area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_):
+            if other is not now:
+                tiles = sorted({(si // mres_, sj // mres_) for si, sj in other})
+                log(f'{mid}: G4 another hole of the ground round the warp {list(cell)}: {len(other)} sample(s) in tiles x {tiles[0][0]}..{max(t[0] for t in tiles)}, z {min(t[1] for t in tiles)}..{max(t[1] for t in tiles)}')
         why = None
         if had and now is None:
             why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'
