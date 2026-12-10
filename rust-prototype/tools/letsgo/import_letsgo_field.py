@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
+import tile_clip  # noqa: E402
 import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
@@ -880,6 +881,25 @@ def bridge_footprint(parts, skip=None):
                 if skip is None or not skip((sx + 0.5) / world_fit.SUB - 0.5, (sz + 0.5) / world_fit.SUB - 0.5):
                     out.add((sx // world_fit.SUB, sz // world_fit.SUB))
     return out
+
+
+def wet_land_cells(fm):
+    """The cells whose behaviour is water of any kind (area_rules.WET_BEHAVIOURS: every surfable behaviour, shallow and underwater, currents included):
+    land by the map's letters, but the sea lies over them as it always has. A map with no `behaviors` is an error (KeyError), never "no wet cells"."""
+    w = len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(fm['behaviors']) if b in area_rules.WET_BEHAVIOURS}
+
+
+def water_cut(tx, tz, cells, extent):
+    """gf2glb.convert's `cut` for a water surface kept by triangle for the cells near FireRed's water (vermilion-canal-over-land-row14): a water
+    face is cut at the edges of `cells` (FireRed's water cells and the cells under its bridges), so the sea lies only on them and never on the land
+    beside it (SF-9 keeps a face by the cells two beyond the water, and a big one reaches over the bank). What lies beyond the map (`extent`:
+    its width and height in cells) is the open sea and stays. Every other material is left whole. (tx, tz): the model's root, in cells."""
+    def cut(name, corners):
+        if scenery_kinds.kind(name) != 'water':
+            return None
+        return tile_clip.clip_to_cells([(x * SCALE + tx, z * SCALE + tz) for x, z in corners], cells, extent)
+    return cut
 
 
 def water_on_tiles(tri, wet):
@@ -2133,6 +2153,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         model_wet |= {(i // md['res'], j // md['res']) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
     dry -= model_wet
     under_bridge = bridge_cells - model_wet
+    if under_bridge:
+        log(f'{mid}: sea kept under {len(under_bridge)} bridge cell(s) (CE-3): {json.dumps(sorted(list(c) for c in under_bridge))}')
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
@@ -2528,7 +2550,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop)
+                # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
+                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=md['root'], drop=drop, cut=cut)
                 entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (area_, name),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
                 log(mid, 'water from', area_, name, info)
