@@ -102,10 +102,12 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     }
 
     // The game's shaders: (name, source, path, the defines the game's pipelines give it).
-    let forward = ["VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
-    let forward_no_uv = ["VERTEX_POSITIONS", "VERTEX_NORMALS", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
-    let prepass = ["PREPASS_PIPELINE", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A"];
-    let prepass_no_uv = ["PREPASS_PIPELINE", "VERTEX_POSITIONS", "VERTEX_NORMALS"];
+    // The mesh pipeline gives every mesh MESH_PIPELINE and VERTEX_OUTPUT_INSTANCE_INDEX (bevy_pbr mesh.rs specialize), the prepass the latter:
+    // pbr_fragment.wgsl reads in.instance_index under it.
+    let forward = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
+    let forward_no_uv = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
+    let prepass = ["PREPASS_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A"];
+    let prepass_no_uv = ["PREPASS_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS"];
     let none: [&str; 0] = [];
     let mut cases: Vec<(String, &str, String, Vec<ShaderDefVal>)> = Vec::new();
     for (what, d) in [("forward", &forward[..]), ("forward, no uv", &forward_no_uv[..]), ("prepass", &prepass[..]), ("prepass, no uv", &prepass_no_uv[..])] {
