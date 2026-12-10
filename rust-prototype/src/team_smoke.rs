@@ -628,6 +628,11 @@ pub(super) fn drive(
             sm.since = Some(pressed_at);
         }
         14 => {
+            // The picture is of the whole line: the box prints it a letter at a time (the first still of 12-10 06:22 caught "You"), so the step
+            // waits for the box's own text to hold the line's last words (the hang guard above ends a wait that never comes).
+            if !text.contains("for winning!") {
+                return;
+            }
             sm.check("does not open during text", !team.open, format!("open = {}", team.open));
             // BL-3245: FireRed's money character in a running line of the field's box is drawn as the Poke Dollar.
             shot(sm, &mut c, "money-field-box");
