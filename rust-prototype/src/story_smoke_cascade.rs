@@ -14,7 +14,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Trained and healed, ready for Misty",
         reached: |w| leader_level(w.session, MISTY).is_some_and(|l| lead_level(w.session) >= l) && healthy(w.session),
-        acts: &[Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(MISTY), "cerulean_center"), Act::Heal("cerulean_center")],
+        acts: &[Act::Buy("cerulean_mart"), Act::Heal("cerulean_center"), Act::Train("route4", Goal::Leader(MISTY), "cerulean_center"), Act::Heal("cerulean_center")],
     },
     Beat { name: "Into Cerulean's Gym", reached: |w| w.s.game.map == "cerulean_gym", acts: &[Act::Go("cerulean_gym", None)] },
     // The gym's two trainers see the player on the way up; any not yet fought are walked up to.

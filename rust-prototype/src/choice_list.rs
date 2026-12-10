@@ -1041,7 +1041,7 @@ mod tests {
     fn the_old_stub_text_is_nowhere_in_src() {
         let needles = [format!("1: {}    2: No", "Yes"), format!("    Esc: {}", "Cancel"), "MULTI_".to_string() + "CANCEL"];
         let mut found = Vec::new();
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();

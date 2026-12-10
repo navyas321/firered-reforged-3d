@@ -266,6 +266,14 @@ def squeeze_pairs(e, quarter, groups, kind, joins_kind):
     return (min(x[0] for x in sqs), min(x[1] for x in sqs), all(x[2] for x in sqs))
 
 
+def pin_worst(e, quarter, wants, groups, kind, joins_kind):
+    """D-505, RC-19: the worst squeeze of a PINNED piece, on the cells it is laid on: every size the plan lays the kind on, and for a piece the
+    release drew as one with another kind (RC-13, the pin's `joins`) the cells of every touching pair, as the pick and `counted` count it."""
+    if joins_kind:
+        return min(squeeze_pairs(e, quarter, groups, kind, joins_kind)[:2])
+    return min(min(squeeze(e, quarter, w)[:2]) for w in wants)
+
+
 def repeat_squeeze(e, quarter, want):
     """RC-19 (i): a kind that repeats (bookshelf, counter, display case, shelf, table) is laid as N whole pieces side by
     side (and in rows) at their true size where its cells are longer than one piece: N = the nearest whole number of pieces,
@@ -1395,6 +1403,29 @@ def water_texture(model, texdir):
     return base_texture(model, texdir, bone, sampler=gf2glb.SLOTS[gf2glb.KIND_WATER][0])
 
 
+def water_entry(own, texture, cells, source):
+    """The `water` record of a room's rooms.json: its picture, the cells one repeat covers, the body colour and the net colour (water_colors), and its source."""
+    body, net = water_colors(own)
+    return {"texture": texture, "cells": cells, "color": body, "net_color": net, "source": source}
+
+
+def water_colors(model):
+    """look-cerulean-gym-pool-water-black: the colours of the room's own water material (the one water_texture found): its flat body colour
+    (Base_Color2, the colour gf2glb writes as the material's colour: "flat Base_Color reads correctly") and the colour of the net map laid over
+    it (WaterNetTex01_Color). A water material that lacks either stops the import by name: the game never draws the net alone (black)."""
+    bone = model.surface("water")
+    for mi, _, _, _ in model.triangles([bone]):
+        mat = model.m["materials"][mi]
+        if not scenery_kinds.is_water(mat["name"] or ""):
+            continue
+        have = mat["colors"]
+        lacks = [k for k in ("Base_Color2", "WaterNetTex01_Color") if k not in have]
+        if lacks:
+            raise SystemExit(f"rooms: {model.key}: the water material {mat['name']} has no {lacks}: the pool cannot be coloured (stop and ask)")
+        return [round(float(v), 4) for v in have["Base_Color2"][:3]], [round(float(v), 4) for v in have["WaterNetTex01_Color"][:3]]
+    raise SystemExit(f"rooms: {model.key}: the water part has no water material to colour")
+
+
 def repeat_by_size(path, cells):
     if cells is None or cells <= MAX_REPEAT:
         return cells
@@ -2218,9 +2249,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
-            entry["water"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}:{own.name(own.surface('water'))}"}
-            if tint_of(own, t):
-                entry["water"]["tint"] = tint_of(own, t)
+            entry["water"] = water_entry(own, "letsgo/rooms/" + file, cells, f"{room['letsgo']}:{own.name(own.surface('water'))}")
         # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
         for pkind in ("spin arrow", "stop pad"):
             word = table["kinds"][pkind].get("panel")
@@ -2299,7 +2328,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if pin and info["class"] == "piece" and not stairs and "whole" not in pin:
                     _, e_pin, q_pin, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                     if e_pin is not None:
-                        worst_pin = min(min(squeeze(e_pin, q_pin, w_)[:2]) for w_ in (wants_of.get(kind) or [want]))
+                        worst_pin = pin_worst(e_pin, q_pin, wants_of.get(kind) or [want], room_kinds.groups, kind, pin.get("joins"))
                         if worst_pin < 0.5:
                             log(f"rooms: {name}: {kind}: the pinned part {pin['source']} is squeezed to {worst_pin:.2f}, under the bound (D-505): chosen again by today's rules")
                             found = None

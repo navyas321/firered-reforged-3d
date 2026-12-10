@@ -922,6 +922,14 @@ impl Map {
         self.on_layout = Some(name.to_string());
         true
     }
+    /// D-1020: a solid Let's Go prop's footprint blocks the cell (FireRed's impassable collision, the word a script's setmetatile makes), or the
+    /// cell goes back to FireRed's own (`blocked` false: the import lists only cells FireRed lets one walk, so the cell is walkable again).
+    /// A cell outside the map stops with its name.
+    pub fn set_prop_block(&mut self, p: Cell, blocked: bool) {
+        assert!(self.in_bounds(p), "{}: a prop's blocked cell ({}, {}) lies outside the map", self.id, p.0, p.1);
+        let i = self.index(p);
+        self.cells[i] = if blocked { self.cells[i] | 0x0c00 } else { self.cells[i] & !0x0c00 };
+    }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
     }
