@@ -2982,8 +2982,23 @@ mod tests {
             assert!(head >= 0.03 - 1e-3, "{heights:?}: the head top is at {head:.2} of the height");
             assert!(feet <= 0.97, "{heights:?}: the feet are at {feet:.2}");
             if tallest <= 1.2 {
-                assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
                 assert!((feet - 0.62).abs() < 0.01 && feet < 0.63, "{heights:?}: the feet are at {feet:.2}");
+                if !layout.pair {
+                    assert!((0.40..=0.60).contains(&(feet - head)), "{heights:?}: the foe is {:.2} of the height", feet - head);
+                } else {
+                    // A pair has three rules, and the eye stands where the farthest of them puts it, so exactly one binds and the other two
+                    // are under their limits: the eye is never nearer than VERSUS_BEHIND_DOUBLE behind RED; the two foes take no more than
+                    // 0.70 of the width (they are drawn whole); the taller stands 0.42 of the height.
+                    let ahead = |p: Vec3| (p - shot.eye).dot(forward);
+                    let half = (layout.person(1).x - middle.x).abs().max((layout.person(2).x - middle.x).abs()) + PERSON_RADIUS;
+                    let (tall, width) = (feet - head, 2. * half / (ahead(middle) * 2. * tan * aspect));
+                    let behind = shot.eye.z - layout.person(0).z;
+                    let (eps, eps_m) = (5e-3, 1e-3);
+                    assert!(tall <= 0.42 + eps && width <= 0.70 + eps && behind >= VERSUS_BEHIND_DOUBLE - eps_m, "{heights:?}: the taller is {tall:.3} of the height (at most 0.42), the pair {width:.3} of the width (at most 0.70), the eye {behind:.3} m behind RED (at least {VERSUS_BEHIND_DOUBLE})");
+                    let binding = [("height", (tall - 0.42).abs() <= eps), ("width", (width - 0.70).abs() <= eps), ("RED's distance", (behind - VERSUS_BEHIND_DOUBLE).abs() <= eps_m)];
+                    let bound: Vec<&str> = binding.iter().filter(|b| b.1).map(|b| b.0).collect();
+                    assert_eq!(bound.len(), 1, "{heights:?}: exactly one rule binds, and these do: {bound:?} (taller {tall:.3}, width {width:.3}, behind {behind:.3})");
+                }
             }
             let red = layout.person(0);
             let (rl, rr) = (at(red - right * PERSON_RADIUS).0, at(red + right * PERSON_RADIUS).0);
