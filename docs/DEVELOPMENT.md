@@ -88,12 +88,7 @@ Setup.exe --uninstall          # opens on the remove page
 
 ### Setup speed
 
-The one timed run on record for the v0.19.2 Setup is the owner's install of 12-09 (an update from 0.19.1, quiet PC, taken from Setup's own
-`setup-log.txt`). It did not finish installing: the FireRed part failed at 6 s because Setup had not packed `import_item_icons.py` (#851), and the
-Let's Go part ran on. Setup ran 53.5 minutes (its log's last mark is 53.4): unpacking 3.2 minutes, the Let's Go import 45.7 minutes (the areas stage 2741 s; the other stages ran beside it and
-printed no time), copying the result into the game's folder 1.9 minutes. This is not the time of a finished install, and no finished install of
-v0.19.2 has been timed. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per
-stage; time a Setup from those lines, not from a stopwatch.
+The one timed first install on record is the published v0.19.4 Setup on 12-10 (a first install, from Setup's own log; PC job `20261210-035823-4487-install-copy-0194`, one install running alone). It finished: Setup ran 5558 s, 92.6 minutes. FireRed part 94 s (1.6 minutes); copying the game's program out of the files 84 s; Let's Go unpacking 238 s (4.0 minutes); the Let's Go import until 5501 s, in which the rooms stage took 5084 s (84.7 minutes, `== import_letsgo_rooms.py took 5084 s`; the other stages ran beside it and printed no time); copying the result into the game's folder 57 s. The PC was not idle: Windows' System Restore task ran beside the install from 04:32. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per stage; time a Setup from those lines, not from a stopwatch.
 
 ### When an import changes what it makes: add a row
 
