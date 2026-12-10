@@ -1104,7 +1104,9 @@ pub(super) fn drive(
     // system runs before it, so the printer it could read here is the last frame's), and the beat is reached only once its still is taken.
     sm.still_due = (holds && sm.still_beat != Some(sm.beat)).then_some(sm.beat);
     let still_now = sm.still_due.is_some();
-    if !busy && !menus && holds && !still_now {
+    // Not while the after-battle evolution scene is up (K02.3 story-02, Brock's BOULDERBADGE: the badge is set by the gym's script while the battle's
+    // evolution plays, and the still showed "BULBASAUR is evolving!"): `take_still` waits for it too, and a beat is reached once its still is asked for.
+    if beat_is_reached(busy, menus, holds, sm.still_beat, sm.beat) {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -1204,7 +1206,7 @@ pub(super) fn drive(
         return;
     }
     // A level that evolves the lead opens the evolution scene, which holds the field: a player lets it happen (A).
-    if evo.blocks_field() || !evo.queue.is_empty() {
+    if evolution_up(&evo) {
         if sm.frames % 14 == 0 {
             keys.press(KeyCode::Space);
         }
@@ -1991,13 +1993,14 @@ pub(super) fn take_still(
     mut sm: ResMut<StorySmoke>,
     s: Res<Simulation>,
     printer: Res<super::field_hud::BoxPrinter>,
+    evo: Res<super::evolution_screen::Evolution>,
     battle: Res<super::battle_screen::Screen>,
     (menu, bag, team, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::team_screen::Team>, Res<super::town_map_screen::TownMapScreen>),
 ) {
     let sm = &mut *sm;
     let Some(due) = sm.still_due else { return };
     let Some(path) = sm.result.clone() else { return };
-    if sm.still_beat == Some(due) || !the_line_is_whole(s.game.dialogue.is_some(), &printer) {
+    if sm.still_beat == Some(due) || evolution_up(&evo) || !the_line_is_whole(s.game.dialogue.is_some(), &printer) {
         return;
     }
     let shot = format!("story-{:02}.png", due + 1);
@@ -2006,6 +2009,17 @@ pub(super) fn take_still(
     sm.shots.push(shot);
     sm.still_beat = Some(due);
     sm.still_due = None;
+}
+
+/// Whether the after-battle evolution scene is up or still to come (a team slot waits in the queue).
+fn evolution_up(evo: &super::evolution_screen::Evolution) -> bool {
+    evo.blocks_field() || !evo.queue.is_empty()
+}
+
+/// Whether a beat counts as reached: the screen is free of a line, a script, a battle and a menu, the beat's own condition holds, and its still
+/// has been asked for (a still that waits for the evolution scene or the line holds the beat back).
+fn beat_is_reached(busy: bool, menus: bool, holds: bool, still_beat: Option<usize>, beat: usize) -> bool {
+    !busy && !menus && holds && still_beat == Some(beat)
 }
 
 /// Whether the box shows a whole line: no line is on it, or the printer has printed the page on it (a page waiting for its key is whole; the
@@ -2325,6 +2339,7 @@ mod tests {
         .init_resource::<crate::bag_screen::BagScreen>()
         .init_resource::<crate::team_screen::Team>()
         .init_resource::<crate::town_map_screen::TownMapScreen>()
+        .init_resource::<crate::evolution_screen::Evolution>()
         .add_systems(Update, take_still);
         app.update();
         assert!(app.world().resource::<StorySmoke>().shots.is_empty(), "the first letter is on the box: no picture asked for");
@@ -2332,6 +2347,11 @@ mod tests {
         while app.world().resource::<crate::field_hud::BoxPrinter>().printing() {
             app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>().print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
         }
+        // The after-battle evolution scene is still to come (a slot waits): the whole line on the box does not take the picture.
+        app.world_mut().resource_mut::<crate::evolution_screen::Evolution>().queue.push_back(0);
+        app.update();
+        assert!(app.world().resource::<StorySmoke>().shots.is_empty(), "the evolution scene is up: no picture");
+        app.world_mut().resource_mut::<crate::evolution_screen::Evolution>().queue.clear();
         app.update();
         let sm = app.world().resource::<StorySmoke>();
         assert_eq!(sm.shots, vec!["story-01.png".to_string()], "the page is printed: the picture of beat 1 is asked for");
@@ -2380,6 +2400,30 @@ mod tests {
             assert!(!super::space_press_due(frame, true, true, true), "frame {frame}: no press on the frame of a still");
             assert!(!super::space_press_due(frame, false, true, false) && !super::space_press_due(frame, true, false, false), "frame {frame}");
         }
+    }
+
+    /// story-still-badge-beat-shows-evolution: a beat is reached only once its still is asked for, whatever else holds.
+    #[test]
+    fn a_beat_is_reached_only_once_its_still_is_asked_for() {
+        // (busy, menus, holds, still_beat, beat) -> reached
+        assert!(super::beat_is_reached(false, false, true, Some(3), 3), "free, holding, pictured: reached");
+        assert!(!super::beat_is_reached(false, false, true, None, 3), "its still is not asked for (the evolution scene is up): not reached");
+        assert!(!super::beat_is_reached(false, false, true, Some(2), 3), "the last beat's still is not this one's: not reached");
+        assert!(!super::beat_is_reached(true, false, true, Some(3), 3), "a line, script or battle is up: not reached");
+        assert!(!super::beat_is_reached(false, true, true, Some(3), 3), "a menu is up: not reached");
+        assert!(!super::beat_is_reached(false, false, false, Some(3), 3), "the beat's own condition does not hold: not reached");
+    }
+
+    /// The evolution scene is read from the real `Evolution` resource: a team slot waiting in its queue counts.
+    #[test]
+    fn the_evolution_scene_is_up_while_a_slot_waits_in_its_queue() {
+        let mut evo = crate::evolution_screen::Evolution::default();
+        assert!(!super::evolution_up(&evo), "nothing waits");
+        evo.queue.push_back(0);
+        assert!(super::evolution_up(&evo), "a slot waits");
+        evo.queue.clear();
+        evo.just_closed = true;
+        assert!(super::evolution_up(&evo), "the scene has just closed: the field is not free yet");
     }
 
     /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
