@@ -576,7 +576,7 @@ pub(super) fn controls(
                         session.choose_manual(what.save());
                         let saved = session.save_now(&s.game);
                         let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, 4.));
+                        session.notice = Some((line, super::persistence::SAVE_LINE_FRAMES));
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.asking = None;
                         menu.save_ask = None;
@@ -623,7 +623,7 @@ pub(super) fn controls(
                         session.choose_manual(n);
                         let saved = session.save_now(&s.game);
                         let line = saved.clone().unwrap_or_else(|e| format!("Could not save: {e}"));
-                        session.notice = Some((line, 4.));
+                        session.notice = Some((line, super::persistence::SAVE_LINE_FRAMES));
                         menu.end_script_save(&mut session, saved.is_ok());
                         menu.picking = None;
                         menu.open = false;

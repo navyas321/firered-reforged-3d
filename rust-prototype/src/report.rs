@@ -260,7 +260,7 @@ pub(super) fn press(
             // The small screen asks what kind of problem it is (RP-7); the game waits behind it.
             *screen = ReportScreen { open: true, just_changed: true, dir, stamp, map: place_name, ..default() };
         }
-        Err(e) => session.notice = Some((format!("The report could not be saved: {e}"), 4.)),
+        Err(e) => session.notice = Some((format!("The report could not be saved: {e}"), super::persistence::NOTE_FRAMES)),
     }
 }
 

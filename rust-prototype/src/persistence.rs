@@ -30,6 +30,11 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// V3-5: the line when a save could not be read and its previous file was loaded instead.
+/// How long the line of a save's result stays: SaveDialog_Wait60FramesOrAButtonHeld (start_menu.c 666-682; SetSaveDialogDelayTo60Frames, 668), 60 game frames.
+pub const SAVE_LINE_FRAMES: f32 = 60.;
+/// A note that is no save's result (an error, a rules change): kept as long as it was in seconds, counted in the game's frames (4 s = 240 frames).
+pub const NOTE_FRAMES: f32 = 240.;
+
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
@@ -97,7 +102,8 @@ pub(super) struct Session {
     /// after V3-3's question, and then nothing of it is left. None for a new game.
     loaded_from: Option<PathBuf>,
     pub error: String,
-    /// One line for the text box and the seconds it still shows ("Saved at 18:42.").
+    /// One line for the text box and the game frames it still shows ("RED saved the game."): counted by `count_notice_down` in the game's own frames
+    /// (59.7 a second at game speed 1), not in the seconds of the clock on the wall.
     pub notice: Option<(String, f32)>,
     /// OPTION's AUTOSAVE (BL-2960, D-79): off by default; off, no autosave is written at all.
     pub autosave: bool,
@@ -468,7 +474,7 @@ impl Session {
                     // V3-5: tried from its one previous file; that file stays the guard until a save succeeds.
                     match previous_of(&session.path).and_then(|p| read_save(&p, &session.data, world).ok()) {
                         Some(saved) => {
-                            session.notice = Some((DAMAGED_LINE.into(), 8.));
+                            session.notice = Some((DAMAGED_LINE.into(), 480.));
                             Some(saved)
                         }
                         None => {
@@ -585,7 +591,7 @@ impl Session {
         // A save from before 0.6.0 has no rules: it moves to Modern, and says so once (RULES 2a).
         if self.state.rules.is_none() {
             self.state.rules = Some(firered_native_prototype::core::Rules::modern());
-            self.notice = Some((RULES_LINE.into(), 8.));
+            self.notice = Some((RULES_LINE.into(), 480.));
         } else if let Some(rules) = self.state.rules.as_mut() {
             // A save from 0.6.0 has no AUTOSAVE row: it takes its preset's value, and says so once if on.
             let autosave = rules.fill_missing() && rules.autosave();
@@ -597,7 +603,7 @@ impl Session {
             let poison_field = rules.fill_poison_field();
             let lines: Vec<&str> = [(autosave, AUTOSAVE_LINE), (exp_share, EXP_SHARE_LINE), (catch_formula, CATCH_FORMULA_LINE), (poison_field, POISON_FIELD_LINE)].iter().filter(|(on, _)| *on).map(|(_, l)| *l).collect();
             if !lines.is_empty() {
-                self.notice = Some((lines.join(" "), 8.));
+                self.notice = Some((lines.join(" "), 480.));
             }
         }
         self.autosave = self.state.rules().autosave();
@@ -820,6 +826,27 @@ pub(super) fn recovery_path(save: &Path) -> PathBuf {
     }
 }
 
+/// The game frames that passed in `delta` seconds of the wall clock at game speed `speed`: the game's own clock (`run_ticks`: a frame is 1 / TICK_HZ, and a
+/// slow screen's delta is cut at a quarter of a second, as the game's ticks are), with the part of a frame not yet over kept in `carry`.
+pub(super) fn game_frames_in(carry: &mut f64, delta: f64, speed: f64) -> u32 {
+    let frame = 1. / super::TICK_HZ;
+    *carry += delta.min(0.25) * speed;
+    let frames = (*carry / frame).floor();
+    *carry -= frames * frame;
+    frames as u32
+}
+
+/// The text box note's life, counted in game frames: it goes when its frames are used up, whatever the wall clock did meanwhile.
+pub(super) fn count_notice_down(notice: &mut Option<(String, f32)>, carry: &mut f64, delta: f64, speed: f64) {
+    let frames = game_frames_in(carry, delta, speed);
+    if let Some((_, left)) = notice {
+        *left -= frames as f32;
+        if *left <= 0. {
+            *notice = None;
+        }
+    }
+}
+
 /// Recovery moments: after a battle, a heal or a map change (never during a battle or a dialogue), and
 /// the one-bag sync. Also counts down the text box notice.
 pub(super) fn update(
@@ -830,13 +857,10 @@ pub(super) fn update(
     time: Res<Time>,
     mut last: Local<Option<(String, bool, u32)>>,
     mut due: Local<bool>,
+    prefs: Res<Preferences>,
+    mut clock: Local<f64>,
 ) {
-    if let Some((_, left)) = &mut session.notice {
-        *left -= time.delta_secs();
-        if *left <= 0. {
-            session.notice = None;
-        }
-    }
+    count_notice_down(&mut session.notice, &mut clock, time.delta_secs_f64(), f64::from(prefs.game_speed));
     let game = &simulation.game;
     let hp: u32 = session.state.party.iter().map(|m| u32::from(m.hp)).sum();
     let now = (game.map.clone(), battle.active, hp);
@@ -963,6 +987,41 @@ pub(crate) mod tests {
 
     fn world() -> World {
         World::load(&firered_native_prototype::game_data("world.json")).unwrap()
+    }
+
+    /// The line a save leaves ("RED saved the game.") stays 60 game frames, as FireRed's dialog waits them (start_menu.c SetSaveDialogDelayTo60Frames 668,
+    /// SaveDialog_Wait60FramesOrAButtonHeld 671-685): after 59 frames of the game's clock it is there, after the 60th it is gone.
+    #[test]
+    fn the_save_line_lasts_sixty_game_frames() {
+        assert_eq!(SAVE_LINE_FRAMES, 60.);
+        let frame = 1. / firered_native_prototype::TICK_HZ;
+        let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for n in 1..=59 {
+            count_notice_down(&mut notice, &mut carry, frame, 1.);
+            assert!(notice.is_some(), "still shown after {n} frames");
+        }
+        count_notice_down(&mut notice, &mut carry, frame, 1.);
+        assert!(notice.is_none(), "gone after the 60th frame");
+    }
+
+    /// A slow screen (a frame of five seconds) does not use the line up: the game's clock cuts a frame's time at a quarter of a second as its ticks do, so a
+    /// frame like that is 14 game frames, and the line is still there after four of them (about 59 game frames) and gone after the fifth. The 4 s of the wall
+    /// clock that the line used to last had run out after one.
+    #[test]
+    fn a_slow_screen_does_not_use_the_save_line_up() {
+        let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for n in 1..=4 {
+            count_notice_down(&mut notice, &mut carry, 5., 1.);
+            assert!(notice.is_some(), "after {n} slow frames");
+        }
+        count_notice_down(&mut notice, &mut carry, 5., 1.);
+        assert!(notice.is_none(), "after the fifth");
+        // At game speed 2 the game's frames come twice as fast.
+        let (mut fast, mut carry) = (Some(("x".to_string(), SAVE_LINE_FRAMES)), 0.);
+        for _ in 0..30 {
+            count_notice_down(&mut fast, &mut carry, 1. / firered_native_prototype::TICK_HZ, 2.);
+        }
+        assert!(fast.is_none(), "30 frames at speed 2 are 60 game frames");
     }
 
     /// The owner (2026-12-04): QUIT THE GAME does not ask "Would you like to save the game?" when the game was saved within the last
