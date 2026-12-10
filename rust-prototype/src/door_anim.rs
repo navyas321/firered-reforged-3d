@@ -541,12 +541,12 @@ mod pose_tests {
     fn a_hinged_door_turns_a_quarter_inward_about_its_left_edge_for_each_facing_at_0_half_and_1() {
         for (out, half, origin, hinge, open) in FACINGS {
             let panel = PanelBox { centre: (10.0, 5.0), half };
-            near(panel.hinge(out), hinge);
+            assert_eq!(panel.hinge(out), hinge, "the hinge, facing {out:?}");
             let shut = pose(false, out, &panel, origin, 0.0);
             assert_eq!((shut.at, shut.yaw), (origin, 0.0), "shut: nothing moves, facing {out:?}");
             let full = pose(false, out, &panel, origin, 1.0);
             assert_eq!(full.yaw, FRAC_PI_2);
-            near(full.at, open);
+            assert_eq!(full.at, open, "fully open, facing {out:?}");
             // half open: an eighth of a turn about the hinge, cos 45 of the way out from the shut spot plus sin 45 of the way round to the open one
             let mid = pose(false, out, &panel, origin, 0.5);
             assert!((mid.yaw - FRAC_PI_4).abs() < 1e-6);

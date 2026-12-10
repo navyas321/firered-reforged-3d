@@ -146,7 +146,7 @@ mod tests {
         near(t.translation, Vec3::new(9.5 + std::f32::consts::FRAC_1_SQRT_2, 0.5, 5.0 - std::f32::consts::FRAC_1_SQRT_2));
         near(t.rotation * Vec3::X, Quat::from_rotation_y(std::f32::consts::FRAC_PI_4) * Vec3::X);
         let t = posed(&base, &hinged, 1.0);
-        near(t.translation, Vec3::new(9.5, 0.5, 4.0));
+        assert_eq!(t.translation, Vec3::new(9.5, 0.5, 4.0));
         near(t.rotation * Vec3::X, Quat::from_rotation_y(std::f32::consts::FRAC_PI_2) * Vec3::X);
         // sliding: along the wall to the west by its full width (1.0), never turned, never lifted
         for (amount, x) in [(0.0, 10.5), (0.5, 10.0), (1.0, 9.5)] {

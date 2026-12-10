@@ -2037,6 +2037,8 @@ fn input(
         }
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
+            // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
             s.dirty = true;
             p.save();
         }
