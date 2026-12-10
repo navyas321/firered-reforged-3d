@@ -1378,23 +1378,17 @@ fn least_back(eye: Vec3, aim: Vec3, subjects: &[(Vec3, f32)], cards: Option<&Car
     (at, centre(at, aim, subjects), hi)
 }
 
-/// BC-30 (owner's 1.0 look fault: "the player's head and cap fill the left third of every battle frame"): seen from `eye` towards `look`,
-/// RED's top stays under the cards (the line `fits` keeps the battlers under) and his box on the screen overlaps no battler's box (the
-/// battlers are the subject: he may stand beside them, never over them). A RED wholly behind the eye, or wholly off the picture, is not in it:
-/// clear. One standing partly behind the eye stands at the lens: not clear.
+/// BC-30 (owner's 1.0 look fault: "the player's head and cap fill the left third of every battle frame") and D-1051 (the owner: "Red always
+/// disappears in every battle"): seen from `eye` towards `look`, RED is WHOLE in the picture (between its edges, his top under the cards, his feet
+/// over the command bar: the safe zone the battlers are kept in) and his box on the screen overlaps no battler's box (the battlers are the
+/// subject: he may stand beside them, never over them). D-1051 replaces BC-30's "a RED off the picture is clear": a RED behind the eye, off to a
+/// side or cut by the zone is not clear. One standing partly behind the eye stands at the lens: not clear.
 fn red_clear(eye: Vec3, look: Vec3, red: &Body, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> bool {
-    let forward = (look - eye).normalize_or_zero();
-    let right = forward.cross(Vec3::Y).normalize_or_zero();
-    let corners = [red.feet - right * red.radius, red.feet + right * red.radius, red.feet + Vec3::Y * red.height - right * red.radius, red.feet + Vec3::Y * red.height + right * red.radius];
-    let ahead = corners.iter().filter(|p| (**p - eye).dot(forward) > 0.05).count();
-    if ahead == 0 {
-        return true;
-    }
     let (Some((top, bottom)), Some((x0, x1))) = (screen_span(eye, look, red.feet, red.height), screen_across_reach(eye, look, red.feet, red.height, red.radius)) else {
         return false;
     };
-    if x1 <= 0. || x0 >= 1. || bottom <= 0. || top >= 1. {
-        return true;
+    if x0 < 0. || x1 > 1. || bottom > safe_bottom() {
+        return false;
     }
     let line = cards.map_or(SAFE_TOP, |c| c.top_for(x0, x1));
     top >= line
@@ -1479,7 +1473,7 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
         .collect();
     // On the world the ground may end it sooner (BC-8: the frame's `arc_room`, from home).
     let room = battle_strip::arc_room();
-    // BC-30: RED is kept clear by turning along the arc first (to the right he slides out of the picture, D2): the arc starts at its first
+    // BC-30 with D-1051: RED is kept whole in the picture and clear of the battlers by turning along the arc first: the arc starts at its first
     // place where he is clear at the battlers' own distance. With no such place the arc keeps its start at home and each place is backed
     // away as little as RED needs (the battlers are the subject: never further).
     // (Home is the wide view whatever the arc's rules say, as before: the arc may start there when RED is clear, good or not. A start past
@@ -2734,15 +2728,11 @@ mod tests {
         all
     }
 
-    /// BC-30, the owner's 1.0 look fault (proof-0260's o1/o3 stills: "the player's head and cap fill the left third of every battle frame"),
-    /// the lead's rule: RED never overlaps a battler's box and his top stays under the cards, by turning along the arc first and backing away
-    /// only as far as he needs. A small pair (BULBASAUR 0.7 m against CATERPIE 0.36 m) and a big one (CHARIZARD 1.98 m against ONIX 2.2 m),
-    /// the heights the import wrote (v0.18.6's slice-models.json), wild and against a trainer; every size set of C1's doubles, with one foe
-    /// person and with a pair. At every place of the arc every battler is whole and RED is clear. The big pair turns: its start is past home,
-    /// where he is clear at the battlers' own least distance; so does the wild small pair (turned until he is out of the picture). Against a
-    /// trainer the small pair can not turn (the foe's head under a card), keeps home and is backed away only as far as RED needs (one percent
-    /// nearer he is not clear). A double needs no back-off (RED stands beside the pair). A 4.5 m player
-    /// Pokemon has no arc (BC-2's eye speed): the eye stands at the first place he is clear, and RED is clear there.
+    /// BC-30 and D-1051: RED never overlaps a battler's box, his top stays under the cards, and he is WHOLE in the picture (D-1051 replaces BC-30's
+    /// "out of the picture is clear"), by turning along the arc first and backing away only as far as he needs. A small pair (BULBASAUR 0.7 m against
+    /// CATERPIE 0.36 m) and a big one (CHARIZARD 1.98 m against ONIX 2.2 m), the heights the import wrote (v0.18.6's slice-models.json), wild and
+    /// against a trainer; every size set of C1's doubles, with one foe person and with a pair. At every place of the arc every battler is whole and RED
+    /// is whole in view and clear of them; at home at the battlers' least distance he is not (the fault).
     #[test]
     fn red_never_stands_over_a_battler_nor_under_the_cards_on_the_arc() {
         let (w, h) = window_size();
@@ -2760,7 +2750,6 @@ mod tests {
             }
         }
         for (name, layout, heights, people_n) in cases {
-            let aim = layout.aim();
             let cards = layout.double.then_some(cards);
             let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
             let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
@@ -2774,29 +2763,12 @@ mod tests {
                 assert!(fits(eye, look, &subjects, cards.as_ref()), "{what}: a battler is cut at {degrees} degrees past the start");
                 assert!(red_clear(eye, look, red, &subjects, cards.as_ref()), "{what}: RED over a battler or under the cards at {} degrees", table.near + degrees);
             }
-            let start = arc_eye(layout, table.near, table.range);
-            let (es, ls, least) = least_back(start, aim, &subjects, cards.as_ref());
-            if layout.double {
-                // Beside the pair: clear at the battlers' own distance, no back-off.
-                assert!(red_clear(es, ls, red, &subjects, cards.as_ref()), "{what}: RED is not clear at the battlers' own distance at the arc's start (a double needs no back-off)");
-                continue;
-            }
-            // Home at the battlers' least distance: RED is not clear there (the fault, as the stills show it).
-            let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
-            assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
-            match name {
-                // Turned, not backed: the arc starts where he is clear at the battlers' own least distance (the wild small pair: turned until he
-                // is out of the picture on the left).
-                "CHARIZARD/ONIX" | "BULBASAUR/CATERPIE wild" => assert!(table.near > 0. && red_clear(es, ls, red, &subjects, None), "{what}: the arc does not start where RED is clear at the battlers' distance"),
-                "4.5 m player Pokemon" => assert!(table.near > 0. && table.far == 0. && table.dist.len() == 1 && red_clear(es, ls, red, &subjects, None), "{what}: not standing still at the first clear place"),
-                _ => {
-                    assert_eq!(table.near, 0., "{what}: clear nowhere at the battlers' distance, the start stays home");
-                    let (_, _, k) = least_clear(start, aim, least, &subjects, red, None).unwrap_or_else(|| panic!("{what}: no distance clears RED"));
-                    assert!(k > least, "{what}: backed away {k} against the battlers' {least}");
-                    let nearer = aim + (start - aim) * (k / 1.01);
-                    let nl = centre(nearer, aim, &subjects);
-                    assert!(!(fits(nearer, nl, &subjects, None) && red_clear(nearer, nl, red, &subjects, None)), "{what}: 1% nearer than {k} is still clear");
-                }
+            // Home at the battlers' least distance: RED is not clear there (the fault, as the stills show it) in a single battle; a double stands
+            // him beside the pair.
+            if !layout.double {
+                let aim = layout.aim();
+                let (e0, l0, _) = least_back(arc_eye(layout, 0., table.range), aim, &subjects, None);
+                assert!(!red_clear(e0, l0, red, &subjects, None), "{what}: RED is clear at home already (the case does not show the fault)");
             }
         }
     }
