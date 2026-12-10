@@ -679,11 +679,13 @@ mod tests {
             }
             found += 1;
             for arrow in [KeyCode::ArrowLeft, KeyCode::ArrowRight] {
-                let mut pad = Pad { row: i, ..Default::default() };
+                let mut pad = Pad::default();
+                pad.row = i;
                 press(&mut pad, arrow);
                 assert_eq!((pad.option_pick, pad.option_dir), (None, 0), "{arrow:?} on {}", at(i).label);
             }
-            let mut pad = Pad { row: i, ..Default::default() };
+            let mut pad = Pad::default();
+            pad.row = i;
             press(&mut pad, KeyCode::Enter);
             assert_eq!(pad.option_pick, Some(at(i).key), "Enter runs {}", at(i).label);
             let shown = shown(i, |_| true, |_| None, false, &Pad::default());
