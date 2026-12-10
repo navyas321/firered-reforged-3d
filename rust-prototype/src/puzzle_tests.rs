@@ -3,6 +3,7 @@
 //! The script-driven puzzles (cans, doors, switches, boulders) are in field_screen/puzzle_tests.rs, through FireRed's own scripts.
 mod boulders;
 mod decomp_warps;
+mod way_in;
 
 use super::*;
 
