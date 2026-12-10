@@ -1,5 +1,8 @@
 {
  "_comment": "SF-7: what each Let's Go field material and node is, one table for the whole game. A material takes the kind of the first row one of whose patterns (a regular expression, searched in the lower-case name) it matches. Read by scenery_kinds.py; checked on the ten areas by test_scenery_kinds.py.",
+ "cave_materials": [
+  {"kind": "ground", "patterns": ["^shadowtable"], "why": "a cave's floor (Seafoam's floors, r020d01): its own floor material is the shadow table over its ground picture (shadowtable02_t|grass01_r020d01, |grd002_01_r020d01_soil); outdoors the same material is the shade under a tree (the tree kind's row below)"}
+ ],
  "materials": [
   {"kind": "bridge", "patterns": ["^bridge", "^roadbrige"]},
   {"kind": "water", "patterns": ["^sea", "^wave", "water", "^river"]},

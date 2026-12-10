@@ -56,7 +56,12 @@ def with_closed_ledges_as_wall(fm):
     return dict(fm, tiles=tiles), closed
 
 
-LADDER_REACH = 1.0   # MC-3: a ladder whose foot is within a cell of a FireRed warp is that warp's ladder
+MB_LADDER = 0x61     # pokefirered include/constants/metatile_behaviors.h:73
+
+
+def is_ladder_cell(fm, x, z):
+    """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
+    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
 
 
 def cave_holes(holes, res, standable):
@@ -87,42 +92,89 @@ def hole_anchors(holes, res):
     return out
 
 
-def ladder_foot(ladder, anchors, reach=LADDER_REACH):
-    """G4: where a ladder stands: the middle of the opening it is set in (the nearest of `anchors` within `reach` of its model's middle), else the model's
-    own middle, which leans to the side its frame and rungs are on and leaves the ladder off the hole."""
-    cx, cz = ladder['centre']
-    near = [(math.hypot(x - cx, z - cz), (x, z)) for x, z, _ in anchors or []]
-    near = [n for n in near if n[0] <= reach]
-    return min(near)[1] if near else (cx, cz)
+def hole_runs(holes, res):
+    """The openings Let's Go's own ground has: one set of FireRed cells (x, z) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
+    samples to a tile)."""
+    seen, out = set(), []
+    for j, row in enumerate(holes):
+        for i, v in enumerate(row):
+            if not v or (i, j) in seen:
+                continue
+            cells, todo = set(), [(i, j)]
+            seen.add((i, j))
+            while todo:
+                a, b = todo.pop()
+                cells.add((a // res, b // res))
+                for na, nb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+                    if 0 <= nb < len(holes) and 0 <= na < len(holes[nb]) and holes[nb][na] and (na, nb) not in seen:
+                        seen.add((na, nb))
+                        todo.append((na, nb))
+            out.append(cells)
+    return out
 
 
-MB_LADDER = 0x61        # include/constants/metatile_behaviors.h
+def ladder_opening(foot, runs):
+    """G4: the opening a ladder is set in: the run of `runs` (hole_runs) that holds a cell of the ladder's own cell or the eight round it, else None (a ladder
+    with no opening under it, a way up)."""
+    c = cell_of(*foot)
+    near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+    return next((r for r in runs if r & near), None)
 
 
-def is_ladder_cell(fm, x, z):
-    """MC-3: whether FireRed's cell (x, z) of the map `fm` is a ladder (MB_LADDER): the warp on it is climbed, whatever map it leads to."""
-    return fm['behaviors'][z * len(fm['tiles'][0]) + x] == MB_LADDER
+def left_its_opening(foot, warp_cell, runs):
+    """G4 under D-890: whether a ladder moved onto `warp_cell` has left the opening it was set in (True), or stands in it still (False; a ladder set in
+    no opening has not left one)."""
+    run = ladder_opening(foot, runs)
+    return run is not None and tuple(warp_cell) not in run
 
 
-def ladder_moves(ladders, warps, reach=LADDER_REACH, anchors=None):
-    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired, nearest first and one to one, with a FireRed warp
-    (`warps`: [(cell, destination map)], the ones to another floor of the cave or on a ladder cell) within `reach`. Returns
-    ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps with no ladder]).
-    G4: with `anchors` (hole_anchors of the model's ground) the foot is the middle of the hole the ladder is set in, and the move only takes out
-    the model's lean: the ladder stays in its hole, which the ground keeps where it is, and the warp is the cell that hole lies in (within `reach`)."""
-    foot = [ladder_foot(t, anchors) for t in ladders]
-    pairs = sorted((math.hypot(foot[i][0] - c[0], foot[i][1] - c[1]), i, j)
-                   for i, t in enumerate(ladders) for j, (c, _) in enumerate(warps))
-    used_i, used_j, out = set(), set(), {}
-    for d, i, j in pairs:
-        if d <= reach and i not in used_i and j not in used_j:
-            c = warps[j][0]
-            held = foot[i] != tuple(ladders[i]['centre'])
-            to = foot[i] if held else (c[0], c[1])
-            out[i] = (tuple(c), (to[0] - ladders[i]['centre'][0], to[1] - ladders[i]['centre'][1]))
-            used_i.add(i)
-            used_j.add(j)
-    return out, [tuple(warps[j][0]) for j in range(len(warps)) if j not in used_j]
+class LadderOpeningError(Exception):
+    pass
+
+
+def check_left_openings(floor, lefts, listed):
+    """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
+    (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
+    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the run that makes it prints each as G4 LEFT ITS OPENING)."""
+    if not listed.get('checked'):
+        return
+    want = sorted((tuple(r['warp']), r['way'], r['moved']) for r in listed['left'] if r['floor'] == floor)
+    got = sorted((tuple(r['warp']), r['way'], r['moved']) for r in lefts)
+    if want != got:
+        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s' % (floor, got, want))
+
+
+def ladder_moves(ladders, warps):
+    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
+    to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go
+    has as many ladders on a floor as FireRed has ladder warps, and a ladder taken for no warp is taken away). A ladder stands ON its warp's cell
+    (D-890: a ladder and its opening are one thing, both go to the warp cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its
+    foot on the cell)}, [warps with no ladder])."""
+    n, m = len(ladders), len(warps)
+    dist = [[math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]) for c, _ in warps] for t in ladders]
+    # the least total over matching the smaller side into the larger, as a table over the subsets of the larger side used so far
+    small_is_ladder = n <= m
+    rows, cols = (n, m) if small_is_ladder else (m, n)
+    cost = (lambda r, c: dist[r][c]) if small_is_ladder else (lambda r, c: dist[c][r])
+    best = {0: (0.0, ())}
+    for r in range(rows):
+        nxt = {}
+        for used, (total, pick) in best.items():
+            for c in range(cols):
+                if used >> c & 1:
+                    continue
+                key, t = used | 1 << c, total + cost(r, c)
+                if key not in nxt or t < nxt[key][0] - 1e-12:
+                    nxt[key] = (t, pick + (c,))
+        best = nxt
+    pick = min(best.values(), key=lambda v: v[0])[1] if best else ()
+    pairs = [(r, c) if small_is_ladder else (c, r) for r, c in enumerate(pick)]
+    out, used_j = {}, set()
+    for i, j in pairs:
+        c = warps[j][0]
+        out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+        used_j.add(j)
+    return out, [tuple(warps[j][0]) for j in range(m) if j not in used_j]
 
 
 def cell_of(x, z):
@@ -140,7 +192,7 @@ def part_kind(p, cave):
         return 'sign'        # MC-4: a cave's sign glass (a `bldg_*` material) is the sign's; outdoors as released (MC-8); CE-6: not a building's own big sign
     count = {}
     for name, _ in p['tris']:
-        k = scenery_kinds.kind(name)
+        k = scenery_kinds.kind(name, cave)
         if k == 'rock' and cave:
             k = 'wall'
         count[k] = count.get(k, 0) + 1
