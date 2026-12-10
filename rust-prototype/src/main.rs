@@ -86,7 +86,7 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
-mod story_smoke_boulders;
+use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;
@@ -156,7 +156,7 @@ use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
-mod welcome;
+use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
