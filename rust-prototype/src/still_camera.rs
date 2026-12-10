@@ -42,7 +42,11 @@ pub(super) fn write(world: &mut bevy::ecs::world::World, file: &Path) {
         Err(e) => panic!("still camera: the old camera line {} could not be removed: {e}", to.display()),
     }
     let mut cams = world.query_filtered::<(&Camera, &Projection, &GlobalTransform), With<SceneCamera>>();
-    let Some((cam, projection, at)) = cams.iter(world).find(|(c, _, _)| c.is_active) else { return };
+    let mut active = cams.iter(world).filter(|(c, _, _)| c.is_active);
+    let Some((cam, projection, at)) = active.next() else { return };
+    if active.next().is_some() {
+        panic!("still camera: more than one active scene camera draws the frame of {}: the camera line would be a guess", file.display());
+    }
     let text = match line(cam, projection, at) {
         Ok(l) => l.to_string(),
         Err(why) => panic!("still camera: the camera line of {} could not be made: {why}", file.display()),

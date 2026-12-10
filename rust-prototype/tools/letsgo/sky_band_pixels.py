@@ -9,7 +9,7 @@ that frame). Nothing is chosen by eye:
 * a sky-band pixel is ground-coloured when it is nearer the ground colour than the sky colour (a comparison of two distances, no cut-off).
 * a GROUND LINE is a chain of such pixels, each column's within one row of the column before it, that crosses every column of a run of sky-band columns.
 
-A still with no camera line, an orthographic one (it has no horizon), a camera turned over, or with no sky or no ground in the picture is NOT CHECKED, said
+A still with no camera line, an orthographic one (it has no horizon), a camera turned over, a camera line for a picture of another size, or with no sky or no ground in the picture is NOT CHECKED, said
 by name, and never passes.
 usage: python sky_band_pixels.py <still.png> [...]   (exit 1 when any still has a ground line; not checked stills are listed and do not fail the run)
 """

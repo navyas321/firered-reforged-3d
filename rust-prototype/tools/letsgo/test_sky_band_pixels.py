@@ -1,3 +1,5 @@
+import contextlib
+import io
 import json
 import math
 import os
@@ -13,6 +15,12 @@ import sky_band_pixels as S
 
 W, H = 160, 90
 SKY, GROUND = (120, 170, 235), (60, 150, 60)
+PASS_WHY = "no line of ground colour crosses the sky band"
+
+
+def fail_why(last_col, row):
+    """The whole reason of a ground line over columns 0..last_col that is at `row` in the last column (ground [60, 150, 60], sky [120, 170, 235])."""
+    return "a line of ground colour [60, 150, 60] (sky [120, 170, 235]) crosses the sky band over columns 0-%d, at rows %d-%d in the last column" % (last_col, row, row)
 
 
 def camera(pitch=0.42, roll=0.0, kind="perspective", size=(W, H)):
@@ -54,14 +62,12 @@ class SkyBand(unittest.TestCase):
 
     def test_a_still_with_ground_below_and_sky_above_passes(self):
         cam = camera()
-        self.assertEqual(S.check_image(picture(cam), cam)[0], S.PASSED)
+        self.assertEqual(S.check_image(picture(cam), cam), (S.PASSED, PASS_WHY))
 
     def test_a_ground_coloured_line_across_the_sky_fails_by_name(self):
         cam = camera()
-        status, why = S.check_image(picture(cam, [(0, W - 1, -6)]), cam)
-        self.assertEqual(status, S.FAILED)
-        self.assertIn("line of ground colour", why)
-        self.assertIn("columns 0-%d" % (W - 1), why)
+        rows = S.horizon_rows(cam, W, H)
+        self.assertEqual(S.check_image(picture(cam, [(0, W - 1, -6)]), cam), (S.FAILED, fail_why(W - 1, int(rows[-1]) - 6)))
 
     def test_a_line_that_steps_one_row_every_twenty_columns_still_crosses(self):
         cam = camera()
@@ -69,15 +75,15 @@ class SkyBand(unittest.TestCase):
         img = picture(cam)
         for x in range(W):
             img[int(rows[x]) - 10 + (x // 20), x] = GROUND
-        self.assertEqual(S.check_image(img, cam)[0], S.FAILED)
+        self.assertEqual(S.check_image(img, cam), (S.FAILED, fail_why(W - 1, int(rows[-1]) - 10 + (W - 1) // 20)))
 
     def test_a_ground_coloured_patch_that_does_not_cross_passes(self):
         cam = camera()
-        self.assertEqual(S.check_image(picture(cam, [(10, 60, -6)]), cam)[0], S.PASSED)
+        self.assertEqual(S.check_image(picture(cam, [(10, 60, -6)]), cam), (S.PASSED, PASS_WHY))
 
     def test_a_line_with_a_gap_does_not_cross(self):
         cam = camera()
-        self.assertEqual(S.check_image(picture(cam, [(0, 70, -6), (72, W - 1, -6)]), cam)[0], S.PASSED)
+        self.assertEqual(S.check_image(picture(cam, [(0, 70, -6), (72, W - 1, -6)]), cam), (S.PASSED, PASS_WHY))
 
     def test_a_rolled_camera_judges_pixels_above_its_own_slanted_horizon(self):
         cam = camera(roll=0.08)
@@ -91,8 +97,8 @@ class SkyBand(unittest.TestCase):
         self.assertAlmostEqual(rows[0], row(0), places=9)
         self.assertAlmostEqual(rows[-1], row(W - 1), places=9)
         self.assertNotEqual(rows[0], rows[-1], "the horizon is slanted")
-        self.assertEqual(S.check_image(picture(cam), cam)[0], S.PASSED)
-        self.assertEqual(S.check_image(picture(cam, [(0, W - 1, -2)]), cam)[0], S.FAILED)
+        self.assertEqual(S.check_image(picture(cam), cam), (S.PASSED, PASS_WHY))
+        self.assertEqual(S.check_image(picture(cam, [(0, W - 1, -2)]), cam), (S.FAILED, fail_why(W - 1, int(rows[-1]) - 2)))
 
     def test_no_camera_an_orthographic_camera_or_the_wrong_size_is_not_checked_never_passed(self):
         cam = camera()
@@ -100,6 +106,11 @@ class SkyBand(unittest.TestCase):
         self.assertEqual(S.check_image(img, None), (S.NOT_CHECKED, "no camera line beside the still"))
         self.assertEqual(S.check_image(img, camera(kind="orthographic")), (S.NOT_CHECKED, "the camera is orthographic: no horizon"))
         self.assertEqual(S.check_image(img, camera(size=(80, 45))), (S.NOT_CHECKED, "the camera line is for a picture of [80, 45], the still is 160x90"))
+
+    def test_a_camera_turned_over_is_not_checked_by_name(self):
+        over = camera(pitch=2.0)
+        self.assertLess(over["up"][1], 0)
+        self.assertEqual(S.check_image(picture(camera()), over), (S.NOT_CHECKED, "the camera is turned over (its up points down)"))
 
     def test_a_picture_with_no_sky_or_no_ground_is_not_checked(self):
         steep = camera(pitch=1.2)
@@ -118,11 +129,16 @@ class SkyBand(unittest.TestCase):
                 with open(S.camera_path(p), "w", encoding="utf-8") as f:
                     json.dump(cam, f)
             self.assertEqual(S.camera_path(ok), os.path.join(d, "ok.camera.json"))
-            self.assertEqual(S.check_still(ok)[0], S.PASSED)
-            self.assertEqual(S.check_still(bad)[0], S.FAILED)
-            self.assertEqual(S.check_still(none)[0], S.NOT_CHECKED)
-            self.assertEqual(S.main([ok, none]), 0, "a not checked still does not fail the run, and is listed")
-            self.assertEqual(S.main([ok, bad, none]), 1)
+            rows = S.horizon_rows(cam, W, H)
+            self.assertEqual(S.check_still(ok), (S.PASSED, PASS_WHY))
+            self.assertEqual(S.check_still(bad), (S.FAILED, fail_why(W - 1, int(rows[-1]) - 6)))
+            self.assertEqual(S.check_still(none), (S.NOT_CHECKED, "no camera line beside the still"))
+            said = io.StringIO()
+            with contextlib.redirect_stdout(said):
+                self.assertEqual(S.main([ok, none]), 0, "a not checked still does not fail the run, and is listed")
+            self.assertEqual(said.getvalue().splitlines(), ["PASSED: %s: %s" % (ok, PASS_WHY), "NOT CHECKED: %s: no camera line beside the still" % none])
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(S.main([ok, bad, none]), 1)
 
 
 if __name__ == "__main__":
