@@ -1,7 +1,7 @@
 """Every map of the field importer's table MAPS is either placed (a row of `models` in letsgo_roots.json) or written down as not placed yet
-(an entry of its `todo`, with its why), or is a harbour the importer makes by its own rule (HARBOUR_MAPS): the importer takes a map up only when
+(an entry of its `todo`, with its why), or is a harbour the importer makes by its own rule (HARBOUR_MAPS), or a cave floor it writes down as having no Let's Go row (NO_LETSGO_ROW, D-899): the importer takes a map up only when
 the table has its row, so a map in MAPS with neither is skipped without a word and the game draws FireRed's own block scenery there (the
-12-09 import had Safari Zone East, North and West, Seafoam B4F and Cerulean Cave B1F in that state, and nothing said so). The next such map fails
+12-09 import had Safari Zone East, North and West in that state, and nothing said so). The next such map fails
 here by name. No game file needed.
 usage: python test_maps_have_a_row.py   (or pytest)
 """
@@ -26,7 +26,7 @@ def test_every_map_of_the_table_is_placed_or_written_down():
     roots = json.load(open(os.path.join(HERE, 'letsgo_roots.json'), encoding='utf-8'))
     placed = {r['map'] for r in roots['models']}
     written = {t['map']: t['why'] for t in roots['todo']}
-    harbours = set(table('HARBOUR_MAPS'))
+    harbours = set(table('HARBOUR_MAPS')) | set(table('NO_LETSGO_ROW'))   # NO_LETSGO_ROW (D-899): cave floors Let's Go redrew, drawn from the kit
     maps = table('MAPS')
     assert len(maps) > 50, 'MAPS was not read'
     loose = [m for m in maps if m not in placed and m not in written and m not in harbours]

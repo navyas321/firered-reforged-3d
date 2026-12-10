@@ -148,7 +148,7 @@ def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     for r in t['models']:
         if r['map'] in f.S45_MAPS:
             assert r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
-    assert (placed & set(f.S45_MAPS)) | (todo & set(f.S45_MAPS)) == set(f.S45_MAPS)
+    assert (placed & set(f.S45_MAPS)) | todo == set(f.S45_MAPS)
     assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
     for r in t.get('todo', []):
         assert 'TODO' in r['why'], r
