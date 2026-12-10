@@ -41300,6 +41300,21 @@
       {
         "cells": [
           [
+            2,
+            19
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
             19,
             1
           ]
@@ -41307,6 +41322,111 @@
         "group": null,
         "kind": "cabin door",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            5,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            8,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            11,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            14,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            23,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            20,
+            11
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "north",
         "size": [
           1.0,
           0.0
@@ -43760,6 +43880,21 @@
         "group": null,
         "kind": "porthole",
         "side": "south",
+        "size": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "cells": [
+          [
+            17,
+            8
+          ]
+        ],
+        "group": null,
+        "kind": "cabin door",
+        "side": "west",
         "size": [
           1.0,
           0.0
