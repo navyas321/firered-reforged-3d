@@ -248,6 +248,30 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
 
 
+def test_the_run_says_where_its_time_goes_and_the_files_are_the_same():
+    """Row setup-takes-68-min-areas-stage-46, step 1 (measure, cut nothing by a guess): every part says when it began and how long it ran, and the run
+    says how long a part was held for a free worker, by the memory gate, and for the parts it reads of. The lines are the log's only: the files are
+    the files of the run without them (the same as one part at a time)."""
+    import re
+    parts = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]
+    with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as many:
+        alone, _ = run_fake(parts, 1, one)
+        together, lines = run_fake(parts, 2, many)
+    assert alone == together
+    timing = [l for l in lines if l.startswith('field timing: ')]
+    began = [l for l in timing if re.match(r'field timing: part \d+ \(.*\) began at \d+ s with \d+ part\(s\) already running$', l)]
+    ran = [l for l in timing if re.match(r'field timing: part \d+ \(.*\) ran \d+ s$', l)]
+    assert len(began) == 5 and len(ran) == 5
+    assert sorted(re.match(r'field timing: part (\d+)', l).group(1) for l in began) == ['0', '1', '2', '3', '4']
+    assert [l for l in began if 'part 0 (a1 a2)' in l] and [l for l in ran if 'part 4 (e1)' in l]
+    summary = [l for l in timing if 'part(s) in' in l]
+    assert len(summary) == 1
+    nums = re.match(r'field timing: 5 part\(s\) in (\d+) s, (\d+\.\d\d) parts running on average; a part was held (\d+) s for a free worker, (\d+) s by the memory gate, (\d+) s for the parts it reads of', summary[0])
+    assert nums, summary[0]
+    assert 0.0 < float(nums.group(2)) <= 2.0, 'no more than the two workers were ever running'
+    assert [l for l in timing if l.startswith('field timing: the longest parts: ')]
+
+
 def test_with_one_map_a_part_the_files_are_those_of_parts_of_several_and_a_map_starts_after_every_earlier_map_it_reads():
     order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
     several = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]
