@@ -1152,6 +1152,8 @@ pub(super) struct RoomArt {
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
     /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
     pub rails: HashMap<String, DeckRail>,
+    /// The scene's own material animation (the deck's sea), by the map's source name: read from the sidecar the room import names in `scene.anim`.
+    pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
 }
 /// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
 /// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
@@ -1317,6 +1319,19 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                 }
             }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let Some(anim) = r["scene"]["anim"]["path"].as_str() {
+                // The sidecar the import wrote beside the scene (assets/<anim path>): one that cannot be read or is off the layout is an error, not a still sea.
+                let file = path.ancestors().nth(3).unwrap_or(std::path::Path::new("assets")).join(anim);
+                match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
+                    Ok(d) => {
+                        for (m, t) in &d.unplayed {
+                            info!("scene animation {map}: {m} {t} moves in the file and is not played");
+                        }
+                        out.anims.insert(map.clone(), std::sync::Arc::new(d));
+                    }
+                    Err(e) => error!("scene animation {map}: {}: {e}", file.display()),
+                }
+            }
             if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();

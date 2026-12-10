@@ -79,6 +79,7 @@ mod script_music;
 mod sound_device;
 mod billboard;
 mod models;
+mod scene_anim;
 mod files;
 mod imports;
 mod launcher;
@@ -1779,6 +1780,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
+        .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,

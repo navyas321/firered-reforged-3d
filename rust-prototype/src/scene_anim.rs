@@ -1,0 +1,223 @@
+//! LOOK-scenery-animations, part 2: a Let's Go scene's own material animation (the S.S. Anne deck's sea). The importer
+//! (`tools/letsgo/material_anim.py`) writes `<scene>.anim.json` beside the made scene with only the tracks that move, and names it in
+//! rooms.json (`scene.anim`). Here the sidecar is read, and one system plays it: time = seconds since the scene was first seen, at the
+//! file's fps, wrapped at its frame count; a texture-slot-1 UV translate (`TexNN_Translate_U/V`, `tex01_U/V`) is written to the
+//! animated material's `uv_transform` (the first texture is the one the field material draws from the glTF's base colour).
+//! Played: those tracks. Listed in the log and not played: tracks of another texture slot, `Transparent`, `Emissive_Intensity`, rotate, scale and colour.
+
+use bevy::gltf::GltfMaterialName;
+use bevy::prelude::*;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use super::letsgo_material::FieldMaterial;
+
+/// One moving track as the file gives it: kind 2 one value per frame, kind 3 keys (frame, value) read as a straight line between keys.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Track {
+    pub kind: u8,
+    pub keys: Vec<(u32, f32)>,
+}
+
+impl Track {
+    /// The value at `frame` (0 up to the clip's frame count): the file's own value at a key, a per-frame track at its frame, and the straight
+    /// line between two keys of a framed one; before the first key the first value, after the last key the last.
+    pub fn value(&self, frame: f32) -> f32 {
+        let (first, last) = (self.keys[0], self.keys[self.keys.len() - 1]);
+        if self.kind == 2 {
+            return self.keys[(frame.floor().max(0.) as usize).min(self.keys.len() - 1)].1;
+        }
+        if frame <= first.0 as f32 {
+            return first.1;
+        }
+        if frame >= last.0 as f32 {
+            return last.1;
+        }
+        let i = self.keys.windows(2).position(|w| frame >= w[0].0 as f32 && frame < w[1].0 as f32).expect("a frame inside the keys");
+        let (a, b) = (self.keys[i], self.keys[i + 1]);
+        a.1 + (b.1 - a.1) * (frame - a.0 as f32) / (b.0 - a.0) as f32
+    }
+}
+
+/// The slot-1 UV translate of one material.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MatAnim {
+    pub u: Option<Track>,
+    pub v: Option<Track>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneAnimData {
+    pub frames: u32,
+    pub fps: u32,
+    pub materials: HashMap<String, MatAnim>,
+    /// (material, track) pairs of the file that are not played (another slot, alpha, glow, rotate, scale, colour).
+    pub unplayed: Vec<(String, String)>,
+}
+
+impl SceneAnimData {
+    /// The UV offset of a material at `seconds` since the scene was first seen; None when the file has nothing of that material.
+    pub fn offset(&self, material: &str, seconds: f64) -> Option<Vec2> {
+        let m = self.materials.get(material)?;
+        let frame = ((seconds * self.fps as f64) % self.frames as f64) as f32;
+        Some(Vec2::new(m.u.as_ref().map_or(0., |t| t.value(frame)), m.v.as_ref().map_or(0., |t| t.value(frame))))
+    }
+}
+
+/// Which UV axis of texture slot 1 a track name moves: `Tex01_Translate_U`, `tex01_V` ...; None for every other name.
+fn slot_one_uv(name: &str) -> Option<char> {
+    let n = name.to_ascii_lowercase();
+    let rest = n.strip_prefix("tex01_")?;
+    let axis = rest.strip_prefix("translate_").unwrap_or(rest);
+    match axis {
+        "u" => Some('U'),
+        "v" => Some('V'),
+        _ => None,
+    }
+}
+
+/// Reads a sidecar. A file that is not in the layout the importer writes is an error that names the problem.
+pub fn parse(text: &str) -> Result<SceneAnimData, String> {
+    let v: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("not JSON: {e}"))?;
+    let frames = v["frames"].as_u64().filter(|&f| f > 0).ok_or("no frame count")? as u32;
+    let fps = v["fps"].as_u64().filter(|&f| f > 0).ok_or("no fps")? as u32;
+    let mats = v["materials"].as_object().ok_or("no materials")?;
+    let mut out = SceneAnimData { frames, fps, materials: HashMap::new(), unplayed: Vec::new() };
+    for (m, tracks) in mats {
+        for (name, t) in tracks.as_object().ok_or_else(|| format!("{m}: tracks are not an object"))? {
+            let kind = t["kind"].as_u64().filter(|k| (2..=3).contains(k)).ok_or_else(|| format!("{m} {name}: kind {}", t["kind"]))? as u8;
+            let Some(axis) = slot_one_uv(name) else {
+                out.unplayed.push((m.clone(), name.clone()));
+                continue;
+            };
+            let mut keys = Vec::new();
+            for k in t["keys"].as_array().ok_or_else(|| format!("{m} {name}: no keys"))? {
+                let (f, x) = (k[0].as_u64().ok_or_else(|| format!("{m} {name}: a key without a frame"))?, k[1].as_f64().ok_or_else(|| format!("{m} {name}: a key without a value"))?);
+                keys.push((f as u32, x as f32));
+            }
+            if keys.is_empty() {
+                return Err(format!("{m} {name}: no keys"));
+            }
+            if keys.windows(2).any(|w| w[1].0 < w[0].0) || keys.last().is_some_and(|k| k.0 >= frames) {
+                return Err(format!("{m} {name}: keys go back or past the clip's {frames} frames"));
+            }
+            if kind == 2 && keys.len() != frames as usize {
+                return Err(format!("{m} {name}: {} values in a clip of {frames} frames", keys.len()));
+            }
+            let entry = out.materials.entry(m.clone()).or_default();
+            *(if axis == 'U' { &mut entry.u } else { &mut entry.v }) = Some(Track { kind, keys });
+        }
+    }
+    Ok(out)
+}
+
+/// On a scene's root: the clip and when the scene was first seen (set by `play`).
+#[derive(Component)]
+pub(super) struct SceneAnimRoot {
+    pub data: Arc<SceneAnimData>,
+    pub start: Option<f64>,
+}
+
+/// One system for every scene that has a sidecar: each mesh of such a scene whose glTF material the clip names gets the clip's UV offset at
+/// the scene's time written to its field material's `uv_transform`.
+pub(super) fn play(
+    time: Res<Time>,
+    mut roots: Query<&mut SceneAnimRoot>,
+    meshes: Query<(&MeshMaterial3d<FieldMaterial>, &GltfMaterialName, Entity)>,
+    parents: Query<&ChildOf>,
+    mut field: ResMut<Assets<FieldMaterial>>,
+) {
+    let now = time.elapsed_secs_f64();
+    for mut r in &mut roots {
+        r.start.get_or_insert(now);
+    }
+    for (material, name, entity) in &meshes {
+        let mut at = entity;
+        let root = loop {
+            if roots.contains(at) {
+                break Some(at);
+            }
+            match parents.get(at) {
+                Ok(p) => at = p.parent(),
+                Err(_) => break None,
+            }
+        };
+        let Some(root) = root else { continue };
+        let Ok(r) = roots.get(root) else { continue };
+        let Some(offset) = r.data.offset(&name.0, now - r.start.unwrap_or(now)) else { continue };
+        let want = bevy::math::Affine2::from_translation(offset);
+        if field.get(&material.0).is_some_and(|m| m.base.uv_transform != want) {
+            if let Some(m) = field.get_mut(&material.0) {
+                m.base.uv_transform = want;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = r#"{"frames":100,"fps":30,"materials":{
+        "wave_com":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[50,1.0],[99,2.0]]},
+                    "Tex02_Translate_U":{"kind":3,"keys":[[0,0.0],[99,1.0]]},"Transparent":{"kind":3,"keys":[[0,0.0],[99,1.0]]}}}}"#;
+
+    fn data() -> SceneAnimData {
+        parse(TEXT).unwrap()
+    }
+
+    #[test]
+    fn only_slot_one_uv_tracks_are_played_and_the_rest_are_listed() {
+        let d = data();
+        assert_eq!(d.materials["wave_com"].u.as_ref().unwrap().keys, vec![(0, 0.0), (50, 1.0), (99, 2.0)]);
+        assert!(d.materials["wave_com"].v.is_none());
+        let mut un = d.unplayed.clone();
+        un.sort();
+        assert_eq!(un, vec![("wave_com".to_string(), "Tex02_Translate_U".to_string()), ("wave_com".to_string(), "Transparent".to_string())]);
+    }
+
+    #[test]
+    fn the_plain_texture_names_of_the_sea_are_slot_one_too() {
+        assert_eq!(slot_one_uv("tex01_U"), Some('U'));
+        assert_eq!(slot_one_uv("Tex01_Translate_V"), Some('V'));
+        assert_eq!(slot_one_uv("tex02_U"), None);
+        assert_eq!(slot_one_uv("Tex01_Rotate"), None);
+    }
+
+    #[test]
+    fn a_key_gives_the_files_own_value_and_between_keys_the_straight_line() {
+        let t = data().materials["wave_com"].u.clone().unwrap();
+        assert_eq!(t.value(0.), 0.);
+        assert_eq!(t.value(50.), 1.);
+        assert_eq!(t.value(25.), 0.5);
+        assert!((t.value(74.5) - 1.5).abs() < 1e-6);
+        assert_eq!(t.value(99.), 2.);
+    }
+
+    #[test]
+    fn a_per_frame_track_gives_its_value_at_the_frame() {
+        let t = Track { kind: 2, keys: vec![(0, 5.), (1, 6.), (2, 7.)] };
+        assert_eq!((t.value(0.), t.value(1.9), t.value(2.)), (5., 6., 7.));
+    }
+
+    #[test]
+    fn the_clip_wraps_to_frame_zero() {
+        let d = data();
+        // 100 frames at 30 fps: 100 / 30 seconds is the wrap
+        assert_eq!(d.offset("wave_com", 0.).unwrap(), Vec2::ZERO);
+        assert_eq!(d.offset("wave_com", 100. / 30.).unwrap(), d.offset("wave_com", 0.).unwrap());
+        assert_eq!(d.offset("wave_com", 50. / 30. + 100. / 30.).unwrap(), d.offset("wave_com", 50. / 30.).unwrap());
+        assert!(d.offset("hull", 1.).is_none());
+    }
+
+    #[test]
+    fn a_file_off_the_layout_is_named() {
+        assert!(parse("{").unwrap_err().starts_with("not JSON"));
+        assert_eq!(parse(r#"{"fps":30,"materials":{}}"#).unwrap_err(), "no frame count");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":1,"keys":[[0,1.0]]}}}}"#).unwrap_err(), "a Tex01_Translate_U: kind 1");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":3,"keys":[[0,1.0],[10,2.0]]}}}}"#).unwrap_err(),
+            "a Tex01_Translate_U: keys go back or past the clip's 10 frames");
+        assert_eq!(parse(r#"{"frames":10,"fps":30,"materials":{"a":{"Tex01_Translate_U":{"kind":2,"keys":[[0,1.0],[1,2.0]]}}}}"#).unwrap_err(),
+            "a Tex01_Translate_U: 2 values in a clip of 10 frames");
+    }
+}
