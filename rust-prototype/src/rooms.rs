@@ -408,6 +408,54 @@ pub fn wall_runs(walls: &[WallBox]) -> Vec<WallBox> {
     }
 }
 
+/// room-wall-corner-posts (D-1008): where Let's Go's own pillar part stands in a room's model, as the rooms import records it (`pillars` of
+/// the room's entry in rooms.json; tools/letsgo/import_letsgo_rooms.py `pillar_records`): the part, its middle `at` (x, z) and its extent
+/// `size` (width, height, depth), all in cells from the floor's near corner (the lowest x and the lowest z of the model's floor), and `room`
+/// the width and depth of that floor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pillar {
+    pub part: String,
+    pub at: [f32; 2],
+    pub size: [f32; 3],
+    pub room: [f32; 2],
+}
+
+/// A trim post standing at a recorded pillar: its footprint on the plan and its height.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Post {
+    pub rect: Rect,
+    pub height: f32,
+}
+
+/// Where the posts of a room stand: one at each recorded pillar, in the plan's frame.
+///
+/// The mapping from the model's frame to the plan's, from the importer: a built room's pieces are made in the model's own axes and turned to
+/// the plan by quarter turns that come from the side a piece stands against (`front_of`): a piece nearest the model's lowest-z wall is made
+/// facing south (+z), one nearest its highest-x wall facing west (-x), and so on, so the model's x is the plan's x and its z the plan's z, with
+/// no flip. A piece is then placed by its cells and not by its place in the model, so the one tie between the two frames is the floor: the
+/// near corner the record counts from (the lowest x and z of the model's floor) is the lowest corner of the plan's floor, the lowest cell's
+/// edge (a cell's centre is its number, it spans half a cell each way). The record names the floor's width and depth: a plan floor of another
+/// size is not the model's floor and the pillar's place cannot be told, which stops with the room named.
+pub fn pillar_posts(floor: &[Cell], pillars: &[Pillar]) -> Result<Vec<Post>, String> {
+    if pillars.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (Some(x0), Some(x1), Some(z0), Some(z1)) = (floor.iter().map(|c| c.0).min(), floor.iter().map(|c| c.0).max(), floor.iter().map(|c| c.1).min(), floor.iter().map(|c| c.1).max()) else {
+        return Err("the room has pillar records and no floor cells".to_string());
+    };
+    let (lo, size) = ([x0 as f32 - 0.5, z0 as f32 - 0.5], [(x1 - x0 + 1) as f32, (z1 - z0 + 1) as f32]);
+    let mut out = Vec::new();
+    for p in pillars {
+        // (the record is rounded to a thousandth of a cell)
+        if (p.room[0] - size[0]).abs() > 0.0005 || (p.room[1] - size[1]).abs() > 0.0005 {
+            return Err(format!("the pillar {} is recorded on a floor {} x {} cells and the plan's floor is {} x {}", p.part, p.room[0], p.room[1], size[0], size[1]));
+        }
+        let (cx, cz) = (lo[0] + p.at[0], lo[1] + p.at[1]);
+        out.push(Post { rect: Rect { lo: [cx - p.size[0] / 2., cz - p.size[2] / 2.], hi: [cx + p.size[0] / 2., cz + p.size[2] / 2.] }, height: p.size[1] });
+    }
+    Ok(out)
+}
+
 /// One rectangle's row of a counter as the game lays it (presentation.rs `spawn_room`): the plan piece it is, the floor outline its pieces
 /// stand in together, and the world axis (0 x, 1 z) the row runs along: the longer side of that outline (a corner bar goes on along it).
 #[derive(Clone, Debug)]
@@ -1609,6 +1657,26 @@ pub fn scene_covers(covered: u64, total: u64) -> bool {
 mod tests {
     use super::*;
     use crate::World;
+
+    /// room-wall-corner-posts (D-1008): a made room 8 x 6 cells (its floor cells 1..=8 by 1..=6) with a record for a pillar at its back-left
+    /// corner (an outer corner) and one a few cells in (an inner corner): a post at each, at exactly the place the record counts from the
+    /// floor's near corner; none made up; a record made on a floor of another size stops by name.
+    #[test]
+    fn a_post_stands_at_each_recorded_pillar_in_the_plans_frame() {
+        let floor: Vec<Cell> = (1..=8).flat_map(|x| (1..=6).map(move |z| Cell(x, z))).collect();
+        let outer = Pillar { part: "pillar01".into(), at: [0.25, 0.25], size: [0.5, 2.5, 0.5], room: [8., 6.] };
+        let inner = Pillar { part: "pillar02".into(), at: [3., 2.], size: [0.5, 2.5, 0.5], room: [8., 6.] };
+        let posts = pillar_posts(&floor, &[outer.clone(), inner.clone()]).unwrap();
+        assert_eq!(posts, vec![
+            Post { rect: Rect { lo: [0.5, 0.5], hi: [1., 1.] }, height: 2.5 },
+            Post { rect: Rect { lo: [3.25, 2.25], hi: [3.75, 2.75] }, height: 2.5 },
+        ]);
+        assert_eq!(pillar_posts(&floor, &[]).unwrap(), Vec::new(), "no records, no posts");
+        let wrong = Pillar { room: [9., 6.], ..outer };
+        let err = pillar_posts(&floor, &[wrong]).unwrap_err();
+        assert!(err.contains("pillar01") && err.contains("9 x 6") && err.contains("8 x 6"), "{err}");
+        assert!(pillar_posts(&[], &[inner]).is_err(), "records on a plan with no floor stop by name");
+    }
 
     /// The owner's find of 2026-12-07 (0.17.3, "pressing just the first switch in LT. SURGE's gym removes all Let's Go assets"): a script's
     /// `setmetatile` (SURGE's beams going from shut to half to gone) changed the cells the room is matched on, a fixture then had a metatile

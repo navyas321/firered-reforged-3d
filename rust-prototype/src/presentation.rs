@@ -2890,10 +2890,25 @@ impl Quads {
         self.quad(side(Vec2::new(x0, z0), Vec2::new(x0, z1)), Vec3::NEG_X, uv(z0, z1));
         self.floor(r, h, per);
     }
+    /// Another gathering's quads after these.
+    fn append(&mut self, o: &Quads) {
+        let base = self.pos.len() as u32;
+        self.pos.extend(o.pos.iter().copied());
+        self.nrm.extend(o.nrm.iter().copied());
+        self.uv.extend(o.uv.iter().copied());
+        self.idx.extend(o.idx.iter().map(|i| i + base));
+    }
+    /// room-wall-corner-posts (D-1008): a trim post at a recorded pillar: a box of its footprint and height, the picture running along each
+    /// side once per `per` cells.
+    fn post_quads(post: &firered_native_prototype::rooms::Post, per: f32) -> Quads {
+        let mut q = Quads::default();
+        q.block(post.rect, post.height, per);
+        q
+    }
     /// A wall block's trim: on each of its four sides, in the band (cells above the foot, never past the block's height), a strip
     /// `post` wide at each end and, where the band does not reach the block's height, the whole side between; each a hair
     /// proud of the wall so it is drawn over the paint. The picture runs along the side, once per `per` cells.
-    fn trim(&mut self, r: firered_native_prototype::rooms::Rect, band: (f32, f32), h: f32, post: f32, per: f32) {
+    fn trim(&mut self, r: firered_native_prototype::rooms::Rect, band: (f32, f32), h: f32, post: f32, per: f32, ends: bool) {
         const PROUD: f32 = 0.004;
         let (y0, y1) = (band.0.clamp(0., h), band.1.clamp(0., h));
         if y1 - y0 < 0.01 {
@@ -2911,7 +2926,8 @@ impl Quads {
         for (a, b, n) in sides {
             let len = a.distance(b);
             let w = post.min(len / 2.);
-            let spans: Vec<(f32, f32)> = if full { vec![(0., w), (len - w, len)] } else { vec![(0., len)] };
+            // room-wall-corner-posts: a room whose model has pillars draws its posts at them (`post_quads`), so a full-height run has no strip at its ends.
+            let spans: Vec<(f32, f32)> = if full { if ends { vec![(0., w), (len - w, len)] } else { Vec::new() } } else { vec![(0., len)] };
             let dir = (b - a) / len.max(1e-4);
             for (s0, s1) in spans {
                 let (p, q) = (a + dir * s0, a + dir * s1);
@@ -3086,15 +3102,27 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     if let Some(trim) = &look.trim {
         // The runs that reach the cut-away wall height each carry their own cut (a run of trim goes with its wall); the others are one mesh (the line's batching).
         let mut frame = Quads::default();
+        // room-wall-corner-posts (D-1008): a post at each pillar Let's Go's model has, and the ends of the runs carry none; a room with no
+        // pillar records draws the run ends as it always did.
+        let posts = firered_native_prototype::rooms::pillar_posts(&plan.floor, &look.pillars).unwrap_or_else(|e| panic!("room {}: {e}", m.source));
+        for p in &posts {
+            if p.height >= WALL_HIGH {
+                if let Some(e) = Quads::post_quads(p, trim.cells).spawn(c, meshes, trim.material.clone()) {
+                    c.entity(e).insert(CutWall { rect: Rect { lo: [p.rect.lo[0] + origin().x, p.rect.lo[1] + origin().z], hi: [p.rect.hi[0] + origin().x, p.rect.hi[1] + origin().z] } });
+                }
+            } else {
+                frame.append(&Quads::post_quads(p, trim.cells));
+            }
+        }
         for b in firered_native_prototype::rooms::wall_runs(&drawn).iter().filter(|b| b.height >= trim.band.1.min(WALL_HIGH)) {
             if b.height == WALL_HIGH {
                 let mut own = Quads::default();
-                own.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+                own.trim(b.rect, trim.band, b.height, trim.post, trim.cells, look.pillars.is_empty());
                 if let Some(e) = own.spawn(c, meshes, trim.material.clone()) {
                     c.entity(e).insert(CutWall { rect: Rect { lo: [b.rect.lo[0] + origin().x, b.rect.lo[1] + origin().z], hi: [b.rect.hi[0] + origin().x, b.rect.hi[1] + origin().z] } });
                 }
             } else {
-                frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells);
+                frame.trim(b.rect, trim.band, b.height, trim.post, trim.cells, look.pillars.is_empty());
             }
         }
         frame.spawn(c, meshes, trim.material.clone());
@@ -5143,6 +5171,33 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// room-wall-corner-posts (D-1008): a room whose model has pillars draws a post at each and none at the ends of a wall run; a room with no
+    /// records (`look.pillars` empty: made before the import recorded them, or a model with no pillar part) draws the run ends as it did.
+    #[test]
+    fn a_room_with_pillar_records_draws_posts_at_them_and_none_at_the_run_ends() {
+        use firered_native_prototype::rooms::{pillar_posts, Pillar, Rect};
+        use firered_native_prototype::Cell;
+        let run = Rect { lo: [0.5, 0.5], hi: [8.5, 0.7] };
+        let mut today = Quads::default();
+        today.trim(run, (0.2, 2.8), 2.8, 0.25, 1., true);
+        assert_eq!(today.idx.len(), 4 * 2 * 6, "no records: a strip at each end of each of the run's four sides, as today");
+        let mut with_records = Quads::default();
+        with_records.trim(run, (0.2, 2.8), 2.8, 0.25, 1., false);
+        assert!(with_records.idx.is_empty(), "records: nothing at the run's ends");
+        let floor: Vec<Cell> = (1..=8).flat_map(|x| (1..=6).map(move |z| Cell(x, z))).collect();
+        let outer = Pillar { part: "pillar01".into(), at: [0.25, 0.25], size: [0.5, 2.5, 0.5], room: [8., 6.] };
+        let inner = Pillar { part: "pillar02".into(), at: [3., 2.], size: [0.5, 2.5, 0.5], room: [8., 6.] };
+        let posts = pillar_posts(&floor, &[outer, inner]).unwrap();
+        assert_eq!(posts.len(), 2, "one outer and one inner corner pillar: two posts");
+        let mut at = Vec::new();
+        for p in &posts {
+            let q = Quads::post_quads(p, 1.);
+            assert_eq!(q.idx.len(), 5 * 6, "a post is four sides and a top");
+            let (lo, hi) = (q.pos.iter().fold([f32::MAX; 3], |a, v| [a[0].min(v[0]), a[1].min(v[1]), a[2].min(v[2])]), q.pos.iter().fold([f32::MIN; 3], |a, v| [a[0].max(v[0]), a[1].max(v[1]), a[2].max(v[2])]));
+            at.push((lo, hi));
+        }
+        assert_eq!(at, vec![([0.5, 0., 0.5], [1., 2.5, 1.]), ([3.25, 0., 2.25], [3.75, 2.5, 2.75])]);
+    }
     /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
     #[test]
     fn a_map_absent_from_the_installed_ground_pictures_makes_no_request() {
