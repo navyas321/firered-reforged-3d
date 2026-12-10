@@ -88,9 +88,8 @@ try {
     $state = Join-Path $dir 'native-state.json'
     $ini = Join-Path $dir 'config.ini'
 
-    # 1. The version players have now. It registers over the entry kept above, so the date the PC's own install
-    #    wrote is cleared first: a previous setup that writes no date must not show that one as its own (the
-    #    entry is put back whole at the end).
+    # 1. The version players have now. It registers under the entry named above; this runs on a CI runner only (checked at the top), which holds
+    #    no player's entry, so nothing is kept or put back.
     $r = Invoke-Setup $Previous @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'previous version installs' ($r.Code -eq 0 -and [bool]$r.Json.ok) "(exit $($r.Code))"
     $old = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion

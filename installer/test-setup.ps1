@@ -165,7 +165,7 @@ try {
 } finally {
     Exit-PcLock $pcLock
     if (-not $KeepInstall) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
-    Remove-Item -Path $regPath -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path $regPath) { Remove-Item -Path $regPath -Recurse -Force -ErrorAction Stop }
 }
 if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
 Write-Host 'All setup checks passed'

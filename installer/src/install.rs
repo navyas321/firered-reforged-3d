@@ -1647,7 +1647,7 @@ mod tests {
     }
 
     /// `--no-register`: Setup's own last step (`finish_install`) writes the Add/Remove Programs entry only when the plan registers.
-    /// The key is a throwaway one of this test (`Registry::for_test`, under Software\FR3DSetupTest-), never the player's Uninstall key.
+    /// The key is a throwaway one of this test (`Registry::named`, under Software\FR3DSetupTest-<name>), never the player's Uninstall key.
     #[test]
     fn a_run_with_no_register_writes_no_uninstall_entry_and_one_without_the_flag_writes_it() {
         use std::io::Write;

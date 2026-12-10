@@ -62,19 +62,23 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let flag = |name: &str| args.iter().any(|a| a == name);
     // A test or proof run names its own Add/Remove Programs entry; every other run uses the player's.
-    let registry = match arg_value(&args, "--register-as") {
-        Some(_) if !flag("--unattended") => {
+    let registry = match (flag("--register-as"), arg_value(&args, "--register-as")) {
+        (true, None) => {
+            install::trail("--register-as needs a name after it");
+            std::process::exit(2);
+        }
+        (true, Some(_)) if !flag("--unattended") => {
             install::trail("--register-as is for an unattended run only");
             std::process::exit(2);
         }
-        Some(name) => match system::Registry::named(&name) {
+        (true, Some(name)) => match system::Registry::named(&name) {
             Ok(r) => r,
             Err(e) => {
                 install::trail(&e);
                 std::process::exit(2);
             }
         },
-        None => system::Registry::real(),
+        (false, _) => system::Registry::real(),
     };
     let source = match payload::Source::locate(arg_value(&args, "--payload").map(PathBuf::from)) {
         Ok(s) => s,
