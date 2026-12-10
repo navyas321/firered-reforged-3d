@@ -1795,7 +1795,7 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
     """MC-3 and G4 (D-890): each ladder of `lads` is moved onto its warp cell (`moves`); a ladder that was set in an opening of the model's ground takes the
     opening with it (the one rule: area_rules.opening_samples), the old place is floor again; every ladder that was in an opening is in one after, or is
     listed (`listed`: cave_ladders_left.json). Changes `md` (shift, holes, open_cut) and the sets and lists it is given."""
-    lefts, had_opening, claimed, moved_to = [], [], {}, {}
+    lefts, had_opening, claimed, moved_to, vacated = [], [], {}, {}, set()
     mres_, mtx, mtz = md['res'], md['root'][0], md['root'][1]
     for i, (cell, (dx, dz)) in sorted(moves.items()):
         for p in lads[i]['parts']:
@@ -1818,6 +1818,7 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
             if id(run) in claimed:
                 raise ValueError(f'{mid}: the ladders at {list(claimed[id(run)])} and {list(cell)} both stand in one opening of the model: it cannot move with both')
             claimed[id(run)] = cell
+            vacated |= run
             squares = area_rules.shifted_squares(run, mres_, dx, dz)
             # The cut is made in the model's own units: tile = model * SCALE + root (the exact values of those floats).
             fs, fx, fz = Fraction(SCALE), Fraction(mtx), Fraction(mtz)
@@ -1832,7 +1833,11 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
             ladder_cells |= {(cell[0] + a, cell[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
         log(f'{mid}: ladder of {md["row"]["model"]} moved by ({dx:+.2f}, {dz:+.2f}) onto the warp {list(cell)} to {to} (MC-3)')
     # G4 after the move: every ladder that was set in an opening is set in one still (the list of those that are not is empty, and kept as a check)
-    nruns = area_rules.hole_sample_runs(md['holes'], mres_)
+    # The old place of each moved opening is floor again (plan_walk), so it is not an opening after the move: the runs are read without it, except
+    # the samples the moved shapes took over.  md['holes'] itself is left as it is.
+    gone = vacated - set().union(*moved_to.values())
+    after = [[v and (i, j) not in gone for i, v in enumerate(row)] for j, row in enumerate(md['holes'])]
+    nruns = area_rules.hole_sample_runs(after, mres_)
     for i, cell, had in had_opening:
         # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
         now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)

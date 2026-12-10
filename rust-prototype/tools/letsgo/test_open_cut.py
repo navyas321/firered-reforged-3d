@@ -237,3 +237,14 @@ def test_a_ladder_left_without_its_opening_is_named_with_the_reason_in_the_error
     left = [dict(floor='f', warp=[7, 17], way='down', moved=0.0, why='the moved shape holds no sample of the ground')]
     with pytest.raises(a.LadderOpeningError, match=r'\[7, 17\]: the moved shape holds no sample of the ground'):
         a.check_left_openings('f', left, {'checked': True, 'left': []})
+
+
+def test_a_moved_opening_that_stands_apart_from_its_old_place_is_the_one_opening_at_the_warp_in_a_made_cave():
+    # Seafoam B2F: the opening moved by a tile on a diagonal leaves a gap to the old place (two runs round the warp cell until the old place is read as floor). The old place is floor again, so
+    # the runs read after the move must not count it: the warp cell has ONE opening (the moved one), the ladder has not left it, nothing is listed.
+    md, lads = _made_cave([(1.0, 1.0)])
+    warps = [((2, 2), 'made_cave_b1f')]
+    moves, none = a.ladder_moves(lads, warps)
+    assert moves == {0: ((2, 2), (1.0, 1.0))} and none == []
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
