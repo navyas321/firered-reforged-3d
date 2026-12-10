@@ -1212,7 +1212,10 @@ pub(super) fn practice_rival(
             m
         })).collect();
     let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
+    let (mine, theirs) = (player_mon.name.to_uppercase(), first.name.to_uppercase());
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
+    // The practice battle's own first lines (it is not the director's: the screen shows the log).
+    battle.log = vec![format!("RIVAL sent out {theirs}! Go, {mine}!"), "OAK: A battle is won by reducing your opponent's HP to zero.".into()];
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);

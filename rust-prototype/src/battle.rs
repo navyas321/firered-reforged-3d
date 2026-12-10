@@ -3494,8 +3494,6 @@ impl Battle {
         b
     }
     pub fn from_matchup(data: &Data, player_mon: Mon, rival_mon: Mon, seed: u32) -> Self {
-        let p_name = player_mon.name.to_uppercase();
-        let r_name = rival_mon.name.to_uppercase();
         let _ = data;
         let came_in = [Some(player_mon.clone()), Some(rival_mon.clone()), None, None];
         Self {
@@ -3513,10 +3511,9 @@ impl Battle {
             winner: None,
             last_ai: None,
             foe_decided: None,
-            log: vec![
-                format!("RIVAL sent out {r_name}! Go, {p_name}!"),
-                "OAK: A battle is won by reducing your opponent's HP to zero.".into(),
-            ],
+            // Empty: a matchup says nothing of its own. The rival practice battle's two lines are its own (field_screen::practice_rival); every
+            // other battle's opening is the director's, and OAK speaks in the first rival battle only (battle_director::oak_first_battle_start).
+            log: Vec::new(),
             is_wild: false,
             smart_ai: Default::default(),
             seen: Default::default(),
@@ -7347,6 +7344,33 @@ pub(crate) mod tests {
             .log
             .iter()
             .any(|line| line == "It's super effective!"));
+    }
+
+    /// OAK speaks in the first rival battle only (FireRed: the first-battle gates are set for trainers 326..328 only): a matchup says nothing of its
+    /// own, and a battle that is not the first one never has him say a line, while the first one has him teach the foe's HP bar once.
+    #[test]
+    fn only_the_first_battle_has_oak_say_anything() {
+        let data = Data::source();
+        let build = |first: bool| {
+            let mut b = Battle::from_matchup(&data, kind(&data, "Sandshrew", 30, &["MOVE_SCRATCH"]), kind(&data, "Pikachu", 30, &["MOVE_THUNDER_SHOCK"]), 5);
+            b.is_wild = false;
+            b.flags = 0;
+            b.first_battle = first;
+            b
+        };
+        let mut later = build(false);
+        assert!(later.log.is_empty(), "a matchup says nothing of its own: {:?}", later.log);
+        let mut first = build(true);
+        for b in [&mut later, &mut first] {
+            for _ in 0..3 {
+                if b.winner.is_none() {
+                    b.play(&data, 0).unwrap();
+                }
+            }
+        }
+        let oak = |b: &Battle| b.log.iter().filter(|l| l.starts_with("OAK:")).count();
+        assert_eq!(oak(&later), 0, "a later battle: {:?}", later.log);
+        assert_eq!(oak(&first), 1, "the first battle: OAK teaches the HP bar once: {:?}", first.log);
     }
 
     /// A kind of the released data by name, at a level, with these moves.
