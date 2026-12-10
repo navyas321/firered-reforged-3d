@@ -1,37 +1,16 @@
 name: Build
 
-# Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone, wraps it in
-# the setup program (installer/), and smoke-tests an unattended install and uninstall.
+# Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone and wraps it in the setup program (installer/).
 # No ROM, BIOS or Let's Go files are used or published.
-# - push / pull request / manual run: build, test, upload the setup exe as a workflow artifact
-#   (and, when it built the game in release, the game exe it built and tested, kept 7 days: the game-exe artifact)
-# - an everyday pull request whose check runs the quick profile builds no release game exe: game-exe.yml builds it, only while
-#   the pull request carries the label game-exe (orch-tools/fetch-ci-exe.ps1 adds it)
-# - push a tag like v0.2.0 (it must match the VERSION file): the same build, published as a release
-# The "decide" job says whether the build is needed (design PROCESS-faster-development.md, F2):
-# - it runs the wording and licence checks first, so a documentation-only change is still checked;
-# - documentation-only changes need no build; "windows" is then skipped, which counts as passing;
-# - a push to main whose tree already has a green run (the merged pull request's) is built once more, only to
-#   save the build cache on main, where the next release pull request can read it (nobody waits for that run); since D-1060 only when
-#   main has no cache entry for the current compiler and lock files ("main-cache" looks), and then lean, with no compile check;
-# - pushes to the release's working branch (next/**) are built as a net nobody waits for, and lean: they build the game in the release
-#   profile (its exe is the game-exe artifact) and warm the build caches, but run no test and make no Setup file (Fable audit 12-09);
-#   pull requests and release pull requests keep the full run;
-# - a release pull request (release/*) does not run the game's test suite when a green run of this workflow already ran it on a
-#   commit with the same tree (D-868, "decide" says so); it still builds and packages.
-# - if "decide" itself fails or cannot say, "windows" builds: a broken decision never skips the build.
-# An EVERYDAY pull request (not a release pull request) runs only what its change can touch; the table of cases is in
-# .github/scripts/what_changed.py and the "decide" job runs it as a test. In short:
-#   words and pictures (README, docs, notes)        the wording and licence checks, no build
-#   a README line a test reads (its table, box ...)  the tests that read it
-#   the game's source or tests                       the game's tests in the quick profile; no Setup (the game exe: label game-exe);
-#                                                    only modules the game's own program declares (src/main.rs): not the library's tests (D-1060)
-#   Setup's own source                               Setup's tests and build; no game
-#   what Setup stages (read from make_payload.py: the import tools, its tables, data, shaders), Cargo files, make_payload, VERSION   the whole Setup file
-#   the smoke runner or the machine lock             their tests as well
-#   importer, data-making or decomp-data files      the importers' own tests and data checks as well (D-1059); the labels playtest-tests and tour-tests run the play test runner's and the tour's tests
-#   this workflow or its scripts                     everything
-# A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
+# D-1069 (owner 12-10): only the chosen steps run, each in its own scenario:
+# - every run: checkout, "Is a build needed?" (decide);
+# - every build: checkout, version, Python and Pillow (the data step runs Python), MinGW, Rust, the build caches;
+# - when the game is built: the game's data from the decomp, then the game in the release profile (no tests);
+# - pushes to the working line (next/**), or a pull request with the game-exe label (game-exe.yml): the game exe artifact;
+# - pushes to the working line, only when the cache is missing: Setup compiled into the build cache a release reads;
+# - releases only (a release pull request or a tag build): Setup built, packaged and uploaded;
+# - a tag: the publish job publishes the Setup file the release pull request built.
+# An everyday pull request runs "decide" only ("windows" is skipped, which counts as passing). No test runs in this workflow.
 
 on:
   push:
@@ -82,10 +61,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: Player-facing wording (README, release notes, setup and game text)
-        run: python3 .github/scripts/check_wording.py
-      - name: The project's licence is the published text
-        run: python3 .github/scripts/check_licence.py
       - name: Is a build needed?
         id: decide
         env:
@@ -188,165 +163,11 @@ jobs:
   # compile error in a new test is reported in minutes instead of after the windows job's whole round (about 20 minutes). When the code
   # does not compile, stop-on-compile-error cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
   # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
-  compile-check:
-    needs: decide
-    # The same rule as "windows": whenever "windows" builds; not for the main push that only saves a cache (its tree was checked when it was a pull request).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.decide.outputs.cache_only != 'true' && needs.decide.outputs.busy != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
-    runs-on: windows-2022
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    outputs:
-      # "true" only when cargo check itself found the code does not compile (never for a setup step that failed or a timeout)
-      compile_error: ${{ steps.check.outputs.compile_error }}
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: rust-prototype
-    env:
-      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
-      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
-      # Its own folder: check output is not build output, and the build caches stay as they are.
-      CARGO_TARGET_DIR: ${{ github.workspace }}\rust-prototype\target\check
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Python packages for the importers
-        run: python -m pip install --disable-pip-version-check pillow
-
-      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64; build scripts and macros are linked)
-        run: |
-          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
-          if ($LASTEXITCODE) { throw 'pacman install failed' }
-
-      - name: Rust toolchain (stable GNU, project-local)
-        id: rust
-        run: |
-          ./tools/setup.ps1
-          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
-          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
-
-      # Every run reads the check cache; only a push to the working line (next/**) saves one (the step after the check). The size
-      # budget: GitHub keeps 10 GB of caches per repository and drops the entry used least recently when a save goes over it. The two
-      # build caches hold about 9.1 GB, so ONE check entry (about 0.35 GB, the working line's) fits beside them; main, tags and pull
-      # requests save none, so no check entry pushes a build cache out. A new line branch's first push saves its own entry; the old
-      # line's, no longer read, is the one dropped first.
-      - name: Read the compile check's cache
-        id: check-cache
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/check
-          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-          restore-keys: |
-            rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      # The game compiles the made data in (build.rs reads FR3D_GAME_DATA, which this sets).
-      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
-        run: ./tools/make_data.ps1 -InPlace
-
-      - name: cargo check, every target of the game (with and without the renderer) and of Setup
-        id: check
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          $failed = @()
-          # Every check runs even after one fails, so one red run shows every error.
-          cargo check --all-targets --locked
-          if ($LASTEXITCODE) { $failed += 'the game, every target, with the renderer (the game and its tests)' }
-          cargo check --all-targets --no-default-features --locked
-          if ($LASTEXITCODE) { $failed += 'the game without the renderer (the core library and its tests, firered-core-check, tests/)' }
-          Push-Location ../installer
-          cargo check --all-targets --locked
-          if ($LASTEXITCODE) { $failed += 'Setup, every target' }
-          Pop-Location
-          $matched = '${{ steps.check-cache.outputs.cache-matched-key }}'
-          $line = "Compile check: $(if ($failed) { 'FAILED: ' + ($failed -join '; ') } else { 'every target compiles' }); cache $(if ($matched) { "read ($matched)" } else { 'NOT read (everything checked from scratch)' })."
-          $line
-          "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          if ($failed) {
-            # The one signal stop-on-compile-error acts on.
-            "compile_error=true" >> $env:GITHUB_OUTPUT
-            throw "does not compile: $($failed -join '; ')"
-          }
-
-      # A push to the working line saves the check cache (see the budget above), unless it read an entry with this very key.
-      - name: Save the compile check's cache (a push to next/** only)
-        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/heads/next/') && steps.check-cache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/check
-          key: rust-check-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-
-  # When the code does not compile, the run stops: "windows" is cancelled. A job of its own, so compile-check itself ends as failed
-  # (a job that cancels its own run ends as cancelled, and the run's page would not say which check failed). Only cargo check's own
-  # verdict stops it: a setup step of compile-check that failed (pacman, rustup, pip, the data) or its time limit leaves "windows" running.
-  stop-on-compile-error:
-    needs: compile-check
-    if: ${{ always() && needs.compile-check.outputs.compile_error == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - name: The code does not compile, so this run stops (windows is cancelled)
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run cancel ${{ github.run_id }} --repo ${{ github.repository }}
-
-  # D-1060 (3): a push to main whose tree is green already is built only to save main's build cache. This job looks whether main has the entry for
-  # the current key (the compiler and the lock files: the same key as the cache step of "windows"); when it has, nothing is built.
-  main-cache:
-    needs: decide
-    if: ${{ !cancelled() && needs.decide.outputs.cache_only == 'true' }}
-    runs-on: windows-2022
-    timeout-minutes: 20
-    outputs:
-      hit: ${{ steps.look.outputs.cache-hit }}
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: rust-prototype
-    env:
-      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
-      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
-    steps:
-      - uses: actions/checkout@v7
-      - name: Rust toolchain (stable GNU, project-local)
-        id: rust
-        run: |
-          ./tools/setup.ps1
-          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
-      - name: Does main have the build cache for this compiler and these lock files? (looks only, restores nothing)
-        id: look
-        uses: actions/cache/restore@v6
-        with:
-          lookup-only: true
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target
-            installer/target
-          # The same key as "Cache compiled Rust builds (a push reads and saves)" in "windows"; no restore-keys, so only the exact key is a hit.
-          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-
   windows:
-    needs: [decide, main-cache]
+    needs: decide
     # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
-    # as passing, so a failed decision must not skip the build). Not when main already has its cache entry (main-cache).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && needs.main-cache.outputs.hit != 'true' && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
+    # as passing, so a failed decision must not skip the build). Not for an everyday pull request (D-1069: it runs no step here).
+    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') || github.base_ref == 'main') && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
     defaults:
@@ -459,7 +280,7 @@ jobs:
           "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Python packages for the importers
-        run: python -m pip install --disable-pip-version-check pillow pytest
+        run: python -m pip install --disable-pip-version-check pillow
 
       - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
         run: |
@@ -516,38 +337,6 @@ jobs:
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      # The quick profile has its own cache entry: the quick profile's build folder (target/debug) and the crate
-      # downloads. It is restored after the entry above (whose copy of that folder is older) and saved by the working
-      # line's own build (the warm step below); an everyday pull request only reads it.
-      - name: Cache compiled Rust builds (quick profile; the working line's build reads and saves)
-        id: quick-warm-cache
-        if: ${{ steps.version.outputs.warm == 'true' }}
-        uses: actions/cache@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/debug
-          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
-          restore-keys: |
-            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      - name: Read the quick profile's build cache (an everyday pull request reads, never saves)
-        id: quick-cache
-        if: ${{ steps.version.outputs.quick == 'true' }}
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target/debug
-          key: rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock') }}
-          restore-keys: |
-            rust-quick-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
       # A pull request with the full build (Setup touched), a release pull request, a tag build and a run started by
       # hand: read only.
       - name: Read the build cache (a pull request and a release build read, never save)
@@ -566,239 +355,25 @@ jobs:
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      - name: Compile the project's own code fresh in a release build
-        if: ${{ steps.version.outputs.release == 'true' }}
-        run: |
-          # Nothing of the game's or Setup's own code comes from a cache; Bevy and the other crates may.
-          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          $failed = $false
-          cargo clean --release -p firered-native-prototype -p fr3d-core -p fr3d-app-base
-          if ($LASTEXITCODE) { $failed = $true }
-          Push-Location ../installer
-          cargo clean --release -p firered-setup
-          if ($LASTEXITCODE) { $failed = $true }
-          Pop-Location
-          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}'
-          if ($failed) {
-            # A clean that fails falls back to a build from scratch: both build folders go, whole.
-            foreach ($dir in 'target', '../installer/target') {
-              if (Test-Path $dir) {
-                Remove-Item -Recurse -Force $dir
-                if (Test-Path $dir) { throw "could not remove the build folder $dir" }
-              }
-            }
-            $line = 'Release build: a clean failed; both build folders removed; everything compiled from scratch.'
-          }
-          elseif ($matched) { $line = "Release build: third-party crates came from the build cache ($matched); the game and Setup compiled fresh." }
-          else {
-            $line = 'Release build: NO BUILD CACHE ENTRY WAS READ; everything compiles from scratch (about 20 minutes more). Main should hold one: see .github/workflows/keep-cache.yml.'
-            "::warning::$line"
-          }
-          $line
-          "$line`n" >> $env:GITHUB_STEP_SUMMARY
-          # The step ends with the last native command's exit code; a failed clean was handled above.
-          $global:LASTEXITCODE = 0
-          exit 0
-
-      # A cache that is not read costs twenty minutes and looks like nothing: it is said aloud, in the run's
-      # summary and as a warning on the run.
-      - name: Say whether an everyday pull request read the build cache
-        if: ${{ github.event_name == 'pull_request' && steps.version.outputs.release != 'true' }}
-        run: |
-          $matched = '${{ steps.release-cache.outputs.cache-matched-key }}${{ steps.quick-cache.outputs.cache-matched-key }}'
-          if ($matched) { $line = "Build cache: read ($matched)." }
-          else {
-            $line = 'Build cache: NO ENTRY WAS READ; this check compiles everything from scratch (about 20 minutes more). The working line saves one at every push.'
-            "::warning::$line"
-          }
-          $line
-          "$line`n" >> $env:GITHUB_STEP_SUMMARY
-
-      - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
+      - name: Make the game's data from the decomp, no ROM (when the game is built; tools/make_data.ps1)
+        if: ${{ steps.version.outputs.exe == 'true' }}
         run: ./tools/make_data.ps1 -InPlace
 
-      - name: The importers' own tests, and the checks over the data just made (importer, data-making or decomp-data files, or a release build)
-        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.importers == 'true' }}
-        run: |
-          # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms', 'test_room_kinds_generator') {
-            python -I "tools/$t.py"
-            if ($LASTEXITCODE) { throw "$t failed" }
-          }
-          git diff --exit-code -- data/modern-provenance.json
-          if ($LASTEXITCODE) { throw 'modern-provenance.json differs from what the importer writes' }
-          # Every object, hidden item and coord event FireRed places on an imported map is in the world (BL-3017).
-          python -I tools/test_world_objects.py
-          if ($LASTEXITCODE) { throw 'the world import differs from the original maps (test_world_objects.py)' }
-          # The world census's own tests on small made-up maps (no game files): the seams it measures from each map's own gaps
-          # equal the seams over every map's triangles (pc-memory-spikes-1207).
-          python -I tools/test_world_gaps_report.py
-          if ($LASTEXITCODE) { throw 'test_world_gaps_report.py failed' }
-          # Every warp the import leaves out (its target map is not in the game) is listed in world-report.json, and the list is the known one.
-          python -I tools/test_dropped_warps.py
-          if ($LASTEXITCODE) { throw 'the warps the import leaves out are not the known list (test_dropped_warps.py)' }
-          # Every script of the covered maps (the first part, 0.12.0's stretch and the stretch to the THUNDERBADGE), started from every
-          # object, sign, trigger and map script whatever its label, uses only commands, specials and movement actions the runner
-          # has (or a gap listed with why); a stand-in listed in STUBS stays true the same way (T-2).
-          python -I tools/test_script_coverage.py
-          if ($LASTEXITCODE) { throw 'a covered script uses a command, special or movement action the runner lacks (test_script_coverage.py)' }
-          # The town map's pictures come out of a made-up file naming every piece of FireRed's region map the screen draws.
-          python -I tools/test_town_map_art.py
-          if ($LASTEXITCODE) { throw 'the town map import does not name every piece (test_town_map_art.py)' }
-          # The horizontal fog's picture (field weather) comes out of a made-up file with FireRed's blend in its colours.
-          python -I tools/test_weather_fog_art.py
-          if ($LASTEXITCODE) { throw 'the fog import is not FireRed blend (test_weather_fog_art.py)' }
-          # The POKeDEX area screen's pictures come out of a made-up file: maps, markers, ellipse, the markers' red read from BG1's tile 15.
-          python -I tools/test_pokedex_area_art.py
-          if ($LASTEXITCODE) { throw 'the POKeDEX area pictures are not made from the file (test_pokedex_area_art.py)' }
-          # Every one of the 386 kinds gets its front, back, shiny front, shiny back and party icon from a made-up file (0.21.0).
-          python -I tools/test_species_art.py
-          if ($LASTEXITCODE) { throw 'the species pictures and icons import misses a kind (test_species_art.py)' }
-          # The README's "What doesn't work yet?" list is made from docs/known-faults.json, the one list of known faults.
-          python -I tools/test_known_faults.py
-          if ($LASTEXITCODE) { throw 'the README lists something docs/known-faults.json does not (test_known_faults.py)' }
-          # The 1.0.0 notes, SUPPORT.md and the issue chooser (LAUNCH-v1 LV-7, LV-10): the notes hold the known problems as the file makes them.
-          python -I tools/test_release_notes.py
-          if ($LASTEXITCODE) { throw 'the 1.0.0 notes, SUPPORT.md or the issue chooser is wrong (test_release_notes.py)' }
-          # Check C13's paired rule (D-824): the build at or below the base on the stutter smoke's own files, each rule named.
-          python -I tools/test_stutter_paired.py
-          if ($LASTEXITCODE) { throw 'the paired stutter rule of check C13 is wrong (test_stutter_paired.py)' }
-          # The README's "What you need" is made from docs/needs.json, the numbers the setup proof measured (none measured, none written).
-          python -I tools/test_needs_readme.py
-          if ($LASTEXITCODE) { throw 'the README differs from docs/needs.json (test_needs_readme.py)' }
-          python -I tools/test_script_songs.py
-          if ($LASTEXITCODE) { throw 'a script asks for a song Setup does not render (test_script_songs.py)' }
-          # Every map's walkable tiles are the ones recorded in tools/walkable-sets.json: a map added or changed is recorded on
-          # purpose (python tools/test_walkable_unchanged.py --record), never by accident.
-          python -I tools/test_walkable_unchanged.py
-          if ($LASTEXITCODE) { throw 'the walkable tiles differ from tools/walkable-sets.json (test_walkable_unchanged.py)' }
-          # Riding (R5): the Let's Go importers' made-up-pack tests (the checks over the real packs say they are skipped without the files).
-          python -m pip install --disable-pip-version-check numpy lz4 texture2ddecoder
-          python -I tools/letsgo/test_ride_rule.py
-          if ($LASTEXITCODE) { throw 'ride_rule.py tests failed' }
-          # Setup's import by every core (0.17.2): the pool and the one-core run make the same files, on made-up input.
-          python -I tools/letsgo/test_import_pool.py
-          if ($LASTEXITCODE) { throw 'import pool tests failed' }
-          # The bicycle's own look (RD-7): its parts cut by rule, its motions, and the rider's two-bone limbs, on made-up meshes.
-          python -I tools/letsgo/test_bike_rule.py
-          if ($LASTEXITCODE) { throw 'bike_rule.py tests failed' }
-          # D-862 (#828): the importer's roof height per building box and its mark on leaves, on made-up triangles.
-          python -I tools/letsgo/test_building_tops_and_foliage.py
-          if ($LASTEXITCODE) { throw 'test_building_tops_and_foliage.py failed' }
-          # FireRed's sound importer: the cry unpacking, on made-up data (W-3).
-          python -I tools/test_import_sound.py
-          if ($LASTEXITCODE) { throw 'import_sound.py tests failed' }
-          # ML-11: the Let's Go timeline and particle readers on hand-made bytes, the effects importer's rules, and the table of
-          # shipped moves it reads. The tests on Let's Go's own files are skipped here (CI has no game files).
-          python -I tools/letsgo/test_lg_effects.py
-          if ($LASTEXITCODE) { throw 'test_lg_effects.py failed, or tools/letsgo/effects-moves.json differs from the game data' }
-          # The Brilliant Diamond importer's stages on made-up bytes (pytest style).
-          python -m pytest -q tools/letsgo/test_bdsp_eyes.py tools/letsgo/test_bdsp_romfs.py tools/letsgo/test_bdsp_shading.py tools/letsgo/test_bdsp_stages.py tools/letsgo/test_bdsp_reader.py tools/letsgo/test_bdsp_one_bone_skin.py tools/letsgo/test_bdsp_balls.py tools/letsgo/test_bdsp_kind_keys.py
-          if ($LASTEXITCODE) { throw 'the Brilliant Diamond importer fails its tests (tools/letsgo/test_bdsp_*.py)' }
-          # ML-6: each move's own sounds as FireRed's scripts read; the checked-in data/move-sounds.json must be what the tool makes.
-          python -I tools/test_move_sounds.py
-          if ($LASTEXITCODE) { throw 'move_sounds.py tests failed, or data/move-sounds.json differs from what the tool makes' }
-          # ML-7, ML-12, ML-13 (step L4's tool half): each move's own screen tasks as FireRed's scripts read them; the checked-in
-          # data/move-screen-tasks.json must be what the tool makes (its pairing of the added moves is read from move-sounds.json).
-          python -I tools/test_move_tasks.py
-          if ($LASTEXITCODE) { throw 'move_tasks.py tests failed, or data/move-screen-tasks.json differs from what the tool makes' }
-          # ML-3: every shipped move has exactly one look row, the recipes' sorting on known moves, and the checked-in
-          # move-looks.json is what the generator makes from this run's data (this test FAILS, never skips, when CI is set).
-          python -I tools/test_gen_move_looks.py
-          if ($LASTEXITCODE) { throw 'test_gen_move_looks.py failed, or move-looks.json differs from what tools/gen_move_looks.py makes' }
-          # 0.26.0 O1 (MO-2, MO-4, MO-10 to MO-17): the parts table, the recount, the 18 type languages, the five steps and the no-twins
-          # table are what their tools make from this run's FireRed scripts, and no two of the 354 moves look alike (fails, never skips, under CI).
-          python -I tools/test_move_o1.py
-          if ($LASTEXITCODE) { throw 'test_move_o1.py failed: a move-o1, move-parts or move-recount file differs from its tool, or two moves look alike' }
-          # Setup's payload stages every file an importer imports or runs (the released scenery importer included).
-          python -I tools/test_payload_importers.py
-          if ($LASTEXITCODE) { throw 'an importer needs a file Setup does not stage (test_payload_importers.py)' }
-          # tools/letsgo's own tests: the ones that need no game files run, the ones that need Let's Go's files say they are skipped.
-          python -m pip install --quiet pytest numpy pillow lz4 texture2ddecoder
-          python -m pytest -q -rs tools/letsgo
-          if ($LASTEXITCODE) { throw 'tools/letsgo tests failed' }
-          # BL-3157: every tracked provenance file is exactly its tool's output from the pinned sources (what a tool learns
-          # from the player's own file is in untracked data/rom-check-*.json), so all of them are compared.
-          # A red check names its cause: the files that differ, then their differing lines (capped).
-          $differs = @(git diff --ignore-cr-at-eol --name-only -- 'data/*provenance*.json')
-          if ($differs.Count) {
-            git diff --ignore-cr-at-eol --stat -- 'data/*provenance*.json'
-            git diff --ignore-cr-at-eol -U1 -- 'data/*provenance*.json' | Select-Object -First 80
-            throw "these provenance files differ from what their importers write (BL-3157): $($differs -join ', ')"
-          }
-
-      # The cheap steps run BEFORE the long one (LG-54d): a release check on 0.10.1 failed at its 26th minute on
-      # one of Setup's tests, after the game's 22-minute build; in this order it fails after about six. None of
-      # these steps reads what the long build makes.
-      - name: The README's "How far you can go today" table is what the game does (an X.Y.0 release build only)
-        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.readme_table == 'true' }}
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          if ('${{ steps.version.outputs.quick }}' -eq 'true') { cargo test --no-default-features --locked --test readme_facts }
-          else { cargo test --release --no-default-features --locked --test readme_facts }
-          if ($LASTEXITCODE) { throw 'README table differs from the game (rust-prototype/tests/readme_facts.rs)' }
-
-      - name: Smoke runner never takes an old result for a new run
-        if: ${{ steps.version.outputs.tools == 'true' }}
-        run: ./tools/test-run-smoke.ps1
-
-      - name: Machine lock for heavy jobs (LG-19; no game)
-        if: ${{ steps.version.outputs.tools == 'true' }}
-        run: ./tools/test-pc-lock.ps1
-
-      - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
-        if: ${{ steps.version.outputs.playtest == 'true' }}
-        run: ./tools/test-playtest.ps1
-
-      - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
-        if: ${{ steps.version.outputs.tour == 'true' }}
-        run: ./tools/test-tour-plan.ps1
-
-      - name: The slow tests' log keeps a failing test's whole cargo output (no compiler; a stand-in cargo)
-        if: ${{ steps.version.outputs.tools == 'true' }}
-        run: ./tools/test-run-slow-tests.ps1
-
-      - name: Release picture page and import work list (LG-22; generated pictures, no game)
-        if: ${{ steps.version.outputs.lean != 'true' }}
-        run: |
-          python tools/test_release_page.py
-          if ($LASTEXITCODE) { throw 'release page tests failed' }
-
-      - name: Build and test the setup program
-        if: ${{ steps.version.outputs.setup == 'true' }}
+      - name: Build the setup program (releases only)
+        if: ${{ steps.version.outputs.release == 'true' }}
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
           $env:RUSTUP_HOME = "$tools\rustup"; $env:CARGO_HOME = "$tools\cargo"
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked
-          if ($LASTEXITCODE) { throw 'setup unit tests failed' }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
-      - name: Build and test the game (release)
-        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests == 'true' }}
-        run: ./tools/build.ps1 -Release -CI${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
-
       # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
       # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
-      - name: Build the game (release; its tests are not run in this check)
-        if: ${{ steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' && steps.version.outputs.exe == 'true' }}
+      - name: Build the game (release profile, no tests; when the game is built)
+        if: ${{ steps.version.outputs.exe == 'true' }}
         run: ./tools/build.ps1 -Release -CI -NoTests
-
-      # A release pull request that reuses a green run's tests (D-868) still runs the shader check: every release build does.
-      - name: The shaders of the game compile as the game compiles them (a release build that does not run the game's tests)
-        if: ${{ steps.version.outputs.shaders == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.gametests != 'true' }}
-        working-directory: rust-prototype
-        run: |
-          $env:RUSTUP_HOME = Join-Path (Resolve-Path tools) 'rustup'; $env:CARGO_HOME = Join-Path (Resolve-Path tools) 'cargo'
-          $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --features shader-check --bin firered-native-prototype shader_compile::
-          if ($LASTEXITCODE) { throw 'a shader of the game does not compile (rust-prototype/src/shader_compile.rs)' }
-
-      - name: Test the game (quick profile; an everyday pull request; only when game code changes)
-        if: ${{ steps.version.outputs.quick == 'true' && steps.version.outputs.game == 'true' && steps.version.outputs.gamecode == 'true' }}
-        run: ./tools/build.ps1 -CI -TestsOnly${{ steps.version.outputs.shaders == 'true' && ' -ShaderCheck' || '' }}${{ steps.version.outputs.libtests != 'true' && ' -NoLibTests' || '' }}
 
       # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
       # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
@@ -816,71 +391,32 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      # A push to the line saves the build cache that full pull requests read. It is complete only when the test programs and Setup are compiled
-      # too (nothing runs): without them every full pull request would compile them from scratch after the next Cargo.lock change.
+      # A push to the line saves the build cache that a release pull request reads. It is complete only when Setup is compiled too: without it
+      # every release would compile Setup from scratch after the next Cargo.lock change. No test program: no test runs (D-1069).
       # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
-      - name: Compile the release test programs and Setup too, for the cache (a push to the working line; nothing runs; only when its cache missed)
+      - name: Compile Setup too, for the cache (a push to the working line; only when its cache missed)
         if: ${{ steps.version.outputs.lean == 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --release --locked --bin firered-native-prototype --no-run
-          if ($LASTEXITCODE) { throw 'the game''s release tests did not compile' }
-          cargo test --release --no-default-features --locked --test readme_facts --no-run
-          if ($LASTEXITCODE) { throw 'the README table test did not compile' }
           Push-Location ../installer
-          cargo test --release --locked --no-run
-          if ($LASTEXITCODE) { throw 'the setup tests did not compile' }
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
           Pop-Location
 
-      - name: Build the quick profile too, for the cache everyday pull requests read (the working line's own build; only when its cache missed)
-        if: ${{ steps.version.outputs.warm == 'true' && steps.quick-warm-cache.outputs.cache-hit != 'true' }}
-        run: |
-          ./tools/build.ps1 -CI -TestsOnly -NoTests
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          cargo test --no-default-features --locked --test readme_facts --no-run
-          if ($LASTEXITCODE) { throw 'the quick profile did not build' }
-
-      - name: Package the setup exe (game + import tools)
-        if: ${{ steps.version.outputs.package == 'true' }}
+      - name: Package the setup exe (game + import tools; releases only)
+        if: ${{ steps.version.outputs.release == 'true' }}
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
-      - name: Smoke-test setup (unattended install, data check, leftover sweep, uninstall)
-        if: ${{ steps.version.outputs.package == 'true' }}
-        working-directory: .
-        run: ./installer/test-setup.ps1 -Setup "dist/$env:SETUP_EXE"
-
-      - name: The Setup file's size and SHA-256 (a release tag's message names this value)
-        if: ${{ steps.version.outputs.package == 'true' }}
-        working-directory: .
-        run: |
-          $f = Get-Item "dist/$env:SETUP_EXE"
-          $sha = (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower()
-          "$($f.Name): $($f.Length) bytes, sha256 $sha"
-          "**$($f.Name)**: $($f.Length) bytes`n`n``sha256: $sha``" >> $env:GITHUB_STEP_SUMMARY
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.package == 'true' }}
+      - name: Upload the Setup file (releases only)
+        uses: actions/upload-artifact@v7
+        if: ${{ steps.version.outputs.release == 'true' }}
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}
           retention-days: 30
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
-        working-directory: .
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $exe = "dist/$env:SETUP_EXE"
-          if (-not (Test-Path $exe)) { throw "missing $exe" }
-          $pre = if ($env:GITHUB_REF_NAME -match '-beta\.\d+$') { '--prerelease' } else { $null }
-          gh release create "$env:GITHUB_REF_NAME" $exe --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md $pre
-          if ($LASTEXITCODE) { throw 'gh release create failed' }
 
   # A release tag that names the tested file in its message ("sha256: <hex>"): the Setup file built and
   # tested on the release pull request is published as it is. Nothing is built, so the published file is
@@ -894,11 +430,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - name: The tag matches VERSION, and VERSION is X.Y.Z or X.Y.Z-beta.N
-        run: |
-          version=$(tr -d '[:space:]' < VERSION)
-          [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag $GITHUB_REF_NAME does not match VERSION ($version)."; exit 1; }
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo "VERSION $version is not X.Y.Z or X.Y.Z-beta.N."; exit 1; }
       - name: Publish the tested Setup file
         env:
           GH_TOKEN: ${{ github.token }}
