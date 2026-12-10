@@ -6,8 +6,8 @@
 //! composer resolves the imports and the defines, and the result is validated by naga with the capabilities of a desktop device. The error
 //! text of a failure is the game's own (`ComposerError::emit_to_string`, as `PipelineCache` prints it).
 //!
-//! A shader is compiled once for each set of defines the game's pipelines give it: the forward pass and the prepass, with and without the
-//! first set of texture coordinates (a mesh of the world and a mesh with none). A set the game never makes is not asked for.
+//! A shader is compiled once for each set of defines the game's pipelines give it: the forward pass, with and without the
+//! first set of texture coordinates (a mesh of the world and a mesh with none). A set the game never makes is not asked for: no camera of the game has a prepass and the field material overrides only `fragment_shader` (LgExt), so the shader never runs in one.
 
 use bevy::asset::uuid::Uuid;
 use bevy::asset::AssetId;
@@ -102,15 +102,13 @@ fn every_shader_of_the_game_compiles_as_the_game_compiles_it() {
     }
 
     // The game's shaders: (name, source, path, the defines the game's pipelines give it).
-    // The mesh pipeline gives every mesh MESH_PIPELINE and VERTEX_OUTPUT_INSTANCE_INDEX (bevy_pbr mesh.rs specialize), the prepass the latter:
+    // The mesh pipeline gives every mesh MESH_PIPELINE and VERTEX_OUTPUT_INSTANCE_INDEX (bevy_pbr mesh.rs specialize):
     // pbr_fragment.wgsl reads in.instance_index under it.
     let forward = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
     let forward_no_uv = ["MESH_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "TONEMAP_METHOD_TONY_MC_MAPFACE", "SHADOW_FILTER_METHOD_GAUSSIAN"];
-    let prepass = ["PREPASS_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS", "VERTEX_UVS", "VERTEX_UVS_A"];
-    let prepass_no_uv = ["PREPASS_PIPELINE", "VERTEX_OUTPUT_INSTANCE_INDEX", "VERTEX_POSITIONS", "VERTEX_NORMALS"];
     let none: [&str; 0] = [];
     let mut cases: Vec<(String, &str, String, Vec<ShaderDefVal>)> = Vec::new();
-    for (what, d) in [("forward", &forward[..]), ("forward, no uv", &forward_no_uv[..]), ("prepass", &prepass[..]), ("prepass, no uv", &prepass_no_uv[..])] {
+    for (what, d) in [("forward", &forward[..]), ("forward, no uv", &forward_no_uv[..])] {
         cases.push((format!("letsgo_field.wgsl ({what})"), FIELD, "shaders/letsgo_field.wgsl".to_string(), defs(d)));
     }
     for (what, src, path, d) in [
