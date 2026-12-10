@@ -293,7 +293,7 @@ mod tests {
         let mut out = Vec::new();
         let mut here = "";
         // The game's own people: (map, id, what shows them), from own-scenes.json.
-        let own_scenes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("own-scenes.json")).unwrap()).unwrap();
+        let own_scenes: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("own-scenes.json")).expect("own-scenes.json cannot be read")).expect("own-scenes.json is not JSON");
         let own: Vec<(String, String, String)> = own_scenes["people"]
             .as_array()
             .unwrap()
@@ -374,7 +374,7 @@ mod tests {
         starts.dedup();
         let op: HashMap<&str, u8> = s.handlers.iter().enumerate().filter_map(|(i, h)| h.strip_prefix("ScrCmd_").map(|n| (n, i as u8))).collect();
         let a = Archive { b: fr, starts, op };
-        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).expect("world.json cannot be read")).expect("world.json is not JSON");
         let found = script_beats(&a, &s.labels, &world);
         let mut reached: HashMap<usize, BTreeSet<u32>> = HashMap::new();
         for (n, _, _, _, script) in &found {
@@ -427,11 +427,23 @@ mod tests {
             Ok(text) => text.replace("\r\n", "\n"),
             Err(e) => panic!("story-order-result.json cannot be read ({e}). Create it with exactly this:\n{now}"),
         };
+        // The beats whose result is not the committed one, each named with both results, before the whole file is printed.
+        let was: Vec<serde_json::Value> = serde_json::from_str(&committed).expect("story-order-result.json is not a JSON list");
+        let mut changed = Vec::new();
+        for (i, r) in result.iter().enumerate() {
+            let old = was.get(i);
+            if old != Some(r) {
+                changed.push(format!("{} ({}): now {}, committed {}", r["beat"], r["map"], r["result"], old.map_or("nothing at this place".to_string(), |o| format!("{} for {} ({})", o["result"], o["beat"], o["map"]))));
+            }
+        }
+        for w in was.iter().skip(result.len()) {
+            changed.push(format!("{} ({}): committed, but no longer a beat of the chain", w["beat"], w["map"]));
+        }
         assert!(
             committed.trim_end() == now.trim_end(),
-            "story-order-result.json is not what FireRed's scripts give now (a beat is newly not checked, out of order, or needs something else). Replace the file with exactly this:
-{now}
-"
+            "story-order-result.json is not what FireRed's scripts give now; these beats differ:{nl}{list}{nl}Replace the file with exactly this:{nl}{now}{nl}",
+            nl = "\n",
+            list = changed.join("\n")
         );
     }
 }
