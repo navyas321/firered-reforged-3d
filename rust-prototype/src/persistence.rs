@@ -29,12 +29,14 @@ use firered_native_prototype::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// V3-5: the line when a save could not be read and its previous file was loaded instead.
-/// How long the line of a save's result stays: SaveDialog_Wait60FramesOrAButtonHeld (start_menu.c 666-682; SetSaveDialogDelayTo60Frames, 668), 60 game frames.
+/// How long the line of a save's success stays after it has been printed: SetSaveDialogDelayTo60Frames (start_menu.c 668, called at 813 by SaveDialogCB_PrintSaveResult)
+/// and SaveDialog_Wait60FramesOrAButtonHeld (671-687) count 60 game frames. Not counted here: the jingle (SE_SAVE, 819-821) and the A button that ends it early.
 pub const SAVE_LINE_FRAMES: f32 = 60.;
-/// A note that is no save's result (an error, a rules change): kept as long as it was in seconds, counted in the game's frames (4 s = 240 frames).
+/// A note that is no save's success (a save's error, which FireRed holds for 60 frames and then for A: SaveDialog_Wait60FramesThenCheckAButtonHeld, 849; a
+/// rules change; a notice): 240 game frames, as long as the 4 seconds it was.
 pub const NOTE_FRAMES: f32 = 240.;
 
+/// V3-5: the line when a save could not be read and its previous file was loaded instead.
 pub(super) const DAMAGED_LINE: &str = "This save was damaged. The last good one was loaded.";
 
 /// The save format this version writes.
@@ -836,9 +838,14 @@ pub(super) fn game_frames_in(carry: &mut f64, delta: f64, speed: f64) -> u32 {
     frames as u32
 }
 
-/// The text box note's life, counted in game frames: it goes when its frames are used up, whatever the wall clock did meanwhile.
-pub(super) fn count_notice_down(notice: &mut Option<(String, f32)>, carry: &mut f64, delta: f64, speed: f64) {
+/// The text box note's life, counted in game frames: it goes when its frames are used up, whatever the wall clock did meanwhile. While the box is still
+/// printing the line (`printing`), its frames are not counted: FireRed waits after the print (start_menu.c 818-829), not during it. At game speed 4 the
+/// frames pass four times as fast, as the game's do.
+pub(super) fn count_notice_down(notice: &mut Option<(String, f32)>, carry: &mut f64, delta: f64, speed: f64, printing: bool) {
     let frames = game_frames_in(carry, delta, speed);
+    if printing {
+        return;
+    }
     if let Some((_, left)) = notice {
         *left -= frames as f32;
         if *left <= 0. {
@@ -858,9 +865,13 @@ pub(super) fn update(
     mut last: Local<Option<(String, bool, u32)>>,
     mut due: Local<bool>,
     prefs: Res<Preferences>,
+    replay: Res<super::smoke::Replay>,
+    printer: Res<super::field_hud::BoxPrinter>,
     mut clock: Local<f64>,
 ) {
-    count_notice_down(&mut session.notice, &mut clock, time.delta_secs_f64(), f64::from(prefs.game_speed));
+    // As the game's ticks are fed (`run_ticks`): a replay gives one frame per update.
+    let delta = if replay.enabled { 1. / super::TICK_HZ } else { time.delta_secs_f64() };
+    count_notice_down(&mut session.notice, &mut clock, delta, f64::from(prefs.game_speed), printer.printing());
     let game = &simulation.game;
     let hp: u32 = session.state.party.iter().map(|m| u32::from(m.hp)).sum();
     let now = (game.map.clone(), battle.active, hp);
@@ -990,17 +1001,22 @@ pub(crate) mod tests {
     }
 
     /// The line a save leaves ("RED saved the game.") stays 60 game frames, as FireRed's dialog waits them (start_menu.c SetSaveDialogDelayTo60Frames 668,
-    /// SaveDialog_Wait60FramesOrAButtonHeld 671-685): after 59 frames of the game's clock it is there, after the 60th it is gone.
+    /// SaveDialog_Wait60FramesOrAButtonHeld 671-687): after 59 frames of the game's clock it is there, after the 60th it is gone.
     #[test]
     fn the_save_line_lasts_sixty_game_frames() {
         assert_eq!(SAVE_LINE_FRAMES, 60.);
         let frame = 1. / firered_native_prototype::TICK_HZ;
         let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
+        // While the box is still printing it nothing is counted: FireRed waits its 60 frames after the print.
+        for _ in 0..100 {
+            count_notice_down(&mut notice, &mut carry, frame, 1., true);
+        }
+        assert_eq!(notice.as_ref().map(|n| n.1), Some(SAVE_LINE_FRAMES), "nothing counted while printing");
         for n in 1..=59 {
-            count_notice_down(&mut notice, &mut carry, frame, 1.);
+            count_notice_down(&mut notice, &mut carry, frame, 1., false);
             assert!(notice.is_some(), "still shown after {n} frames");
         }
-        count_notice_down(&mut notice, &mut carry, frame, 1.);
+        count_notice_down(&mut notice, &mut carry, frame, 1., false);
         assert!(notice.is_none(), "gone after the 60th frame");
     }
 
@@ -1011,15 +1027,15 @@ pub(crate) mod tests {
     fn a_slow_screen_does_not_use_the_save_line_up() {
         let (mut notice, mut carry) = (Some(("RED saved the game.".to_string(), SAVE_LINE_FRAMES)), 0.);
         for n in 1..=4 {
-            count_notice_down(&mut notice, &mut carry, 5., 1.);
+            count_notice_down(&mut notice, &mut carry, 5., 1., false);
             assert!(notice.is_some(), "after {n} slow frames");
         }
-        count_notice_down(&mut notice, &mut carry, 5., 1.);
+        count_notice_down(&mut notice, &mut carry, 5., 1., false);
         assert!(notice.is_none(), "after the fifth");
         // At game speed 2 the game's frames come twice as fast.
         let (mut fast, mut carry) = (Some(("x".to_string(), SAVE_LINE_FRAMES)), 0.);
         for _ in 0..30 {
-            count_notice_down(&mut fast, &mut carry, 1. / firered_native_prototype::TICK_HZ, 2.);
+            count_notice_down(&mut fast, &mut carry, 1. / firered_native_prototype::TICK_HZ, 2., false);
         }
         assert!(fast.is_none(), "30 frames at speed 2 are 60 game frames");
     }
