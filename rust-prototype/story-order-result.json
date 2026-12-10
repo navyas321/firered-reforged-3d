@@ -46,7 +46,7 @@
     "map": "route25_sea_cottage",
     "result": "in order on a branch not proven taken",
     "who": "Bill",
-    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: only the beat \"The cell separator runs\" sets it; a result whose command is not read"
+    "why": "a branch that does something needs no state; a branch that does something needs no state, on a branch not proven taken; the other branches: only the beat \"The cell separator runs\" sets it"
   },
   {
     "beat": "The cell separator runs",
@@ -58,16 +58,16 @@
   {
     "beat": "BILL's S.S. TICKET",
     "map": "route25_sea_cottage",
-    "result": "in order on a branch not proven taken",
+    "result": "in order",
     "who": "Bill",
-    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read"
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "BILL's LINKING CORD",
     "map": "route25_sea_cottage",
-    "result": "in order on a branch not proven taken",
+    "result": "in order",
     "who": "Bill",
-    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read"
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "The Rocket behind the robbed house and TM28",
@@ -331,16 +331,16 @@
   {
     "beat": "The two ELECTRODE",
     "map": "power_plant",
-    "result": "in order on a branch not proven taken",
+    "result": "in order",
     "who": "Electrode1",
-    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read; a result whose command is not read"
+    "why": "a branch that does something needs no state; a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "The two ELECTRODE",
     "map": "power_plant",
-    "result": "in order on a branch not proven taken",
+    "result": "in order",
     "who": "Electrode2",
-    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read; a result whose command is not read"
+    "why": "a branch that does something needs no state; a branch that does something needs no state; a branch that does something needs no state"
   },
   {
     "beat": "ZAPDOS at level 50",
