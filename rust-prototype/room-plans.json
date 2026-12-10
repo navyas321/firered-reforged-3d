@@ -25166,7 +25166,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -25689,7 +25689,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -25767,7 +25767,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -26173,7 +26173,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -26200,7 +26200,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           2.0,
@@ -26610,7 +26610,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -26724,7 +26724,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -27315,7 +27315,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -27342,7 +27342,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           2.0,
@@ -27796,7 +27796,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -28096,7 +28096,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -28933,7 +28933,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           2.0,
@@ -33199,7 +33199,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -33226,7 +33226,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -33866,7 +33866,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -33945,7 +33945,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -34408,7 +34408,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           3.0,
@@ -34963,7 +34963,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -41165,7 +41165,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -41290,7 +41290,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           3.0,
@@ -41936,7 +41936,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -41963,7 +41963,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           2.0,
@@ -41998,7 +41998,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -42813,7 +42813,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -42865,7 +42865,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -43584,7 +43584,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "east",
         "size": [
           2.0,
@@ -48359,7 +48359,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           2.0,
@@ -48386,7 +48386,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -50127,7 +50127,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           2.0,
@@ -50154,7 +50154,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -51413,7 +51413,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           2.0,
@@ -51440,7 +51440,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -53132,7 +53132,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           2.0,
@@ -53194,7 +53194,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -54337,7 +54337,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           2.0,
@@ -54399,7 +54399,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs down",
         "side": "west",
         "size": [
           2.0,
@@ -62208,7 +62208,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -62243,7 +62243,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
@@ -62437,7 +62437,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "west",
         "size": [
           3.0,
@@ -62472,7 +62472,7 @@
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "stairs up",
         "side": "east",
         "size": [
           3.0,
