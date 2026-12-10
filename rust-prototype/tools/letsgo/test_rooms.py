@@ -232,7 +232,7 @@ class KindTable(unittest.TestCase):
         Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "bm_plant01", "parent": -1}]}
         Fake.box = None
         self.assertEqual(R.pillar_records(Fake()), [], "a room whose model has no pillar part records none")
-        # a pillar part with no faces stops by name; a model with nothing to count from records none
+        # a pillar part with no faces stops by name; a model with pillar parts and nothing to count from stops by name
         Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar09", "parent": -1}]}
         Fake.box = None
         Fake.extent = lambda self, bones: ((0, 800), (0, 0), (0, 600)) if bones == [0] else None
@@ -241,7 +241,9 @@ class KindTable(unittest.TestCase):
         self.assertIn("pillar09", str(stop.exception))
         Fake.m = {"bones": [{"name": "pillar01", "parent": -1}]}
         Fake.box = ((-1e9, 1e9), (-1e9, 1e9))
-        self.assertEqual(R.pillar_records(Fake()), [], "no floor, wall or level face: nothing to count from")
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("t006pc01_00 has pillar parts but no floor, wall or level face", str(stop.exception))
 
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
