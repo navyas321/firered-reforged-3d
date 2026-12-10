@@ -87,12 +87,15 @@ def test_a_warp_is_paired_with_the_one_ladder_on_or_within_one_cell_of_it_and_th
     # Two ladders within one cell of one warp: not pairable, neither is moved.
     lines = []
     two, bare = area_rules.ladder_moves([dict(centre=(5.2, 6.1)), dict(centre=(4.0, 5.0))], warps[:1], lines.append)
-    assert two == {} and bare == [(5, 6)] and '2 Let' in lines[0]
-    # The nearer of two is no winner: no score. One ladder at 0.1 and one at 0.9 off the warp are still two.
+    assert two == {} and bare == [(5, 6)] and len(lines) == 1 and '2 Let' in lines[0]
+    # The nearer of two is no winner: no score. One ladder 0.1 and one 0.9 off the warp are still two.
+    lines = []
+    near_far, bare = area_rules.ladder_moves([dict(centre=(5.1, 6.0)), dict(centre=(5.9, 6.0))], warps[:1], lines.append)
+    assert near_far == {} and bare == [(5, 6)] and len(lines) == 1 and '2 Let' in lines[0]
     # One ladder that is the only one near two warps cannot stand on both: neither is paired.
     lines = []
     shared, bare = area_rules.ladder_moves([dict(centre=(6.0, 6.0))], [((5, 6), 'a'), ((7, 6), 'b')], lines.append)
-    assert shared == {} and bare == [(5, 6), (7, 6)] and len(lines) == 2 and 'also the only ladder' in lines[0]
+    assert shared == {} and bare == [(5, 6), (7, 6)] and len(lines) == 2 and all('also the only ladder' in l and 'of 2 warps' in l for l in lines)
     # More warps than ladders: the warp with no ladder is a finding.
     one, bare = area_rules.ladder_moves([dict(centre=(5.2, 6.1))], warps)
     assert one[0][0] == (5, 6) and bare == [(12, 12)]
