@@ -1,0 +1,91 @@
+"""Wall-clock time of each step of one map's scenery import, and of a part process's start-up work, said in the import's log.
+
+Why (row setup-areas-stage-chain, design SETUP-AREAS-CHAIN step 1): the log had no clock times and no per-step seconds, so nobody could say which
+step of a slow map (Route 23, Celadon, Saffron, Pewter) takes the time. `import_letsgo_field.import_map` calls `StepClock.mark(name)` at the end of
+each step; every second of the map falls into exactly one step, because a step is the time since the previous mark (the first since the start, the last
+since the last mark to `finish`). A test holds the marks in the code to STEPS (test_step_clock.py).
+"""
+import functools
+import time
+
+# The steps of one map's import, in the order import_map runs them. Each name is used by exactly one `clock.mark` in import_map (the last, `entry`, is
+# the time from the last mark to `finish`).
+STEPS = (
+    'models',       # the map's models loaded and measured, the ground's first reading (up to the log line "N model(s); ledge cells")
+    'heights',      # edge levelling, blending, softening, ledge ground, stairs: the map's height grid
+    'entries',      # which model's band holds each entry, water kept under bridges, ponds
+    'buildings',    # pass 1 and 2: doors paired with entries, a building for every entry, hidden buildings, grass patches
+    'scenes',       # pass 3: each model's own scene, water, holes, ponds, ramps, the height file's contents (up to `made[mid]`)
+    'cover',        # how much of each cell the models cover, boxes, rails, blocked cells with a side nothing shows
+    'fill_pool',    # the kept file written and the neighbours' kept files read for the fills (up to area_rules.fill)
+    'fill',         # area_rules.fill: which thing stands on each blocked cell
+    'fill_meshes',  # each filling thing converted once and merged into the map's fills scene
+    'census',       # the covered/bare census and the height file written
+    'entry',        # ships, sea edges, the manifest entry, the footprint check
+)
+
+_STARTUP = {}      # name -> [seconds, calls]: work a part process does for every map or once for its first, not per step
+
+
+def startup(name):
+    """Decorator: the wall seconds of every call of the function are added to the process's start-up work `name`."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def timed(*args, **kwargs):
+            t0 = time.time()
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                entry = _STARTUP.setdefault(name, [0.0, 0])
+                entry[0] += time.time() - t0
+                entry[1] += 1
+        return timed
+    return wrap
+
+
+def startup_line(clear=True):
+    """One log line: the start-up work of this process so far (a call inside a map's step is also inside that step's seconds)."""
+    parts = ', '.join('%s %.1f s (%d call%s)' % (n, s, c, '' if c == 1 else 's') for n, (s, c) in sorted(_STARTUP.items())) or 'none timed'
+    if clear:
+        _STARTUP.clear()
+    return 'start-up work of this process: ' + parts
+
+
+def clock_text(t):
+    return time.strftime('%H:%M:%S', time.localtime(t)) + ('%.1f' % (t % 1))[1:]
+
+
+class StepClock:
+    def __init__(self, now=time.time):
+        self.now = now
+        self.start = self.last = now()
+        self.seconds = {}
+        self._next = 0
+
+    def mark(self, name):
+        """Ends step `name`: the seconds since the previous mark (or the start) are its own. Steps are marked in STEPS' order, each once."""
+        i = STEPS.index(name)
+        if i < self._next or name == STEPS[-1]:
+            raise ValueError('step %r marked out of order or twice (next is %r)' % (name, STEPS[self._next]))
+        t = self.now()
+        # A step the map's path skipped has no time of its own: it is 0 and the time falls into the step marked next.
+        for skipped in STEPS[self._next:i]:
+            self.seconds[skipped] = 0.0
+        self.seconds[name] = t - self.last
+        self.last = t
+        self._next = i + 1
+
+    def finish(self):
+        """Ends the last step (`entry`) and returns the whole map's seconds. The steps' seconds then add up to it exactly."""
+        t = self.now()
+        for skipped in STEPS[self._next:-1]:
+            self.seconds[skipped] = 0.0
+        self.seconds[STEPS[-1]] = t - self.last
+        self.last = t
+        self.end = t
+        return t - self.start
+
+    def line(self, mid):
+        total = self.end - self.start
+        steps = ', '.join('%s %.1f' % (n, self.seconds[n]) for n in STEPS)
+        return '%s: steps (s): %s; total %.1f s; from %s to %s' % (mid, steps, total, clock_text(self.start), clock_text(self.end))

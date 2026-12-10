@@ -540,7 +540,7 @@ jobs:
         if: ${{ steps.version.outputs.lean != 'true' }}
         run: |
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
-          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms') {
+          foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms', 'test_room_kinds_generator') {
             python -I "tools/$t.py"
             if ($LASTEXITCODE) { throw "$t failed" }
           }
