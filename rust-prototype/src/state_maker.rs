@@ -248,11 +248,19 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     Ok(recipe)
 }
 
-/// The route's fast team (D-1029) ready for the maker: the lead and the carriers with the number of their HM's flag (read from the route's own
-/// `makes` rows).
+/// The options menu's own words (main.rs: TEXT SPEED SLOW, MID, FAST, INSTANT; BATTLE SCENES FULL, PLAIN, OFF): the fast team's options are written
+/// as the menu writes them, and a word the menu cannot produce stops the state maker.
+const TEXT_SPEEDS: [&str; 4] = ["SLOW", "MID", "FAST", "INSTANT"];
+const BATTLE_SCENES: [&str; 3] = ["FULL", "PLAIN", "OFF"];
+
+/// The route's fast team (D-1029) ready for the maker: the lead, the species that may join it, the bag's extras and the two options as the menu
+/// writes them.
 pub struct FastPlan {
     lead: Give,
-    carriers: Vec<(Give, String, (String, String))>,
+    members: Vec<Give>,
+    bag: Vec<(String, u16)>,
+    text_speed: u8,
+    battle_scenes: u8,
 }
 
 fn fast_plan(spec: &str) -> Result<FastPlan, String> {
@@ -260,18 +268,21 @@ fn fast_plan(spec: &str) -> Result<FastPlan, String> {
     let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
     let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
     let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
-    let flag = |name: &str| {
-        route.legs.iter().flat_map(|l| l.makes.flags.iter()).find(|f| f.name == name).map(|f| (f.name.clone(), f.number.clone())).ok_or_else(|| format!("no leg of {file} sets {name}: the carrier's HM is never given"))
-    };
-    let mut carriers = Vec::new();
-    for c in &fast.carriers {
-        carriers.push((Give { species: c.species.clone(), level: c.level, teach: vec![c.taught.clone()] }, c.taught.clone(), flag(&c.flag)?));
-    }
+    let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
+    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new() }).collect();
     Ok(FastPlan {
         lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new() },
-        carriers,
+        members,
+        bag: fast.bag.clone(),
+        text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
+        battle_scenes: word(&BATTLE_SCENES, "BATTLE SCENES", &fast.battle_scenes)?,
     })
 }
+
+/// A Pokemon knows four moves and the fast team lets each keep one of its own: at most this many field moves to a member.
+const FIELD_MOVES_PER_MEMBER: usize = 3;
+/// The party's size (PARTY_SIZE).
+const PARTY_SLOTS: usize = 6;
 
 /// Where the marker of a made state is: `<state>.made.json`.
 pub fn marker_of(state: &Path) -> PathBuf {
@@ -520,24 +531,69 @@ impl Maker<'_> {
         Ok(())
     }
 
-    /// The fast team (D-1029): the lead, then each carrier whose HM the story has given by now (its flag is set in the state being made), a
-    /// carrier's species checked against the game's own TM/HM table first (a species it refuses stops the maker by name, HM given or not).
+    /// The fast team (D-1029): the lead, and for every HM the made bag holds (in the game's own order, HM01 on) the member that carries its move,
+    /// read from the game's own TM/HM compatibility table: a member already in the party that can learn it, the one with the fewest field moves so
+    /// far (the lead first on a tie), else the first species of the route's `members` that can, joining the party. A move no species of the lead and
+    /// the members can learn, or a seventh party member, stops the maker by name. The bag's extras (MAX REPEL) by the bag's own add; the two options
+    /// as the options menu writes them.
     fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
-        let mut gives = vec![Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }];
-        for (give, taught, (flag_name, flag_number)) in &plan.carriers {
+        let gives = {
             let data = &self.session.data;
-            let (species, mv) = (data.id(&give.species)?, data.id(taught)?);
-            let machine = data.tm_moves.iter().position(|m| *m == mv).ok_or_else(|| format!("{taught} is no TM or HM move"))?;
-            if !data.can_learn_tmhm(species, machine) {
-                return Err(format!("{} cannot learn {taught}: the game's TM/HM table refuses it", give.species));
+            let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }, 0)];
+            let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
+            while let Some(mv) = data.tm_hm_move(item) {
+                let held = self.session.state.bag.has(data, item, 1);
+                let machine = usize::from(item - first_machine);
+                item += 1;
+                if !held {
+                    continue;
+                }
+                let move_name = data.ids.iter().filter(|(name, id)| **id == mv && name.starts_with("MOVE_")).map(|(name, _)| name.clone()).min().ok_or_else(|| format!("move {mv} has no name"))?;
+                let able = |give: &Give| -> Result<bool, String> { Ok(data.can_learn_tmhm(data.id(&give.species)?, machine)) };
+                let mut pick: Option<usize> = None;
+                for (i, (give, carried)) in party.iter().enumerate() {
+                    let fewer = match pick {
+                        Some(p) => *carried < party[p].1,
+                        None => true,
+                    };
+                    if *carried < FIELD_MOVES_PER_MEMBER && fewer && able(give)? {
+                        pick = Some(i);
+                    }
+                }
+                let at = match pick {
+                    Some(i) => i,
+                    None => {
+                        let mut joiner = None;
+                        for m in &plan.members {
+                            if !party.iter().any(|(g, _)| g.species == m.species) && able(m)? {
+                                joiner = Some(m);
+                                break;
+                            }
+                        }
+                        let m = joiner.ok_or_else(|| format!("no species of the fast team can learn {move_name}: the game's TM/HM table refuses the lead and every member"))?;
+                        if party.len() == PARTY_SLOTS {
+                            return Err(format!("{move_name} needs {} in a party that already holds {PARTY_SLOTS}", m.species));
+                        }
+                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new() }, 0));
+                        party.len() - 1
+                    }
+                };
+                party[at].0.teach.push(move_name.clone());
+                party[at].1 += 1;
+                self.changes.push(format!("{} carries {move_name}", party[at].0.species));
             }
-            if self.session.state.events.flag_get(hex(flag_number)?) {
-                gives.push(Give { species: give.species.clone(), level: give.level, teach: give.teach.clone() });
-            } else {
-                self.changes.push(format!("{} (with {taught}) not in the team: {flag_name} is not set yet", give.species));
-            }
-        }
+            party.into_iter().map(|(g, _)| g).collect::<Vec<_>>()
+        };
         self.party(&gives)?;
+        for row in &plan.bag {
+            self.item(row)?;
+        }
+        let mut rules = self.session.state.rules();
+        rules.text_speed = Some(plan.text_speed);
+        rules.battle_scenes = Some(plan.battle_scenes);
+        self.session.state.rules = Some(rules);
+        self.changes.push(format!("options: TEXT SPEED {}, BATTLE SCENES {}", TEXT_SPEEDS[usize::from(plan.text_speed)], BATTLE_SCENES[usize::from(plan.battle_scenes)]));
         Ok(())
     }
 
@@ -549,14 +605,20 @@ impl Maker<'_> {
         for give in gives {
             let species = data.id(&give.species)?;
             let mut mon = Pokemon::create(data, &mut state.rng, species, give.level, 32, None, OtId::Player, state.trainer_id)?;
+            // The slots a move taught here has taken: none is taught over again.
+            let mut taught = [false; 4];
             for name in &give.teach {
                 let id = data.id(name)?;
                 if mon.moves.contains(&id) {
                     continue;
                 }
                 let mut moves = mon.moves;
-                // The last slot: a free one first, else the newest of the level's own moves goes.
-                let slot = moves.iter().position(|&m| m == 0).unwrap_or(3);
+                // A free slot first, else the last slot no move taught here has taken goes; with every slot taken, a move cannot be taught.
+                let slot = match moves.iter().position(|&m| m == 0) {
+                    Some(free) => free,
+                    None => (0..4).rev().find(|&s| !taught[s]).ok_or_else(|| format!("{} Lv{}: {name} cannot be taught, the four slots already hold moves taught here", give.species, give.level))?,
+                };
+                taught[slot] = true;
                 moves[slot] = id;
                 mon.set_moves(data, moves);
             }
@@ -670,6 +732,26 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A machine's move is taught to a free slot first, else the last slot no move taught here has taken: three machines on a PIKACHU (two level moves)
+    /// leave its first move and all three machine moves; a fourth machine on a full set of taught slots stops by name, it does not overwrite a move just taught.
+    #[test]
+    fn a_taught_move_never_overwrites_one_taught_just_before() {
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect() };
+        maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"])]).unwrap();
+        let moves = maker.session.state.party[0].moves;
+        let ids = |names: &[&str]| names.iter().map(|n| maker.session.data.ids[*n]).collect::<Vec<u16>>();
+        for id in ids(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"]) {
+            assert!(moves.contains(&id), "{id} is not among {moves:?}");
+        }
+        assert_ne!(moves[0], 0, "its first move is kept: {moves:?}");
+        let e = maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH", "MOVE_FLASH", "MOVE_ROCK_SMASH"])]).unwrap_err();
+        assert!(e.contains("MOVE_ROCK_SMASH cannot be taught"), "{e}");
+    }
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fr3d-state-maker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -759,10 +841,11 @@ mod tests {
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
     }
 
-    /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; a carrier is in the team only
-    /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the marker names the team.
+    /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; for every HM the made bag holds the
+    /// member the game's own TM/HM table lets learn it carries its move (K13's bag has CUT, SURF and STRENGTH: VENUSAUR and BLASTOISE join for CUT and
+    /// SURF, MEWTWO takes STRENGTH); the bag holds the MAX REPELs; the options are the menu's FAST and OFF; the marker names the team.
     #[test]
-    fn the_fast_team_leads_with_mewtwo_and_carries_only_the_hms_the_story_has_given() {
+    fn the_fast_team_leads_with_mewtwo_and_each_hm_the_bag_holds_has_an_able_carrier() {
         let (world, intro) = (world(), intro());
         let dir = folder("fast");
         let made = |seed: &str| {
@@ -779,30 +862,22 @@ mod tests {
         let level = route["fast"]["level"].as_u64().unwrap() as u8;
 
         let (k13, out) = made("K13");
-        assert_eq!(team(&k13), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50), ("MACHAMP".to_string(), 50)]);
+        assert_eq!(team(&k13), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
         let data = &k13.data;
-        for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (3, "MOVE_STRENGTH")] {
+        for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (0, "MOVE_STRENGTH")] {
             assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
         }
+        assert!(!k13.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead cannot learn CUT, the table says so");
+        assert!(k13.state.bag.has(data, data.ids["ITEM_MAX_REPEL"], 99), "the bag holds MAX REPELs");
+        assert_eq!((k13.state.rules().text_speed(), k13.state.rules().battle_scenes()), (2, 2), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
         assert_eq!(marker["team"].as_str(), Some("fast"));
-
-        // A carrier whose HM the story has not given by the seed's last leg is not in the team: MACHAMP waits on FLAG_GOT_HM06 (the Ember Spa's, S03).
-        let edited = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap().replace("\"flag\": \"FLAG_GOT_HM04\"", "\"flag\": \"FLAG_GOT_HM06\"");
-        let file = dir.join("late.json");
-        std::fs::write(&file, edited).unwrap();
-        let out = dir.join("late-out.json");
-        make("new", &format!("{}#K13", file.display()), &out, None, None, Some("fast"), &world, &intro).unwrap();
-        let mut game = Game::new(&world, "pallet");
-        let late = Session::open(out, true, &mut game, &world);
-        assert!(late.error.is_empty(), "{}", late.error);
-        assert_eq!(team(&late), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
     }
 
-    /// D-1029: a carrier the game's own TM/HM table refuses stops the state maker, by the species' and the move's name; a team the route does not
-    /// know is refused.
+    /// D-1029: a move no species of the fast team can learn stops the state maker by the move's name; a word the options menu cannot produce stops it
+    /// too.
     #[test]
-    fn a_carrier_the_compatibility_table_refuses_and_an_unknown_team_stop_the_maker() {
+    fn a_move_no_species_can_learn_and_an_option_the_menu_lacks_stop_the_maker() {
         let (world, intro) = (world(), intro());
         let dir = folder("fast-refuse");
         let text = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap();
@@ -812,10 +887,43 @@ mod tests {
             let spec = format!("{}#K13", file.display());
             make("new", &spec, &dir.join(format!("{name}-out.json")), None, None, Some("fast"), &world, &intro)
         };
-        let e = try_route("charizard", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_CHARIZARD\"")).unwrap_err();
-        assert!(e.contains("SPECIES_CHARIZARD cannot learn MOVE_SURF"), "{e}");
+        let e = try_route("pidgeot", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_PIDGEOT\"")).unwrap_err();
+        assert!(e.contains("no species of the fast team can learn MOVE_SURF"), "{e}");
+        let e = try_route("speed", text.replace("\"text_speed\": \"FAST\"", "\"text_speed\": \"WARP\"")).unwrap_err();
+        assert!(e.contains("TEXT SPEED WARP"), "{e}");
         let e = make("new", &route_spec("K13"), &dir.join("other.json"), None, None, Some("slow"), &world, &intro).unwrap_err();
         assert!(e.contains("`fast` only"), "{e}");
+    }
+
+    /// D-1029: the route file is read: every HM item any leg gives has a species among the fast team's lead and members that the game's own TM/HM
+    /// table lets learn it, so no leg's made start stops for want of a carrier.
+    #[test]
+    fn every_hm_the_route_gives_has_a_species_of_the_fast_team_that_can_learn_it() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-hms");
+        let out = dir.join("k13.json");
+        make("new", &route_spec("K13"), &out, None, None, Some("fast"), &world, &intro).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(out, true, &mut game, &world);
+        assert!(session.error.is_empty(), "{}", session.error);
+        let data = &session.data;
+        let route: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap()).unwrap();
+        let mut species = vec![route["fast"]["lead"].as_str().unwrap().to_string()];
+        species.extend(route["fast"]["members"].as_array().unwrap().iter().map(|m| m["species"].as_str().unwrap().to_string()));
+        let mut given = std::collections::BTreeSet::new();
+        for leg in route["legs"].as_array().unwrap() {
+            for item in leg["makes"]["items"].as_array().unwrap() {
+                let name = item["item"].as_str().unwrap();
+                if name.starts_with("ITEM_HM") {
+                    given.insert(name.to_string());
+                }
+            }
+        }
+        assert!(!given.is_empty(), "the route gives HMs");
+        for hm in &given {
+            let machine = usize::from(data.ids[hm.as_str()] - data.ids["ITEM_TM01"]);
+            assert!(species.iter().any(|s| data.can_learn_tmhm(data.ids[s.as_str()], machine)), "{hm}: no species of the fast team can learn it");
+        }
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
