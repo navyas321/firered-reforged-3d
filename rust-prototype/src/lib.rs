@@ -2404,6 +2404,9 @@ mod tests {
                 }
             }
         }
+        let mut no_map = world();
+        no_map.respawns[3].map = None;
+        assert_eq!(no_map.respawn(4), Err("Whiteout: heal location 4 has no map in the game data".to_string()));
         assert_eq!(w.respawn(2), Ok(("viridian_center".into(), Cell(7, 4))));
         assert_eq!(w.respawn(8), Ok(("fuchsia_center".into(), Cell(7, 4))), "Fuchsia was missing from the old list");
         assert_eq!(w.respawn(99), Err("Whiteout: heal location 99 is not one of the game's 20 heal locations".into()));

@@ -13,8 +13,8 @@ use firered_native_prototype::{
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
 /// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
-/// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
-/// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
+/// money by FireRed's rule, the team healed, the player moved to the last place they healed
+/// through Simulation::place, and FireRed's two lines.
 /// A healing problem is returned for the text box, and the player is still moved. A respawn place that
 /// is not loaded is returned the same way, as the only page, and nothing is moved, healed or charged.
 pub(super) fn white_out(
