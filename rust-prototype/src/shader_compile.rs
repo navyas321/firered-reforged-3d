@@ -81,7 +81,7 @@ fn defs(names: &[&str]) -> Vec<ShaderDefVal> {
     v.push(ShaderDefVal::UInt("AVAILABLE_STORAGE_BUFFER_BINDINGS".into(), 16));
     v.push(ShaderDefVal::UInt("MAX_DIRECTIONAL_LIGHTS".into(), 10));
     v.push(ShaderDefVal::UInt("MAX_CASCADES_PER_LIGHT".into(), 4));
-    // The bind group of a material in Bevy 0.17 (view 0, mesh 1, material 3 once the mesh bindings are counted): the number only has to be a group.
+    // A material pipeline sets the group its bindings go in; the check needs only a valid group number.
     v.push(ShaderDefVal::UInt("MATERIAL_BIND_GROUP".into(), 3));
     v
 }
