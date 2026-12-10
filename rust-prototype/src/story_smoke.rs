@@ -472,6 +472,8 @@ pub(super) struct StorySmoke {
     tm_shot: bool,
     /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
     still_beat: Option<usize>,
+    /// What each beat's picture was asked for on: the beat, the map and the screen the game said were up at that frame (`picture_states` of the result).
+    still_states: Vec<StillState>,
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
@@ -856,6 +858,7 @@ pub(super) fn drive(
     p: Res<super::Preferences>,
     (menu, bag, bag_shown, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::bag_draw::BagDraw>, Res<super::town_map_screen::TownMapScreen>),
     loading: super::smoke_clock::Loading,
+    stills: Query<(), With<crate::flat_check::PendingShot>>,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
@@ -869,6 +872,12 @@ pub(super) fn drive(
     }
     keys.release(KeyCode::KeyE);
     if sm.done {
+        return;
+    }
+    // A picture asked for is taken only once the render side has the screen on the GPU (flat_check::release_shots), which can be many frames
+    // later: the run holds still until it is taken, so the beat after it does not start, no key is pressed and the run does not end while the
+    // picture is still to be taken. The picture shows the state it was asked for on, and the beat's clock does not run while it waits.
+    if hold_for_stills(!stills.is_empty()) {
         return;
     }
     // The story's moments, one picture each the first time it has stood on screen a few frames: Oak's welcome with
@@ -1089,6 +1098,7 @@ pub(super) fn drive(
     if holds && sm.still_beat != Some(sm.beat) {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
+        sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(menu.open, bag.open, team.open, town.blocks_field())));
         sm.shots.push(shot);
         sm.still_beat = Some(sm.beat);
     }
@@ -1923,6 +1933,41 @@ fn a_menu_is_up(menu: bool, bag: bool, team: bool, town_map: bool) -> bool {
     menu || bag || team || town_map
 }
 
+/// What a story picture was asked for on: the beat, the map the game had loaded and the screen that was up (written to the result, so a picture
+/// is read against what the game said it showed).
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub(super) struct StillState {
+    pub beat: String,
+    pub map: String,
+    pub screen: &'static str,
+}
+
+impl StillState {
+    fn of(beat: &str, map: &str, screen: &'static str) -> Self {
+        StillState { beat: beat.to_string(), map: map.to_string(), screen }
+    }
+}
+
+/// The screen that is up over the field, by the game's own flags.
+fn picture_screen(menu: bool, bag: bool, team: bool, town_map: bool) -> &'static str {
+    if town_map {
+        "town map"
+    } else if bag {
+        "bag"
+    } else if team {
+        "team"
+    } else if menu {
+        "start menu"
+    } else {
+        "field"
+    }
+}
+
+/// The run holds still while a picture it asked for waits to be taken.
+fn hold_for_stills(pending: bool) -> bool {
+    pending
+}
+
 /// The TOWN MAP used from the BAG by the keys (Act::TownMap): the way `teach` finds the TM CASE, to the TOWN MAP and USE; true when the map
 /// has been open and pictured and every menu is shut again.
 fn town_map(
@@ -2011,6 +2056,7 @@ fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Se
         "reached": sm.reached,
         "stopped_at": sm.stopped_at,
         "pictures": sm.shots,
+        "picture_states": sm.still_states,
         "frames": sm.frames,
         "names": [session.state.player_name.clone(), session.state.rival_name.clone()],
         "error": (!session.error.is_empty()).then(|| session.error.clone()),
@@ -2186,5 +2232,23 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// stills14-k02-story-wrong-scene: a beat's picture is asked for on the state the game says is up, and the run holds still until each picture
+    /// is taken, so the next beat's walk cannot change the scene under a picture that waits for the render side.
+    #[test]
+    fn a_beats_picture_is_recorded_on_its_own_map_and_screen_and_the_run_holds_while_it_waits() {
+        let beats = [("Route 22 rival", "route22", false, false, false, false, "field"), ("TOWN MAP from the BAG", "pallet_town", false, true, false, true, "town map"), ("the old man", "viridian_city", false, false, false, false, "field")];
+        let mut recorded = Vec::new();
+        for (beat, map, menu, bag, team, town, _) in beats {
+            recorded.push(super::StillState::of(beat, map, super::picture_screen(menu, bag, team, town)));
+        }
+        for (r, b) in recorded.iter().zip(beats) {
+            assert_eq!((r.beat.as_str(), r.map.as_str(), r.screen), (b.0, b.1, b.6), "the picture of {} is asked for on its own map and screen", b.0);
+        }
+        assert!(super::hold_for_stills(true), "a picture still to be taken holds the run");
+        assert!(!super::hold_for_stills(false), "no picture waiting: the run goes on");
+        assert_eq!(super::picture_screen(true, false, false, false), "start menu");
+        assert_eq!(super::picture_screen(false, false, true, false), "team");
     }
 }
