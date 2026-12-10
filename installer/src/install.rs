@@ -700,6 +700,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
             let _ = child.wait();
             return Err(CANCELLED.into());
         }
+        log_progress(cx, &out);
         polls += 1;
         if polls % 5 == 0 {
             let seen = out.lock().unwrap().progress_text();
@@ -715,11 +716,22 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     if printed != seen_work.0 {
         cx.pulse(printed - seen_work.0);
     }
+    log_progress(cx, &out);
     let lines: Vec<String> = std::mem::take(&mut out.lock().unwrap().tail).into();
     for line in &lines {
         cx.log(line);
     }
     if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+}
+
+/// The helper's own progress lines (a stage starting, each scenery area, each Pokemon kind) go into the setup log as they come, with the seconds
+/// since setup began, so a slow import and a stuck one look different in it: a long step shows its lines moving, a stuck one shows none. The rest
+/// of its output is logged when it ends (the last 400 lines).
+fn log_progress(cx: &mut Ctx, out: &Mutex<ToolOutput>) {
+    let fresh = std::mem::take(&mut out.lock().unwrap().fresh);
+    for line in fresh {
+        cx.mark(&format!("progress: {line}"));
+    }
 }
 
 /// What a helper printed, already scrubbed: the last 400 lines (where failures are reported), every "== <stage>"
@@ -731,6 +743,8 @@ struct ToolOutput {
     stages: Vec<String>,
     /// Every line printed so far (the tail keeps only the last 400).
     lines: u64,
+    /// The progress lines printed since the last look, for `log_progress` to write to the setup log as they come.
+    fresh: Vec<String>,
     /// The last "field: <area> (n of N)" line the scenery importer printed.
     field: String,
     /// The last "pokemon <n>/<total> <key>: ..." line the Pokémon importer printed.
@@ -740,6 +754,9 @@ struct ToolOutput {
 impl ToolOutput {
     fn push(&mut self, line: String) {
         self.lines += 1;
+        if line.starts_with("== ") || line.starts_with("field: ") || (line.starts_with("pokemon ") && line.contains('/')) {
+            self.fresh.push(line.clone());
+        }
         if line.starts_with("== ") {
             self.stages.push(line.clone());
         }
@@ -1381,6 +1398,30 @@ mod tests {
     }
 
     use super::*;
+
+    /// The setup log shows an importer's progress as it prints it (a stage, each scenery area, each Pokemon kind), each with the seconds since
+    /// setup began; its other lines are not progress. A real helper prints five lines and ends; the log has the three progress lines in order.
+    #[test]
+    fn an_importers_progress_lines_reach_the_setup_log_with_their_seconds() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now() };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
+        run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let progress: Vec<&str> = log.lines().filter(|l| l.contains("progress: ")).map(|l| l.split_once("progress: ").unwrap().1).collect();
+        assert_eq!(progress, ["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "pokemon 7/151 squirtle: done"]);
+        for l in log.lines().filter(|l| l.contains("progress: ")) {
+            assert!(l.starts_with("[") && l.contains(" s] progress: "), "seconds first: {l}");
+        }
+    }
 
     #[test]
     fn pokemon_count_line_reads_plainly() {
