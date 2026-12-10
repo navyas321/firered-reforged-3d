@@ -275,6 +275,11 @@ class KindTable(unittest.TestCase):
             self.assertAlmostEqual(R.wall_rows_of("Made_Room", Fake([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]), tex, "paint"), 2.5, places=2)
             with self.assertRaisesRegex(ValueError, "Made_Room: the wall picture paint has no face that measures its rows"):
                 R.wall_rows_of("Made_Room", Fake(None), tex, "paint")
+            # a picture mapped to one point (every rate 0) is a measured zero: no repeat to count, named, not a stand-in of one cell
+            with self.assertRaisesRegex(ValueError, "the wall picture paint: its repeat has a measured rate of 0.0"):
+                R.wall_rows_of("Made_Room", Fake([(0.5, 0.5)] * 4), tex, "paint")
+            with self.assertRaisesRegex(ValueError, "no face measured the rate"):
+                R.cells_per_repeat({}, "paint")
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
 

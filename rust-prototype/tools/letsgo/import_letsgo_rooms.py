@@ -1367,9 +1367,8 @@ def wall_measure(model, texdir):
         uv = cols.get(3)
         if uv:
             rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
-            if rates is not None and rates[0] > 0.0:
+            if rates is not None:   # a face with an area has its two rates, a measured zero as well
                 span.setdefault(t, []).append(rates[0])
-            if rates is not None and rates[1] > 0.0:
                 up.setdefault(t, []).append(rates[1])
     return (area, span, band, up) if area else None
 
@@ -1403,9 +1402,13 @@ def repeat_by_size(path, cells):
 
 
 def cells_per_repeat(span, t):
-    rates = sorted(span.get(t, [0.01]))
+    rates = sorted(span.get(t) or [])
+    if not rates:
+        raise ValueError(f"the wall picture {t}: no face measured the rate of its repeat")
     per_unit = rates[len(rates) // 2]
-    return round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
+    if per_unit <= 0.0:
+        raise ValueError(f"the wall picture {t}: its repeat has a measured rate of {per_unit} (the middle of {len(rates)} face(s)), no repeat to count in cells")
+    return round(1.0 / (per_unit * UNIT), 3)
 
 
 def wall_rows(model, texdir, t):
