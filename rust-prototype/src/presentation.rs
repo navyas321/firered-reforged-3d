@@ -3036,10 +3036,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
         let mut surface = Quads::default();
+        let mut net = Quads::default();
         let mut edges = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, look.water.as_ref().map_or(1., |w| w.1));
+            surface.floor(r, -DEPTH, 1.);
+            if let Some(w) = &look.water {
+                net.floor(r, -DEPTH + 0.002, w.cells);
+            }
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -3054,7 +3058,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
-        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.0.clone()));
+        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone()));
+        // The net map's ripples lie over the body as added light (Let's Go's WaterNetTex01), only where the room has its own water.
+        if let Some(w) = &look.water {
+            net.spawn(c, meshes, w.net.clone());
+        }
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -4667,6 +4675,11 @@ pub(super) fn rebuild(
     // starts it is a cheap one, the frame that makes the new place is the next, and the player sees black instead of a frozen
     // picture while it is made.
     if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
+        return;
+    }
+    // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
+    // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
         return;
     }
     s.dirty = false;
