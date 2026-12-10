@@ -1871,7 +1871,6 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
     return out
 
 
-HULL_PARTS = ("body_white", "body_top", "polySurface")   # the scene parts that are the ship's hull: a filled cell with none of them under it hangs over open sea
 
 
 def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, corrections=()):
@@ -1915,9 +1914,6 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
         for c, part, under in filled:
             log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
-        open_sea = [c for c, _, under in filled if not [u for u in under if u.startswith(HULL_PARTS)]]
-        if open_sea:
-            log(f"rooms: {room['map']}: {len(open_sea)} filled cells have only sea under them (no hull): {open_sea}")
         # The census is read back from the written glb: its ground now, not the fill's own list.
         after, _ = scene_fit.ground_cells(dst)
         without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
@@ -1997,14 +1993,14 @@ RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model'
 
 def rail_edges(walk, pieces, kind_at, own_rail):
     """The edges [x, z, side] the deck's rail is hung on (the deck rule, rule 2): a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a
-    cell FireRed draws as sea or as railing (`kind_at(cell)`), unless it is a piece of the plan's or the model's own rail runs along that edge (a
+    cell FireRed draws as sea or as railing, or toward the map's edge (`kind_at(cell)`), unless it is a piece of the plan's or the model's own rail runs along that edge (a
     sample of `own_rail`, the model's rail in map cells, within RAIL_ON of the edge's middle: D-699, the model's rail stays and ours goes only where
     it has none). With no rail of its own, every such edge is hung."""
     edges = []
     for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
         for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
             nb = (x + dx, z + dz)
-            if nb in walk or nb in pieces or kind_at(nb) not in ("sea", "railing"):
+            if nb in walk or nb in pieces or kind_at(nb) not in ("sea", "railing", "edge of the map"):
                 continue
             mid = (x + dx / 2, z + dz / 2)
             if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
@@ -2042,7 +2038,7 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, tab
 
     def kind_at(c):
         if not (0 <= c[0] < w and 0 <= c[1] < h):
-            return None
+            return "edge of the map"   # beyond FireRed's map there is no cell: the deck's open side, hung as before (D-699: "or no cell at all")
         return fr_kind_at(fr, table, c, corrections, fr["source"])
     edges = rail_edges(walk, pieces, kind_at, own)
     out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},

@@ -789,9 +789,13 @@ class Rules(unittest.TestCase):
         walk = {(2, 1), (20, 1), (7, 0), (10, 5)}
         kinds = {(2, 2): "sea", (20, 2): "sea", (7, 1): "railing", (10, 6): "ship hull", (9, 5): "sea"}
         at = kinds.get
-        ring = [(x / 4, 2.0) for x in range(0, 17)]            # the model's rail along z = 2 from x 0 to 4: runs along the edge (2, 1) -> (2, 2)
+        # the model's rail as a RING (a closed loop of samples, x 0..4 by z 0..2, 4 samples to a cell): the edge (2, 1) -> (2, 2) lies on its z = 2 side and is not
+        # hung; the edge (7, 0) -> (7, 1) lies inside no ring side's reach and is hung; no sample is near (20, 2), so that is hung too
+        ring = ([(x / 4, 2.0) for x in range(0, 17)] + [(x / 4, 0.0) for x in range(0, 17)] + [(0.0, z / 4) for z in range(0, 9)] + [(4.0, z / 4) for z in range(0, 9)])
         self.assertEqual(r.rail_edges(walk, set(), at, ring), [[7, 0, 2], [20, 1, 2], [10, 5, 3]],
-                         "the edge the model's rail runs along is not hung; the others, even inside the ring's hull, are; hull is no rail edge")
+                         "the edge the model's rail runs along is not hung; the others are; hull is no rail edge")
+        self.assertEqual(r.rail_edges({(0, 0)}, set(), lambda c: "edge of the map" if c[0] < 0 else None, []), [[0, 0, 3]],
+                         "a side toward the map's edge (no cell at all) is hung, as before")
         self.assertEqual(len(r.rail_edges(walk, set(), at, [])), 4, "no rail of its own: every sea or railing edge is hung")
         self.assertEqual(r.rail_edges(walk, {(20, 2)}, at, ring), [[7, 0, 2], [10, 5, 3]], "a piece of the plan's is never hung")
 
