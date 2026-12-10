@@ -835,6 +835,13 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         assert!(windows_version().starts_with("Windows"));
     }
 
+    /// An `eprintln!` written in a module of the program (not in the base package) is in the store the report reads: the program's `eprintln!` is the base
+    /// package's, through `#[macro_use] extern crate`.
+    #[test]
+    fn an_eprintln_in_the_program_reaches_the_report_store() {
+        eprintln!("report test: a line from the program {}", 7);
+        assert!(game_log().lines().iter().any(|l| l == "report test: a line from the program 7"));
+    }
     /// The error line of a settings file that cannot be written reaches the report of a problem: the game's `eprintln!` (the base package's) puts
     /// it in the store, and the report text built from that store (as `press` builds it) carries it.
     #[test]
