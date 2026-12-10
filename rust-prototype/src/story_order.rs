@@ -382,35 +382,55 @@ mod tests {
                 reached.entry(*n).or_default().extend(a.reach(*l));
             }
         }
-        let (mut checked, mut free, mut out_of_order, mut not_checked) = (0, 0, Vec::new(), Vec::new());
+        // The result, one entry per beat that runs a script, in the chain's order: the committed file (story-order-result.json) is what the scripts
+        // give now. A new "not checked" beat, a beat that falls out of order, or a change in what a beat needs shows as a difference, with the beat named.
+        let names: Vec<&str> = chain().iter().map(|b| b.name).collect();
+        let by = |j: usize| format!("set by the beat \"{}\"", names[j]);
+        let mut result: Vec<serde_json::Value> = Vec::new();
+        let mut out_of_order = Vec::new();
         for (n, name, map, who, script) in &found {
-            let l = match script {
-                Ok(l) => *l,
-                Err(why) => {
-                    not_checked.push(format!("{name} ({map}, {who}): {why}"));
-                    continue;
+            let (verdict, why) = match script {
+                Err(why) => ("not checked", why.clone()),
+                Ok(l) => {
+                    // The branches that do something, with what each needs.
+                    let needs: Vec<Want> = a.gates(*l).iter().filter(|g| a.does_something(g.target)).map(Archive::need).collect();
+                    if needs.is_empty() {
+                        ("no gated branch", "no branch of the script that does something stands behind a gate".to_string())
+                    } else {
+                        let results: Vec<Result<Met, Want>> = needs.into_iter().map(|w| if let Want::State(nd) = w { Ok(met(&a, &nd, *n, &reached, &mut Vec::new())) } else { Err(w) }).collect();
+                        if let Some(r) = results.iter().find(|r| matches!(r, Err(Want::Free) | Ok(Met::Earlier(_)) | Ok(Met::InThisBeat))) {
+                            let why = match r {
+                                Ok(Met::Earlier(j)) => by(*j),
+                                Ok(Met::InThisBeat) => "set by this beat's own script".to_string(),
+                                _ => "a branch that does something needs no state".to_string(),
+                            };
+                            ("in order", why)
+                        } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread(_)))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
+                            out_of_order.push(format!("{name} ({map}, {who}) needs a state that only the beat \"{}\" sets, and that beat comes later", names[j]));
+                            ("out of order", format!("only the beat \"{}\" sets what it needs, and that beat comes later", names[j]))
+                        } else {
+                            let says: Vec<String> = results.iter().map(|r| match r { Ok(Met::OnlyLater(j)) => format!("only the beat \"{}\" sets it", names[*j]), Ok(m) => m.says(), Err(Want::Unread(why)) => (*why).to_string(), Err(_) => "no state".to_string() }).collect();
+                            ("not checked", says.join("; "))
+                        }
+                    }
                 }
             };
-            // The branches that do something, with what each needs (None: it needs no state, a flag not set or a variable at 0).
-            let needs: Vec<Want> = a.gates(l).iter().filter(|g| a.does_something(g.target)).map(Archive::need).collect();
-            if needs.is_empty() {
-                free += 1;
-                continue;
-            }
-            let results: Vec<Result<Met, Want>> = needs.into_iter().map(|w| if let Want::State(nd) = w { Ok(met(&a, &nd, *n, &reached, &mut Vec::new())) } else { Err(w) }).collect();
-            if results.iter().any(|r| matches!(r, Err(Want::Free) | Ok(Met::Earlier(_)) | Ok(Met::InThisBeat))) {
-                checked += 1;
-            } else if let (false, Some(j)) = (results.iter().any(|r| matches!(r, Err(Want::Unread(_)))), results.iter().filter_map(|r| if let Ok(Met::OnlyLater(j)) = r { Some(*j) } else { None }).min()) {
-                out_of_order.push(format!("{name} ({map}, {who}) needs a state that only beat {j}'s script sets, and that beat comes later"));
-            } else {
-                not_checked.push(format!("{name} ({map}, {who}): {:?}", results.iter().map(|r| match r { Ok(m) => m.says(), Err(Want::Unread(why)) => (*why).to_string(), Err(_) => "no state".to_string() }).collect::<Vec<_>>()));
-            }
+            result.push(serde_json::json!({ "beat": name, "map": map, "who": who, "result": verdict, "why": why }));
         }
-        println!("story order: {} beats run a script; {checked} reach a branch that an earlier beat enables or that needs no state, {free} have no gated branch, {} out of order, {} not checked", found.len(), out_of_order.len(), not_checked.len());
-        for l in &not_checked {
-            println!("not checked: {l}");
-        }
-        assert!(out_of_order.is_empty(), "beats out of order:\n{}", out_of_order.join("\n"));
+        assert!(out_of_order.is_empty(), "beats out of order:
+{}", out_of_order.join("
+"));
         assert!(found.iter().any(|f| f.4.is_ok()), "no beat's script was found: the person lookup reads nothing");
+        let now = serde_json::to_string_pretty(&result).unwrap();
+        let path = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("story-order-result.json");
+        let committed = std::fs::read_to_string(&path).unwrap_or_default().replace("
+", "
+");
+        assert!(
+            committed.trim_end() == now.trim_end(),
+            "story-order-result.json is not what FireRed's scripts give now (a beat is newly not checked, out of order, or needs something else). Replace the file with exactly this:
+{now}
+"
+        );
     }
 }
