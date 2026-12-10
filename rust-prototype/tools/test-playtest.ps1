@@ -690,17 +690,24 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     # The exe's build is a commit of a worktree; the recipes it carries are that commit's (the worktree's file moved on after it: not read).
     $pfDir = Join-Path $top 'pf-playtest'
     $pfWt = Join-Path $top 'pf-wt'; $pfAssets = Join-Path $top 'pf-assets'; $pfData = Join-Path $top 'pf-data'; $pfNoData = Join-Path $top 'pf-no-data'
-    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
-    $pfRecipes = Join-Path $pfWt 'installer\recipes.json'
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer\recipes\g1'), (Join-Path $pfWt 'tools'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
+    # D-1039: the table is the join of installer\recipes at the exe's commit (that commit's own tools\join_recipes.py): row files, no joined file.
+    $pfRows = Join-Path $pfWt 'installer\recipes'
+    '{"_comment":"fixture","groups":["g1"]}' | Set-Content -Encoding ascii (Join-Path $pfRows '_order.json')
+    '{"group":"g1","folder":"assets/grp"}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\_group.json')
+    '{"id":"r1","was":1,"at":0}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r1.json')
+    '{"id":"r2","was":2,"gains":"GAINS-TWO","at":1}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r2.json')
+    '{"id":"r3","was":3,"at":2}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r3.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\join_recipes.py') -Destination (Join-Path $pfWt 'tools\join_recipes.py')
     '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
     $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
     & git -C $pfWt init -q
-    & git -C $pfWt add installer/recipes.json rust-prototype/playtest-route.json
+    & git -C $pfWt add installer/recipes tools/join_recipes.py rust-prototype/playtest-route.json
     & git @pfGit commit -q -m 'the build'
     $pfSha = (& git -C $pfWt rev-parse HEAD).Trim()
     # After the build: the worktree's table gains a row the exe does not carry.
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3},{"id":"r4","was":4,"gains":"GAINS-FOUR"}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    '{"id":"r4","was":4,"gains":"GAINS-FOUR","at":3}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json')
+    & git -C $pfWt add installer/recipes/g1/r4.json
     # The map data the runner reads is FR3D_GAME_DATA's (the worktree has no checked-in data at all).
     '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfData 'world.json')
     $pfNote = Join-Path $pfAssets 'assets\grp\import.json'
@@ -726,11 +733,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode4 = $LASTEXITCODE
     Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
     # A check that runs no game names the code it ran on: the worktree's own clean commit (never an exe's stamp, never 'no-exe'); uncommitted changes are refused.
-    # The worktree's recipes.json was changed after the build commit above: it is dirty here.
-    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'recipes\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
+    # The worktree's row file r4.json was added (staged) after the build commit above: it is dirty here.
+    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'r4\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
     $pfRow4 = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
     Check (-not $pfRow4 -or "$($pfRow4.commit)" -ne 'no-exe') "the refused check wrote no 'no-exe' commit on its row"
-    & git -C $pfWt add installer/recipes.json
     & git @pfGit commit -q -m 'the recipes moved on'
     $pfHead = (& git -C $pfWt rev-parse HEAD).Trim()
     $null = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -741,10 +747,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     New-Item -ItemType Directory -Force $pfOpen | Out-Null
     $pfRecPath = Join-Path $pfOpen 'BUG-0pf0c090.json'
     '{"id":"BUG-0pf0c090","leg":"C09","kind":"check-failed","signature":"check|C09|the made models measured","count":1,"commit":"' + $pfHead + '","text":"planted"}' | Set-Content -Encoding ascii $pfRecPath
-    Add-Content -Encoding ascii (Join-Path $pfWt 'installer/recipes.json') ' '
+    Add-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json') ' '
     $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
-    & git -C $pfWt checkout -q -- installer/recipes.json
+    & git -C $pfWt checkout -q -- installer/recipes/g1/r4.json
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
     $pfProveNoCode = $LASTEXITCODE
     # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
