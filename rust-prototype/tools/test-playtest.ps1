@@ -15,7 +15,7 @@ $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
 $wt = Join-Path $top 'wt'
 $tools = Join-Path $wt 'rust-prototype\tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
+foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'run-keep.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
 $playtest = Join-Path $tools 'playtest.ps1'
 @'
 { "legs": [

@@ -6,7 +6,8 @@
 # The stamp is never worked out from a worktree, typed or compared after the run: the exe says which build it is,
 # and the runner writes that into the result ("build_stamp"): the exe is copied in, the worktree's own data/
 # and shaders/ are linked or copied in, the imported pictures, models and music are linked from -Assets.
-# Folders of this worktree's earlier builds are removed. The result is only ever read from this folder.
+# Folders of this worktree's earlier builds are removed (tools/run-keep.ps1). The result is only ever read from this folder.
+# A FAILED run's logs and result are also copied to runs-failed/<build>-<stamp> beside runs/, which no run removes; the error says where.
 #
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
@@ -55,6 +56,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'run-keep.ps1')
 
 # A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
 # game at its first picture (it keeps one preference per program path for the signed-in user), and that
@@ -198,10 +200,7 @@ if ($InPlace) {
         if (!$RunDir) {
             # Housekeeping: it never fails a run. rmdir removes a link to data or assets as a link (it does
             # not go into the folder the link points to); a folder still in use stays for the next run.
-            foreach ($old in @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $buildName })) {
-                try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
-            }
-            $global:LASTEXITCODE = 0
+            Remove-EarlierBuilds $runs $buildName
         }
         $want = Get-Item $Exe
         $have = Get-Item $copy -ErrorAction SilentlyContinue
@@ -372,12 +371,18 @@ if ($fail) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
         Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
     }
+    # The same files (and the game's crash log) where the next build's run does not remove them: named by build and stamp.
+    $keptAlso = ''
+    if (!$InPlace) {
+        $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) (Join-Path $root 'runs-failed') $buildName $stamp $Name
+        $keptAlso = "; and in $keepDir"
+    }
     # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
     # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a
     # failed assertion): that is a FAILED run, its log kept.
     $memory = ((Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $commitAtEnd -lt 2
     $said = if ($memory) { 'OUT OF MEMORY, not a result' } else { 'failed' }
-    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir)"
+    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir$keptAlso)"
 }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result

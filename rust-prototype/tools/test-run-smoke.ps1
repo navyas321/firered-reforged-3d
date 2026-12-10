@@ -225,6 +225,33 @@ Remove-Item $mine -Force
         Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
+    # Row failed-run-files-kept-across-builds: a run of a second build removes the first build's run folder, but what the first build's
+    # FAILED run kept stays where it was copied (runs-failed beside runs), named by build and stamp, and the runner's error says where.
+    . (Join-Path $PSScriptRoot 'run-keep.ps1')
+    $runsT = Join-Path $top 'runs-keep'
+    $keepT = Join-Path $top 'runs-failed-keep'
+    $buildA = 'aaaaaaaaaaaa'
+    $buildB = 'bbbbbbbbbbbb'
+    $aDir = Join-Path $runsT $buildA
+    New-Item -ItemType Directory -Force $aDir | Out-Null
+    Set-Content -Encoding ascii (Join-Path $aDir 'smoke-errors.log') 'the graphics device was lost: first build'
+    Set-Content -Encoding ascii (Join-Path $aDir 'crash-log.txt') 'crash entry of the first build'
+    $keptA = Save-FailedRun @((Join-Path $aDir 'smoke-errors.log'), (Join-Path $aDir 'crash-log.txt'), (Join-Path $aDir 'no-such-file.log'), $null) $keepT $buildA '20261210-100559' ''
+    $bDir = Join-Path $runsT $buildB
+    New-Item -ItemType Directory -Force $bDir | Out-Null
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = (Split-Path $keptA -Leaf) -eq "$buildA-20261210-100559" -and -not (Test-Path $aDir) -and (Test-Path $bDir) -and
+        (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -match 'first build' -and (Test-Path (Join-Path $keptA 'crash-log.txt')) -and
+        -not (Test-Path (Join-Path $keptA 'no-such-file.log'))
+    # A second failure (another build, and a named run) lands beside the first, never over it.
+    $keptB = Save-FailedRun @() $keepT $buildB '20261210-110000' 'shots'
+    $keepOk = $keepOk -and (Test-Path (Join-Path $keptA 'smoke-errors.log')) -and (Split-Path $keptB -Leaf) -eq "$buildB-20261210-110000-shots"
+    # run-smoke.ps1 itself copies a failed run there and says so in its error, and leaves the removal to the helper.
+    $runnerText = Get-Content -Raw $runner
+    $wired = $runnerText -match 'Save-FailedRun @\(' -and $runnerText -match 'kept: \*\.failed-\$stamp\.\* in \$dir\$keptAlso' -and $runnerText -match 'Remove-EarlierBuilds \$runs \$buildName'
+    Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired" }))
+    if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
+    if (-not $wired) { $wrong += 'run-smoke.ps1 does not copy a failed run to runs-failed and name it in its error' }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top
