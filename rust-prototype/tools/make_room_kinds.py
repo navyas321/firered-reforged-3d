@@ -1,14 +1,18 @@
 """Make the kind table of FireRed's room metatiles (design ROOMS-furniture-analysis.md FA-5) as data.
 
-usage: python tools/make_room_kinds.py <names.txt> <pokefirered root> [<out json>]
+usage: python tools/make_room_kinds.py [<pokefirered root> [<out json>]]
 
-<names.txt> is the planning session's list of every furniture or fixture metatile named by eye
-(research/furniture-work/names.txt: "Tileset | ids | kind | note"); <pokefirered root> is the decompilation,
-read only for how many metatiles each tileset has (so the table names only metatiles that exist, test 7).
+The input is tools/room-kinds-names.txt, in this repo: every furniture or fixture metatile named, one line each
+("Tileset | ids | kind | note"). It began as the planning session's list made by eye (research/furniture-work/names.txt);
+every row edited into room-kinds.json by hand since (RC-27 on, 0.17.3 rooms-near, the Sevii rooms by rule) is a line there
+now, so a new table is made from the repo alone and loses none of them. To change a row, change its line and make the table
+again; tools/test_room_kinds_generator.py fails when room-kinds.json is not what this makes.
+<pokefirered root> (default reference/pokefirered) is the decompilation, read only for how many metatiles each tileset
+has (so the table names only metatiles that exist, test 7).
 Writes rust-prototype/room-kinds.json: the tilesets of the released stretch's rooms with their metatile
-counts, one row per line of names.txt for those tilesets, and per kind what it is (structure, a thing hung
+counts, one row per line of the names file for those tilesets, and per kind what it is (structure, a thing hung
 on the wall, furniture; whether one stands on it; the words of Let's Go's pieces that can stand for it).
-Stdlib only. The game and the room importer read the JSON, never names.txt.
+Stdlib only. The game and the room importer read the JSON, never the names file.
 """
 import json
 import os
@@ -16,12 +20,16 @@ import re
 import sys
 
 # The released stretch (FA-15): the indoor maps of these places.
-RELEASED = ("PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
+RELEASED = ("PowerPlant", "PalletTown_", "ViridianCity_", "PewterCity_", "Route2_", "Route4_", "Route22_", "CeruleanCity_", "Route25_",
             "VermilionCity_", "Route5_", "Route6_", "Route11_", "UndergroundPath_", "SSAnne_", "PokemonTower_", "RocketHideout_",
             "IndigoPlateau_", "PokemonLeague_",
             "SaffronCity_", "LavenderTown_", "CeladonCity_", "FuchsiaCity_", "CinnabarIsland_", "Route7_", "Route8_", "Route10_", "Route12_",
-            "Route15_", "Route16_", "Route18_", "SilphCo_", "PokemonMansion_")
+            "Route15_", "Route16_", "Route18_", "SilphCo_", "PokemonMansion_",
+            # 0.19.0 (Sevii by rule): the Trainer Tower and the nine harbours, whose tilesets the table already holds.
+            "TrainerTower_", "OneIsland_Harbor", "TwoIsland_Harbor", "ThreeIsland_Harbor", "FourIsland_Harbor", "FiveIsland_Harbor",
+            "SixIsland_Harbor", "SevenIsland_Harbor", "BirthIsland_Harbor", "NavelRock_Harbor")
 PRIMARY_COUNT = 0x280
+NAMES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "room-kinds-names.txt")
 
 # What each kind is. "structure": built from the grid (walls, floor, ways through); "wall": hung flat on
 # the wall it is drawn on, blocking nothing of its own; "piece": a thing standing on its cells. "stand":
@@ -70,9 +78,15 @@ HEAD = {"TV": 1.75}
 # RC-20: a table is a table. Outside a house a table takes no piece under a cloth (the kotatsu, which reads as a bed).
 PLAIN = {"table": ["house"]}
 # RC-19 (i): kinds that repeat are laid as N whole pieces side by side where their cells are longer than one piece.
-REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone"}
+# rooms-kanto-rest: a rock too (the Power Plant's boulders, one Strength boulder a cell). A tree does not: Let's Go's own gym
+# hedge (t007gym01 tree05) gives no one-cell bush (its lumps are about 1.25 by 1.64 cells), so a repeating tree took another
+# building's potted plant on its shelf and laid rows of shelves (the 12-09 read).
+REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone", "rock"}
+# rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
+# room's own model: the rock is the Strength boulder.
+KIT = {"rock": ["buildmodel/kairiki_rock"]}
 # RC-15: rugs and the chairs at a table are pieces like any other, though FireRed lets one walk on them (plain cells,
-# so names.txt, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
+# so the names file, which lists fixture cells only, has none). Named by the rooms helper from FireRed's own room pictures
 # (research/furniture-work/rooms/PalletTown_PlayersHouse_1F.png and _2F.png), for the planning session to confirm.
 WALKABLE = [
     ("Building", [0x043, 0x044, 0x045, 0x046, 0x053, 0x056, 0x05b, 0x05c, 0x05e], "rug",
@@ -108,7 +122,7 @@ HIDEOUT_UNCLEAR = {("SilphCo", (0x28a, 0x292)): "vent", ("SilphCo", (0x2b8, 0x2b
 
 # 0.17.2: the Hideout's barrier (B1F and B4F): the maps' own scripts set these four metatiles, with collision, while it is shut
 # (RocketHideout_B1F_EventScript_SetBarrier), so the plan holds them from the first frame. Named as Let's Go's "shutter", the part both
-# floors already have; no line of names.txt names them.
+# floors already have; no line of the names file names them.
 HIDEOUT_BARRIER = [("SilphCo", [0x2ce, 0x2cf, 0x2d6, 0x2d7], "shutter",
                     "0.17.2: the Hideout's barrier while shut (set by the map's script with collision), drawn as Let's Go's shutter")]
 
@@ -160,6 +174,7 @@ def read_names(path):
 
 
 def make(names, root):
+    """names: the path of the names file."""
     sets = decomp_tilesets(root)
     used = released_tilesets(root)
     tilesets = {}
@@ -194,7 +209,7 @@ def make(names, root):
             seen[(folder, 0x29f)] = "picture"
             ids = [i for i in ids if i != 0x29f]
         for i in ids:
-            # A metatile named twice keeps its first name (names.txt is read top to bottom).
+            # A metatile named twice keeps its first name (the names file is read top to bottom).
             seen.setdefault((folder, i), kind)
         ids = [i for i in ids if seen[(folder, i)] == kind]
         if ids:
@@ -220,6 +235,8 @@ def make(names, root):
         kinds[kind]["head"] = top
     for kind, rooms in PLAIN.items():
         kinds[kind]["plain"] = rooms
+    for kind, pieces in KIT.items():
+        kinds[kind]["kit"] = pieces
     for kind in REPEAT:
         kinds[kind]["repeat"] = True
     # RC-28: Let's Go's Vermilion Gym has no beam (its barrier is an effect): the importer makes the piece by rule, a beam on each
@@ -274,8 +291,8 @@ def make(names, root):
     missing = sorted({r["kind"] for r in rows} - set(kinds))
     return {
         "_comment": "FA-5: what each FireRed room metatile is (kind; a piece is the touching cells of one kind on a map; its front is toward the cell it is used from, the room builder's rule). Made by tools/make_room_kinds.py from the planning "
-                    "session's names (research/furniture-work/names.txt) for the tilesets of the released stretch; "
-                    "do not edit by hand, change names.txt and make it again. 'unclear' rows stop their room's import.",
+                    "names (tools/room-kinds-names.txt) for the tilesets of the released stretch; "
+                    "do not edit by hand, change that file and make it again (tools/make_room_kinds.py). 'unclear' rows stop their room's import.",
         "tilesets": tilesets,
         "kinds": kinds,
         "rows": rows,
@@ -284,10 +301,10 @@ def make(names, root):
 
 
 def main(argv):
-    if len(argv) < 2:
-        raise SystemExit(__doc__)
-    out = argv[2] if len(argv) > 2 else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "room-kinds.json")
-    table = make(argv[0], argv[1])
+    proto = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = argv[0] if argv else os.path.join(proto, "reference", "pokefirered")
+    out = argv[1] if len(argv) > 1 else os.path.join(proto, "room-kinds.json")
+    table = make(NAMES, root)
     if table["unknown_kinds"]:
         raise SystemExit("kinds with no class: %s" % table["unknown_kinds"])
     del table["unknown_kinds"]

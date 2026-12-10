@@ -5,13 +5,16 @@ usage: python -I tools/test_import_easy_chat.py   (needs data/easy_chat.json, da
 """
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 REF = ROOT / 'reference' / 'pokefirered'
-ec = json.loads((ROOT / 'data/easy_chat.json').read_text(encoding='utf-8'))
-tower = json.loads((ROOT / 'data/trainer_tower.json').read_text(encoding='utf-8'))
+ec = json.loads(Path(game_data.data_file('easy_chat.json', ROOT)).read_text(encoding='utf-8'))
+tower = json.loads(Path(game_data.data_file('trainer_tower.json', ROOT)).read_text(encoding='utf-8'))
 
 
 def speech_words():

@@ -1,0 +1,7 @@
+{
+  "id": "saffron-16-10-tree-fill",
+  "areas": "all",
+  "changes": "A tree or rock that fills a blocked cell is dropped when its own crown covers a cell one walks on, judged by the triangles that fill drew and not by the nearest fill cell: the fill whose crown covers the cell goes, and no neighbour that never touched it",
+  "gains": "no tree crown left over a path where a neighbouring fill was dropped instead (Saffron City)",
+  "at": 58
+}

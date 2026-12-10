@@ -1,0 +1,8 @@
+{
+  "id": "letsgo_scenery-22",
+  "was": 22,
+  "areas": "all",
+  "changes": "Every blocked tile showing what blocks it on each side you walk up to it: undergrowth or Let's Go's own things where a tree row, a rock or a wall stopped short of the edge",
+  "gains": "every blocked tile outdoors showing what blocks it, so no invisible walls",
+  "at": 21
+}
