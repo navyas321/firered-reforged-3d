@@ -344,9 +344,9 @@ def fit(e, quarter, want):
 # recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
 # before (pinned or not) keeps its nearest pick as shipped, until stills of the six changes it would make are looked at (find
 # rooms-drawn-piece-first-changes-six-shipped-picks).
-# rooms-drawn-piece-first-changes-six-ship: the stills' answer for the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF): six of the seven pieces it moves are right, a
+# rooms-drawn-piece-first-changes-six-ship: the stills' answer for the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF): seven of the eight pieces it moves are right, a
 # piece drawn at its own size in place of one scaled to nothing (Game Corner's slot machine, Silph Co's 1F fountain and plant, 3F plant, 4F boxes, 8F
-# computer, 2F plant: seven pieces in six rooms: the six rooms are the list below, the 2F stairs are the seventh); the 2F stairs turning into the flat kaidan_frame1 is not, a frame is no way up. So the rule takes a way up only when it is one
+# computer, 2F plant: seven pieces in six rooms: the six rooms are the list below, the 2F stairs are the eighth change); the 2F stairs turning into the flat kaidan_frame1 is not, a frame is no way up. So the rule takes a way up only when it is one
 # (`way_ok`, the 0.17.2 test: it reaches the height it leads to and its body stands over half its cells), and these rooms take the rule too.
 _RULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))
 DRAWN_FIRST = tuple(_RULES["drawn_first"])
