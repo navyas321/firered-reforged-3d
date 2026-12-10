@@ -2812,7 +2812,8 @@ pub(super) fn draw(
             let command = screen.battle.double && screen.integrated && director.choosing() && screen.double_question(ui, n(Gb::East), n(Gb::South)).as_deref() == Some(p.as_str());
             // "Forget which move?" stands alone too: the lines before it ("... can't learn more than four moves.") are said.
             let command = command || (learning.is_some() && moving.is_none() && stats_none && forget_alone.as_deref() == Some(p.as_str()));
-            // The bag's question stands alone too: the line before it ("What will the old man do?") goes when the bag opens.
+            // The bag's question stands alone too: the line before it ("What will the old man do?") goes when the bag opens (one message at a
+            // time in the window: battle_message.c BattlePutTextOnWindow clears it, as for the line above).
             let command = command || (bagging.is_some() && bag_alone.as_deref() == Some(p.as_str()));
             text.0 = prompt_in_box(&text.0, p, command);
         }
@@ -4703,8 +4704,12 @@ mod tests {
         assert_eq!(super::prompt_in_box(asked, "Who will you send in?", false), format!("{asked}\nWho will you send in?"), "other prompts still go under the line");
         let pad = super::super::gamepad::Pad::default();
         let keys = super::bag_help(false, &pad);
-        assert!(keys.contains("Pocket") && keys.contains("Use") && keys.contains("Back"), "{keys}");
-        assert!(!bag.contains("Space") && !bag.contains("Pocket"), "no keys in the question");
+        assert_eq!(keys, "1-6, or up/down + Space: Use   Left/Right: Pocket   Shift: Back", "the keyboard's keys, as the third line had them");
+        assert_eq!(
+            super::bag_help(true, &pad),
+            "D-pad up/down + A: Use   D-pad left/right: Pocket   B: Back",
+            "the pad's keys (Xbox names)"
+        );
     }
 
     /// look-c04-lesson-trade-evolution: the bottom hint bar stands over the rows of buttons, so each row that can be up with it is lifted above it:
