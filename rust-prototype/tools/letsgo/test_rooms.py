@@ -840,6 +840,14 @@ class DrawnFirst(unittest.TestCase):
         self.assertFalse(R.is_drawn_first("SilphCo_2F", False, True))
         # a room that takes neither list keeps its nearest pick as shipped
         self.assertFalse(R.is_drawn_first("Route1_Somewhere", True, True))
+        # and the importer's own way-up test refuses a flat frame (0.05 of a cell deep: under the height stairs lead to, STAIRS_REACH): the
+        # made piece's extent is what way_up_whole reads
+        made = R.made
+        R.made = lambda mdl, bones, stairs: ([], ((0.0, R.UNIT), (0.0, 0.05 * R.UNIT), (0.0, R.UNIT)), 0, None)
+        try:
+            self.assertFalse(R.way_up_whole(None, 0, "stairs up", (1, 1), "south", {(0, 0)}))
+        finally:
+            R.made = made
 
 
 class RoomWater(unittest.TestCase):
