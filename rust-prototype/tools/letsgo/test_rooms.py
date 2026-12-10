@@ -709,6 +709,32 @@ class Rules(unittest.TestCase):
         sx, sz, fits, nw, nd = R.repeat_squeeze(([0, 380], [0, 100], [0, 90]), 0, (0.92, 0.92))
         self.assertEqual((round(sx, 3), fits, nw, nd), (0.242, False, 1, 1))
 
+    def test_d956_a_flight_is_a_way_down_when_it_descends_more_than_it_rises(self):
+        import import_letsgo_rooms as R
+        ext = lambda lo, hi: ((0, 100), (lo, hi), (0, 100))
+        # The two flights of the four entrances, with the extents Let's Go's models give them (read from the files with the importer's Model):
+        # r005u0101's own stairs_r005u0101 spans y -590.0 to 55.2 (it sinks below the floor, its rim stands 55.2 above it): a way DOWN, which
+        # the old rule (a way down only when the highest point is 5.0 or less) called a way up and passed over for a hand row;
+        self.assertEqual(R.flight_way(ext(-590.0, 55.2)), "down")
+        # and the ship's B1F flight stairs01_t006r0305 (the piece the hand rows forced) spans 0.0 to 280.9: a way UP.
+        self.assertEqual(R.flight_way(ext(0.0, 280.9)), "up")
+        # the mirror of each (a flight that rises 590 and sinks 55.2, one that sinks 280.9 and rises nothing).
+        self.assertEqual(R.flight_way(ext(-55.2, 590.0)), "up")
+        self.assertEqual(R.flight_way(ext(-280.9, 0.0)), "down")
+        # a flight that descends and rises the same is neither (named by the caller, never guessed).
+        self.assertIsNone(R.flight_way(ext(-100, 100)))
+        self.assertIsNone(R.flight_way(ext(0, 0)))
+        # stairs_entry turns the side one steps on from to face south by the same rule: a flight as made (triangles by their corners), rising
+        # toward +z (low edge at -z) is stepped on from -z (a half turn), one sinking toward -z (a way down, high edge at +z) from +z; a flight with
+        # no way stops by name.
+        tri = lambda pts: (0, [0, 1, 2], (pts,))
+        rise = [tri([(0, 0, 0), (100, 0, 0), (0, 300, 100)]), tri([(100, 0, 0), (100, 300, 100), (0, 300, 100)])]
+        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (0, 300), (0, 100))), 2)
+        sink = [tri([(0, -590, 0), (100, -590, 0), (0, 55, 100)]), tri([(100, -590, 0), (100, 55, 100), (0, 55, 100)])]
+        self.assertEqual(R.stairs_entry(None, sink, ((0, 100), (-590, 55), (0, 100))), 0)
+        with self.assertRaises(ValueError):
+            R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)))
+
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
         # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
