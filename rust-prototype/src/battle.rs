@@ -6251,9 +6251,8 @@ pub(crate) mod tests {
     #[test]
     fn every_battle_line_firered_has_is_said_by_its_id() {
         const WITHOUT_ID: usize = 6;
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
-        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
+        let mut files: Vec<_> = ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(d)).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect();
         files.sort();
         for path in files {
             let text = std::fs::read_to_string(&path).unwrap();
@@ -6353,7 +6352,7 @@ pub(crate) mod tests {
         .map(|p| p.concat())
         .collect();
         let mut found = Vec::new();
-        for entry in std::fs::read_dir("src").unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(d).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
