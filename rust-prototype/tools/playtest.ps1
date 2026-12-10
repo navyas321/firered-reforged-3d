@@ -1512,6 +1512,17 @@ function Write-ReadList {
     Save-Json $listPath @($rows) 6
     Say "read-list: $(@($rows).Count) pictures ($(@($rows | Where-Object { -not $_.read }).Count) not read yet) in $listPath"
 }
+# The first life sign of the game a started job runs: its run folder holds a story-progress.json written after the job began (the same signal as
+# run-smoke's -ClockFromFile), or the job has ended without one (a game that died first leaves the wait; the job's own result says why). The wait has
+# no time limit: it is bounded by the job, which ends when its game does. Returns $true for a life sign, $false for a job that ended without one.
+function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
+    $life = Join-Path $Dir 'story-progress.json'
+    while ($true) {
+        if ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) { return $true }
+        if ($Job.State -ne 'Running') { return ((Test-Path -LiteralPath $life) -and (Get-Item -LiteralPath $life).LastWriteTimeUtc -ge $Since.ToUniversalTime()) }
+        $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
+    }
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
@@ -1547,8 +1558,11 @@ function Invoke-Round {
                 $pm = @(Get-BuildMissesOnce ([pscustomobject]@{ exe = "$($j.exe)"; wt = "$($j.wt)"; assets = "$($j.assets)"; who = "$($j.run_id)'s build"; why = '' }))
                 if ($pm.Count) { $refused += [pscustomobject]@{ job = $j; why = "preflight: $($pm -join '; ')" }; continue }
                 if ($i -gt 0) {
-                    Start-Sleep -Seconds 8
-                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 1 }
+                    # The first game holds its memory only once it lives: this job starts, and its free-memory check runs, after the first game's first
+                    # life sign (no pause by the clock, no waiting preflight). The check refuses this job by name when the memory is not there.
+                    $prev = $started[$started.Count - 1]
+                    [void](Wait-FirstLifeSign $prev.job "$($prev.spec.dir)" $prev.since)
+                    if ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) { Assert-PcPreflight -Path $PT -WaitMinutes 0 }
                 } elseif ($hold.Owned -and -not $env:FR3D_PLAYTEST_STANDIN) {
                     Assert-PcPreflight -Path $PT -Files @($j.exe, (Join-Path "$($j.assets)" 'assets'))
                 }
@@ -1560,8 +1574,9 @@ function Invoke-Round {
                 }
                 $specFile = Join-Path (Join-Path $PT '.tmp') ("spec-{0}.json" -f ($j.name))
                 Save-Json $specFile $specObj 6
+                $since = Get-Date
                 $job = Start-Job -ScriptBlock { param($self, $spec) & $self -RunOne -Spec $spec } -ArgumentList $PSCommandPath, $specFile
-                $started += [pscustomobject]@{ job = $job; spec = $j }
+                $started += [pscustomobject]@{ job = $job; spec = $j; since = $since }
                 $i++
             } catch {
                 $refused += [pscustomobject]@{ job = $j; why = "$($_.Exception.Message)" }

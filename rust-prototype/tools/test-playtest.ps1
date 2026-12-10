@@ -785,5 +785,31 @@ $rsText = Get-Content -Raw (Join-Path $PSScriptRoot 'run-smoke.ps1')
 Check ($ptText -notmatch 'WaitOne\((?!\s*0?\s*\))' -and $rsText -notmatch 'WaitOne\((?!\s*0?\s*\))') 'no mutex is waited for with a time limit'
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
+# row playtest-gate-held-until-first-life-sign: a round starts its second job only after the first game's first life sign (story-progress.json written
+# after the job began), not after a pause by the clock. The real function is read out of playtest.ps1 and run on made jobs: it returns at the life sign
+# while the job still runs; a file older than the job's start is no sign; a job that ends without a sign leaves the wait with false.
+$lsm = [regex]::Match($smSrc, '(?ms)^function Wait-FirstLifeSign ?[\(\{].*?^\}')
+if (-not $lsm.Success) { throw 'function Wait-FirstLifeSign not found in playtest.ps1' }
+. ([scriptblock]::Create($lsm.Value))
+$lsDir = Join-Path $top 'life-sign'
+New-Item -ItemType Directory -Force $lsDir | Out-Null
+$lsFile = Join-Path $lsDir 'story-progress.json'
+[IO.File]::WriteAllText($lsFile, '{"beat":"old"}', (New-Object Text.UTF8Encoding($false)))
+(Get-Item $lsFile).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+$lsSince = Get-Date
+$lsJob = Start-Job -ScriptBlock { param($f) Start-Sleep -Seconds 2; [IO.File]::WriteAllText($f, '{"beat":"new"}'); Start-Sleep -Seconds 30 } -ArgumentList $lsFile   # fg-wait-ok: a made job, stopped below
+$lsGot = Wait-FirstLifeSign $lsJob $lsDir $lsSince
+Check ($lsGot -eq $true -and $lsJob.State -eq 'Running' -and (Get-Content -Raw $lsFile) -match 'new') 'life sign: the wait returns at the first life sign written after the job began, with the job still running (the old file was no sign)'
+Stop-Job $lsJob; Remove-Job $lsJob -Force
+(Get-Item $lsFile).LastWriteTimeUtc = [datetime]::UtcNow.AddMinutes(-5)
+$lsSince2 = Get-Date
+$lsJob2 = Start-Job -ScriptBlock { Start-Sleep -Seconds 1 }   # fg-wait-ok: a made job that ends by itself
+$lsGot2 = Wait-FirstLifeSign $lsJob2 $lsDir $lsSince2
+Check ($lsGot2 -eq $false -and $lsJob2.State -ne 'Running') 'life sign: a job that ends without a life sign leaves the wait with false, an older file is no sign'
+Remove-Job $lsJob2 -Force
+$lsSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+Check ($lsSrc -notmatch 'Start-Sleep -Seconds 8' -and $lsSrc -notmatch 'Assert-PcPreflight -Path \$PT -WaitMinutes 1') 'life sign: the 8 s pause and the one-minute preflight between job starts are gone'
+Check ($lsSrc -match 'Wait-FirstLifeSign \$prev\.job') 'life sign: the round waits for the first job''s life sign before it starts the next'
+
 # The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
 exit 0
