@@ -754,7 +754,11 @@ mod tests {
         f.loads = 0;
         let v = verdict(&f);
         assert!(v.failures.iter().any(|l| l.contains("ended at 8.0 of 120 minutes")), "{:?}", v.failures);
-        assert!(v.failures.iter().any(|l| l.contains("no memory row after minute 10")), "{:?}", v.failures);
+        assert!(v.failures.iter().any(|l| l.contains("no memory row at minute 10")), "{:?}", v.failures);
+        // Cut at exactly minute 10: the baseline is there, nothing after it to compare.
+        f.played_seconds = 600.;
+        f.samples = (1..=10).map(|m| Sample { minute: m, working_mb: 1500., private_mb: 1400. }).collect();
+        assert!(verdict(&f).failures.iter().any(|l| l.contains("no memory row after minute 10")), "{:?}", verdict(&f).failures);
         assert!(!v.failures.iter().any(|l| l.contains("saves in")), "no full 10 minutes were played: {:?}", v.failures);
     }
 
