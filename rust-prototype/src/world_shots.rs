@@ -91,6 +91,56 @@ pub(super) struct WorldShots {
     probe: bool,
     /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
     failed: bool,
+    /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
+    /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
+    last_waiting: Vec<String>,
+}
+
+/// Everything a placed shot's picture waits on, as `drive` reads it.
+struct ShotWait<'a> {
+    map: &'a str,
+    /// The scenery verdict's map and whether it says drawn, with what it still waits for (`SceneryLoaded::waiting`).
+    verdict_map: &'a str,
+    scenery_loaded: bool,
+    scenery: &'a [String],
+    /// A shot entered through a warp: its fade has not lifted.
+    fade_pending: bool,
+    cut: bool,
+    people: usize,
+    since: f32,
+    wait: f32,
+    taken: bool,
+    saved: bool,
+}
+
+/// The signals a placed shot's picture still waits for, named; empty once the picture may be asked for (or, after it was asked for, saved).
+/// It is the same reading `drive` takes its picture on: a wait that does not end says here, by name, which signal it stands on.
+fn waiting_for(w: &ShotWait) -> Vec<String> {
+    let mut v = Vec::new();
+    if w.taken {
+        if !w.saved {
+            v.push("the picture was asked for and its file is not saved yet".to_string());
+        }
+        return v;
+    }
+    if w.verdict_map != w.map {
+        v.push(format!("the scenery verdict is for {}, not {}", w.verdict_map, w.map));
+    } else if !w.scenery_loaded {
+        v.push(format!("the scenery of {} is not drawn: {}", w.map, if w.scenery.is_empty() { "it names nothing".to_string() } else { w.scenery.join(", ") }));
+    }
+    if w.fade_pending {
+        v.push("the fade of the way through has not lifted".to_string());
+    }
+    if w.cut {
+        v.push("the camera cut is not taken".to_string());
+    }
+    if w.people > 0 {
+        v.push(format!("{} people's models still loading", w.people));
+    }
+    if w.since < w.wait {
+        v.push(format!("the shot's own wait of {} s", w.wait));
+    }
+    v
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -321,6 +371,7 @@ pub(super) fn drive(
             None => {}
         }
         w.wait = shot.wait.unwrap_or(0.);
+        w.last_waiting.clear();
         w.placed = true;
         w.taken = false;
         w.since = 0.;
@@ -348,11 +399,32 @@ pub(super) fn drive(
     // or not, so it never stands for them. `flat_check` then takes the picture once the render side has uploaded everything
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
-    let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
+    let fade_pending = shot.through && !(fade.count > w.fades && fade.alpha() == 0. && fade.lifted());
+    let drawn = loaded.is(&s.game.map) && !fade_pending;
     // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
     // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
-    let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
+    let people_pending = people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s);
+    let ready = drawn && !view.cut && people_pending == 0 && w.since >= w.wait;
     let file = dir.join(format!("{}.png", shot.name));
+    let waiting = waiting_for(&ShotWait {
+        map: &s.game.map,
+        verdict_map: &loaded.map,
+        scenery_loaded: loaded.loaded,
+        scenery: &loaded.waiting,
+        fade_pending,
+        cut: view.cut,
+        people: people_pending,
+        since: w.since,
+        wait: w.wait,
+        taken: w.taken,
+        saved: super::flat_check::captured(&file),
+    });
+    if waiting != w.last_waiting {
+        if !waiting.is_empty() {
+            eprintln!("world shots: {}: waiting for {}", shot.name, waiting.join("; "));
+        }
+        w.last_waiting = waiting;
+    }
     if !w.taken && ready {
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
@@ -370,6 +442,39 @@ pub(super) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
+        ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// A placed shot names every signal its picture waits on, and nothing once it may be asked for (the capture of 12-10 stood on route15
+    /// with no word); after it is asked for, only its file's saving.
+    #[test]
+    fn a_placed_shot_names_each_signal_its_picture_waits_on() {
+        let none: [String; 0] = [];
+        assert!(waiting_for(&wait_on(&none)).is_empty(), "ready: nothing waited for");
+        let mut w = wait_on(&none);
+        w.verdict_map = "route15_gate_1f";
+        assert_eq!(waiting_for(&w), ["the scenery verdict is for route15_gate_1f, not route15"]);
+        let named = ["route15_fills.glb (loading)".to_string(), "2 materials still loading".to_string()];
+        let mut w = wait_on(&named);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: route15_fills.glb (loading), 2 materials still loading"]);
+        let mut w = wait_on(&none);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: it names nothing"]);
+        let mut w = wait_on(&none);
+        (w.fade_pending, w.cut, w.people, w.since, w.wait) = (true, true, 3, 0.5, 2.);
+        assert_eq!(
+            waiting_for(&w),
+            ["the fade of the way through has not lifted", "the camera cut is not taken", "3 people's models still loading", "the shot's own wait of 2 s"]
+        );
+        let mut w = wait_on(&none);
+        (w.taken, w.cut) = (true, true);
+        assert_eq!(waiting_for(&w), ["the picture was asked for and its file is not saved yet"], "once asked for, only the saving");
+        w.saved = true;
+        assert!(waiting_for(&w).is_empty());
+    }
 
     #[test]
     fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
