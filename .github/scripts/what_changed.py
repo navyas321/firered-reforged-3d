@@ -23,12 +23,13 @@ PLAY_TEST_FILES = {'rust-prototype/playtest-route.json', 'rust-prototype/playtes
 # (master-trainers.json, data/battle_all*.json, data/trainer_tower*.json) and the importer of battle_all.
 BATTLE = (r'rust-prototype/src/(battle[a-z_]*|engine[a-z_]*|item_use|held_items|trainer_tower|master_trainers|added_(moves|species|items)|field_screen/trainer_census)\.rs$'
           r'|rust-prototype/(master-trainers\.json|data/(battle_all|trainer_tower)[^/]*\.json|tools/import_battle_all\.py)$')
-# playtest: tools/test-playtest.ps1 copies playtest.ps1, run-smoke.ps1, pc-lock.ps1, exe-stamp.ps1, tour-plan.ps1 (and run-keep.ps1 once it is on the line) and reads
-# playtest-route.json, playtest-results.json, playtest-read-faults.json and stutter_paired.py. Label 'playtest-tests' runs it for any pull request.
-PLAYTEST = r'rust-prototype/(tools/(playtest|test-playtest|run-smoke|pc-lock|exe-stamp|run-keep|tour-plan)\.ps1|tools/stutter_paired\.py|playtest-(route|results|read-faults)\.json)$'
-# tour: tools/test-tour-plan.ps1 dot-sources tour-plan.ps1, reads data/world.json made by make_data.ps1 and follows the rule of src/ride_smoke.rs; the tour's
-# own readers are tools/tour_read_*.py. Label 'tour-tests' runs it for any pull request.
-TOUR = r'rust-prototype/(tools/(tour-plan|test-tour-plan|make_data)\.ps1|tools/(test_)?tour_read_(import|list)\.py|src/ride_smoke\.rs)$'
+# importers: the step "The importers' own tests, and the checks over the data just made" (D-1059) runs for an importer (rust-prototype/tools/letsgo/**, the
+# tools/*.py importers, generators and their tests, tools/*.json tables), the data-making step (tools/make_data.ps1 and fetch-modern.ps1, fetch-reference.ps1,
+# which it runs, step.py, import_field.py, import_modern.py), the decomp data (rust-prototype/data/**, rust-prototype/*.json: rooms.json and the other
+# tables the importers read), what Setup stages for them (installer/make_payload.py, installer/recipes/**, tools/join_recipes.py), and the documents the
+# step's checks read (docs/known-faults.json, docs/needs.json, SUPPORT.md, .github/ISSUE_TEMPLATE/, .github/release/, and the README lines the tests read).
+IMPORTERS = (r'rust-prototype/(tools/letsgo/|tools/[^/]+\.(py|json)$|tools/(make_data|fetch-modern|fetch-reference)\.ps1$|data/|(?!playtest-)[^/]+\.json$)'
+             r'|installer/(make_payload\.py$|recipes/)|tools/join_recipes\.py$|docs/(known-faults|needs)\.json$|SUPPORT\.md$|\.github/(ISSUE_TEMPLATE|release)/')
 READS_README = r'include_str!\("[./]*README\.md"\)|join\("(\.\./)?README\.md"\)'
 
 
@@ -72,9 +73,12 @@ def decide(names, readme_same, labels=()):
     # (The game's own passes keep their WGSL in a const of their source file: battle_start, darkness, mosaic, versus_backdrop, weather_screen.)
     shaders = any(re.match(r'rust-prototype/(shaders/|((app|app-base)/)?Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
     battle = bool(workflow or any(re.match(BATTLE, n) for n in code))
-    playtest = bool(workflow or 'playtest-tests' in labels or any(re.match(PLAYTEST, n) for n in code))
-    tour = bool(workflow or 'tour-tests' in labels or any(re.match(TOUR, n) for n in code))
-    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders, 'battle': battle, 'playtest': playtest, 'tour': tour}
+    # The play test runner's and the map tour's tests are already limited to their own files by `tools`; a label runs them for any pull request.
+    playtest_label = 'playtest-tests' in labels
+    tour_label = 'tour-tests' in labels
+    importers = bool(workflow or readme or any(re.match(IMPORTERS, n) for n in names))
+    return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders, 'battle': battle, 'importers': importers,
+            'playtest_label': playtest_label, 'tour_label': tour_label}
 
 
 CASES = [
@@ -115,52 +119,60 @@ CASES = [
 ]
 
 
-# D-1057: the three checks that run only for their files:                  battle playtest tour
+# D-1057 / D-1059: the checks that run only for their files or labels:      battle importers playtest_label tour_label
 CASES2 = [
-    (['rust-prototype/src/free.rs'], (), (0, 0, 0)),                        # the game's other code: none of them
-    (['README.md', 'docs/PICTURES.md'], (), (0, 0, 0)),
-    (['rust-prototype/src/battle.rs'], (), (1, 0, 0)),
-    (['rust-prototype/src/battle_screen.rs'], (), (1, 0, 0)),
-    (['rust-prototype/src/engine.rs'], (), (1, 0, 0)),
-    (['rust-prototype/src/engine_items.rs'], (), (1, 0, 0)),
-    (['rust-prototype/src/field_screen/trainer_census.rs'], (), (1, 0, 0)),
-    (['rust-prototype/src/master_trainers.rs'], (), (1, 0, 0)),
-    (['rust-prototype/master-trainers.json'], (), (1, 0, 0)),
-    (['rust-prototype/data/battle_all-provenance.json'], (), (1, 0, 0)),
-    (['rust-prototype/tools/import_battle_all.py'], (), (1, 0, 0)),
-    (['rust-prototype/src/field_screen.rs'], (), (0, 0, 0)),               # not the census file
-    (['rust-prototype/tools/playtest.ps1'], (), (0, 1, 0)),
-    (['rust-prototype/tools/test-playtest.ps1'], (), (0, 1, 0)),
-    (['rust-prototype/tools/run-smoke.ps1'], (), (0, 1, 0)),
-    (['rust-prototype/tools/exe-stamp.ps1'], (), (0, 1, 0)),
-    (['rust-prototype/tools/run-keep.ps1'], (), (0, 1, 0)),
-    (['rust-prototype/playtest-route.json'], (), (0, 1, 0)),
-    (['rust-prototype/tools/tour-plan.ps1'], (), (0, 1, 1)),               # the tour's plan is copied by the play test's test and is the tour's own test
-    (['rust-prototype/tools/test-tour-plan.ps1'], (), (0, 0, 1)),
-    (['rust-prototype/tools/make_data.ps1'], (), (0, 0, 1)),
-    (['rust-prototype/src/ride_smoke.rs'], (), (0, 0, 1)),
-    (['rust-prototype/tools/tour_read_list.py'], (), (0, 0, 1)),
-    (['rust-prototype/src/free.rs'], ('playtest-tests',), (0, 1, 0)),      # a label runs its check for any change
-    (['rust-prototype/src/free.rs'], ('tour-tests',), (0, 0, 1)),
-    (['rust-prototype/src/free.rs'], ('tour-tests', 'playtest-tests', 'game-exe'), (0, 1, 1)),
-    (['rust-prototype/src/free.rs'], ('game-exe',), (0, 0, 0)),            # another label runs none
-    (['.github/workflows/build.yml'], (), (1, 1, 1)),                       # the check itself: all
-    (['.github/scripts/what_changed.py'], (), (1, 1, 1)),
+    (['rust-prototype/src/free.rs'], (), (0, 0, 0, 0)),                     # the game's other code: none of them
+    (['README.md', 'docs/PICTURES.md'], (), (0, 0, 0, 0)),
+    (['rust-prototype/src/battle.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/src/battle_screen.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/src/engine.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/src/engine_items.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/src/field_screen/trainer_census.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/src/master_trainers.rs'], (), (1, 0, 0, 0)),
+    (['rust-prototype/master-trainers.json'], (), (1, 1, 0, 0)),            # trainer data, and a table the importers read
+    (['rust-prototype/data/battle_all-provenance.json'], (), (1, 1, 0, 0)),
+    (['rust-prototype/tools/import_battle_all.py'], (), (1, 1, 0, 0)),
+    (['rust-prototype/src/field_screen.rs'], (), (0, 0, 0, 0)),             # not the census file
+    (['rust-prototype/tools/letsgo/rooms.py'], (), (0, 1, 0, 0)),           # importers
+    (['rust-prototype/tools/import_field.py'], (), (0, 1, 0, 0)),
+    (['rust-prototype/tools/test_world_objects.py'], (), (0, 1, 0, 0)),
+    (['rust-prototype/tools/walkable-sets.json'], (), (0, 1, 0, 0)),
+    (['rust-prototype/tools/make_data.ps1'], (), (0, 1, 0, 0)),             # the data-making step
+    (['rust-prototype/tools/fetch-modern.ps1'], (), (0, 1, 0, 0)),
+    (['rust-prototype/data/world-report.json'], (), (0, 1, 0, 0)),          # the decomp data
+    (['rust-prototype/rooms.json'], (), (0, 1, 0, 0)),
+    (['installer/recipes/letsgo_rooms/a-row.json'], (), (0, 1, 0, 0)),
+    (['installer/make_payload.py'], (), (0, 1, 0, 0)),
+    (['docs/known-faults.json'], (), (0, 1, 0, 0)),                         # a document the step's checks read
+    (['SUPPORT.md'], (), (0, 1, 0, 0)),
+    (['rust-prototype/playtest-route.json'], (), (0, 0, 0, 0)),             # the play test's own table is no importer's
+    (['rust-prototype/tools/playtest.ps1'], (), (0, 0, 0, 0)),              # `tools` (not these outputs) says the play test runner's tests run
+    (['rust-prototype/src/free.rs'], ('playtest-tests',), (0, 0, 1, 0)),    # a label runs its check for any change
+    (['rust-prototype/src/free.rs'], ('tour-tests',), (0, 0, 0, 1)),
+    (['rust-prototype/src/free.rs'], ('tour-tests', 'playtest-tests', 'game-exe'), (0, 0, 1, 1)),
+    (['rust-prototype/src/free.rs'], ('game-exe',), (0, 0, 0, 0)),          # another label runs none
+    (['.github/workflows/build.yml'], (), (1, 1, 0, 0)),                    # the check itself: the census and the importers' step
+    (['.github/scripts/what_changed.py'], (), (1, 1, 0, 0)),
 ]
+KEYS2 = ('battle', 'importers', 'playtest_label', 'tour_label')
 
 
 def test():
     bad = 0
     for names, same, want in CASES:
-        got = tuple(int(v) for k, v in decide(names, same).items() if k not in ('battle', 'playtest', 'tour'))
+        got = tuple(int(v) for k, v in decide(names, same).items() if k not in KEYS2)
         if got != want:
             bad += 1
             print(f'FAILED {names} (README lines as they were: {same}): {got}, expected {want}')
     for names, labels, want in CASES2:
-        got = tuple(int(decide(names, True, labels)[k]) for k in ('battle', 'playtest', 'tour'))
+        got = tuple(int(decide(names, True, labels)[k]) for k in KEYS2)
         if got != want:
             bad += 1
-            print(f'FAILED {names} (labels {labels}): battle, playtest, tour {got}, expected {want}')
+            print(f'FAILED {names} (labels {labels}): {KEYS2} {got}, expected {want}')
+    # a README line the tests read runs the importers' step too (its README checks are in it)
+    if not decide(['README.md'], False)['importers'] or decide(['README.md'], True)['importers']:
+        bad += 1
+        print('FAILED the README lines the importers step reads')
     a = '# T\n\nx\n\nwords\n\n| Area | State |\n|---|---|\n| A | Done |\n\nmore\n'
     for edit, same in ((a.replace('words', 'other words'), True), (a.replace('Done', 'Not done'), False), (a.replace('# T', '# U'), False)):
         if (checked_lines(a) == checked_lines(edit)) != same:

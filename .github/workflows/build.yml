@@ -28,7 +28,7 @@ name: Build
 #   what Setup ships or is made by (importers, data, shaders, Cargo files, make_payload, VERSION)   the whole Setup file
 #   the smoke runner or the machine lock             their tests as well
 #   the battle engine or its data                    the trainer census as well (D-1057; other changes skip it)
-#   play test files, or the label playtest-tests     the play test runner's tests;  the tour's files, or the label tour-tests:  the map tour's tests
+#   importer, data-making or decomp-data files      the importers' own tests and data checks as well (D-1059); the labels playtest-tests and tour-tests run the play test runner's and the tour's tests
 #   this workflow or its scripts                     everything
 # A release pull request, a tag, a push to main and a run by hand run everything in the full release build (a push to next/** is lean).
 
@@ -70,8 +70,9 @@ jobs:
       tools: ${{ steps.decide.outputs.tools }}
       shaders: ${{ steps.decide.outputs.shaders }}
       battle: ${{ steps.decide.outputs.battle }}
-      playtest: ${{ steps.decide.outputs.playtest }}
-      tour: ${{ steps.decide.outputs.tour }}
+      importers: ${{ steps.decide.outputs.importers }}
+      playtest_label: ${{ steps.decide.outputs.playtest_label }}
+      tour_label: ${{ steps.decide.outputs.tour_label }}
       reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
     steps:
       - uses: actions/checkout@v7
@@ -368,11 +369,13 @@ jobs:
           # when it touches a shader or a Cargo file of the game (what_changed.py); every other build (a release pull request, a tag, a push to main, a run
           # by hand) runs it. A push to next/** is lean and runs no test.
           $shaders = (-not $everyday) -or ('${{ needs.decide.outputs.shaders }}' -ne 'false')
-          # D-1057: the trainer census, the play test runner's tests and the map tour's tests: an everyday pull request runs each only when its files change
-          # (what_changed.py names them; the labels playtest-tests and tour-tests add the last two); every other build runs them.
+          # D-1057, D-1059: the trainer census and the importers' tests: an everyday pull request runs each only when its files change (what_changed.py names
+          # them); every other build runs them. The play test runner's and the map tour's tests are limited by `tools` already; the labels playtest-tests and
+          # tour-tests run them for any pull request.
           $battle = (-not $everyday) -or ('${{ needs.decide.outputs.battle }}' -ne 'false')
-          $playtest = (-not $everyday) -or ('${{ needs.decide.outputs.playtest }}' -ne 'false')
-          $tour = (-not $everyday) -or ('${{ needs.decide.outputs.tour }}' -ne 'false')
+          $importers = (-not $everyday) -or ('${{ needs.decide.outputs.importers }}' -ne 'false')
+          $playtest = $tools -or ('${{ needs.decide.outputs.playtest_label }}' -eq 'true')
+          $tour = $tools -or ('${{ needs.decide.outputs.tour_label }}' -eq 'true')
           # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
           # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
           $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
@@ -391,6 +394,7 @@ jobs:
           "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
           "shaders=$("$shaders".ToLower())" >> $env:GITHUB_OUTPUT
           "battle=$("$battle".ToLower())" >> $env:GITHUB_OUTPUT
+          "importers=$("$importers".ToLower())" >> $env:GITHUB_OUTPUT
           "playtest=$("$playtest".ToLower())" >> $env:GITHUB_OUTPUT
           "tour=$("$tour".ToLower())" >> $env:GITHUB_OUTPUT
           "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
@@ -561,8 +565,8 @@ jobs:
       - name: Make the game's data from the decomp, no ROM (the one step a builder's PC runs too, tools/make_data.ps1)
         run: ./tools/make_data.ps1 -InPlace
 
-      - name: The importers' own tests, and the checks over the data just made
-        if: ${{ steps.version.outputs.lean != 'true' }}
+      - name: The importers' own tests, and the checks over the data just made (importer, data-making or decomp-data files, or a release build)
+        if: ${{ steps.version.outputs.lean != 'true' && steps.version.outputs.importers == 'true' }}
         run: |
           # The Modern importers' own tests: an added ability whose number the engine cannot hold stops the import.
           foreach ($t in 'test_import_modern', 'test_modern_class_a', 'test_import_choice_lists', 'test_version_conditionals', 'test_slot_art', 'test_league_second_teams', 'test_reach_report', 'test_import_trainer_tower', 'test_import_easy_chat', 'test_import_braille', 'test_trainer_tower_rules', 'test_fr_forms', 'test_room_kinds_generator') {
@@ -691,11 +695,11 @@ jobs:
         run: ./tools/test-pc-lock.ps1
 
       - name: Play test runner and its queue (0.18.0; a stand-in program plays the game, no GPU)
-        if: ${{ steps.version.outputs.tools == 'true' && steps.version.outputs.playtest == 'true' }}
+        if: ${{ steps.version.outputs.playtest == 'true' }}
         run: ./tools/test-playtest.ps1
 
       - name: Map tour is a list of batches; a restart makes only the missing ones (T5; no game)
-        if: ${{ steps.version.outputs.tools == 'true' && steps.version.outputs.tour == 'true' }}
+        if: ${{ steps.version.outputs.tour == 'true' }}
         run: ./tools/test-tour-plan.ps1
 
       - name: The slow tests' log keeps a failing test's whole cargo output (no compiler; a stand-in cargo)
