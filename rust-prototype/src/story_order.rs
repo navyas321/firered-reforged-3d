@@ -6,7 +6,8 @@
 //! be reached by then, with a branch whose only setters stand in later beats and no gate on a bag or party check (whose intent is not read), is out of order (the Sevii half had the METEORITE hand-over before
 //! the rescue that enables it). What the check does not read is listed by the test as not checked, never assumed fine: a person or sign that is not
 //! found on the map, a setter that is no beat's script (a trainer, a map script, the engine), a flag no script sets, and what the scripts ask
-//! of the bag and the party (`checkitem`, `checkpartymove`: the result variables 0x8000 and up are not a state).
+//! of the party and a special's result (`checkpartymove`, `getpartysize`, `specialvar`: the result variable 0x800D is read from the command just before the
+//! compare: the player's answer or gender, the bag's room and a battle just fought need no state; `checkitem` needs an earlier beat's `additem`).
 //! The scripts are read as byte patterns at every offset (the archive has no command table of operand sizes): a gate counts only when its jump goes to a
 //! label, a map-script row only when its address is a label's; a chance match elsewhere could only name a setter that is not there, so a beat marked
 //! as met by it is the one limit of this reading.
@@ -184,7 +185,7 @@ mod tests {
             out
         }
         /// What reaching the branch behind a gate needs, when it needs a state: a flag that is set, a variable that has a value or at least one
-        /// (the condition numbers are scripts.inc's: 1 equal, 2 greater, 4 greater or equal, 5 not equal to 0; any other gate needs no state: Free; a result variable, 0x8000 and up, is no state to read: Unread).
+        /// (the condition numbers are scripts.inc's: 1 equal, 2 greater, 4 greater or equal, 5 not equal to 0; any other gate needs no state: Free; a result variable, 0x8000 and up, is read by the command before it (`Made`): Free, an item the bag must hold, or Unread with the reason).
         fn need(g: &Gate) -> Want {
             if g.flag {
                 return if g.cond == 1 { Want::State(Need::Flag(g.what)) } else { Want::Free };
@@ -192,7 +193,7 @@ mod tests {
             if g.what >= 0x8000 {
                 return match g.made {
                     Made::Inside | Made::NoResult => Want::Free,
-                    Made::Item(item) => if g.cond == 1 && g.value == 1 { Want::State(Need::Item(item)) } else { Want::Free },
+                    Made::Item(item) => if (g.cond == 1 && g.value == 1) || (g.cond == 5 && g.value == 0) { Want::State(Need::Item(item)) } else { Want::Free },
                     Made::Other(why) => Want::Unread(why),
                 };
             }
@@ -298,7 +299,7 @@ mod tests {
             .unwrap()
             .iter()
             .map(|p| {
-                let when = p["when"].as_array().map(|w| w.iter().map(|c| c["flag"].as_str().map_or_else(|| format!("by the rule {}", c["rule"]), |f| format!("when {f} is {}", c["set"]))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                let when = p["when"].as_array().map(|w| w.iter().map(|c| c["flag"].as_str().map_or_else(|| format!("by {c}"), |f| format!("when {f} is {}", c["set"]))).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                 let game_clear = if when.contains("FLAG_SYS_GAME_CLEAR") { " (FLAG_SYS_GAME_CLEAR is set by the EnterHallOfFame special, field_screen.rs)" } else { "" };
                 (p["map"].as_str().unwrap().to_string(), p["id"].as_str().unwrap().to_string(), format!("{when}{game_clear}"))
             })
@@ -340,6 +341,7 @@ mod tests {
                     let one = pick(first, who);
                     if one.is_empty() { pick(second, who) } else { one }
                 });
+                let none_matched = found.as_ref().is_some_and(|s| s.is_empty());
                 let script = match found {
                     None => Err(format!("{map} is no map")),
                     Some(s) if s.len() == 1 => {
@@ -350,7 +352,7 @@ mod tests {
                 };
                 // A Take of a ball that is no object of the map (GIOVANNI's SILPH SCOPE comes from his own script) is judged through the person
                 // the same beat talks to; a Take with nobody else in its beat stays listed.
-                if matches!(act, Act::Take(_)) && script.is_err() && out.iter().any(|o: &(usize, &'static str, String, String, Result<u32, String>)| o.0 == n && o.4.is_ok()) {
+                if matches!(act, Act::Take(_)) && none_matched && out.iter().any(|o: &(usize, &'static str, String, String, Result<u32, String>)| o.0 == n && o.4.is_ok()) {
                     continue;
                 }
                 let script = script.map_err(|why| match own.iter().find(|p| p.0 == map && norm(&p.1) == norm(who)) {
