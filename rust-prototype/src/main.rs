@@ -91,6 +91,7 @@ mod party_balls;
 mod title_gate;
 mod battle_blur;
 mod story_smoke;
+mod story_order;
 mod state_maker;
 mod story_smoke_boulders;
 mod story_smoke_cascade;
@@ -147,6 +148,7 @@ mod look_sheet;
 mod dense;
 mod dense_smoke;
 mod walk_check;
+mod long_run;
 mod world_shots;
 mod world_fill;
 mod portraits;
@@ -199,28 +201,8 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
-#[derive(Resource)]
-struct Simulation {
-    /// A door, stair or scripted warp was just taken: fade.rs darkens and lifts (BL-2859 V-6).
-    went_through: bool,
-    free: firered_native_prototype::free::Controller,
-    free_vector: [f32; 2],
-    free_active: bool,
-    /// Free-movement position (x, z, height) before the latest tick, for drawing between ticks.
-    free_prev: Option<[f32; 3]>,
-    world: World,
-    game: Game,
-    displayed: Vec3,
-    /// Draw between ticks (BL-2867); `--no-blend` turns it off for the motion probe's comparison.
-    blend: bool,
-    /// Game ticks run this frame (roaming Pokémon advance on the same ticks).
-    ticks: u32,
-    accumulator: f64,
-    controls: Input,
-    moving: bool,
-    dirty: bool,
-}
 #[derive(Resource)]
 struct Preferences {
     /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
@@ -306,8 +288,6 @@ fn gpu_preprocessing_for_run(p: &Preferences, args: &[String]) -> bool {
 /// part was drawn and only the blended ones (sorted, batched apart) were: 142 of 151 portraits empty, the 9 drawn
 /// exactly the kinds with fire or wings. With the setting off this says the card has no GPU preprocessing, after
 /// the render plugins have read it, so each view's phases are the CPU path's own. Holds whether the setting is off.
-/// What one frame may upload of meshes and textures to the GPU (the soft limit of `RenderAssetBytesPerFrame`: an asset is never cut).
-pub(crate) const RENDER_ASSET_BYTES_PER_FRAME: usize = 4 << 20;
 struct CpuPreprocessingEverywhere(bool);
 impl Plugin for CpuPreprocessingEverywhere {
     fn build(&self, _: &mut App) {}
@@ -321,7 +301,6 @@ impl Plugin for CpuPreprocessingEverywhere {
         }
     }
 }
-/// The next field speed after `speed`: 1x -> 2x -> 4x -> 1x.
 /// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
 fn volume_line(ini: &str, key: &str) -> u8 {
     ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
@@ -339,13 +318,6 @@ fn player_is_held(script_running: bool, trainer_has_seen: bool, entering: bool, 
     script_running || trainer_has_seen || (entering && !line_up)
 }
 
-pub(crate) fn next_game_speed(speed: u8) -> u8 {
-    match speed {
-        1 => 2,
-        2 => 4,
-        _ => 1,
-    }
-}
 
 impl Preferences {
     fn load(path: PathBuf) -> Self {
@@ -450,19 +422,9 @@ struct Capture {
     /// The frame the picture was asked for.
     shot_frame: Option<u32>,
 }
-#[derive(Component)]
-struct PlayerPart(Vec3);
-#[derive(Component)]
-struct SceneCamera;
-#[derive(Component)]
-struct Hud;
 /// Coloured lines after the text box's text (the Team screen's slots: a fainted one is greyed).
 #[derive(Component)]
 struct HudLine(usize);
-/// The field's text panel (presentation.rs): FireRed's dialogue box while a line is said, the game's own wide panel
-/// for its hints, notices and errors (BL-3214).
-#[derive(Component)]
-struct TextPanel;
 /// The text box's speaker chip and its name (presentation.rs).
 #[derive(Component)]
 struct SpeakerChip;
@@ -470,8 +432,6 @@ struct SpeakerChip;
 struct SpeakerText;
 /// The text box's text colour, and the grey of a fainted Pokemon's line.
 // The text box's ink (step L7: the parts' colours).
-/// The colour behind the field (the sky where the dome does not reach); black in a cave (SF-10, letsgo_material::sky).
-const FIELD_SKY: Color = Color::srgb(137. / 255., 201. / 255., 225. / 255.);
 const HUD_TEXT: Color = ui_tokens::INK;
 const HUD_GREY: Color = ui_tokens::INK_SOFT;
 /// The corner badge shown while the game runs faster than 1x (D-24), and its text.
@@ -479,28 +439,9 @@ const HUD_GREY: Color = ui_tokens::INK_SOFT;
 struct SpeedBadge;
 #[derive(Component)]
 struct SpeedBadgeText;
-/// After the first game-speed change in a session, the text box says once how to change it back.
-#[derive(Default, Clone, Copy)]
-struct SpeedHint {
-    given: bool,
-    /// Seconds the line still shows.
-    left: f32,
-}
 /// Whether the field text box is on screen this frame (hud() decides, battle_stage::hud_style applies).
 #[derive(Resource)]
 struct TextBoxShown(bool);
-/// The text box always shows while it carries something to read or answer.
-/// Y-8 (0.10.0 S-3): the game is played as its save says. Story: FireRed's scripts and the map's scenes run, and the
-/// quick start gives nothing (Y-9). Free play: as before 0.10.0: the quick start's team; the scripts run only with
-/// MAP SCENES on (ADVANCED), which needs them. Set when a game starts or loads; the two switches are not in OPTION.
-/// The player's own switches that a way of playing overrides while it is played: MAP SCENES, and the scripts and
-/// quick start values the file holds.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Own {
-    scenes: bool,
-    scripts: bool,
-    quick_start: bool,
-}
 
 /// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
 /// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
@@ -528,78 +469,18 @@ fn text_box_needed(p: &Preferences, s: &Simulation, session: &persistence::Sessi
 fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, field: &field_screen::Field) -> bool {
     !field.active() && !text_box_needed(p, s, session, field)
 }
-impl Simulation {
-    /// Moves the player to another place (BL-2926): map, tile, facing and height. A movement in
-    /// progress is cancelled, the free-movement position is rebuilt from the tile (a whiteout that
-    /// set only the tile left free movement on the old map, where every step was blocked), and the
-    /// screen cuts to the new place instead of sliding there. Every way to another place goes through
-    /// here (BL-2935): doors and stairs, scripted warps, whiteout, I'm stuck and loading a save.
-    ///
-    /// A placement onto the map the player is already on counts as a map load, as a warp onto the same map does (FireRed's LoadMapFromWarp
-    /// reloads the map and every object event with it, so a person never stands on, or steps into, the player's cell): `Game::warps` goes up, and
-    /// the field loads the map's people afresh. One rule for every caller, a run's placement included.
-    pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
-        if self.game.map == map {
-            self.game.warps = self.game.warps.wrapping_add(1);
-        }
-        self.put(map, cell, facing);
-    }
-    /// A landing from the sky (flight's fall, FL-13): the map is already drawn under him and he comes down on it, so this is movement and not a
-    /// warp. The map's people keep their cells and no entry script runs: the same placement as `place`, without the warp count.
-    pub(crate) fn land(&mut self, map: &str, cell: Cell) {
-        self.put(map, cell, None);
-    }
-    fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
-        // The door sequence of an arrival goes on when this is the placement of the arrival itself (the same cell of the same map: the
-        // field's move function seeing the way through); any other placement ends it, with him shown.
-        if self.game.door_exit.as_ref().is_some_and(|d| d.map != map || d.cell != cell) {
-            self.game.door_exit = None;
-            self.game.door_hidden = false;
-        }
-        self.game.map = map.into();
-        self.game.position = cell;
-        if let Some(f) = facing {
-            self.game.facing = f;
-        }
-        // FireRed's rule, as a step uses it: a tile of height 0 or 15 (any height, a bridge) keeps the
-        // height the player had.
-        let e = self.world.map(map).elevation(cell);
-        if e != 0 && e != 15 {
-            self.game.elevation = e;
-        }
-        self.game.motion = None;
-        self.free = firered_native_prototype::free::Controller::new(&self.game);
-        self.free_prev = None;
-        self.dirty = true;
-    }
-}
-/// Command-line flags that make a run a test run: silent, with test settings (every `--battle...` flag
-/// is one too). Keep every test mode here: `test_run` decides from this list alone.
-const TEST_FLAGS: [&str; 33] = [
-    "--capture", "--pad-smoke", "--motion-probe", "--grass-smoke", "--roam-smoke", "--model-sheet",
-    "--model-load-probe", "--look-sheet", "--style-sheet", "--bot", "--smoke", "--diagonal-smoke", "--free-smoke",
-    "--field-smoke", "--scene-smoke", "--team-smoke", "--service-smoke", "--shop-smoke", "--battle-flow-smoke", "--launcher-smoke",
-    "--story-smoke", "--choice-smoke", "--bill-smoke", "--own-smoke", "--pc-smoke", "--exhibit-smoke", "--ride-smoke", "--slot-smoke", "--dense-smoke", "--stutter-smoke", "--report-smoke", gpu_watch::FORCE,
-    // The state-maker (state_maker.rs): no window, never the player's settings. Its other words (--out, --from, --skipped-leg, --bug) only
-    // ever come with it, so they are not test flags of their own.
-    "--make-state",
-];
-
-/// A test run (TEST_FLAGS, or any `--battle...` flag): silent, never the player's settings.
-fn test_run(args: &[String]) -> bool {
-    args.iter().any(|a| TEST_FLAGS.contains(&a.as_str()) || a.starts_with("--battle"))
-}
 
 /// The height the player is drawn at: the ground the map draws at his place and what lifts him there (a jump's arc,
 /// free movement's own height). The one answer for a played step, a grid step and a script's step.
 fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
     rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
 }
-fn cell_position(p: Cell) -> Vec3 {
-    Vec3::new(p.0 as f32, 0., p.1 as f32)
-}
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // `--long-run-report <dir>`: the verdict on the files a long run left (also one that died), no window (long_run.rs).
+    if let Some(dir) = args.iter().position(|a| a == "--long-run-report").and_then(|i| args.get(i + 1)) {
+        std::process::exit(long_run::report_dir(std::path::Path::new(dir)));
+    }
     // The panic hook comes first, before the asset threads or any pool exist: a panic on any thread of the game (the IO and compute pools too)
     // writes its entry into crash-log.txt.
     let default_hook = std::panic::take_hook();
@@ -631,7 +512,19 @@ fn main() {
         .parent()
         .unwrap()
         .to_path_buf();
-    firered_native_prototype::crash_log::set_dir(&base);
+    // A long run keeps the game's crash log in its own folder, where its verdict reads it (long_run.rs).
+    let long_dir = args.iter().position(|a| a == "--long-run").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    if args.iter().any(|a| a == "--long-run") && long_dir.as_ref().is_none_or(|d| d.to_string_lossy().starts_with("--")) {
+        eprintln!("long-run: --long-run wants a folder");
+        std::process::exit(2);
+    }
+    if let Some(d) = &long_dir {
+        if let Err(e) = std::fs::create_dir_all(d) {
+            eprintln!("long-run: {}: {e}", d.display());
+            std::process::exit(2);
+        }
+    }
+    firered_native_prototype::crash_log::set_dir(long_dir.as_deref().unwrap_or(&base));
     // The play test's watcher: a story-smoke run's panic is written down (story-fault.json) before the game dies.
     if args.iter().any(|a| a == "--story-smoke") {
         story_watch::arm_panic_hook(&base);
@@ -1083,6 +976,15 @@ fn main() {
         prefs.hud_hidden = false;
         // BILL's scene is seen from the player's own camera, which leaves him for the machines and comes back.
         prefs.third_person = bill_smoke || pc_smoke || ride_smoke || args.iter().any(|a| a == "--gym-beams");
+    }
+    if args.iter().any(|a| a == "--long-run") {
+        // The long run (long_run.rs): a player's settings, grid movement, battles from the grass, the START menu; its own config file.
+        prefs.path = base.join("long-run-config.ini");
+        prefs.quick_start = true;
+        prefs.free_move = false;
+        prefs.menu = false;
+        prefs.wild_encounters = true;
+        prefs.roaming = false;
     }
     if stutter_smoke {
         // The player's own way of playing: free movement, the third-person camera, every setting as a player has it, nothing
@@ -1672,6 +1574,8 @@ fn main() {
         .add_systems(PreUpdate, world_shots::drive.after(gamepad::translate))
         // The real player's walk along given legs (--capture <dir> --walk <file>, S-10).
         .insert_resource(walk_check::Walk::from_args(&args))
+        .insert_resource(long_run::LongRun::from_args(&args))
+        .add_systems(PreUpdate, long_run::drive.after(gamepad::translate))
         .add_systems(PreUpdate, walk_check::drive.after(gamepad::translate))
         .insert_resource(style_sheet::StyleSheet::new(style_sheet.clone()))
         .add_systems(Startup, (style_sheet::setup, ui_icons::setup))
@@ -2827,21 +2731,6 @@ fn font_safe_text(mut q: Query<&mut Text, Changed<Text>>) {
             }
         }
     }
-}
-/// The text with the characters the UI font (Poppins, BL-2961 U-3) lacks replaced. Poppins writes é,
-/// the ellipsis and curly quotes, so "POKéMON" is written as FireRed writes it; only the gender signs
-/// have no glyph there and become the signs fonts' own male and female signs.
-fn font_safe(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            // No glyph in Poppins: the signs fonts draw them as FireRed does (make_signs_font.py).
-            '\u{2640}' => out.push(firered_native_prototype::FEMALE_SIGN),
-            '\u{2642}' => out.push(firered_native_prototype::MALE_SIGN),
-            _ => out.push(c),
-        }
-    }
-    out
 }
 #[cfg(test)]
 mod test_run_tests {
