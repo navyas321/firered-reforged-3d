@@ -217,8 +217,8 @@ pub(super) fn bank(id: &str, w: f32, h: f32) -> Vec<Puff> {
             for j in 0..nz {
                 let (ux, uz, uy) = (unit(seed, k), unit(seed, k + 1), unit(seed, k + 2));
                 k += 3;
-                let (x, z) = ((i as f32 + ux) * SPACING, (j as f32 + uz) * SPACING);
-                let (x, z) = (x.min(w), z.min(h));
+                // The footprint is divided into `nx` by `nz` equal places (at most SPACING wide), one puff to a place, so no place falls past the footprint.
+                let (x, z) = ((i as f32 + ux) * (w / nx as f32), (j as f32 + uz) * (h / nz as f32));
                 let edge = ((x - w / 2.).abs() / (w / 2.)).max((z - h / 2.).abs() / (h / 2.));
                 let r = size_at(edge).min(w / 2.).min(h / 2.);
                 let ry = r * FLAT;
@@ -330,6 +330,19 @@ mod tests {
         assert_eq!(a, bank("route1", 20., 30.));
         assert_ne!(a, bank("route2", 20., 30.));
         assert!(!a.is_empty());
+    }
+
+    /// A footprint that is no multiple of SPACING (20 by 20: three places a side) puts one puff to every place: the places' centres are all
+    /// different (none is piled on the far edge).
+    #[test]
+    fn a_footprint_that_is_no_multiple_of_the_spacing_has_one_puff_to_a_place() {
+        let puffs = bank("odd", 20., 20.);
+        let layer: Vec<&Puff> = puffs.iter().take(9).collect();
+        for (i, a) in layer.iter().enumerate() {
+            for b in &layer[i + 1..] {
+                assert!((a.centre.x, a.centre.z) != (b.centre.x, b.centre.z), "two puffs of one layer on one place: {a:?} {b:?}");
+            }
+        }
     }
 
     /// No puff reaches past the footprint or the band, on every map of the game (the world's real sizes).
