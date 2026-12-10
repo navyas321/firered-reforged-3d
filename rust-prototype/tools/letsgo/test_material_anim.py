@@ -270,18 +270,30 @@ def test_in_the_shared_pack_only_a_file_named_as_its_model_is_ambient_and_events
         ambient, event, bone_only, still = ma.pack_files(t, {'warp01', 'pc_machine', 'town001_door01', 'lamp'}, log.append)
     assert (ambient, event, bone_only, still) == (['lamp', 'town001_door01', 'warp01'], ['pc_machine_l'], ['town001_door01'], ['lamp'])
     assert any('1 event clip(s) not played' in x and '1 with no material table' in x and '1 with a material table in which nothing moves' in x
-               and '0 not decoded' in x for x in log)
+               for x in log)
 
 
-def test_a_pack_file_with_a_broken_material_table_is_named_not_counted_as_a_bone_clip():
-    log = []
+def test_a_pack_file_with_a_broken_material_table_stops_with_its_name():
     with tempfile.TemporaryDirectory() as t:
         base = os.path.join(t, 'bin', 'field', 'model', 'anm')
         os.makedirs(base)
         open(os.path.join(base, 'warp01.gfbanm'), 'wb').write(clip([('warp01_01_add', [track('Tex01_Translate_U', 2, [0.0, 1.0])], [])]))
-        ambient, event, bone_only, still = ma.pack_files(t, {'warp01'}, log.append)
-    assert (ambient, event, bone_only, still) == ([], [], [], [])
-    assert any('warp01.gfbanm: not decoded' in x for x in log) and any('1 not decoded' in x for x in log)
+        with pytest.raises(ma.MaterialAnimError, match='shared pack: warp01.gfbanm cannot be decoded'):
+            ma.pack_files(t, {'warp01'}, lambda x: None)
+
+
+def test_a_piece_whose_source_file_cannot_be_decoded_or_is_missing_stops_with_the_piece_named():
+    with tempfile.TemporaryDirectory() as t:
+        anm = os.path.join(t, 'bad.gfbanm')
+        open(anm, 'wb').write(clip([('screen', [track('Tex01_Translate_U', 2, [0.0, 1.0])], [])]))
+        glb = made_glb(os.path.join(t, 'p.glb'), ['screen'])
+        with pytest.raises(ma.MaterialAnimError, match='Room PC: bad.gfbanm cannot be decoded'):
+            ma.piece_decoded(glb, [(anm, {'screen'})], lambda x: None, 'Room PC')
+        with pytest.raises(ma.MaterialAnimError, match='Room PC: its source animation file .*gone.gfbanm is not a file'):
+            ma.piece_decoded(glb, [(os.path.join(t, 'gone.gfbanm'), {'screen'})], lambda x: None, 'Room PC')
+        bone = os.path.join(t, 'bone.gfbanm')
+        open(bone, 'wb').write(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))
+        assert ma.piece_decoded(glb, [(bone, {'screen'})], lambda x: None, 'Room PC') is None
 
 
 def test_an_unreadable_pack_file_stops_with_its_name():

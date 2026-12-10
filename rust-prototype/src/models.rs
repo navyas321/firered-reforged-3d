@@ -1342,11 +1342,10 @@ fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
     Some((v3("lo")?, v3("hi")?))
 }
 /// The sidecar of a cut piece (assets/<anim path>, next to rooms.json's `letsgo/rooms` folder): one that cannot be read or is off the layout is an
-/// error that names the piece (logged; the piece is then drawn still, never with a guessed clip). Tracks the game does not play are listed.
-fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Option<std::sync::Arc<super::scene_anim::SceneAnimData>> {
+/// error that names the piece (load_rooms stops with it; no piece is drawn still in its place). Tracks the game does not play are listed.
+fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Result<std::sync::Arc<super::scene_anim::SceneAnimData>, String> {
     let Some(assets) = rooms_json.ancestors().nth(3) else {
-        error!("piece animation {kind}: {} has no assets folder above it", rooms_json.display());
-        return None;
+        return Err(format!("piece animation {kind}: {} has no assets folder above it", rooms_json.display()));
     };
     let file = assets.join(anim);
     match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
@@ -1354,12 +1353,9 @@ fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Opti
             for (m, t) in &d.unplayed {
                 info!("piece animation {kind}: {m} {t} moves in the file and is not played");
             }
-            Some(std::sync::Arc::new(d))
+            Ok(std::sync::Arc::new(d))
         }
-        Err(e) => {
-            error!("piece animation {kind}: {}: {e}", file.display());
-            None
-        }
+        Err(e) => Err(format!("piece animation {kind}: {}: {e}", file.display())),
     }
 }
 
@@ -1482,7 +1478,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     scene: Some(scene("path")?),
                     joins: p["joins"].as_str().map(String::from),
                     mirror: scene("mirror"),
-                    anim: p["anim"]["path"].as_str().and_then(|f| read_piece_anim(&path, kind, f)),
+                    anim: p["anim"]["path"].as_str().map(|f| read_piece_anim(&path, kind, f).unwrap_or_else(|why| panic!("{map}: {why}; run the import again"))),
                     react: p["react"].as_f64().unwrap_or(0.) as f32,
                     whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
@@ -5306,9 +5302,9 @@ mod foe_hiding_tests {
 #[cfg(test)]
 mod piece_anim_tests {
     /// A cut piece's sidecar is read from assets/<anim path> (rooms.json lies in assets/letsgo/rooms): its moving screen track is the piece's, a
-    /// file that is off the layout or missing gives none (and an error in the log) rather than a guessed clip.
+    /// file that is off the layout or missing is an error that names the piece.
     #[test]
-    fn a_piece_reads_its_own_sidecar_and_a_broken_one_gives_none() {
+    fn a_piece_reads_its_own_sidecar_and_a_broken_or_missing_one_is_a_named_error() {
         let dir = std::env::temp_dir().join(format!("fr3d-piece-anim-{}", std::process::id()));
         let rooms = dir.join("assets").join("letsgo").join("rooms");
         std::fs::create_dir_all(&rooms).unwrap();
@@ -5322,8 +5318,10 @@ mod piece_anim_tests {
         let d = super::read_piece_anim(&json, "PC", "letsgo/rooms/viridiancity_pokemoncenter_1f_pc.anim.json").expect("the piece's sidecar");
         assert_eq!((d.frames, d.fps), (100, 30));
         assert_eq!(d.materials["pc02_r025r01_anime"].u.as_ref().unwrap().keys, vec![(0, 0.0), (99, 3.0)]);
-        assert!(super::read_piece_anim(&json, "PC", "letsgo/rooms/broken.anim.json").is_none());
-        assert!(super::read_piece_anim(&json, "PC", "letsgo/rooms/missing.anim.json").is_none());
+        let broken = super::read_piece_anim(&json, "PC", "letsgo/rooms/broken.anim.json").unwrap_err();
+        assert!(broken.starts_with("piece animation PC: ") && broken.contains("broken.anim.json"), "{broken}");
+        let missing = super::read_piece_anim(&json, "PC", "letsgo/rooms/missing.anim.json").unwrap_err();
+        assert!(missing.starts_with("piece animation PC: ") && missing.contains("missing.anim.json"), "{missing}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

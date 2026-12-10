@@ -6382,3 +6382,36 @@ mod keep_scenes_tests {
         assert!(kept.is_empty() && ids.is_empty(), "scenery on again inside: nothing outdoor comes back: {kept:?} {ids:?}");
     }
 }
+
+#[cfg(test)]
+mod piece_animation_tests {
+    use super::*;
+
+    fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }
+    }
+
+    /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that
+    /// clip and start 0; a piece with none gets nothing.
+    #[test]
+    fn a_drawing_of_a_piece_with_a_clip_plays_it_from_zero_and_one_without_stays_still() {
+        let clip = std::sync::Arc::new(
+            super::super::scene_anim::parse(r#"{"frames":100,"fps":30,"materials":{"pc02":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#).unwrap(),
+        );
+        let mut world = World::new();
+        let (moving, still) = {
+            let mut commands = world.commands();
+            let mut a = commands.spawn_empty();
+            animate_piece(&mut a, &piece(Some(clip.clone())));
+            let a = a.id();
+            let mut b = commands.spawn_empty();
+            animate_piece(&mut b, &piece(None));
+            (a, b.id())
+        };
+        world.flush();
+        let root = world.get::<super::super::scene_anim::SceneAnimRoot>(moving).expect("the piece with a clip plays it");
+        assert_eq!(*root.data, *clip);
+        assert_eq!(root.start, Some(0.));
+        assert!(world.get::<super::super::scene_anim::SceneAnimRoot>(still).is_none());
+    }
+}

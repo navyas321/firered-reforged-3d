@@ -185,17 +185,21 @@ def piece_decoded(glb_path, sources, log=print, label=''):
     names OF THAT MODEL the piece took. A track belongs to the piece only if its material is in the piece's glb AND came from the model
     whose file holds it (names are unique only within one model); a piece from two models takes each model's tracks for that model's
     materials; a material both models give different tracks gets none, and the log names the piece. A clip that is not seamless
-    gives none (named in the log), the same test as a whole scene's."""
+    gives none (named in the log), the same test as a whole scene's. A source animation file that cannot be decoded stops with an error
+    that names the piece."""
     names = glb_material_names(glb_path)
     merged, clash, clocks = {}, set(), set()
     for anm, took in sources:
-        if not anm or not os.path.isfile(anm):
+        if not anm:
             continue
+        if not os.path.isfile(anm):
+            raise MaterialAnimError(f'{label}: its source animation file {anm} is not a file')
         try:
             d = decode(open(anm, 'rb').read())
+        except NoMaterialTable:
+            continue    # a bone or visibility clip: the model has no material animation, so the piece has none from it
         except MaterialAnimError as x:
-            log(f'animation: {label}: {os.path.basename(anm)} not decoded, no track: {x}')
-            continue
+            raise MaterialAnimError(f'{label}: {os.path.basename(anm)} cannot be decoded: {x}')
         mine = {m: t for m, t in d['materials'].items() if m in names and m in took}
         if mine:
             clocks.add((d['frames'], d['fps']))
@@ -241,9 +245,9 @@ def pack_files(romfs, model_names, log=print):
     """Sorts the files of model/anm: returns (ambient, event, bone_only, still) lists of file stems. `model_names` is the set of the pack's model
     names (the first bone of each buildmodel.gfpak model). Ambient = stem is a model name, else event. `bone_only` = the file holds no material
     table at all (a bone or visibility clip); `still` = it holds a material table in which nothing moves. A file that cannot be read or decoded
-    is named in the log and put in no list (counted as `not decoded`); an unreadable file stops with a named error."""
+    stops with an error that names it."""
     base = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
-    ambient, event, bone_only, still, broken = [], [], [], [], []
+    ambient, event, bone_only, still = [], [], [], []
     for n in sorted(os.listdir(base)):
         if not n.endswith('.gfbanm'):
             continue
@@ -259,15 +263,12 @@ def pack_files(romfs, model_names, log=print):
         except NoMaterialTable:
             moves, has_table = False, False
         except MaterialAnimError as x:
-            log(f'animation: shared pack: {n}: not decoded, counted as neither moving nor a bone clip: {x}')
-            broken.append(stem)
-            continue
+            raise MaterialAnimError('shared pack: %s cannot be decoded: %s' % (n, x))
         if not has_table:
             bone_only.append(stem)
         elif not moves:
             still.append(stem)
         (ambient if stem in model_names else event).append(stem)
     log(f'animation: shared pack: {len(ambient) + len(event)} file(s) decoded: {len(ambient)} ambient (named as their model), {len(event)} event clip(s) not played, '
-        f'{len(bone_only)} with no material table (bone clips, counted not built), {len(still)} with a material table in which nothing moves, '
-        f'{len(broken)} not decoded (named above)')
+        f'{len(bone_only)} with no material table (bone clips, counted not built), {len(still)} with a material table in which nothing moves')
     return ambient, event, bone_only, still
