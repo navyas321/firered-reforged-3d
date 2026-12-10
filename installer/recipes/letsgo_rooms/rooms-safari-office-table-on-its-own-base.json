@@ -1,0 +1,9 @@
+{
+  "id": "rooms-safari-office-table-on-its-own-base",
+  "areas": [
+    "fuchsia_city_safari_zone_office"
+  ],
+  "changes": "A raised part of a room's object (a glass table top) stands on the base of its own object (named by Let's Go's own part names), not on the tallest part under it: the Safari Zone Office's glass tables stand on their own bases, no plant squeezed into them",
+  "gains": "the glass tables in the Safari Zone Office stand on their own bases",
+  "at": "0.20.0"
+}
