@@ -3382,17 +3382,18 @@ pub(super) fn sweet_tint_plain(
 }
 
 /// The step-event block of `update` (FireRed field_control_avatar.c: what runs when a step ends, on the cell he stands on).
+/// The resources come as `&mut ResMut` so that only a real write marks one changed, as in the block before it moved.
 /// Returns whether it started something that ends the frame: a script, a dialogue, a battle, or an error (the block's early returns).
 #[allow(clippy::too_many_arguments)]
 fn step_events(
-    field: &mut Field,
-    simulation: &mut Simulation,
-    session: &mut Session,
+    field: &mut ResMut<Field>,
+    simulation: &mut ResMut<Simulation>,
+    session: &mut ResMut<Session>,
     prefs: &Preferences,
     replay: &Replay,
-    battle: &mut super::battle_screen::Screen,
+    battle: &mut ResMut<super::battle_screen::Screen>,
     roamers: &super::roaming::Roamers,
-    sound: &mut super::sound_device::SoundPlayer,
+    sound: &mut ResMut<super::sound_device::SoundPlayer>,
     started: bool,
 ) -> bool {
     let cur_cell = (simulation.game.map.clone(), simulation.game.position);
