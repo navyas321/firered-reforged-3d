@@ -1,0 +1,19 @@
+{
+  "id": "scenery-kanto-rest",
+  "areas": [
+    "route21_north",
+    "route21_south",
+    "cinnabar_island",
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f",
+    "seafoam_islands_b4f",
+    "cerulean_cave_1f",
+    "cerulean_cave_2f",
+    "cerulean_cave_b1f"
+  ],
+  "changes": "Route 21, Cinnabar Island, the Seafoam Islands' five floors and Cerulean Cave's three floors take Let's Go's own models",
+  "gains": "Let's Go's Route 21, Cinnabar Island, Seafoam Islands and Cerulean Cave",
+  "at": 57
+}

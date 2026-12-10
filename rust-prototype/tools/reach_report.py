@@ -19,8 +19,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 REF = Path(os.environ.get('FIRERED_REF') or ROOT / 'reference' / 'pokefirered')
-ENCOUNTERS = Path(os.environ.get('REACH_ENCOUNTERS') or ROOT / 'data/encounters.json')
+ENCOUNTERS = Path(os.environ.get('REACH_ENCOUNTERS') or game_data.data_file('encounters.json', ROOT))
 TRADE = ('EVO_TRADE', 'EVO_TRADE_ITEM')
 NEVER_HERE = ('EVO_FRIENDSHIP_DAY', 'EVO_FRIENDSHIP_NIGHT', 'EVO_BEAUTY')
 # The three starters of OAK's lab (VAR_STARTER_MON picks one) and the roamers the SAPPHIRE's scene starts (InitRoamer picks one by the starter).

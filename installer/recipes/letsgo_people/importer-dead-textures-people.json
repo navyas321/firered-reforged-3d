@@ -1,0 +1,7 @@
+{
+  "id": "importer-dead-textures-people",
+  "areas": "all",
+  "changes": "People's models no longer hold a second, unused copy of most of their pictures",
+  "gains": "people whose pictures take less than half the memory they did",
+  "at": 9
+}

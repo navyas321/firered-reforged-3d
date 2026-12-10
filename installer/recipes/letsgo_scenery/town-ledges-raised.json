@@ -1,0 +1,14 @@
+{
+  "id": "town-ledges-raised",
+  "areas": [
+    "viridian",
+    "pewter",
+    "cerulean",
+    "celadon",
+    "fuchsia",
+    "saffron"
+  ],
+  "changes": "A town's one-way ledges stand up from the street as raised ledges, the way the game draws them elsewhere, and the town keeps Let's Go's own ground: no more brown open pits by Cerulean's gym",
+  "gains": "towns' ledges drawn as raised ledges on Let's Go's own ground",
+  "at": 55
+}
