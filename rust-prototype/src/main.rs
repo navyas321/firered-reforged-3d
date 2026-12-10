@@ -194,75 +194,8 @@ use bevy::{
 };
 use firered_native_prototype::{Cell, Game, Input, TICK_HZ, World};
 use std::path::PathBuf;
-use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
+use fr3d_app_base::{FIELD_SKY, Hud, Own, PlayerPart, Preferences, RENDER_ASSET_BYTES_PER_FRAME, SceneCamera, Simulation, SpeedHint, TEST_FLAGS, TextPanel, cell_position, font_safe, next_game_speed, test_run};
 
-#[derive(Resource)]
-struct Preferences {
-    /// The player's own switches as the preferences file holds them (#110's read, point 1). A way of playing (a
-    /// Story or a Free play game, Y-8) sets the values used while playing, below, and never these: only these are saved.
-    own: Own,
-    field_scripts: bool,
-    /// Wild Pokémon appear in tall grass: always on in a player's game; the test runs switch it off (no OPTION row).
-    wild_encounters: bool,
-    /// Field speed: 1, 2 or 4 (Z / left stick click cycles it; saved).
-    game_speed: u8,
-    /// The one-time "how to change it back" line after the first speed change (D-24).
-    speed_hint: SpeedHint,
-    /// Wild Pokémon walk in the grass (on, the default) or appear by classic random steps (off).
-    roaming: bool,
-    /// BATTLE STYLE (N-7): SET (true) never offers a change after a trainer's Pokémon faints; SHIFT
-    /// (false, FireRed's default) does.
-    battle_set: bool,
-    /// The version whose line about the player's game files was shown (BL-2928 A3: once per version).
-    import_line: String,
-    /// 0.6.0's AUTOSAVE line, no longer read (AUTOSAVE is a rule, H-16): kept as it was in config.ini.
-    autosave: bool,
-    actor_scenes: bool,
-    red_model: bool,
-    character_animation: bool,
-    trainer_models: bool,
-    pokemon_models: bool,
-    letsgo_scenery: bool,
-    effects: bool,
-    quick_start: bool,
-    battle_3d: bool,
-    letsgo_shading: bool,
-    native_state: bool,
-    battle_slice: bool,
-    source_art: bool,
-    music: bool,
-    /// The two volume rows of OPTION SOUND, 0 to 10 (W-3, Z-6).
-    music_volume: u8,
-    sound_volume: u8,
-    free_move: bool,
-    diagonal: bool,
-    third_person: bool,
-    captured: bool,
-    pitch: f32,
-    orbit: bool,
-    smooth: bool,
-    angle: f32,
-    menu: bool,
-    reset_pending: bool,
-    /// The launcher is open or closed this frame (BL-3014): the start menu and the Team screen stay shut.
-    title: bool,
-    /// Borderless fullscreen (display.rs).
-    fullscreen: bool,
-    /// The player hid the field text box with F1 / View. Not saved: every run starts with it shown.
-    hud_hidden: bool,
-    /// The fullscreen value config.ini holds. `--fullscreen` / `--windowed` change only
-    /// `fullscreen` for that run, so saving another setting does not store the override.
-    saved_fullscreen: bool,
-    /// GPU PREPROCESSING (BL-3098, D-255): Bevy's GPU mesh preprocessing, `gpu_preprocessing=` in config.ini, on
-    /// when the line is missing. Read once, before the window is made; a change takes effect at the next start.
-    gpu_preprocessing: bool,
-    /// The value config.ini held when the game started: OPTION says the change waits for the next start.
-    gpu_preprocessing_at_start: bool,
-    /// DENSE PARTICLES (0.11.0 L7, ML-9): fire, smoke, spray and sparks as GPU particles (dense.rs), `dense_particles=` in
-    /// config.ini; a missing line is dense::DENSE_DEFAULT (decided by the frame-time counts, dense_smoke.rs).
-    dense_particles: bool,
-    pub(crate) path: PathBuf,
-}
 /// Whether this run uses GPU preprocessing (BL-3098, D-255): the player's setting, unless the hidden
 /// `--no-gpu-preprocessing` switch (BL-3081's measurements) turns it off for this run.
 fn gpu_preprocessing_on(setting: bool, hidden_off: bool) -> bool {
@@ -294,10 +227,6 @@ impl Plugin for CpuPreprocessingEverywhere {
         }
     }
 }
-/// A volume row's value from config.ini: 0 to 10, 10 (full) when the line is missing or not a number.
-fn volume_line(ini: &str, key: &str) -> u8 {
-    ini.lines().find_map(|l| l.strip_prefix(key)).and_then(|v| v.trim().parse::<u8>().ok()).map_or(10, |v| v.min(10))
-}
 /// The next value of a volume row: left and right step by one without wrapping; A, Space and Enter step up and
 /// come round from 10 to 0.
 pub(crate) fn next_volume(value: u8, direction: i8, wraps: bool) -> u8 {
@@ -312,100 +241,6 @@ fn player_is_held(script_running: bool, trainer_has_seen: bool, entering: bool, 
 }
 
 
-impl Preferences {
-    fn load(path: PathBuf) -> Self {
-        let ini = std::fs::read_to_string(&path).unwrap_or_default();
-        let own = Own { scenes: ini.contains("actor_scenes=1"), scripts: ini.contains("field_scripts=1"), quick_start: !ini.contains("quick_start=0") };
-        Self {
-            own,
-            field_scripts: own.scripts,
-            // Wild Pokémon are part of the game: no row switches them off, and a stored wild_encounters=0 is read as on (0.10.1).
-            wild_encounters: true,
-            // Every launch starts at 1x: a saved 4x left players stuck fast without knowing why
-            // (D-24). An old game_speed= line is ignored, and dropped on the next save.
-            game_speed: 1,
-            speed_hint: SpeedHint::default(),
-            roaming: !ini.contains("roaming=0"),
-            battle_set: ini.contains("battle_style=set"),
-            autosave: ini.contains("autosave=1"),
-            import_line: ini.lines().find_map(|l| l.strip_prefix("import_line=")).unwrap_or_default().trim().to_string(),
-            actor_scenes: own.scenes,
-            red_model: !ini.contains("red_model=0"),
-            character_animation: !ini.contains("character_animation=0"),
-            trainer_models: !ini.contains("trainer_models=0"),
-            pokemon_models: !ini.contains("pokemon_models=0"),
-            letsgo_scenery: !ini.contains("letsgo_scenery=0"),
-            effects: !ini.contains("effects=0"),
-            quick_start: own.quick_start,
-            battle_3d: !ini.contains("battle_3d=0"),
-            letsgo_shading: !ini.contains("letsgo_shading=0"),
-            native_state: ini.contains("native_state=1"),
-            // The practice battle against the rival is for hidden runs and tests, which set this themselves: no key, button or
-            // row starts it in a player's game, and a stored battle_slice= is not read (0.10.1, BL-3198).
-            battle_slice: false,
-            source_art: !ini.contains("source_textures=0"),
-            music: ini.contains("music=1"),
-            music_volume: volume_line(&ini, "music_volume="),
-            sound_volume: volume_line(&ini, "sound_volume="),
-            free_move: !ini.contains("free_movement=0"),
-            diagonal: !ini.contains("diagonal_movement=0"),
-            third_person: !ini.contains("third_person=0"),
-            captured: true,
-            pitch: 0.42,
-            orbit: !ini.contains("camera_rotation=0"),
-            smooth: !ini.contains("smooth_movement=0"),
-            angle: 0.,
-            menu: false,
-            reset_pending: false,
-            title: false,
-            fullscreen: ini.contains("fullscreen=1"),
-            hud_hidden: false,
-            saved_fullscreen: ini.contains("fullscreen=1"),
-            gpu_preprocessing: !ini.contains("gpu_preprocessing=0"),
-            gpu_preprocessing_at_start: !ini.contains("gpu_preprocessing=0"),
-            dense_particles: dense::from_ini(&ini),
-            path,
-        }
-    }
-    /// Switch between windowed and borderless fullscreen, and remember it.
-    fn toggle_fullscreen(&mut self) {
-        self.fullscreen = !self.fullscreen;
-        self.saved_fullscreen = self.fullscreen;
-        self.save();
-    }
-    fn save(&self) {
-        let text = format!(
-            "[Prototype]\nfield_scripts={}\nnative_state={}\nbattle_slice={}\nsource_textures={}\nmusic={}\nfree_movement={}\ndiagonal_movement={}\nthird_person={}\ncamera_rotation={}\nsmooth_movement={}\n",
-            u8::from(self.own.scripts),
-            u8::from(self.native_state),
-            u8::from(self.battle_slice),
-            u8::from(self.source_art),
-            u8::from(self.music),
-            u8::from(self.free_move),
-            u8::from(self.diagonal),
-            u8::from(self.third_person),
-            u8::from(self.orbit),
-            u8::from(self.smooth)
-        );
-        let text = format!("{text}actor_scenes={}\nred_model={}\n", u8::from(self.own.scenes), u8::from(self.red_model));
-        let text = format!("{text}character_animation={}\ntrainer_models={}\npokemon_models={}\n", u8::from(self.character_animation), u8::from(self.trainer_models), u8::from(self.pokemon_models));
-        let text = format!("{text}letsgo_scenery={}\neffects={}\nquick_start={}\nbattle_3d={}\nletsgo_shading={}\n", u8::from(self.letsgo_scenery), u8::from(self.effects), u8::from(self.own.quick_start), u8::from(self.battle_3d), u8::from(self.letsgo_shading));
-        let text = format!(
-            "{text}fullscreen={}\nwild_encounters={}\nroaming={}\nbattle_style={}\nautosave={}\n",
-            u8::from(self.saved_fullscreen),
-            u8::from(self.wild_encounters),
-            u8::from(self.roaming),
-            if self.battle_set { "set" } else { "shift" },
-            u8::from(self.autosave)
-        );
-        let text = format!("{text}gpu_preprocessing={}\nmusic_volume={}\nsound_volume={}\ndense_particles={}\n", u8::from(self.gpu_preprocessing), self.music_volume, self.sound_volume, u8::from(self.dense_particles));
-        let text = if self.import_line.is_empty() { text } else { format!("{text}import_line={}
-", self.import_line) };
-        if let Err(e) = std::fs::write(&self.path, text) {
-            eprintln!("Cannot save prototype settings: {e}");
-        }
-    }
-}
 #[derive(Resource)]
 struct Capture {
     path: Option<String>,
