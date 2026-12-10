@@ -1099,7 +1099,8 @@ pub(super) fn drive(
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
     // while a line prints is pictured when the box has finished it (field_hud::BoxPrinter, the printer talk_stills and the team check read).
-    if holds && sm.still_beat != Some(sm.beat) && the_line_is_whole(s.game.dialogue.is_some(), &printer) {
+    let still_now = holds && sm.still_beat != Some(sm.beat) && the_line_is_whole(s.game.dialogue.is_some(), &printer);
+    if still_now {
         let shot = format!("story-{:02}.png", sm.beat + 1);
         crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
         sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
@@ -1261,7 +1262,9 @@ pub(super) fn drive(
         return;
     }
     if busy {
-        if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) && (!town.open || sm.tm_shot) {
+        // No press on the frame a still is asked for: the picture is taken at the end of this frame, and a press now turns the printed page
+        // (main.rs `input` sees the printer done) before it is, so the still would show the next page.
+        if space_press_due(sm.frames, s.game.dialogue.is_some() || field.active(), !town.open || sm.tm_shot, still_now) {
             keys.press(KeyCode::Space);
         }
         return;
@@ -1972,6 +1975,12 @@ fn picture_screen(battle: bool, dialogue: bool, menu: bool, bag: bool, team: boo
     }
 }
 
+/// The leg's A press while a line or a script is up: one in 14 frames, once the town map allows it, and never on the frame a still is asked for
+/// (the picture is taken at the end of that frame; a press then turns the printed page first and the still shows the next one).
+fn space_press_due(frame: u32, talking: bool, town_map_allows: bool, still_now: bool) -> bool {
+    frame % 14 == 0 && talking && town_map_allows && !still_now
+}
+
 /// Whether the box shows a whole line: no line is on it, or the printer has printed the page on it (IsTextPrinterActive is false).
 fn the_line_is_whole(dialogue: bool, printer: &super::field_hud::BoxPrinter) -> bool {
     !dialogue || !printer.printing()
@@ -2265,6 +2274,12 @@ mod tests {
         }
         assert_eq!(printer.progress(), (38, 38), "every letter of the page is on the box");
         assert!(super::the_line_is_whole(true, &printer), "printed: the picture is taken");
+        // The frame the still is asked for takes no press, whichever frame of the 14 it is; the next press is the frame it was due.
+        for frame in 0..28u32 {
+            assert_eq!(super::space_press_due(frame, true, true, false), frame % 14 == 0, "frame {frame}: a press every 14th");
+            assert!(!super::space_press_due(frame, true, true, true), "frame {frame}: no press on the frame of a still");
+            assert!(!super::space_press_due(frame, false, true, false) && !super::space_press_due(frame, true, false, false), "frame {frame}");
+        }
     }
 
     /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
