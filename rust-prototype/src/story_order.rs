@@ -154,7 +154,7 @@ mod tests {
             }
             match g.cond {
                 1 if g.value != 0 => Want::State(Need::Var(g.what, g.value)),
-                2 => Want::State(Need::VarFrom(g.what, g.value + 1)),
+                2 => Want::State(Need::VarFrom(g.what, g.value.saturating_add(1))),
                 4 if g.value > 0 => Want::State(Need::VarFrom(g.what, g.value)),
                 5 if g.value == 0 => Want::State(Need::VarFrom(g.what, 1)),
                 _ => Want::Free,
