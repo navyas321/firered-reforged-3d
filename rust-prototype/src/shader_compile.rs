@@ -18,23 +18,29 @@ use std::path::{Path, PathBuf};
 /// The shader the game's field material runs (`LgExt::fragment_shader`), read as the game reads it.
 const FIELD: &str = include_str!("../shaders/letsgo_field.wgsl");
 
-/// The dependency crates' own `.wgsl` files: (the path it is known by, its source).
+/// The dependency crates' own `.wgsl` files: (the path it is known by, its source). The `bevy_*` crates of Cargo.lock, found in cargo's
+/// registry (CARGO_HOME, else the user's .cargo): the build has downloaded them, which is why this reads the lock and does not ask
+/// `cargo metadata` (that wants every crate of every platform downloaded).
 fn bevy_shader_files() -> Vec<(String, String)> {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-    let out = std::process::Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("cargo metadata runs");
-    assert!(out.status.success(), "cargo metadata: {}", String::from_utf8_lossy(&out.stderr));
-    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).expect("cargo metadata is json");
+    let lock = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.lock")).expect("Cargo.lock is read");
+    let home = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).map(|h| PathBuf::from(h).join(".cargo")))
+        .expect("cargo's home is known");
+    let sources: Vec<PathBuf> = std::fs::read_dir(home.join("registry").join("src")).expect("cargo's registry sources are there").flatten().map(|e| e.path()).collect();
     let mut roots: Vec<PathBuf> = Vec::new();
-    for p in meta["packages"].as_array().expect("packages") {
-        let name = p["name"].as_str().unwrap_or_default();
-        if name.starts_with("bevy_") {
-            if let Some(m) = p["manifest_path"].as_str() {
-                if let Some(dir) = Path::new(m).parent() {
-                    roots.push(dir.join("src"));
+    let (mut name, mut version) = (String::new(), String::new());
+    for line in lock.lines() {
+        if let Some(n) = line.strip_prefix("name = \"") {
+            name = n.trim_end_matches('"').to_string();
+        } else if let Some(v) = line.strip_prefix("version = \"") {
+            version = v.trim_end_matches('"').to_string();
+            if name.starts_with("bevy_") {
+                for src in &sources {
+                    let dir = src.join(format!("{name}-{version}")).join("src");
+                    if dir.is_dir() {
+                        roots.push(dir);
+                    }
                 }
             }
         }
