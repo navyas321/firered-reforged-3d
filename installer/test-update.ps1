@@ -30,12 +30,16 @@ $dir = Join-Path $root 'FireRed Reforged 3D'
 $result = Join-Path $root 'result.json'
 New-Item -ItemType Directory -Force $root | Out-Null
 $script:failed = 0
-# A test install registers itself in Add/Remove Programs like a real one; keep any real entry safe.
+# The update test starts from the PREVIOUS release's Setup, which has no --register-as and registers under the player's own
+# Add/Remove Programs entry, and the new Setup then reads that entry to offer the update. Nothing of a player's may be written by a
+# test, so this runs only where there is no player: a CI runner (a throwaway machine). Anywhere else it stops by name.
 $regKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
 $regPath = 'HKCU:\' + $regKey.Substring(5)
-$regBackup = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-update-test-registry-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.reg')
-$hadEntry = Test-Path $regPath
-if ($hadEntry) { cmd.exe /c "reg.exe export `"$regKey`" `"$regBackup`" /y >nul 2>&1" }
+if ($env:GITHUB_ACTIONS -ne 'true') {
+    Write-Host 'test-update.ps1 runs on a CI runner only: the previous release''s Setup registers under the player''s own Add/Remove Programs entry (it has no --register-as), and no test may write that on a PC.'
+    Exit-PcLock $pcLock
+    exit 1
+}
 
 function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "PASS  $Name $Detail" } else { Write-Host "FAIL  $Name $Detail"; $script:failed++ }
@@ -87,7 +91,6 @@ try {
     # 1. The version players have now. It registers over the entry kept above, so the date the PC's own install
     #    wrote is cleared first: a previous setup that writes no date must not show that one as its own (the
     #    entry is put back whole at the end).
-    if ($hadEntry) { Remove-ItemProperty -Path $regPath -Name 'FireRedMade' -ErrorAction SilentlyContinue }
     $r = Invoke-Setup $Previous @('--unattended', '--no-shortcuts', '--dir', $dir, '--result', $result)
     Test-Check 'previous version installs' ($r.Code -eq 0 -and [bool]$r.Json.ok) "(exit $($r.Code))"
     $old = (Get-ItemProperty $regPath -ErrorAction SilentlyContinue).DisplayVersion
@@ -156,11 +159,6 @@ try {
 } finally {
     Exit-PcLock $pcLock
     cmd.exe /c "reg.exe delete `"$regKey`" /f >nul 2>&1"
-    if ($hadEntry) {
-        cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"
-        Remove-Item $regBackup -ErrorAction SilentlyContinue
-        Write-Host 'restored the existing Add/Remove Programs entry'
-    }
     Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue
 }
 if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }

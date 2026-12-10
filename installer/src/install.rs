@@ -1286,7 +1286,7 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
 }
 
 /// Removes the game. `keep_save` keeps config.ini and native-state.json in the folder.
-pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
+pub fn uninstall(dir: &Path, keep_save: bool, registry: &system::Registry) -> Result<(), String> {
     // Never empty a folder that isn't an install of the game.
     if !dir.join(GAME_EXE).exists() && !dir.join(system::MARKER).exists() {
         return Err(format!("{} doesn't contain {APP_NAME}, so nothing was removed.", dir.display()));
@@ -1335,10 +1335,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
         }
     }
     // The Add/Remove Programs entry is removed only when it describes this folder.
-    if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
-        system::unregister_uninstall();
+    if registry.installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
+        registry.unregister();
     }
-    sweep_leftovers();
+    sweep_leftovers(registry);
     if running_inside {
         // Waits for this window to close, then removes Setup.exe and the folder if it is empty.
         system::delete_after_exit(&dir.join(SETUP_EXE), dir);
@@ -1351,10 +1351,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
 /// Removes what an interrupted run could have left (setup killed, sleep, power loss): the
 /// temporary work folder with its unpacked game data and title keys, and the old raw-output
 /// files. Called when setup starts (only one setup runs at a time) and on uninstall.
-pub fn sweep_leftovers() {
+pub fn sweep_leftovers(registry: &system::Registry) {
     let temp = std::env::temp_dir();
     let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
-    if let Some((dir, _)) = system::installed() {
+    if let Some((dir, _)) = registry.installed() {
         let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
     }
     // A work folder next to an install that never got registered (setup died first).
@@ -1663,8 +1663,10 @@ mod tests {
             }
             w.finish().unwrap();
         }
-        let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
-        assert!(!key.0.exists(), "the throwaway key starts absent");
+        let key = TestKey(system::Registry::named(&format!("noreg-{}", std::process::id())).unwrap());
+        assert!(!key.0.exists(), "the run's own key starts absent");
+        // The player's own entry, read before and after: a run with its own key (--register-as) never touches it.
+        let players = system::Registry::real().snapshot();
         let source = Source::locate(Some(zip_path)).unwrap();
         let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
         let st: Shared = Default::default();
@@ -1674,7 +1676,8 @@ mod tests {
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
-        assert!(key.0.exists(), "without the flag the entry is written");
+        assert!(key.0.exists(), "without --no-register the entry is written, under the run's own key");
+        assert_eq!(system::Registry::real().snapshot(), players, "a run with its own key leaves the player's Uninstall entry as it was");
     }
 
     #[test]

@@ -26,12 +26,11 @@ $dir = Join-Path $root 'FireRed Reforged 3D'
 $result = Join-Path $root 'result.json'
 New-Item -ItemType Directory -Force $root | Out-Null
 $script:failed = 0
-# A test install registers itself in Add/Remove Programs like a real one; keep any real entry safe.
-$regKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
-$regBackup = Join-Path ([IO.Path]::GetTempPath()) ('fr3d-setup-test-registry-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.reg')
-$hadEntry = Test-Path ('HKCU:\' + $regKey.Substring(5))
-# reg.exe reports success on stderr, which PowerShell 5.1 would treat as an error: run it via cmd.
-if ($hadEntry) { cmd.exe /c "reg.exe export `"$regKey`" `"$regBackup`" /y >nul 2>&1" }
+# A test install registers itself in its OWN Add/Remove Programs entry (setup's --register-as: the real registration code, under
+# HKCU\Software\FR3DSetupTest-<name>), never the player's: there is nothing of the player's to back up or put back, and a killed
+# run leaves only this key, never the player's entry.
+$regName = 'setup-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$regPath = 'HKCU:\Software\FR3DSetupTest-' + $regName
 
 function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
     if ($Ok) { Write-Host "PASS  $Name $Detail" } else { Write-Host "FAIL  $Name $Detail"; $script:failed++ }
@@ -39,7 +38,7 @@ function Test-Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 
 function Invoke-Setup([string]$Exe, [string[]]$Arguments) {
     if (Test-Path $result) { Remove-Item $result }
-    $quoted = $Arguments | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $quoted = ($Arguments + @('--register-as', $regName)) | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
     $p = Start-Process -FilePath $Exe -ArgumentList $quoted -PassThru -Wait
     $json = $null
     if (Test-Path $result) { $json = Get-Content $result -Raw -Encoding UTF8 | ConvertFrom-Json }
@@ -94,7 +93,7 @@ try {
     Test-Check 'Rust crate notices for the game and setup' ($crates -match '(?m)^bevy \S+ .*\bgame\b' -and $crates -match '(?m)^eframe \S+ .*\bsetup\b' -and $crates -match 'Apache License')
     Test-Check 'MinGW runtime licences and versions' ((Test-Path (Join-Path $dir 'licenses\mingw-runtime\libgcc\COPYING.RUNTIME')) -and (Test-Path (Join-Path $dir 'licenses\mingw-runtime\libwinpthread')) -and ((Get-Content (Join-Path $dir 'licenses\mingw-runtime\README.txt') -Raw) -match 'mingw-w64-x86_64-libstdc\+\+ '))
     Test-Check 'install marker lists the game files' ((Get-Content (Join-Path $dir '.fr3d-install') -ErrorAction SilentlyContinue) -contains 'FireRed Reforged 3D.exe')
-    $reg = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D' -ErrorAction SilentlyContinue
+    $reg = Get-ItemProperty $regPath -ErrorAction SilentlyContinue
     Test-Check 'Add/Remove Programs entry' ($null -ne $reg -and $reg.InstallLocation -eq $dir) "($($reg.DisplayName) $($reg.DisplayVersion))"
 
     # 2. The installed game validates its maps, warps and textures (headless, no ROM files needed).
@@ -161,16 +160,12 @@ try {
         $gone = $false
         foreach ($i in 1..30) { if (-not (Test-Path $dir)) { $gone = $true; break }; Start-Sleep -Milliseconds 500 }
         Test-Check 'uninstall removed the folder' $gone
-        Test-Check 'uninstall removed the Add/Remove Programs entry' (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'))
+        Test-Check 'uninstall removed the Add/Remove Programs entry' (-not (Test-Path $regPath))
     }
 } finally {
     Exit-PcLock $pcLock
     if (-not $KeepInstall) { Remove-Item -Recurse -Force $root -ErrorAction SilentlyContinue }
-    if ($hadEntry) {
-        cmd.exe /c "reg.exe import `"$regBackup`" >nul 2>&1"
-        Remove-Item $regBackup -ErrorAction SilentlyContinue
-        Write-Host 'restored the existing Add/Remove Programs entry'
-    }
+    Remove-Item -Path $regPath -Recurse -Force -ErrorAction SilentlyContinue
 }
 if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
 Write-Host 'All setup checks passed'

@@ -9,6 +9,8 @@ pub const APP_NAME: &str = "FireRed Reforged 3D";
 pub const GAME_EXE: &str = "FireRed Reforged 3D.exe";
 pub const SETUP_EXE: &str = "Setup.exe";
 pub const ICON_FILE: &str = "FireRed Reforged 3D.ico";
+/// What every own key of a test or proof run (`Registry::named`) starts with; never inside the real Uninstall key.
+pub const PROBE_PREFIX: &str = r"Software\FR3DSetupTest-";
 const UNINSTALL_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D";
 /// The Add/Remove Programs entry's own value for when the installed game's commit was made (D-234).
 const MADE_VALUE: &str = "FireRedMade";
@@ -125,9 +127,11 @@ pub fn shortcut_paths() -> Vec<PathBuf> {
     out
 }
 
-/// Where the Add/Remove Programs entry lives (a key under HKEY_CURRENT_USER). Production builds it only from `UNINSTALL_KEY`
-/// (`Registry::real`): no flag, file or environment value can name another key. A test builds its own throwaway key
-/// (`Registry::for_test`, test builds only).
+/// Where the Add/Remove Programs entry lives (a key under HKEY_CURRENT_USER). A player's run builds it from `UNINSTALL_KEY`
+/// (`Registry::real`). A test or proof run names its own key with `--register-as <name>` (`Registry::named`: always under
+/// `PROBE_PREFIX`, never the player's Uninstall key), so it runs the real registration code and leaves the player's entry alone.
+/// No environment value can name a key. Every read of the entry (`installed`, `installed_made`) and the removal of it goes through
+/// the same `Registry`, so a run with its own key never reads or deletes the player's entry either.
 #[derive(Clone, Debug)]
 pub struct Registry {
     key: String,
@@ -136,6 +140,15 @@ pub struct Registry {
 impl Registry {
     pub fn real() -> Self {
         Self { key: UNINSTALL_KEY.to_string() }
+    }
+
+    /// The own key of a test or proof run (`--register-as <name>`): `Software\FR3DSetupTest-<name>`. A name that is empty or holds anything
+    /// but letters, digits, `.`, `_` and `-` is refused by name (a name with a backslash would reach another key).
+    pub fn named(name: &str) -> Result<Self, String> {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+            return Err(format!("--register-as \"{name}\": a name is letters, digits, '.', '_' and '-' only"));
+        }
+        Ok(Self { key: format!("{PROBE_PREFIX}{name}") })
     }
 
     pub fn register(&self, dir: &Path, version: &str, made: u64, size_kb: u64) -> Result<(), String> {
@@ -161,13 +174,20 @@ impl Registry {
 
 #[cfg(test)]
 impl Registry {
-    /// The prefix every throwaway key of a test starts with; never inside the real Uninstall key.
-    pub const TEST_PREFIX: &'static str = r"Software\FR3DSetupTest-";
+    /// Every value of this key as text (name, type, bytes), in the order Windows lists them; None when the key does not exist.
+    /// A test reads the player's own key with it before and after a run that registers under its own key.
+    pub fn snapshot(&self) -> Option<Vec<String>> {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key).ok()?;
+        Some(key.enum_values().map(|v| {
+            let (name, value) = v.expect("a value of the key can be read");
+            format!("{name} = {:?} {:?}", value.vtype, value.bytes)
+        }).collect())
+    }
 
     pub fn for_test(name: &str) -> Self {
-        let key = format!("{}{name}", Self::TEST_PREFIX);
-        assert!(key.starts_with(Self::TEST_PREFIX) && !key.contains("Uninstall"), "a test key must be its own: {key}");
-        Self { key }
+        Self::named(name).expect("a test key must be its own")
     }
 
     pub fn exists(&self) -> bool {
@@ -180,41 +200,44 @@ impl Registry {
     pub fn delete(&self) {
         use winreg::RegKey;
         use winreg::enums::HKEY_CURRENT_USER;
-        assert!(self.key.starts_with(Self::TEST_PREFIX), "only a test key is deleted: {}", self.key);
+        assert!(self.key.starts_with(PROBE_PREFIX), "only a test key is deleted: {}", self.key);
         let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.key);
     }
 }
 
-pub fn unregister_uninstall() {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_CURRENT_USER;
-    let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(UNINSTALL_KEY);
-}
-
-/// The existing installation, if any: (folder, version).
-pub fn installed() -> Option<(PathBuf, String)> {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_CURRENT_USER;
-    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
-    let dir: String = key.get_value("InstallLocation").ok()?;
-    let version: String = key.get_value("DisplayVersion").unwrap_or_default();
-    let dir = PathBuf::from(dir);
-    looks_installed(&dir).then_some((dir, version))
-}
-
-/// When the installed game's commit was made, as the setup that installed it wrote it down: 0 for an install
-/// made by a setup older than D-234 (none of them wrote it). None when `dir` is not the registered install.
-pub fn installed_made(dir: &Path) -> Option<u64> {
-    use winreg::RegKey;
-    use winreg::enums::HKEY_CURRENT_USER;
-    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(UNINSTALL_KEY).ok()?;
-    let registered: String = key.get_value("InstallLocation").ok()?;
-    let tidy = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
-    if tidy(&registered) != tidy(&dir.to_string_lossy()) {
-        return None;
+impl Registry {
+    /// Removes this entry (the player's, or a probe's own).
+    pub fn unregister(&self) {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let _ = RegKey::predef(HKEY_CURRENT_USER).delete_subkey_all(&self.key);
     }
-    let made: String = key.get_value(MADE_VALUE).unwrap_or_default();
-    Some(made.trim().parse().unwrap_or(0))
+
+    /// The existing installation this entry names, if any: (folder, version).
+    pub fn installed(&self) -> Option<(PathBuf, String)> {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key).ok()?;
+        let dir: String = key.get_value("InstallLocation").ok()?;
+        let version: String = key.get_value("DisplayVersion").unwrap_or_default();
+        let dir = PathBuf::from(dir);
+        looks_installed(&dir).then_some((dir, version))
+    }
+
+    /// When the installed game's commit was made, as the setup that installed it wrote it down: 0 for an install
+    /// made by a setup older than D-234 (none of them wrote it). None when `dir` is not the install this entry names.
+    pub fn installed_made(&self, dir: &Path) -> Option<u64> {
+        use winreg::RegKey;
+        use winreg::enums::HKEY_CURRENT_USER;
+        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key).ok()?;
+        let registered: String = key.get_value("InstallLocation").ok()?;
+        let tidy = |p: &str| p.trim_end_matches(['\\', '/']).to_lowercase();
+        if tidy(&registered) != tidy(&dir.to_string_lossy()) {
+            return None;
+        }
+        let made: String = key.get_value(MADE_VALUE).unwrap_or_default();
+        Some(made.trim().parse().unwrap_or(0))
+    }
 }
 
 /// True when `candidate` (this setup) is a newer release than `installed` ("0.3.0" vs "0.2.0";
@@ -581,6 +604,16 @@ pub fn config_value(dir: &Path, key: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_names_its_own_key_with_a_plain_name_only_and_never_the_players() {
+        let own = Registry::named("proof-0.19.4_a").expect("a plain name is a key");
+        assert_eq!(own.key, r"Software\FR3DSetupTest-proof-0.19.4_a");
+        assert_ne!(own.key, Registry::real().key);
+        for bad in ["", "a b", r"..\Uninstall\FireRedReforged3D", "a/b", r"x\y", "caf\u{e9}"] {
+            assert!(Registry::named(bad).is_err(), "{bad:?} must be refused by name");
+        }
+    }
 
     fn release(tag: &str, prerelease: bool) -> Release {
         Release { tag: tag.into(), prerelease, draft: false }
