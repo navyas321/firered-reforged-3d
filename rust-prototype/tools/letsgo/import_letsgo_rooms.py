@@ -1369,7 +1369,7 @@ def wall_measure(model, texdir):
         return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band, up = {}, {}, [], {}, {}
+    area, span, faces, band, up, plumb = {}, {}, [], {}, {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1399,9 +1399,19 @@ def wall_measure(model, texdir):
         uv = cols.get(3)
         if uv:
             rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
-            if rates is not None:   # a face with an area has its two rates, a measured zero as well
-                span.setdefault(t, []).append(rates[0])
+            if rates is not None:   # a face with an area has its up rate, a measured zero as well
                 up.setdefault(t, []).append(rates[1])
+            # The rate ALONG the wall (what wall.cells is made of) is read as it always was, on the level edges: this PR changes the rows only.
+            for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+                d = math.dist(cols[0][a][:3], cols[0][b][:3])
+                du = math.dist(uv[a][:2], uv[b][:2])
+                if d > 1 and du > 1e-4:
+                    if abs(cols[0][a][1] - cols[0][b][1]) / d <= 0.2:
+                        span.setdefault(t, []).append(du / d)
+                    elif abs(cols[0][a][1] - cols[0][b][1]) / d >= 0.8:
+                        plumb.setdefault(t, []).append(du / d)
+    for t in plumb:
+        span.setdefault(t, list(plumb[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
     return (area, span, band, up) if area else None
 
 
