@@ -1171,13 +1171,15 @@ pub struct RoomWater {
 }
 /// A room's `water` record: (body colour, net colour), both linear RGB as the importer reads them from the water material. A colour the record
 /// lacks is an error by name, never white.
-pub fn water_record_colours(w: &serde_json::Value) -> Result<(Color, Color), String> {
+pub fn water_record(w: &serde_json::Value) -> Result<(Color, Color, String, f32), String> {
     let colour = |key: &str| -> Result<Color, String> {
         let a = w[key].as_array().filter(|a| a.len() == 3).ok_or_else(|| format!("the water record has no `{key}` (three numbers): run Setup again"))?;
         let n = |i: usize| a[i].as_f64().map(|v| v as f32).ok_or_else(|| format!("the water record's `{key}` holds a non-number"));
         Ok(Color::linear_rgb(n(0)?, n(1)?, n(2)?))
     };
-    Ok((colour("color")?, colour("net_color")?))
+    let texture = w["texture"].as_str().ok_or("the water record has no `texture`: run Setup again")?.to_owned();
+    let cells = w["cells"].as_f64().ok_or("the water record has no `cells` (a number): run Setup again")? as f32;
+    Ok((colour("color")?, colour("net_color")?, texture, cells))
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
@@ -1361,23 +1363,18 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         let water = match r.get("water") {
             None => None,
             Some(w) => {
-                let (body, net) = match water_record_colours(w) {
+                let (body, net, t, cells) = match water_record(w) {
                     Ok(c) => c,
                     Err(e) => {
                         eprintln!("rooms: {map}: {e}");
                         continue;
                     }
                 };
-                let Some(t) = w["texture"].as_str() else {
-                    eprintln!("rooms: {map}: the water record has no `texture`");
-                    continue;
-                };
-                let cells = w["cells"].as_f64().filter(|c| *c > 0.05).unwrap_or(1.) as f32;
                 Some(RoomWater {
                     body: materials.add(StandardMaterial { base_color: body, perceptual_roughness: 0.05, reflectance: 0.9, ..default() }),
                     net: materials.add(StandardMaterial {
                         base_color: net,
-                        base_color_texture: Some(server.load_with_settings(t.to_owned(), repeat)),
+                        base_color_texture: Some(server.load_with_settings(t, repeat)),
                         alpha_mode: AlphaMode::Add,
                         unlit: true,
                         ..default()
@@ -3805,19 +3802,22 @@ pub(super) fn sleep_zzz(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_water_record_gives_both_colours_and_no_colour_is_white() {
+    fn a_water_record_gives_both_colours_the_picture_and_the_cells_and_each_missing_one_is_named() {
         let ok = serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]});
-        let (body, net) = super::water_record_colours(&ok).unwrap();
+        let (body, net, texture, cells) = super::water_record(&ok).unwrap();
         assert_eq!(body, bevy::prelude::Color::linear_rgb(0.25, 0.5, 1.0));
         assert_eq!(net, bevy::prelude::Color::linear_rgb(0.9, 0.9, 0.9));
-        for (what, rec) in [
-            ("no colour", serde_json::json!({"texture": "t.png", "cells": 6.0, "net_color": [0.9, 0.9, 0.9]})),
-            ("no net colour", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0]})),
-            ("two numbers", serde_json::json!({"color": [0.25, 0.5], "net_color": [0.9, 0.9, 0.9]})),
-            ("a word", serde_json::json!({"color": [0.25, "x", 1.0], "net_color": [0.9, 0.9, 0.9]})),
+        assert_eq!((texture.as_str(), cells), ("t.png", 6.0));
+        for (what, key, rec) in [
+            ("no colour", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "net_color": [0.9, 0.9, 0.9]})),
+            ("no net colour", "`net_color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0]})),
+            ("two numbers", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5], "net_color": [0.9, 0.9, 0.9]})),
+            ("a word", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, "x", 1.0], "net_color": [0.9, 0.9, 0.9]})),
+            ("no picture", "`texture`", serde_json::json!({"cells": 6.0, "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]})),
+            ("no cells", "`cells`", serde_json::json!({"texture": "t.png", "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]})),
         ] {
-            let e = super::water_record_colours(&rec).unwrap_err();
-            assert!(e.contains("water record"), "{what}: {e}");
+            let e = super::water_record(&rec).unwrap_err();
+            assert!(e.starts_with("the water record") && e.contains(key), "{what}: {e}");
         }
     }
     #[test]

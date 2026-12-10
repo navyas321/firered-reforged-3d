@@ -1395,6 +1395,12 @@ def water_texture(model, texdir):
     return base_texture(model, texdir, bone, sampler=gf2glb.SLOTS[gf2glb.KIND_WATER][0])
 
 
+def water_entry(own, texture, cells, source):
+    """The `water` record of a room's rooms.json: its picture, the cells one repeat covers, the body colour and the net colour (water_colors), and its source."""
+    body, net = water_colors(own)
+    return {"texture": texture, "cells": cells, "color": body, "net_color": net, "source": source}
+
+
 def water_colors(model):
     """look-cerulean-gym-pool-water-black: the colours of the room's own water material (the one water_texture found): its flat body colour
     (Base_Color2, the colour gf2glb writes as the material's colour: "flat Base_Color reads correctly") and the colour of the net map laid over
@@ -2235,9 +2241,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             cells = repeat_by_size(os.path.join(texdir, t + ".png"), cells)
             file = f"{own.folder}_{t}.png"
             copies.append((os.path.join(texdir, t + ".png"), os.path.join(dest, file)))
-            body, net = water_colors(own)
-            entry["water"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "color": body, "net_color": net,
-                              "source": f"{room['letsgo']}:{own.name(own.surface('water'))}"}
+            entry["water"] = water_entry(own, "letsgo/rooms/" + file, cells, f"{room['letsgo']}:{own.name(own.surface('water'))}")
         # FireRed's spin and stop tiles are the room's own panels (a material named by the kind table), when it has them.
         for pkind in ("spin arrow", "stop pad"):
             word = table["kinds"][pkind].get("panel")

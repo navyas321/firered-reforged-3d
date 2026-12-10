@@ -3034,7 +3034,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
             surface.floor(r, -DEPTH, 1.);
-            net.floor(r, -DEPTH + 0.002, look.water.as_ref().map_or(1., |w| w.cells));
+            if let Some(w) = &look.water {
+                net.floor(r, -DEPTH + 0.002, w.cells);
+            }
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {

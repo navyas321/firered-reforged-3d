@@ -927,6 +927,14 @@ class RoomWater(unittest.TestCase):
             self.assertIn(gone, str(stop.exception), "named")
             self.assertIn("t004gym/t004gym01_00", str(stop.exception))
 
+    def test_the_rooms_water_record_holds_the_picture_the_cells_both_colours_and_the_source(self):
+        import import_letsgo_rooms as r
+        have = {"Base_Color1": (0.1536, 0.9909, 0.9715), "Base_Color2": (0.0292, 0.8917, 1.0), "WaterNetTex01_Color": (0.9220, 0.9220, 0.9220)}
+        pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors=have)
+        self.assertEqual(r.water_entry(pool, "letsgo/rooms/t004gym01_00_sea02_com.png", 6.0, "t004gym01_00:water_01"),
+                         {"texture": "letsgo/rooms/t004gym01_00_sea02_com.png", "cells": 6.0, "color": [0.0292, 0.8917, 1.0],
+                          "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
+
 
 if __name__ == "__main__":
     unittest.main()
