@@ -1840,7 +1840,12 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
     nruns = area_rules.hole_sample_runs(after, mres_)
     for i, cell, had in had_opening:
         # A ladder that was in an opening is in one still; one that took its opening along is in a run that holds every sample of the moved shape.
-        now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
+        # A ladder that took its opening along stands in the run that holds the moved shape (the opening is the ladder's own; another hole of the
+        # ground near the warp cell is not its opening); any other ladder stands in the one opening round its warp cell.
+        if cell in moved_to:
+            now = next((r for r in nruns if r & moved_to[cell]), None)
+        else:
+            now = area_rules.opening_samples((float(cell[0]), float(cell[1])), nruns, mres_)
         why = None
         if had and now is None:
             why = f'no one opening at the warp cell ({len(area_rules.opening_candidates((float(cell[0]), float(cell[1])), nruns, mres_))} runs round it)'

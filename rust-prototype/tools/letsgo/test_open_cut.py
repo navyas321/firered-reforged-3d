@@ -248,3 +248,14 @@ def test_a_moved_opening_that_stands_apart_from_its_old_place_is_the_one_opening
     assert moves == {0: ((2, 2), (1.0, 1.0))} and none == []
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
+
+
+def test_another_hole_of_the_ground_near_the_warp_is_not_the_ladders_opening_in_a_made_cave():
+    # Seafoam B2F (32, 4): the ground has one more hole round the warp cell that no ladder stands in. The moved opening is the run that holds the moved
+    # shape; the other hole does not make 'two runs round the warp cell'.
+    md, lads = _made_cave([(1.0, 1.0)])
+    md['holes'][7][7] = True
+    warps = [((2, 2), 'made_cave_b1f')]
+    moves, none = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
