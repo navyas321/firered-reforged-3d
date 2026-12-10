@@ -3640,6 +3640,62 @@ mod tests {
         }
     }
 
+    /// Cinnabar Gym's gates as FireRed opens them, through the gym's own scripts: a right answer (QuizNCorrect) and the tail a beaten quiz trainer's
+    /// battle falls into (QuizNComplete: scripts.inc 237-243 and its five twins) each set the quiz's flag (flags.h 0x265, 0x267 to 0x26B) and run that
+    /// door's setmetatile calls; an answer after the flag is set changes nothing (DoorAlreadyOpen); and the map's OnLoad opens the door of each set
+    /// flag, and all six once Blaine is beaten (FLAG_DEFEATED_BLAINE 0x4B6), leaving every cell those doors name walkable.
+    #[test]
+    fn the_cinnabar_gym_gates_open_with_their_quiz_and_stay_open_on_reentry() {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        const QUIZ: [u16; 6] = [0x265, 0x267, 0x268, 0x269, 0x26A, 0x26B];
+        const BLAINE: u16 = 0x4B6;
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let run = |state: &mut crate::core::State, label: &str| -> Vec<(i32, i32, u16, bool)> {
+            let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let mut sets = Vec::new();
+            for _ in 0..256 {
+                match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => break,
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((i32::from(x), i32::from(y), metatile, impassable)),
+                    Step::Host(_) => {}
+                }
+            }
+            sets
+        };
+        let mut fresh = || crate::core::State::new(&core, 1, 2);
+        let doors: Vec<_> = (1..=6).map(|n| run(&mut fresh(), &format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}"))).collect();
+        assert!(doors.iter().all(|d| !d.is_empty()));
+        for n in 1..=6usize {
+            for tail in ["Correct", "Complete"] {
+                let mut state = fresh();
+                let label = format!("CinnabarIsland_Gym_EventScript_Quiz{n}{tail}");
+                assert_eq!(run(&mut state, &label), doors[n - 1], "{label}: opens door {n}");
+                assert!(state.events.flag_get(QUIZ[n - 1]), "{label}: sets the quiz's flag");
+                assert!((1..=6).filter(|k| *k != n).all(|k| !state.events.flag_get(QUIZ[k - 1])), "{label}: only its own flag");
+                if tail == "Correct" {
+                    assert!(run(&mut state, &label).is_empty(), "{label}: the door is already open");
+                }
+            }
+            let mut state = fresh();
+            state.events.flag_set(QUIZ[n - 1]);
+            assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), doors[n - 1], "OnLoad with quiz {n} answered opens only door {n}");
+        }
+        assert!(run(&mut fresh(), "CinnabarIsland_Gym_OnLoad").is_empty(), "no quiz answered: the gates stay shut");
+        let mut state = fresh();
+        state.events.flag_set(BLAINE);
+        let all: Vec<_> = doors.iter().flatten().copied().collect();
+        assert_eq!(run(&mut state, "CinnabarIsland_Gym_OnLoad"), all, "Blaine beaten: all six open");
+        // In the map: every cell the six doors name is walkable after (but for the barrier cell a script itself marks impassable), and some were not before.
+        let mut world = world();
+        let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
+        assert!(all.iter().any(|(x, y, _, _)| !map.terrain_walkable(Cell(*x, *y))), "the gates are shut as the map loads");
+        for (x, y, metatile, impassable) in &all {
+            map.set_metatile(Cell(*x, *y), *metatile, *impassable);
+            assert_eq!(map.terrain_walkable(Cell(*x, *y)), !impassable, "({x}, {y})");
+        }
+    }
+
     /// R-4: the lifts, one mechanism, through the scripts of FireRed. From a floor of the store the way into the lift remembers the
     /// floor; the lift's script (the specials of lift.rs and `setdynamicwarp`) sends the doors to the floor chosen; the doors
     /// take him there. The Hideout's lift does nothing before the LIFT KEY's script has set its flag, then takes him to B4F.
