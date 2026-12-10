@@ -293,11 +293,11 @@ mod tests {
     fn fly_lands_on_the_heal_location_and_refuses_an_unvisited_town() {
         let world = World::load(&crate::game_data("world.json")).unwrap();
         let visited = |f: u16| f == 0x890;
-        let to = fly_destination(&world, NONE, "MAPSEC_PALLET_TOWN", visited).unwrap();
+        let to = fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_PALLET_TOWN", visited).unwrap();
         assert_eq!((to.map.as_str(), to.cell), ("pallet", Cell(6, 8)));
-        assert_eq!(fly_destination(&world, NONE, "MAPSEC_VIRIDIAN_CITY", visited), Err(Refusal::NotVisited));
-        assert_eq!(fly_destination(&world, NONE, "MAPSEC_ROUTE_1", |_| true), Err(Refusal::NotVisited));
-        assert_eq!(fly_destination(&world, NONE, NONE, |_| true), Err(Refusal::NotVisited));
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_VIRIDIAN_CITY", visited), Err(Refusal::NotVisited));
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ROUTE_1", |_| true), Err(Refusal::NotVisited));
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", NONE, |_| true), Err(Refusal::NotVisited));
     }
 
     /// A save whose flags are exactly these.
@@ -315,7 +315,12 @@ mod tests {
         for p in &t.pages {
             assert!(p.grid.len() == 15 && p.grid.iter().all(|r| r.len() == 22), "{} is 22 by 15", p.id);
         }
-        assert!(t.pages[0].sections.is_empty() && t.pages[1..].iter().all(|p| !p.sections.is_empty()));
+        assert!(t.pages[0].sections.is_empty());
+        // region_map.c 527-590 sSeviiMapsecs: 12, 14 and 27 sections, each list from its first to its last.
+        let ends = |p: usize| (t.pages[p].sections.len(), t.pages[p].sections.first().map(String::as_str), t.pages[p].sections.last().map(String::as_str));
+        assert_eq!(ends(1), (12, Some("MAPSEC_ONE_ISLAND"), Some("MAPSEC_EMBER_SPA")));
+        assert_eq!(ends(2), (14, Some("MAPSEC_FOUR_ISLAND"), Some("MAPSEC_LOST_CAVE")));
+        assert_eq!(ends(3), (27, Some("MAPSEC_SEVEN_ISLAND"), Some("MAPSEC_VIAPOIS_CHAMBER")));
         assert_eq!((t.unlock.sevii_123, t.unlock.sevii_4567), (0x845, 0x846), "FLAG_SYS_SEVII_MAP_123 and _4567");
         // Every Sevii island has its name, its visited flag and its heal spot: One to Seven Island (the other Sevii sections are places, not FLY spots).
         for (section, name) in [("MAPSEC_ONE_ISLAND", "ONE ISLAND"), ("MAPSEC_TWO_ISLAND", "TWO ISLAND"), ("MAPSEC_THREE_ISLAND", "THREE ISLAND"), ("MAPSEC_FOUR_ISLAND", "FOUR ISLAND"),
@@ -399,17 +404,17 @@ mod tests {
         let one = t.visited_flag["MAPSEC_ONE_ISLAND"];
         let four = t.visited_flag["MAPSEC_FOUR_ISLAND"];
         let seven = t.visited_flag["MAPSEC_SEVEN_ISLAND"];
-        assert_eq!(fly_destination(&world, NONE, "MAPSEC_ONE_ISLAND", with([one])), Err(Refusal::NotVisited), "the page is closed without the flag");
-        assert_eq!(fly_destination(&world, NONE, "MAPSEC_ONE_ISLAND", with([f123])), Err(Refusal::NotVisited), "the page is open but the island was not visited");
-        let to = fly_destination(&world, NONE, "MAPSEC_ONE_ISLAND", with([f123, one])).unwrap();
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([one])), Err(Refusal::NotVisited), "the page is closed without the flag");
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([f123])), Err(Refusal::NotVisited), "the page is open but the island was not visited");
+        let to = fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_ONE_ISLAND", with([f123, one])).unwrap();
         assert_eq!(world.respawns[usize::from(t.fly["MAPSEC_ONE_ISLAND"]) - 1].fly_map.as_deref(), Some(to.map.as_str()));
-        assert_eq!(fly_destination(&world, NONE, "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
-        assert!(fly_destination(&world, NONE, "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
-        assert!(fly_destination(&world, NONE, "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
+        assert_eq!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_FOUR_ISLAND", with([f123, four])), Err(Refusal::NotVisited), "Sevii 4-5 needs the second flag");
+        assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_FOUR_ISLAND", with([f123, f4567, four])).is_ok());
+        assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_SEVEN_ISLAND", with([f123, f4567, seven])).is_ok());
         // Standing on Navel Rock with no flag (the map opens on Sevii 4-5 alone): Kanto's towns are not on the map, so FLY there is refused (1028-1029).
         let pallet = t.visited_flag["MAPSEC_PALLET_TOWN"];
         assert_eq!(fly_destination(&world, "MAPSEC_NAVEL_ROCK", "MAPSEC_PALLET_TOWN", with([pallet])), Err(Refusal::NotVisited));
-        assert!(fly_destination(&world, NONE, "MAPSEC_PALLET_TOWN", with([pallet])).is_ok());
+        assert!(fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_PALLET_TOWN", with([pallet])).is_ok());
         let navel = t.hidden_until["MAPSEC_NAVEL_ROCK"];
         assert!(!t.visited_flag.contains_key("MAPSEC_NAVEL_ROCK") && !t.visited_flag.contains_key("MAPSEC_BIRTH_ISLAND"), "GetMapsecType gives both a ROUTE (the dungeon layer's types are not the map layer's)");
         assert_eq!(t.under_cursor("MAPSEC_NAVEL_ROCK", with([navel + 1])), NONE);
