@@ -1300,6 +1300,7 @@ class Models:
         self.romfs = romfs
         self._doors = None
         self._door_models = {}
+        self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
     def door_instances(self, zone):
         """The door instances Let's Go's placement file sets in a zone (door_panels.instances), read once."""
@@ -1316,7 +1317,6 @@ class Models:
             texdir = os.path.join(self.work, 'tex', 'doors')
             self._door_models[(mid, name)] = door_panels.export_models(self.romfs, texdir, self.work, [name], prefix=mid + '_')[name]
         return self._door_models[(mid, name)]
-        self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
     @step_clock.startup('texture export')
     def texdir(self, area):
