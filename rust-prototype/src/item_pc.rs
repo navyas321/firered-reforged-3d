@@ -58,6 +58,26 @@ pub enum Phase {
     Done,
 }
 
+impl Phase {
+    /// What this phase says is printed at once (speed 0 in pret/pokefirered 037335f4 src/item_pc.c: the quantity question 960, a list row's description
+    /// 537, "X is selected." 846, the WITHDRAW header 580); the top menu's own line and the messages are typed at TEXT SPEED.
+    pub fn prints_at_once(&self) -> bool {
+        matches!(self, Phase::Ask { .. } | Phase::Storage(_) | Phase::Withdraw(_) | Phase::WithdrawMenu { .. } | Phase::Deposit(_))
+    }
+    /// The amount the quantity box shows (its own window, item_pc.c 964 and, on each arrow, 973), while the quantity is asked.
+    pub fn amount(&self) -> Option<u16> {
+        match self {
+            Phase::Ask { n, .. } => Some(*n),
+            _ => None,
+        }
+    }
+}
+
+/// The quantity box's amount as the text box shows it after the question (gText_TimesStrVar1).
+pub fn amount_text(n: u16) -> String {
+    format!("  \u{d7}{n:02}")
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flow {
     /// The bedroom's PC (its TURN OFF runs the bedroom's own shut-down script) or {PLAYER}'s PC in a Center.
@@ -272,6 +292,35 @@ mod tests {
 
     /// The quantity prompt and the PC's lists, FireRed's way: from the BAG, two of five POTIONs are deposited (up once, A); the lines
     /// are FireRed's; with the PC full or the BAG full a line says so and nothing moves; and only the ITEMS pocket is offered.
+    #[test]
+    fn the_quantity_question_is_printed_at_once_and_its_amount_is_apart() {
+        let data = CoreData::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); crate::core::PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            answer(&mut flow, row, &data, &mut state);
+        }
+        assert!(matches!(flow.phase, Phase::Ask { n: 1, way: Way::Deposit, .. }), "{:?}", flow.phase);
+        let Out::Ask { question, n } = flow.out(&data, &state) else { panic!("the quantity is asked") };
+        assert_eq!(format!("{question}{}", amount_text(n)), "Deposit how many\nPOTION(s)?  \u{d7}01");
+        assert_eq!((flow.phase.amount(), flow.phase.prints_at_once()), (Some(1), true));
+        flow.ask_press(Up, &data, &mut state);
+        assert_eq!(flow.phase.amount(), Some(2), "an arrow changes the amount alone");
+        // Every phase, as the game prints it: only the quantity question and the lists' lines are at once.
+        let at = |phase: Phase| (phase.prints_at_once(), phase.amount());
+        assert_eq!(at(Phase::Top), (false, None));
+        assert_eq!(at(Phase::Message("x".into(), Next::Deposit(0))), (false, None));
+        assert_eq!(at(Phase::Storage(0)), (true, None));
+        assert_eq!(at(Phase::Withdraw(0)), (true, None));
+        assert_eq!(at(Phase::WithdrawMenu { from: 0 }), (true, None));
+        assert_eq!(at(Phase::Ask { way: Way::Withdraw, from: 0, item: 1, n: 7, max: 9 }), (true, Some(7)));
+        assert_eq!(at(Phase::Deposit(0)), (true, None));
+        assert_eq!(at(Phase::Done), (false, None));
+    }
+
     #[test]
     fn two_of_five_are_deposited_with_the_count_prompt_and_a_full_store_refuses() {
         let data = CoreData::source();
