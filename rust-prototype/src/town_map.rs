@@ -374,6 +374,13 @@ mod tests {
         world.town_map.as_ref().unwrap().start_page(NONE);
     }
 
+    #[test]
+    #[should_panic(expected = "is no map section of region_map_sections.json")]
+    fn a_name_that_is_no_section_stops() {
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        world.town_map.as_ref().unwrap().start_page("MAPSEC_NOT_A_SECTION");
+    }
+
     /// Every imported map's section has a page to open on, and the Sevii sections are the ones on the Sevii pages.
     #[test]
     fn every_imported_maps_section_has_a_start_page() {
