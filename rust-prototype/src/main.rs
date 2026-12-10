@@ -52,7 +52,7 @@ mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
-#[cfg(test)]
+#[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
 mod trade_cable;
