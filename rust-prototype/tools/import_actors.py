@@ -90,8 +90,7 @@ for m in world['maps']:
 # The graphics whose info says `.inanimate = TRUE` (item balls, boulders, cut trees, fossils: a thing, not a person; no one speaks as it).
 info = read('src/data/object_events/object_event_graphics_info.h')
 info_inanimate = {}
-for name, body in re.findall(r'gObjectEventGraphicsInfo_(\w+) = \{(.*?)
-\};', info, re.S):
+for name, body in re.findall(r'gObjectEventGraphicsInfo_(\w+) = \{(.*?)\n\};', info, re.S):
     found = re.findall(r'\.inanimate = (TRUE|FALSE),', body)
     if len(found) != 1: raise ValueError('gObjectEventGraphicsInfo_' + name + ' has no single .inanimate')
     info_inanimate[name] = found[0] == 'TRUE'
