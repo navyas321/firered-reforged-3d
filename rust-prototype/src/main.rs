@@ -66,7 +66,7 @@ mod field_hud;
 mod field_screen;
 mod legend_look;
 mod gamepad;
-mod input_gate;
+use fr3d_app_base::input_gate;
 mod menu_sounds;
 mod music;
 #[cfg(test)]
@@ -152,7 +152,7 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod list_window;
-mod name_entry;
+use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).

@@ -13,6 +13,8 @@ macro_rules! eprintln {
     }};
 }
 
+pub mod input_gate;
+pub mod name_entry;
 use bevy::prelude::*;
 use firered_native_prototype::{Cell, Game, Input, World};
 
