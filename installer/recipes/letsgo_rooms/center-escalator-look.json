@@ -2,6 +2,7 @@
   "id": "center-escalator-look",
   "areas": [
     "celadon_center",
+    "cerulean_center",
     "cinnabar_center",
     "five_island_center",
     "four_island_center",
@@ -9,15 +10,18 @@
     "indigo_center",
     "lavender_center",
     "one_island_center",
+    "pewter_center",
     "route10_center",
+    "route4_center",
     "saffron_center",
     "seven_island_center",
     "six_island_center",
     "three_island_center",
     "two_island_center",
-    "vermilion_center"
+    "vermilion_center",
+    "viridian_center"
   ],
-  "changes": "In the Pokemon Centers' 1F, the escalator up is laid over both of its cells (the one stepped on and the one beside it) and turned so its low end is at the east, instead of a jagged piece cut into the west wall with a loose slab beside it",
+  "changes": "In the Pokemon Centers, the escalator is laid over both of its cells (the one stepped on and the one beside it): in the 15 unreleased Centers' 1F the escalator up, turned so its low end is at the east, instead of a jagged piece cut into the west wall with a loose slab beside it; in all 19 Centers' 2F the escalator down over its two cells (the four released Centers' 1F keep their shipped plan, RC-24)",
   "gains": "the Pokemon Centers' escalator as one piece over both its cells",
   "at": "0.20.0"
 }

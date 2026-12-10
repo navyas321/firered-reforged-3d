@@ -270,7 +270,7 @@
   {"map": "CeruleanCity_House4", "at": [7, 0], "piece": "t003r02/t003r0201_00:bm_window01", "why": "RC-27: as House3's window"},
   {"map": "CeruleanCity_House5", "at": [4, 0], "piece": "t003r02/t003r0201_00:bm_window01", "why": "RC-27: as House3's window"},
   {"map": "CeruleanCity_PokemonCenter_1F", "at": [11, 1], "piece": "r025r01/r025r0101_00:pc01_1", "why": "RC-27: the Center's PC is a real computer with its desk, as the other Centers' (BL-3260), not another room's scene set"},
-  {"map": "CeruleanCity_PokemonCenter_1F", "at": [0, 6], "piece": "t001r01/t001r0102_00:floor_stairs_t001r0102_girl", "quarter": 1, "why": "RC-27: this Center's staircase is one cell wide; the one stairs piece of Let's Go that is about a cell wide (Red's house) stands for it"},
+  {"map": "CeruleanCity_PokemonCenter_1F", "at": [0, 6], "piece": "t001r01/t001r0102_00:floor_stairs_t001r0102_girl", "why": "RC-27: this Center's staircase is one cell wide; the one stairs piece of Let's Go that is about a cell wide (Red's house) stands for it"},
   {"map": "ViridianCity_PokemonCenter_1F", "at": [5, 2], "piece": "t007r06/t007r0601_00:machine#1", "why": "0.17.2: the healing machine is the Cerulean Center's own (the machine of t007r06, the one the owner called great): every Center draws it"},
   {"map": "PewterCity_PokemonCenter_1F", "at": [5, 2], "piece": "t007r06/t007r0601_00:machine#1", "why": "0.17.2: the healing machine is the Cerulean Center's own (the machine of t007r06, the one the owner called great): every Center draws it"},
   {"map": "Route4_PokemonCenter_1F", "at": [5, 2], "piece": "t007r06/t007r0601_00:machine#1", "why": "0.17.2: the healing machine is the Cerulean Center's own (the machine of t007r06, the one the owner called great): every Center draws it"},

@@ -1126,7 +1126,8 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-QUARTER = {}    # (model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part: 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
+ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
+QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -1219,7 +1220,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
-            q = QUARTER.get((mdl.key, mdl.name(bones[0])), q)
+            q = QUARTER.get((ROOM[0], mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
     if not tris_wanted:
@@ -2078,7 +2079,7 @@ class RoomRun:
         QUARTER.clear()
         for c_ in self.rooms_data["corrections"]:
             if "quarter" in c_ and c_.get("piece"):
-                QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
+                QUARTER[(c_["map"], c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
         self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
         # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
         self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
@@ -2160,6 +2161,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
         # other rooms (rooms-pool-memory-each). Its memory is let go with it.
         cache.clear()
+        ROOM[0] = name
         if announce:
             announce(name)
         if room.get("scene"):
