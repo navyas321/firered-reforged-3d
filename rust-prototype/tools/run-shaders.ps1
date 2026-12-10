@@ -17,6 +17,8 @@ function Resolve-RunShader([string]$Exe, [string]$Commit, [string]$Root) {
     $was = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try { $theirs = & git -C $Root show "${Commit}:./shaders/letsgo_field.wgsl" 2>$null; $code = $LASTEXITCODE } finally { $ErrorActionPreference = $was }
+    # a failed read is answered here (the throw below); it must not leave git's exit code as the caller's (a script ends with the last native exit code)
+    $global:LASTEXITCODE = 0
     if ($code -ne 0) {
         throw "the exe $Exe is of commit $Commit and has no shaders folder beside it, and that commit's letsgo_field.wgsl cannot be read from this repository: fetch it again with orch-tools\fetch-ci-exe.ps1 (it brings the exe's own shader)"
     }
