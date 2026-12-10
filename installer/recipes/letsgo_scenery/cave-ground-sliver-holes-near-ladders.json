@@ -1,0 +1,10 @@
+{
+  "id": "cave-ground-sliver-holes-near-ladders",
+  "areas": [
+    "seafoam_islands_b2f",
+    "cerulean_cave_1f"
+  ],
+  "changes": "In Seafoam Islands B2F and Cerulean Cave 1F, cracks in the cave ground beside a ladder are filled with floor instead of showing black",
+  "gains": "no black slivers beside the ladders in Seafoam Islands and Cerulean Cave",
+  "at": "0.20.0"
+}
