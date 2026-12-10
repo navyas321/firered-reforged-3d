@@ -197,6 +197,54 @@ class KindTable(unittest.TestCase):
         rows = {i: r["kind"] for r in load("room-kinds.json")["rows"] if r["tileset"] == "secondary/ss_anne" for i in r["ids"]}
         self.assertEqual((rows["395"], rows["2ad"], rows["3bf"]), ("floor", "cabin door", "cabin door"))
 
+    def test_the_rooms_pillar_parts_are_recorded_where_the_model_stands_them_and_none_is_made_up(self):
+        """room-wall-corner-posts: a made room 800 x 600 units (8 x 6 cells) with a pillar at its near outer corner, one at an inner corner (where a
+        counter's wall meets the back wall), a part under a pillar (the same pillar), and a plant that is no pillar."""
+        import import_letsgo_rooms as R
+        boxes = {0: ((0, 800), (0, 0), (0, 600)),        # the floor
+                 1: ((0, 40), (0, 300), (0, 40)),          # pillar01 at the outer corner
+                 2: ((300, 340), (0, 300), (200, 240)),    # pillar02 at an inner corner
+                 3: ((5, 35), (0, 300), (5, 35)),          # a part under pillar01
+                 4: ((100, 150), (0, 120), (100, 150)),    # a plant
+                 5: ((0, 30), (0, 200), (0, 30)),          # a part under pillar01 that is no pillar...
+                 6: ((2, 20), (0, 100), (2, 20))}          # ...and a part named pillar under it: still the same pillar
+
+        class Fake:
+            m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar01", "parent": -1}, {"name": "pillar02", "parent": -1},
+                           {"name": "pillar01_cap", "parent": 1}, {"name": "bm_plant01", "parent": -1},
+                           {"name": "bracket", "parent": 1}, {"name": "pillar_inner", "parent": 5}]}
+            key = "t006pc01_00"
+            box = None
+
+            def surface(self, word):
+                return 0 if word == "floor" else None
+
+            def under(self, i):
+                return [i] + ([3] if i == 1 else [])
+
+            def extent(self, bones):
+                bs = [boxes[b] for b in bones]
+                return tuple((min(b[a][0] for b in bs), max(b[a][1] for b in bs)) for a in range(3))
+        got = R.pillar_records(Fake())
+        self.assertEqual(got, [
+            {"part": "pillar01", "at": [0.2, 0.2], "size": [0.4, 3.0, 0.4], "room": [8.0, 6.0]},
+            {"part": "pillar02", "at": [3.2, 2.2], "size": [0.4, 3.0, 0.4], "room": [8.0, 6.0]}])
+        Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "bm_plant01", "parent": -1}]}
+        Fake.box = None
+        self.assertEqual(R.pillar_records(Fake()), [], "a room whose model has no pillar part records none")
+        # a pillar part with no faces stops by name; a model with pillar parts and nothing to count from stops by name
+        Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar09", "parent": -1}]}
+        Fake.box = None
+        Fake.extent = lambda self, bones: ((0, 800), (0, 0), (0, 600)) if bones == [0] else None
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("pillar09", str(stop.exception))
+        Fake.m = {"bones": [{"name": "pillar01", "parent": -1}]}
+        Fake.box = ((-1e9, 1e9), (-1e9, 1e9))
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("t006pc01_00 has pillar parts but no floor, wall or level face", str(stop.exception))
+
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its
         share, its band above the lowest wall face and its post width, and None under a fifth of the area."""
@@ -710,6 +758,18 @@ class Rules(unittest.TestCase):
         with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
             R.squeeze_pairs(e, 0, groups, "food", "stove")
 
+    def test_rc19_a_pinned_joined_piece_is_checked_on_the_cells_of_every_touching_pair(self):
+        # The one pinned joined piece the release holds is PalletTown_PlayersHouse_2F's PC (joins the desk): D-505 keeps or drops a pinned piece by
+        # its squeeze, and a joined one is laid over each touching pair, so it is checked on those cells (not on its own sizes alone).
+        import import_letsgo_rooms as R
+        groups = {"food": [{(0, 0), (1, 0)}, {(8, 0)}], "counter": [{(0, 1), (1, 1), (2, 1)}, {(8, 1)}]}
+        e = ([0, 300], [0, 80], [0, 200])   # 3.0 wide: whole on the 3 x 2 pair, a third of its width on the 1 x 2 pair
+        self.assertEqual(R.pin_worst(e, 0, [(3, 2)], groups, "food", None), 1.0)
+        self.assertEqual(round(R.pin_worst(e, 0, [(3, 2)], groups, "food", "counter"), 3), 0.333)
+        self.assertLess(R.pin_worst(e, 0, [(3, 2)], groups, "food", "counter"), 0.5)
+        with self.assertRaisesRegex(KeyError, "no piece of the two touches"):
+            R.pin_worst(e, 0, [(3, 2)], {"food": [{(0, 0)}], "stove": [{(5, 5)}]}, "food", "stove")
+
     def test_the_pinned_rooms_are_the_released_rooms(self):
         # RC-24: the rooms in room-plans-released.json and the rooms rooms.json flags "released" are the same rooms, by name,
         # and each pinned piece names its part (and a fitted size unless it is drawn with another).
@@ -872,10 +932,11 @@ class DrawnFirst(unittest.TestCase):
             self.skipTest(str(e))
         self.assertEqual(len(R.DRAWN_FIRST), 6)
         # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
-        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
-        if os.path.exists(recipes):
+        import scenery_kinds
+        table = scenery_kinds.recipe_table()
+        if table is not None:
             import re
-            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            row = next(r for g in table["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
             self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
         for name in R.DRAWN_FIRST:
             self.assertIn(name, rooms, name)
@@ -888,11 +949,12 @@ class RoomWater(unittest.TestCase):
 
     class Stub:
         """A model as the importer reads one: bones, materials (a water one has FieldWaterShader01 and its own maps, as t004gym01_00's water_com)."""
-        def __init__(self, bones, mats, tris):
+        def __init__(self, bones, mats, tris, colors=None):
             water = {"shader": "FieldWaterShader01", "maps": [("WaterNetTex02", 0), ("NormalMap", 1), ("WaterNetTex01", 2)]}
             self.m = {"bones": [{"name": b} for b in bones], "textures": ["sea04_com", "sea01_com_n", "sea02_com"],
-                      "materials": [{"name": n, **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
+                      "materials": [{"name": n, "colors": dict(colors or {}), **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
             self._tris = tris
+            self.key = "t004gym/t004gym01_00"
 
         def surface(self, word):
             return next((i for i, b in enumerate(self.m["bones"]) if word in b["name"]), None)
@@ -912,6 +974,27 @@ class RoomWater(unittest.TestCase):
             self.assertEqual(r.water_texture(dry, tex), (None, None), "a part named water of no water material is no water")
             none = self.Stub(["gym_floor"], ["floor01_01_t004gym"], [(0, 0)])
             self.assertEqual(r.water_texture(none, tex), (None, None))
+
+    def test_the_pool_is_coloured_by_the_materials_own_colours_and_stops_without_them(self):
+        import import_letsgo_rooms as r
+        # t004gym01_00's water_com, as the data reads it
+        have = {"Base_Color1": (0.1536, 0.9909, 0.9715), "Base_Color2": (0.0292, 0.8917, 1.0000240802764893), "WaterNetTex01_Color": (0.9220, 0.9220, 0.9220)}
+        pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors=have)
+        self.assertEqual(r.water_colors(pool), ([0.0292, 0.8917, 1.0], [0.922, 0.922, 0.922]), "the body is Base_Color2, the net its own colour")
+        for gone in ("Base_Color2", "WaterNetTex01_Color"):
+            bare = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors={k: v for k, v in have.items() if k != gone})
+            with self.assertRaises(SystemExit) as stop:
+                r.water_colors(bare)
+            self.assertIn(gone, str(stop.exception), "named")
+            self.assertIn("t004gym/t004gym01_00", str(stop.exception))
+
+    def test_the_rooms_water_record_holds_the_picture_the_cells_both_colours_and_the_source(self):
+        import import_letsgo_rooms as r
+        have = {"Base_Color1": (0.1536, 0.9909, 0.9715), "Base_Color2": (0.0292, 0.8917, 1.0), "WaterNetTex01_Color": (0.9220, 0.9220, 0.9220)}
+        pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)], colors=have)
+        self.assertEqual(r.water_entry(pool, "letsgo/rooms/t004gym01_00_sea02_com.png", 6.0, "t004gym01_00:water_01"),
+                         {"texture": "letsgo/rooms/t004gym01_00_sea02_com.png", "cells": 6.0, "color": [0.0292, 0.8917, 1.0],
+                          "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
 
 
 if __name__ == "__main__":

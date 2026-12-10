@@ -14,6 +14,7 @@ macro_rules! eprintln {
 }
 
 pub mod gltf_textures;
+pub mod gpu_watch;
 pub mod hand_back;
 pub mod input_gate;
 pub mod motion_probe;

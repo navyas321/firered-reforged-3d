@@ -37,7 +37,7 @@ use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
-mod gpu_watch;
+use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
@@ -1504,6 +1504,7 @@ fn main() {
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
+        .add_systems(Update, models::follow_scenery_blocks.after(models::follow_scenery_flag).before(field_screen::update))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
@@ -2071,9 +2072,13 @@ fn input(
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);
-            let (map, cell) = s.world.respawn(session.state.respawn);
-            let home = map == "home";
-            s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+            match s.world.respawn(session.state.respawn) {
+                Ok((map, cell)) => {
+                    let home = map == "home";
+                    s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+                }
+                Err(e) => session.error = e,
+            }
             p.menu = false;
         }
         return;
