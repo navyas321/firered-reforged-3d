@@ -308,7 +308,7 @@ pub(super) struct Field {
     /// The PC's screen coming on and going off (FireRed's AnimatePcTurnOn / AnimatePcTurnOff), drawn by pc_screen.rs.
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
-    item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
     /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
@@ -3053,7 +3053,7 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
         }
         Out::Ask { question, n } => {
             field.choice = None;
-            simulation.game.dialogue = Some((name, vec![format!("{question}  \u{d7}{n:02}")], 0));
+            simulation.game.dialogue = Some((name, vec![firered_native_prototype::item_pc::Flow::ask_text(&question, n)], 0));
         }
         Out::Done => {
             field.choice = None;

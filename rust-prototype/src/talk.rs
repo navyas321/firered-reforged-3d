@@ -24,6 +24,8 @@ pub const FAST: u32 = 1;
 pub const SPEEDS: [(&str, Option<u32>); 4] = [("SLOW", Some(SLOW)), ("MID", Some(MID)), ("FAST", Some(FAST)), ("INSTANT", None)];
 /// OPTIONS_TEXT_SPEED_MID.
 pub const MID_SETTING: u8 = 1;
+/// The OPTIONS value of INSTANT: AddTextPrinter's speed 0, a page rendered at once (a message FireRed prints with speed 0 uses it whatever the option says).
+pub const INSTANT_SETTING: u8 = 3;
 
 /// GetTextSpeedSetting (new_menu_helpers.c 658-664): a saved value past the last is set back to MID.
 pub fn setting(saved: u8) -> u8 {

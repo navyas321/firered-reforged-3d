@@ -99,6 +99,15 @@ impl Flow {
     pub fn done(&self) -> bool {
         self.phase == Phase::Done
     }
+    /// The line on the box is printed at speed 0, all at once, whatever TEXT SPEED says: 'Withdrew' and 'no more room in the BAG' are printed
+    /// by item_pc.c 904 and 910 with speed 0 (the deposit lines and the rest go at TEXT SPEED).
+    pub fn instant(&self) -> bool {
+        matches!(&self.phase, Phase::Message(_, Next::Withdraw(_)))
+    }
+    /// The quantity box's text: the question and the amount, three digits as item_pc.c 961 prints it.
+    pub fn ask_text(question: &str, n: u16) -> String {
+        format!("{question}  \u{d7}{n:03}")
+    }
 
     /// The PC's items in their order (the list FireRed builds from pcItems), and the BAG's to deposit from: its ITEMS pocket alone.
     /// Both are built from the slots that hold a count (`Slot::holds`).
@@ -322,6 +331,13 @@ mod tests {
         answer(&mut flow, 0, &data, &mut crowded);
         assert_eq!(flow.phase, Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0)));
         assert_eq!(crowded.pc_count(), 1, "the POTION stays in the PC");
+        assert!(flow.instant(), "the no-room line is printed at once (item_pc.c 910)");
+        // A withdrawal that works (the one POTION a new game's PC holds, taken at once): the 'Withdrew' line is printed at once too (904).
+        let mut fresh = State::new(&data, 42, 1234);
+        let mut flow = Flow { bedroom: true, phase: Phase::WithdrawMenu { from: 0 } };
+        answer(&mut flow, 0, &data, &mut fresh);
+        assert!(matches!(flow.phase, Phase::Message(ref t, Next::Withdraw(_)) if t.starts_with("Withdrew")), "{:?}", flow.phase);
+        assert!(flow.instant(), "the Withdrew line is printed at once (item_pc.c 904)");
     }
 
     /// The rules through FireRed's own script, headless: A on the bedroom's PC runs the script, the storage's WITHDRAW takes the
@@ -413,5 +429,21 @@ mod tests {
         assert_eq!(f.phase, Phase::Top);
         answer(&mut f, 2, &data, &mut state);
         assert!(f.done(), "TURN OFF (and B) ends it");
+    }
+
+    /// item_pc.c prints 'Withdrew' and 'no more room in the BAG' at speed 0 (904, 910): `instant`; the deposit lines and the rest go at
+    /// TEXT SPEED. The quantity box prints three digits (961).
+    #[test]
+    fn the_withdraw_lines_print_at_once_and_the_amount_has_three_digits() {
+        let mut flow = Flow { bedroom: true, phase: Phase::Message("Withdrew 2\nPOTION(s).".into(), Next::Withdraw(0)) };
+        assert!(flow.instant());
+        flow.phase = Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0));
+        assert!(flow.instant());
+        flow.phase = Phase::Message("Deposited 2\nPOTION(s).".into(), Next::Deposit(0));
+        assert!(!flow.instant(), "the deposit line goes at TEXT SPEED");
+        flow.phase = Phase::Message("There's no MAIL here.".into(), Next::Top);
+        assert!(!flow.instant());
+        assert_eq!(Flow::ask_text("Withdraw how many\nPOTION(s)?", 7), "Withdraw how many\nPOTION(s)?  \u{d7}007");
+        assert_eq!(Flow::ask_text("Q", 123), "Q  \u{d7}123");
     }
 }
