@@ -33,6 +33,8 @@ windows = { version = "=0.61.3", features = ["Win32_Foundation", "Win32_Security
 [dev-dependencies]
 # Reads the embedded menu font's glyph table in tests (already in the build through bevy_text).
 ttf-parser = "=0.21.1"
+# Validates every shader of the game the way the game does (shader_compile.rs); already in the build through wgpu.
+naga = "=26.0.0"
 
 [profile.dev]
 opt-level = 1

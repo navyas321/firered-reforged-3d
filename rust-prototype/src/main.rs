@@ -52,6 +52,8 @@ mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+#[cfg(test)]
+mod shader_compile;
 mod evolution_screen;
 mod trade_cable;
 mod trade_cable_screen;
