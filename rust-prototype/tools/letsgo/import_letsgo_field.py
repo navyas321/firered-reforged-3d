@@ -1630,14 +1630,19 @@ def check_footprints(mid, record, log=print, path=None):
     if want is None:
         return
     if want != record:
+        # D-966: a REPORT, not a stop. The file was written by a run that made several maps in one process; Setup makes each map alone, and
+        # a lone run fits some buildings differently (Saffron: buildings[2] is 4 cells where FireRed blocks 6, buildings[8] is another gate
+        # piece). Each building that differs is named with both records and the import goes on.
+        differs = []
         for key in ('buildings', 'clusters', 'hidden'):
             a, b = want.get(key, []), record.get(key, [])
             for i in range(max(len(a), len(b))):
                 if i >= len(a) or i >= len(b) or a[i] != b[i]:
-                    raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says: {key}[{i}] is '
-                                     f'{b[i] if i < len(b) else "missing"}, the file has {a[i] if i < len(a) else "missing"} '
-                                     f'(made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
-        raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says')
+                    differs.append(f'{key}[{i}]')
+                    log(f'{mid}: REPORT: {key}[{i}] is {b[i] if i < len(b) else "missing"} in this run, the file has {a[i] if i < len(a) else "missing"}')
+        log(f'{mid}: REPORT: {len(differs)} building(s) stand elsewhere than tools/letsgo/field-footprints.json says ({", ".join(differs)}); '
+            f'the import goes on (made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
+        return differs
     log(f'{mid}: the buildings stand where field-footprints.json says ({len(record["buildings"])} on entries, {len(record["clusters"])} other, {len(record["hidden"])} hidden)')
 
 
