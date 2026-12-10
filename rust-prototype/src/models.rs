@@ -9,7 +9,7 @@ use bevy::scene::SceneInstanceReady;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum Role {
     Player,
     /// The Pokemon of a field move's scene (field_move.rs): out of its ball beside RED, its attack towards the target, back.
@@ -2602,6 +2602,57 @@ pub(super) fn late_clips(
         }
     }
 }
+/// Test-only (a player's game never sets FR3D_SHOE_DETECTOR; main.rs adds this system only then): the hunt for the pair of shoes seen
+/// standing alone in the Oak's Lab battle (row battle-shoes-of-hidden-people-oak-lab). Twice, at the first frame the battle is
+/// active and when its buttons come up, it prints `shoe_report`.
+pub(super) fn shoe_detector(
+    battle: Res<battle_screen::Screen>, director: Res<super::battle_director::Director>, clocks: Res<Time>,
+    roots: Query<(Entity, &Character, &GlobalTransform, &Visibility, &InheritedVisibility)>,
+    meshes: Query<(Entity, &GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility), With<Mesh3d>>,
+    chain: Query<(Option<&Name>, Option<&ChildOf>, Option<&bevy::scene::SceneRoot>, &Visibility)>,
+    mut seen: Local<(bool, bool)>,
+) {
+    let active = battle.active;
+    let choosing = battle.active && director.choosing();
+    let when = if active && !seen.0 { Some("first battle frame") } else if choosing && !seen.1 { Some("buttons up") } else { None };
+    seen.0 = active;
+    seen.1 = choosing;
+    let Some(when) = when else { return };
+    eprintln!("[shoes] ==== {when} at {:.2}s", clocks.elapsed_secs());
+    for line in shoe_report(&roots, &meshes, &chain) { eprintln!("{line}"); }
+    eprintln!("[shoes] ==== end");
+}
+/// Every person's, RED's and Pokemon's root (its Role, key, Visibility, InheritedVisibility, place), then every mesh that is visible
+/// (InheritedVisibility) within 3 m of one of them: the chain of names up to the top with each one's Visibility, the scene file a
+/// scene root loads, and the three visibility values of the mesh.
+pub(super) fn shoe_report(
+    roots: &Query<(Entity, &Character, &GlobalTransform, &Visibility, &InheritedVisibility)>,
+    meshes: &Query<(Entity, &GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility), With<Mesh3d>>,
+    chain: &Query<(Option<&Name>, Option<&ChildOf>, Option<&bevy::scene::SceneRoot>, &Visibility)>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut spots = Vec::new();
+    for (e, c, g, v, inh) in roots {
+        out.push(format!("[shoes] root {e:?} {:?} key {} ready {} Visibility {v:?} Inherited {} at {:?}", c.role, c.key, c.ready, inh.get(), g.translation()));
+        if matches!(c.role, Role::Player | Role::Npc(_) | Role::Trainer(_) | Role::Battle(_)) { spots.push((format!("{:?} {}", c.role, c.key), g.translation())); }
+    }
+    for (e, g, v, inh, view) in meshes {
+        if !inh.get() { continue }
+        let at = g.translation();
+        let Some((near, d)) = spots.iter().map(|(n, p)| (n, at.distance(*p))).filter(|(_, d)| *d <= 3.).min_by(|a, b| a.1.total_cmp(&b.1)) else { continue };
+        let mut names = Vec::new();
+        let mut cur = Some(e);
+        while let Some(at_e) = cur {
+            let Ok((name, parent, scene, vis)) = chain.get(at_e) else { break };
+            let scene = scene.and_then(|s| s.0.path()).map(|p| format!(" scene={p}")).unwrap_or_default();
+            names.push(format!("{}[{vis:?}]{scene}", name.map_or("-", |n| n.as_str())));
+            cur = parent.map(|p| p.parent());
+        }
+        out.push(format!("[shoes] mesh {e:?} {d:.2} m from {near} Visibility {v:?} Inherited {} View {} at {at:?} chain (mesh first): {}", inh.get(), view.get(), names.join(" < ")));
+    }
+    out
+}
+
 pub(super) fn update(
     mut c: Commands,
     s: Res<Simulation>, p: Res<Preferences>, time: Res<Time>,
@@ -5123,6 +5174,37 @@ mod mount_draw_tests {
         assert_eq!(counts(read(&mut world)), Some((true, false, 1, 0)), "a mesh the camera may not see is not");
         world.entity_mut(root).get_mut::<Character>().unwrap().failed = true;
         assert_eq!(read(&mut world).map(|d| d.failed), Some(true), "a failed load is told");
+    }
+}
+
+#[cfg(test)]
+mod shoe_report_tests {
+    use super::*;
+    use bevy::ecs::system::RunSystemOnce;
+
+    /// The shoe detector's report names, through the real queries, a visible mesh within 3 m of a person's root with its chain of names and
+    /// Visibility values, and leaves out a mesh that is not visible and one that stands farther away.
+    #[test]
+    fn the_report_names_a_visible_mesh_near_a_person_and_no_other() {
+        let mut world = bevy::ecs::world::World::new();
+        let mut person = Character::new("tr0083_00_bugcatcher", Role::Trainer(1));
+        person.ready = true;
+        let root = world.spawn((person, Visibility::Inherited, InheritedVisibility::VISIBLE, GlobalTransform::from_xyz(0., 0., 0.))).id();
+        let body = world.spawn((Name::new("body"), Visibility::Inherited, ChildOf(root))).id();
+        let shoes = world.spawn((Name::new("shoes"), Mesh3d(Handle::default()), Visibility::Visible, InheritedVisibility::VISIBLE, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(0., 0.1, 0.5), ChildOf(body))).id();
+        world.spawn((Name::new("hidden"), Mesh3d(Handle::default()), Visibility::Hidden, InheritedVisibility::HIDDEN, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(0., 0.1, 0.5), ChildOf(body)));
+        world.spawn((Name::new("far"), Mesh3d(Handle::default()), Visibility::Visible, InheritedVisibility::VISIBLE, ViewVisibility::HIDDEN, GlobalTransform::from_xyz(10., 0., 0.), ChildOf(body)));
+        let lines = world
+            .run_system_once(
+                |roots: Query<(Entity, &Character, &GlobalTransform, &Visibility, &InheritedVisibility)>,
+                 meshes: Query<(Entity, &GlobalTransform, &Visibility, &InheritedVisibility, &ViewVisibility), With<Mesh3d>>,
+                 chain: Query<(Option<&Name>, Option<&ChildOf>, Option<&bevy::scene::SceneRoot>, &Visibility)>| shoe_report(&roots, &meshes, &chain),
+            )
+            .unwrap();
+        assert_eq!(lines.len(), 2, "one root line and one mesh line: {lines:?}");
+        assert!(lines[0].starts_with(&format!("[shoes] root {root:?} Trainer(1) key tr0083_00_bugcatcher ready true")), "{}", lines[0]);
+        assert!(lines[1].starts_with(&format!("[shoes] mesh {shoes:?} 0.51 m from Trainer(1) tr0083_00_bugcatcher Visibility Visible Inherited true View false")), "{}", lines[1]);
+        assert!(lines[1].ends_with("chain (mesh first): shoes[Visible] < body[Inherited] < -[Inherited]"), "the chain stops where the names end: {}", lines[1]);
     }
 }
 

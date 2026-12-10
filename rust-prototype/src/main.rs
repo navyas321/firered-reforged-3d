@@ -1379,6 +1379,7 @@ fn main() {
         .add_systems(Update, (exhibit::track, exhibit::drive, exhibit::see_through).chain().after(field_screen::update).before(presentation::animate))
         .init_resource::<heal_screen::Heal>()
         .add_systems(Update, heal_screen::update.after(models::update))
+        .add_systems(PostUpdate, models::shoe_detector.run_if(|| std::env::var_os("FR3D_SHOE_DETECTOR").is_some()).after(bevy::camera::visibility::VisibilitySystems::CheckVisibility))
         .add_systems(Startup, move_look::setup)
         .add_systems(Update, move_look::warm)
         .add_systems(Update, move_look::widen_grey_pictures)
