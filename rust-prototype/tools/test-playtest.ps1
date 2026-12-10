@@ -93,7 +93,7 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
     $passed = $false
 } else {
     for ($n = 0; $n -lt $beats.Count; $n++) {
-        $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = 'm1' }
+        $reached += [ordered]@{ beat = $beats[$n]; frame = 100 + $n; map = $(if ($leg -eq 'K01') { "m$($n + 1)" } else { 'm1' }) }
         Set-Content -Encoding ascii (Join-Path $dir ('story-{0:D2}.png' -f ($n + 1))) 'not really a picture'
         Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":{"map":"m1","position":[1,1]}}'
     }
@@ -194,6 +194,10 @@ try {
     $beatRow = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.beat -eq 'B1' -and $_.path -like '*story-01.png' })
     Check ($stopRow.Count -ge 1 -and $stopRow[0].record -eq $k2.bug -and $stopRow[0].beat -eq 'C1' -and $stopRow[0].map -eq 'm1' -and (Test-Path $stopRow[0].path) -and $stopRow[0].path -like "*$($k2.bug)*") 'the stopped picture is kept in playtest-media with the record id, beat and map, and listed in index.json'
     Check ($beatRow.Count -ge 1 -and (Test-Path $beatRow[0].path)) 'a beat picture is kept and listed with its beat'
+    # Each still carries the map of the moment it was taken (the result lists a map with each beat), not the map the leg ended on: two stills, two maps.
+    $b1Row = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.path -like '*story-01.png' })
+    $b2Row = @($idx | Where-Object { $_.leg -eq 'K01' -and $_.path -like '*story-02.png' })
+    Check ($b1Row.Count -ge 1 -and $b2Row.Count -ge 1 -and $b1Row[0].beat -eq 'B1' -and $b1Row[0].map -eq 'm1' -and $b2Row[0].beat -eq 'B2' -and $b2Row[0].map -eq 'm2') 'a leg''s two beat stills on two maps are listed each with its own map (B1 on m1, B2 on m2)'
     Check (@(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*.png').Count -ge 3 -and (Test-Path (Join-Path $env:FR3D_PLAYTEST_DIR 'runs'))) 'the run folders are still there (the copies are not moves)'
     $looks = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'look' -and $_.signature -eq 'look|K01|sheet-to-read' })
     Check ($looks.Count -eq 1 -and $looks[0].source -eq 'sheet' -and (Test-Path -LiteralPath $looks[0].picture) -and @(Get-ChildItem $env:FR3D_PLAYTEST_MEDIA -Recurse -File -Filter '*ways.jpg').Count -ge 1) "a leg's look sheet (ways.jpg) is made, kept in playtest-media and filed as one look record ($($looks.Count))"
