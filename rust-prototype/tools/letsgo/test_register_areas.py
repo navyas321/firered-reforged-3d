@@ -37,7 +37,7 @@ def test_the_table_has_every_model_placed():
         assert r['how'] in ('released', 'registration') or r['how'].startswith(('chain from ', 'registration, shared with ', 'arrival')), r
     # Ten areas: Pallet Town to Route 4, Mt. Moon's three floors each a map; Cerulean City (CE-1) the thirteenth map, Route 24 and Route 25 the fourteenth and fifteenth;
     # Diglett's Cave's three floors (V-4 and its south entrance's piece) the sixteenth to eighteenth; Route 5, Vermilion City, Route 6 and Route 11 (V-1) the nineteenth to twenty-second;
-    # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's centre (S45) the twenty-third to thirty-ninth.
+    # Celadon, Lavender, Fuchsia, Routes 7 to 10 and 12 to 18, Rock Tunnel's two floors and the Safari Zone's four parts (S45; East, North and West on the centre's GO Park model, D-1012) the twenty-third to thirty-ninth.
     # Route 23, the Indigo Plateau and Victory Road's three floors (S8, 0.17.1) the fortieth to forty-fourth.
     # Maps batch 1 (recipe 35): Saffron and its border copy, Routes 19 and 20 the forty-fifth to forty-eighth.
     # scenery-kanto-rest: Route 21's two halves, Cinnabar Island, Seafoam's five floors and Cerulean Cave's three the forty-ninth to fifty-ninth.
@@ -45,7 +45,8 @@ def test_the_table_has_every_model_placed():
     k1 = ('pallet', 'route1', 'viridian', 'route2', 'route22', 'viridian_forest', 'pewter', 'route3', 'mt_moon_1f', 'route4', 'mt_moon_b1f',
           'mt_moon_b2f', 'cerulean', 'route24', 'route25', 'digletts_cave_north_entrance', 'digletts_cave_b1f', 'digletts_cave_south_entrance',
           'route5', 'vermilion', 'route6', 'route11', 'celadon', 'lavender', 'fuchsia', 'route7', 'route8', 'route9', 'route10', 'route12',
-          'route13', 'route14', 'route15', 'route16', 'route17', 'route18', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'safari_zone_center')
+          'route13', 'route14', 'route15', 'route16', 'route17', 'route18', 'rock_tunnel_1f', 'rock_tunnel_b1f', 'safari_zone_center',
+          'safari_zone_east', 'safari_zone_north', 'safari_zone_west')
     assert {r['map'] for r in t['models']} == set(k1) | set(f.S8_MAPS) | set(f.K1_MAPS) | (set(f.K2_MAPS) - set(__import__('cave_arrival').ROWLESS))      # D-899: two floors have no row
 
 

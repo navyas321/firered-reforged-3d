@@ -1,0 +1,11 @@
+{
+  "id": "safari-zone-east-north-west-on-the-gogo-park-model",
+  "areas": [
+    "safari_zone_east",
+    "safari_zone_north",
+    "safari_zone_west"
+  ],
+  "changes": "The Safari Zone's East, North and West parts are drawn on the GO Park's scenery (the model the Safari Zone's centre already uses), each at the place the import's registration found for it, not left to FireRed's blocks",
+  "gains": "the Safari Zone's three outer parts have Let's Go ground and scenery like its centre",
+  "at": "0.20.0"
+}
