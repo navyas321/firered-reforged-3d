@@ -93,6 +93,14 @@ def test_a_piece_vertex_in_the_band_gets_the_offset_the_height_map_gets_there():
             assert grid[j][i] == round(f.blend_at(fm, residuals, (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5), 3)
 
 
+def test_the_band_moves_a_vertex_only_ground_faces_use():
+    """gf2glb.band_positions, the function convert's band hook is: a vertex of ground faces only rises by the band; one a cliff face shares stays."""
+    pos = [(0.0, 1.0, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 1.0, 1.0)]
+    polys = [{'material': 0, 'faces': [0, 1, 2]}, {'material': 1, 'faces': [1, 2, 3]}]
+    got = gf2glb.band_positions(pos, polys, ['grass_a', 'cliff_a'], lambda x, z: 0.5 + x, f.ground_material)
+    assert got == [(0.0, 1.5, 0.0), (1.0, 1.0, 0.0), (0.0, 1.0, 1.0), (1.0, 1.0, 1.0)]
+
+
 def test_only_ground_materials_take_the_band():
     assert f.ground_material('grass_a') and f.ground_material('roadstone_b')
     assert not f.ground_material('cliff_a') and not f.ground_material('tree_x')

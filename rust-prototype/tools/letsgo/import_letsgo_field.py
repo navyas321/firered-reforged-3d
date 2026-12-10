@@ -338,9 +338,10 @@ def blend_edges(fm, grid, res, residuals, rows=3):
                     grid[j][i] = round(grid[j][i] + add, 3)
 
 
-def ground_material(name):
-    """D-1016: a ground, paving, grass or soil piece (the table of material kinds, letsgo_kinds.json): not a cliff or rock, not a thing."""
-    return scenery_kinds.kind(name) in ('ground', 'paving')
+def ground_material(name, cave=False):
+    """D-1016: a ground, paving, grass or soil piece (the table of material kinds, letsgo_kinds.json; a cave's own rows first, as everywhere
+    else): not a cliff or rock, not a thing."""
+    return scenery_kinds.kind(name, cave) in ('ground', 'paving')
 
 
 def neighbour_ground_squares(fm, maps, made):
@@ -2577,7 +2578,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
-                              band=band, band_ground=ground_material if band else None,
+                              band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
