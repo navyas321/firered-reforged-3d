@@ -752,6 +752,33 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_tables_glass_top_is_one_piece_with_its_base(self):
+        # The Safari Office's table (s001r01/s001r0101_00): t002pc01_table01_base_N and ..._glass_N are two bones of one parent. The
+        # pick drew the base alone; the candidates now hold the pair as one part named by both, and the other copy stays a rival.
+        import tempfile
+        R = self.R
+        names = ["root", "alpha__group", "t002pc01_table01_glass_1", "t002pc01_table01_base_1", "t002pc01_table01_glass_5", "t002pc01_table01_base_5"]
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "s001r01"))
+            open(os.path.join(romfs, "bin", "field", "model", "s001r01", "s001r0101_00.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": n, "parent": -1 if i == 0 else (0 if i == 1 else 1)} for i, n in enumerate(names)], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "s001r01/s001r0101_00")
+            finally:
+                R.gfbmdl.load = real
+
+        def box(x0, x1, y0, y1):
+            cols = {0: [(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 50.0)]}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 3)]
+        parts = {2: box(0, 100, 43, 43), 3: box(-5, 105, 0, 43), 4: box(500, 600, 43, 43), 5: box(495, 605, 0, 43)}
+        mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts.get(b, []))]
+        found = mdl.candidates(["table"], False)
+        self.assertEqual([mdl.name(o) for _, o, _ in found],
+                         ["t002pc01_table01_base_1,t002pc01_table01_glass_1", "t002pc01_table01_base_5,t002pc01_table01_glass_5"])
+        self.assertEqual([e[1] for _, _, e in found], [(0, 43), (0, 43)])
+        self.assertEqual([len(mdl.triangles([o])) for _, o, _ in found], [2, 2])
+
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
         # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
