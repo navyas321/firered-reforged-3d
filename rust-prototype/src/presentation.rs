@@ -6398,7 +6398,7 @@ mod piece_animation_tests {
         let clip = std::sync::Arc::new(
             super::super::scene_anim::parse(r#"{"frames":100,"fps":30,"materials":{"pc02":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#).unwrap(),
         );
-        let mut world = World::new();
+        let mut world = bevy::ecs::world::World::new();
         let (moving, still) = {
             let mut commands = world.commands();
             let mut a = commands.spawn_empty();
