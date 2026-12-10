@@ -8112,28 +8112,41 @@ pub(crate) mod trainer_battle_tests {
     /// script's own commands name: Oak, in the lab's starter-ball scripts (he turns to the player), and none for an ordinary item ball.
     #[test]
     fn a_thing_is_no_speaker_and_the_person_its_script_names_is() {
-        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let field = firered_native_prototype::field::Data::source();
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field_data = firered_native_prototype::field::Data::source();
         let core = firered_native_prototype::core::Data::source();
-        // Every thing of every map that has a script, as FireRed's graphics info marks it: the talk starts the script with no speaker's name.
-        let mut things = 0;
-        for m in &world.maps {
-            for n in m.npcs.iter().filter(|n| n.script != "0x0" && ActorData::is_inanimate(&n.graphics)) {
-                let mut game = firered_native_prototype::Game::new(&world, &m.id);
-                game.field_scripts = true;
-                game.interact_at(&world, n.at);
-                assert_eq!(game.pending_script, Some((n.script.clone(), SPEAKER_FROM_SCRIPT.to_owned())), "{}: {} ({})", m.id, n.script, n.graphics);
-                things += 1;
-            }
-        }
+        // Every thing FireRed's graphics info marks inanimate that has a script, over all maps (the world holds only the always-there ones; the
+        // actors' own data holds every object).
+        let things = ActorData::source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
         assert_eq!(things, 389, "the things with a script, over all maps");
+        let (route, found) = {
+            let data = ActorData::source();
+            let mut ids: Vec<&String> = data.maps.keys().filter(|k| k.starts_with("route")).collect();
+            ids.sort();
+            ids.into_iter().find_map(|k| data.maps[k].objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL" && o.script != "0x0").map(|o| (k.clone(), o.clone()))).expect("an item ball on a route")
+        };
+        let state = firered_native_prototype::core::State::new(&core, 42, 1234);
+        let mut field = Field::new(0);
+        // Talking to a thing starts its script with the script-follows-speaker marker, not the thing's own name (here as the field has the map's
+        // people: Oak's lab starter ball, and an item ball on a route).
+        for (map, local, script) in [("lab", 5u16, "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall".to_owned()), (route.as_str(), found.local_id, found.script.clone())] {
+            field.actors.load(&field.actor_data, map, &state, &[]).unwrap();
+            field.actors.sync(&mut world, &state);
+            let n = world.map(map).npcs.iter().find(|n| n.local_id == local).unwrap_or_else(|| panic!("{map}: object {local} is there")).clone();
+            assert_eq!((n.script.as_str(), n.graphics.as_str()), (script.as_str(), "OBJ_EVENT_GFX_ITEM_BALL"), "{map}");
+            let mut game = firered_native_prototype::Game::new(&world, map);
+            game.field_scripts = true;
+            game.interact_at(&world, n.at);
+            assert_eq!(game.pending_script, Some((script, SPEAKER_FROM_SCRIPT.to_owned())), "{map}: a thing names no speaker of its own");
+            assert_eq!(person_name(world.map(map), local), None, "{map}: the ball is no one to name");
+        }
         // The chip: the first person a command names before the first message, as the field's update takes it.
-        let chip = |map: &str, label: &str| {
+        let chip = |world: &firered_native_prototype::World, map: &str, label: &str| {
             let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
-            let mut vm = Vm::start(&field, label).unwrap();
+            let mut vm = Vm::start(&field_data, label).unwrap();
             let mut said = None;
             for _ in 0..64 {
-                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                match vm.run(&field_data, &core, &mut state, 64).unwrap() {
                     Step::End => break,
                     Step::Host(Host::Message(_)) => break,
                     Step::Host(host) => {
@@ -8145,17 +8158,15 @@ pub(crate) mod trainer_battle_tests {
             said
         };
         // Oak's lab: the starter ball's confirmation turns Oak (local id 4) before he speaks; his name is the chip, never ITEM BALL.
-        let lab = world.map("lab");
-        let oak = lab.npcs.iter().find(|n| n.local_id == 4).expect("Oak");
+        field.actors.load(&field.actor_data, "lab", &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        let oak = world.map("lab").npcs.iter().find(|n| n.local_id == 4).expect("Oak").clone();
         assert!(!oak.name.is_empty() && oak.graphics == "OBJ_EVENT_GFX_PROF_OAK", "{oak:?}");
-        assert_eq!(chip("lab", "PalletTown_ProfessorOaksLab_EventScript_ConfirmStarterChoice"), Some(oak.name.clone()), "the chip is Oak's own name");
-        let ball = lab.npcs.iter().find(|n| n.local_id == 5).expect("the Bulbasaur ball");
-        assert_eq!((ball.script.as_str(), ball.graphics.as_str()), ("PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall", "OBJ_EVENT_GFX_ITEM_BALL"));
-        assert_eq!(person_name(lab, 5), None, "the ball itself is no one to name");
+        assert_eq!(chip(&world, "lab", "PalletTown_ProfessorOaksLab_EventScript_ConfirmStarterChoice"), Some(oak.name.clone()), "the chip is Oak's own name");
         // An ordinary item ball on a route: no one speaks, no chip.
-        let (route, found) = world.maps.iter().filter(|m| m.id.starts_with("route")).find_map(|m| m.npcs.iter().find(|n| n.graphics == "OBJ_EVENT_GFX_ITEM_BALL" && n.script != "0x0").map(|n| (m.id.clone(), n.clone()))).expect("an item ball on a route");
-        assert_eq!(chip(&route, &found.script), None, "{route}: picking up an item ball shows no speaker chip");
-        assert_eq!(person_name(world.map(&route), found.local_id), None, "the ball is no one to name");
+        field.actors.load(&field.actor_data, &route, &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        assert_eq!(chip(&world, &route, &found.script), None, "{route}: picking up an item ball shows no speaker chip");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
