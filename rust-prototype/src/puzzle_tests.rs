@@ -203,6 +203,50 @@ mod boulder_tests {
             }
         }
     }
+
+    /// Seafoam Islands through the real path (#674 only proves a plan exists): for each hole of each floor the solver's pushes are made by the player,
+    /// each as the keys the game reads (`Game::tick`, STRENGTH on, the walk to the cell behind the boulder and the key into it: `Game::push_boulder`),
+    /// and at the end the boulder is gone down that hole and the others are where they were.
+    #[test]
+    fn every_seafoam_hole_is_plugged_by_walking_and_pushing_through_the_game() {
+        let world = world();
+        for floor in ["seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f"] {
+            let all = holes(Floor::new(&world, floor).map());
+            for h in &all {
+                let f = Floor::new(&world, floor).forbidding(all.iter().copied().filter(|o| o != h).collect());
+                let n = f.boulder_count();
+                let (from, plan) = f.plan_from_any_way_in(&world, &|_, boulders, _| boulders.len() < n).unwrap_or_else(|| panic!("{floor}: no plan for the hole at {h:?}"));
+                let mut real = Real::new(&f, &world, from);
+                assert_eq!(real.boulders(), n, "{floor}: the boulders of the floor");
+                for (at, d) in &plan {
+                    real.push(*at, *d);
+                }
+                assert_eq!(real.boulders(), n - 1, "{floor}: the boulder went down the hole at {h:?} after {} pushes", plan.len());
+            }
+        }
+    }
+
+    /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley through the real path: for each exit of the floor the solver's pushes are made by the
+    /// player through `Game::tick` with STRENGTH on, and then he walks to the exit's cell by his own keys.
+    #[test]
+    fn every_exit_of_the_boulder_floors_is_walked_to_after_the_pushes_through_the_game() {
+        let world = world();
+        for floor in ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f", "mt_ember_summit", "ruin_valley"] {
+            let f = Floor::new(&world, floor);
+            let first = entrance(&world, floor, f.map().warps[0].at);
+            for w in f.map().warps.iter().skip(1) {
+                let (target, to) = (w.at, entrance(&world, floor, w.at));
+                let plan = f.plan(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == target || *c == to)).unwrap_or_else(|| panic!("{floor}: no plan to {target:?}"));
+                let mut real = Real::new(&f, &world, first);
+                for (at, d) in &plan {
+                    real.push(*at, *d);
+                }
+                let keys = real.walk(&|g| g.map != floor || g.position == to).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way to the exit at {target:?}", plan.len()));
+                real.press_keys(&keys);
+                assert!(real.game.map != floor || real.game.position == to, "{floor}: he walked to {to:?}");
+            }
+        }
+    }
 }
 
 /// The Fuchsia Gym's unseen walls (data/layouts/FuchsiaCity_Gym/map.bin: the walls are collision bits in the map, drawn as floor): every cell of the gym is
