@@ -15,6 +15,13 @@ exec(compile(block, 'import_battle_art.py:area map', 'exec'), ns)
 pokedex_area_art = ns['pokedex_area_art']
 
 
+class Symbols(dict):
+    """What import_battle_art.Symbols is to the importer: names to addresses, and the size each (name, address) has in the symbol map."""
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.sizes = {}
+
+
 def lz_stored(data):
     out = bytearray([0x10]) + len(data).to_bytes(3, 'little')
     for i in range(0, len(data), 8):
@@ -69,6 +76,9 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
     put('sMarkerTiles', right, 0xB000)
     pool = struct.pack('<I', 0x08000000 + 0xB000) + struct.pack('<I', 0x08000000 + 0x100)
     put('CreatePokedexAreaMarkers', b'\x00\x00' * 8 + pool, 0xC000)
+    # The function's size is the symbol map's: the scan covers the whole function (a pool word at its very end is found) and no more.
+    where = Symbols(where)
+    where.sizes[('CreatePokedexAreaMarkers', 0xC000)] = 16 + len(pool)
     # sKantoDexTiles: tile 1 solid colour 5, tile 5 a frame edge whose last two rows are colour 5 too (the bottom edge, flipped, is what a marker meets),
     # tile 15 (BG1's, the one the markers show through) solid colour 12: the red is read from it, not assumed.
     edge = b''.join(bytes([0x33] * 4) if y < 6 else bytes([0x55] * 4) for y in range(8))
@@ -108,6 +118,24 @@ def test_the_maps_the_markers_and_the_ellipse_are_made_from_the_file_s_own_data(
         assert 'BG1 tile 15' in str(e) and '[12, 13]' in str(e), str(e)
     else:
         raise AssertionError('a two-colour tile 15 was taken as the red')
+    # The function's size is read, not assumed: a map with no size for it stops the import, and a size that ends before the pool word finds no marker tiles.
+    rom[0xE000:0xE000 + len(dex_tiles(bytes(32)))] = dex_tiles(bytes([0xCC] * 32))
+    sized = Symbols(where)
+    sized.sizes.update(where.sizes)
+    del sized.sizes[('CreatePokedexAreaMarkers', 0xC000)]
+    try:
+        pokedex_area_art(bytes(rom), sized, out)
+    except AssertionError as e:
+        assert 'gives no size for CreatePokedexAreaMarkers' in str(e), str(e)
+    else:
+        raise AssertionError('a function with no size in the symbol map was scanned anyway')
+    sized.sizes[('CreatePokedexAreaMarkers', 0xC000)] = 16
+    try:
+        pokedex_area_art(bytes(rom), sized, out)
+    except AssertionError as e:
+        assert 'sMarkerTiles is not in the literal pool' in str(e), str(e)
+    else:
+        raise AssertionError('a pool word past the end of the function was found')
 
 
 if __name__ == '__main__':

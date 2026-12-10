@@ -1,0 +1,19 @@
+{
+  "id": "rooms-gate-counter-cells-hand-kinds",
+  "areas": [
+    "celadon_dept_store_1f",
+    "celadon_dept_store_2f",
+    "celadon_dept_store_3f",
+    "celadon_dept_store_4f",
+    "route11_gate_1f",
+    "route12_gate_1f",
+    "trainer_tower_lobby",
+    "underground_path_east_entrance",
+    "underground_path_north_entrance",
+    "underground_path_south_entrance",
+    "underground_path_west_entrance"
+  ],
+  "changes": "Counters stand where FireRed's own counter cells are: the Celadon Department Store's counters, the Route 11 and Route 12 gates' counters and a counter in each of the four Underground Path entrances, and the Trainer Tower's lobby, where FireRed has a counter column of four cells on each side of the middle, the lowest cell of each being half of a statue",
+  "gains": "counters where FireRed has its counters in the Celadon Department Store, the Route 11 and Route 12 gates and the Underground Path entrances and the Trainer Tower's lobby",
+  "at": "0.20.0"
+}

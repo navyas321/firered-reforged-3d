@@ -1059,6 +1059,12 @@ pub fn camera_direction(x: i32, z: i32, yaw: f32, diagonal: bool) -> Option<Cell
         Some(Cell(0, if z > 0. { 1 } else { -1 }))
     }
 }
+/// FireRed's currentElevation for a step from `cell` of `map` by one who keeps `kept` (`Game::elevation`): 0 on a 0 cell, else the one kept. The one
+/// rule: `Game::collision_elevation` and every search that walks the player (route, flight, the puzzle rigs) read it here.
+pub fn step_elevation(world: &World, map: &str, cell: Cell, kept: u8) -> u8 {
+    if world.map(map).elevation(cell) == 0 { 0 } else { kept }
+}
+
 pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Collision {
     if d.0.abs() == 1 && d.1.abs() == 1 {
         return diagonal_collision(world, id, p, elevation, d);
@@ -1136,6 +1142,9 @@ pub struct Game {
     pub position: Cell,
     pub facing: Cell,
     pub elevation: u8,
+    /// FireRed's `previousCoords` (ObjectEvent): the cell the last step left, with its map. ObjectEventUpdateElevation reads the elevation of
+    /// both this and the current cell. A teleport (warp, spawn) sets it to the cell he stands on.
+    pub previous: (String, Cell),
     pub dialogue: Option<(String, Vec<String>, usize)>,
     pub motion: Option<Motion>,
     pub running_shoes: bool,
@@ -1252,6 +1261,7 @@ impl Game {
             position,
             facing: SOUTH,
             elevation: world.map(id).elevation(position),
+            previous: (id.into(), position),
             dialogue: None,
             motion: None,
             running_shoes: true,
@@ -1343,10 +1353,10 @@ impl Game {
         m.ticks += 1;
         if m.ticks >= m.duration {
             let m = self.motion.take().unwrap();
-            self.map = m.target_map;
+            self.previous = (std::mem::replace(&mut self.map, m.target_map), m.from);
             self.position = m.to;
             self.step_ended_at = self.ticks;
-            self.update_elevation(world);
+            self.settle_elevation(world);
             self.arrive(world);
         }
     }
@@ -1410,7 +1420,7 @@ impl Game {
             }
             return;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
         if self.last_collision == Collision::Elevation && self.skims() {
             let ahead = world.destination(&self.map, self.position.offset(d));
@@ -1486,11 +1496,37 @@ impl Game {
         });
         self.continuous = true;
     }
-    fn update_elevation(&mut self, world: &World) {
-        let e = world.map(&self.map).elevation(self.position);
-        if e != 0 && e != 15 {
-            self.elevation = e;
+    /// He was put on this cell (a warp, a spawn): previousCoords are the current ones too (FireRed sets both), then `apply_elevation`.
+    pub(crate) fn update_elevation(&mut self, world: &World) {
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// ObjectEventUpdateElevation (pokefirered src/event_object_movement.c 8400-8412): if the elevation of the current cell or of the previous
+    /// one is 15 nothing changes; otherwise `currentElevation` is the current cell's, a 0 included, and `previousElevation` the last that was
+    /// not 0 or 15. `Game::elevation` is FireRed's previousElevation, what PlayerGetElevation returns (coord events, hidden items, the surf
+    /// checks read it); the elevation a step is checked against is currentElevation: `collision_elevation`.
+    pub(crate) fn apply_elevation(&mut self, world: &World) {
+        let current = world.map(&self.map).elevation(self.position);
+        let previous = world.map(&self.previous.0).elevation(self.previous.1);
+        if current == 15 || previous == 15 {
+            return;
         }
+        if current != 0 {
+            self.elevation = current;
+        }
+    }
+    /// The step is over: UpdateMovementNormal's ShiftStillObjectEventCoords (event_object_movement.c 5343) makes previousCoords the current ones
+    /// again, and the next frame's update (no previous cell of 15 now) takes the cell's elevation: `apply_elevation` for the frames of the step,
+    /// then this for the one after it.
+    pub(crate) fn settle_elevation(&mut self, world: &World) {
+        self.apply_elevation(world);
+        self.previous = (self.map.clone(), self.position);
+        self.apply_elevation(world);
+    }
+    /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
+    /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
+    pub fn collision_elevation(&self, world: &World) -> u8 {
+        step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -1585,7 +1621,7 @@ impl Game {
         if self.script_locked || self.dialogue.is_some() {
             return false;
         }
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ahead = world.destination(&self.map, self.position.offset(d));
         let Some((target, to)) = ahead.filter(|_| self.last_collision == Collision::None) else {
             self.spin = None;
@@ -1617,7 +1653,7 @@ impl Game {
             _ => return false,
         };
         self.facing = d;
-        self.last_collision = collision(world, &self.map, self.position, self.elevation, d);
+        self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         let ledge = downhill && self.last_collision == Collision::Ledge;
         if self.last_collision != Collision::None && !ledge {
             // Blocked (or, going up, a ledge): the step does not happen. With a key held it is his keys that were spent; on the way
@@ -2033,8 +2069,8 @@ mod tests {
     /// 0.18.2 (BUG-c6f0443f): every FLY destination is FireRed's own heal spot (heal_locations.json: map and cell, in the same order as the
     /// whiteout places), and the player put on any heal spot takes a real step off it (the world's own tick, not only the collision rule).
     /// The landing is FLY's own: every section of the FLY map that has a heal location is chosen as a player who has visited it would
-    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the Kanto page
-    /// (region_map_layout_kanto.h), so the Sevii Islands' heal spots are stepped off here but not flown to.
+    /// (`town_map::fly_destination`, the Town Map's A), and it must answer that section's heal spot. The FLY map is the four pages (Kanto
+    /// and the three Sevii pages, region_map_layout_*.h), so every heal spot of the decomp, the Sevii Islands' too, is flown to here.
     #[test]
     fn every_fly_spot_is_the_heal_spot_and_he_walks_off_it() {
         let w = world();
@@ -2071,21 +2107,29 @@ mod tests {
             })
             .filter(|(_, h)| h != "HEAL_LOCATION_NONE")
             .collect();
-        // And the other way: every section of the Kanto page (region_map_layout_kanto.h) whose row names a heal location is on the game's
-        // FLY map (the Sevii rows are on their own pages, row fly-sevii-pages).
-        let page = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered/src/data/region_map/region_map_layout_kanto.h")).expect("the decomp's Kanto page");
+        // And the other way: every section of the four pages (region_map_layout_kanto.h, _sevii_123.h, _sevii_45.h, _sevii_67.h) whose row names
+        // a heal location is on the game's FLY map.
+        let page: String = ["kanto", "sevii_123", "sevii_45", "sevii_67"]
+            .iter()
+            .map(|p| std::fs::read_to_string(format!("{}/reference/pokefirered/src/data/region_map/region_map_layout_{p}.h", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("the decomp's {p} page: {e}")))
+            .collect();
         let mut on_page: Vec<&String> = rows.keys().filter(|k| page.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| w == k.as_str())).collect();
         on_page.sort();
         let mut flown: Vec<&String> = fly.keys().collect();
         flown.sort();
-        assert_eq!(flown, on_page, "the game's FLY sections are the Kanto page's sections with a heal location");
+        assert_eq!(flown, on_page, "the game's FLY sections are the pages' sections with a heal location");
+        let mut flown_heals: Vec<&str> = flown.iter().map(|k| rows[k.as_str()].as_str()).collect();
+        flown_heals.sort();
+        let mut all_heals: Vec<&str> = heals.iter().map(|h| h["id"].as_str().expect("a heal location id")).collect();
+        all_heals.sort();
+        assert_eq!(flown_heals, all_heals, "every heal location has its own FLY section, and no heal location is flown to twice");
         let decomp_id = |map: &str| {
             let source = &w.map(map).source;
             let text = std::fs::read_to_string(format!("{}/reference/pokefirered/data/maps/{source}/map.json", env!("CARGO_MANIFEST_DIR"))).unwrap_or_else(|e| panic!("{source}'s map.json: {e}"));
             serde_json::from_str::<serde_json::Value>(&text).unwrap()["id"].as_str().unwrap().to_string()
         };
         for (section, _) in sections {
-            let dest = crate::town_map::fly_destination(&w, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
+            let dest = crate::town_map::fly_destination(&w, section, section, |_| true).unwrap_or_else(|e| panic!("FLY to {section}: {e:?}"));
             let heal_id = rows.get(section.as_str()).unwrap_or_else(|| panic!("{section} is a FLY section here but has no heal location in sMapFlyDestinations"));
             let h = heals.iter().find(|h| h["id"] == heal_id.as_str()).unwrap_or_else(|| panic!("{heal_id} is not in heal_locations.json"));
             let want = (h["map"].as_str().unwrap().to_string(), Cell(h["x"].as_i64().unwrap() as i32, h["y"].as_i64().unwrap() as i32));
@@ -2444,6 +2488,129 @@ mod tests {
             collision(&w, "pallet", Cell(10, 10), 0, EAST),
             Collision::None
         );
+    }
+    /// ObjectEventUpdateElevation (pokefirered event_object_movement.c 8400-8412): a 0 cell sets `currentElevation` to 0 (`currentElevation =
+    /// curElevation`), and IsElevationMismatchAt (8346-8362) lets an elevation-0 object step on to any elevation; `previousElevation` (what
+    /// PlayerGetElevation returns, `Game::elevation`) is only set from a cell that is not 0 or 15. Sevault Canyon's Entrance: the way
+    /// in is the plateau at (21..23, 28..29), elevation 3, entered from the elevation-5 ground below by the 0 cells (21, 30) and (22, 30).
+    #[test]
+    fn a_zero_cell_sets_the_elevation_to_zero_and_the_step_on_to_the_plateau_is_open() {
+        let w = world();
+        let id = "sevault_canyon_entrance";
+        assert_eq!((w.map(id).elevation(Cell(22, 31)), w.map(id).elevation(Cell(22, 30)), w.map(id).elevation(Cell(22, 29))), (5, 0, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(22, 31);
+        g.elevation = 5;
+        g.previous = (id.into(), g.position);
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0), "on the 0 cell the elevation a step is checked against is 0");
+        assert_eq!(g.elevation, 5, "PlayerGetElevation (previousElevation) is still the last that was not 0 or 15");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w), g.elevation), (Cell(22, 29), 3, 3), "the plateau is open to him and he is at its height");
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((g.position, g.collision_elevation(&w)), (Cell(22, 30), 0));
+    }
+    /// A step whose current or previous cell is 15 changes neither elevation (8405-8406: `return`). Three cells of Pallet Town's top row,
+    /// their elevation made 4, 15, 4 (over the bridge) and then 3, 15, 3 (under it): the player's elevation holds, on and off the 15 cell.
+    #[test]
+    fn an_elevation_15_cell_keeps_the_elevation_over_and_under() {
+        for (level, over) in [(4u8, "over"), (3u8, "under")] {
+            let mut w = world();
+            let id = "pallet";
+            let width = w.map(id).width();
+            let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+            for (x, e) in [(2usize, level as u16), (3, 15), (4, level as u16)] {
+                let i = 2 * width + x;
+                m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+            }
+            let mut g = Game::new(&w, id);
+            g.position = Cell(2, 2);
+            g.elevation = level;
+            g.previous = (id.into(), g.position);
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(3, 2), level, level), "{over}: on the 15 cell");
+            complete(&mut g, &w, EAST, false);
+            assert_eq!((g.position, g.elevation, g.collision_elevation(&w)), (Cell(4, 2), level, level), "{over}: off the 15 cell");
+        }
+        // The cell after the 15 cell one height lower (4, 15, 3): the elevation he kept on the 15 cell (4) meets the 3 as a mismatch, so he stays on the 15 cell.
+        let mut w = world();
+        let width = w.map("pallet").width();
+        let m = w.maps.iter_mut().find(|m| m.id == "pallet").unwrap();
+        for (x, e) in [(2usize, 4u16), (3, 15), (4, 3)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        let mut g = Game::new(&w, "pallet");
+        g.position = Cell(2, 2);
+        g.elevation = 4;
+        g.previous = ("pallet".into(), g.position);
+        complete(&mut g, &w, EAST, false);
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
+    }
+    /// `step_elevation`, the one rule every walk of the player reads (Game::collision_elevation, route, flight, the puzzle rigs): FireRed's currentElevation
+    /// (event_object_movement.c 8346-8362, 8400-8412) is 0 on a 0 cell ("any"), and on any other cell, a 15 cell included (which changes nothing), the elevation
+    /// he kept. Pallet Town's top row made 0, 15, 4: whatever he kept, the 0 cell gives 0, the 15 cell and the 4 cell give what he kept.
+    #[test]
+    fn step_elevation_is_zero_on_a_zero_cell_and_the_kept_one_elsewhere() {
+        let mut w = world();
+        let id = "pallet";
+        let width = w.map(id).width();
+        let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+        for (x, e) in [(2usize, 0u16), (3, 15), (4, 4)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        for kept in [0u8, 3, 4, 5] {
+            assert_eq!(step_elevation(&w, id, Cell(2, 2), kept), 0, "a 0 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(3, 2), kept), kept, "a 15 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(4, 2), kept), kept, "a 4 cell, kept {kept}");
+            for x in 2..=4 {
+                let mut g = Game::new(&w, id);
+                g.position = Cell(x, 2);
+                g.elevation = kept;
+                assert_eq!(g.collision_elevation(&w), step_elevation(&w, id, Cell(x, 2), kept), "Game::collision_elevation reads the same rule: cell {x}, kept {kept}");
+            }
+        }
+    }
+    /// The pin under `step_elevation`: FireRed keeps the last currentElevation when a step goes from a 0 cell onto a 15 cell (event_object_movement.c
+    /// 8405-8408), which `step_elevation` (one rule, the kept height) does not carry. No cell of the made world has elevation 15, so that case is
+    /// unreachable; if the data ever gets one, this fails with the map and cell and that case becomes reachable, to be ported (current and previous
+    /// elevation as a pair carried by every search).
+    #[test]
+    fn no_cell_of_the_world_has_elevation_15() {
+        let w = world();
+        let found: Vec<String> = w
+            .maps
+            .iter()
+            .flat_map(|m| {
+                let (width, height) = (m.width(), m.height());
+                (0..height)
+                    .flat_map(move |y| (0..width).map(move |x| (x, y)))
+                    .filter(|&(x, y)| m.elevation(Cell(x as i32, y as i32)) == 15)
+                    .map(|(x, y)| format!("{} ({x}, {y})", m.id))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "elevation 15 cells exist: {found:?}; a step from a 0 cell onto one keeps currentElevation 0 in FireRed (event_object_movement.c 8405-8408), which step_elevation does not carry yet"
+        );
+    }
+    /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
+    /// Town's south shore: the water (8, 17), the land (8, 16).
+    #[test]
+    fn a_surfer_coming_ashore_stands_at_the_lands_elevation() {
+        let w = world();
+        let id = "pallet";
+        assert_eq!((w.map(id).elevation(Cell(8, 17)), w.map(id).elevation(Cell(8, 16))), (1, 3));
+        let mut g = Game::new(&w, id);
+        g.position = Cell(8, 17);
+        g.elevation = 1;
+        g.previous = (id.into(), g.position);
+        g.surf = Some(crate::surf::Surfer { species: 131, slot: crate::field_move::LENT_SLOT as u8, pid: 0 });
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((g.position, g.elevation, g.surf.is_none()), (Cell(8, 16), 3, true));
     }
     #[test]
     fn route_round_trip() {
