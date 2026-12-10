@@ -1,8 +1,6 @@
 {
   "id": "room-wall-corner-posts",
-  "areas": [
-    "all"
-  ],
+  "areas": "all",
   "changes": "In the rooms, the places of Let's Go's own pillar parts are recorded for the game, so the walls' corner posts can stand where the model has them",
   "gains": "room corner posts where Let's Go has its pillars",
   "at": "0.20.0"

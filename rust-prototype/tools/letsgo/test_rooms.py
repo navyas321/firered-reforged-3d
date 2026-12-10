@@ -191,11 +191,15 @@ class KindTable(unittest.TestCase):
                  1: ((0, 40), (0, 300), (0, 40)),          # pillar01 at the outer corner
                  2: ((300, 340), (0, 300), (200, 240)),    # pillar02 at an inner corner
                  3: ((5, 35), (0, 300), (5, 35)),          # a part under pillar01
-                 4: ((100, 150), (0, 120), (100, 150))}    # a plant
+                 4: ((100, 150), (0, 120), (100, 150)),    # a plant
+                 5: ((0, 30), (0, 200), (0, 30)),          # a part under pillar01 that is no pillar...
+                 6: ((2, 20), (0, 100), (2, 20))}          # ...and a part named pillar under it: still the same pillar
 
         class Fake:
             m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar01", "parent": -1}, {"name": "pillar02", "parent": -1},
-                           {"name": "pillar01_cap", "parent": 1}, {"name": "bm_plant01", "parent": -1}]}
+                           {"name": "pillar01_cap", "parent": 1}, {"name": "bm_plant01", "parent": -1},
+                           {"name": "bracket", "parent": 1}, {"name": "pillar_inner", "parent": 5}]}
+            key = "t006pc01_00"
             box = None
 
             def surface(self, word):
@@ -214,6 +218,16 @@ class KindTable(unittest.TestCase):
         Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "bm_plant01", "parent": -1}]}
         Fake.box = None
         self.assertEqual(R.pillar_records(Fake()), [], "a room whose model has no pillar part records none")
+        # a pillar part with no faces stops by name; a model with nothing to count from records none
+        Fake.m = {"bones": [{"name": "floor_01", "parent": -1}, {"name": "pillar09", "parent": -1}]}
+        Fake.box = None
+        Fake.extent = lambda self, bones: ((0, 800), (0, 0), (0, 600)) if bones == [0] else None
+        with self.assertRaises(SystemExit) as stop:
+            R.pillar_records(Fake())
+        self.assertIn("pillar09", str(stop.exception))
+        Fake.m = {"bones": [{"name": "pillar01", "parent": -1}]}
+        Fake.box = ((-1e9, 1e9), (-1e9, 1e9))
+        self.assertEqual(R.pillar_records(Fake()), [], "no floor, wall or level face: nothing to count from")
 
     def test_the_wall_keeps_a_second_picture_when_it_covers_a_fifth(self):
         """0.18.0 (the cabins' wood frame): wall_texture still returns the one winner; wall_trim returns the runner-up with its

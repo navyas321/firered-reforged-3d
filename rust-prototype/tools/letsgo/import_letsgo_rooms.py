@@ -1400,16 +1400,24 @@ def pillar_records(model):
     all in cells from the floor's near corner (the model's own frame, x and z as the model has them). The game draws a post exactly where one
     is recorded; a model with no pillar part gives none, and none is made up."""
     (x0, x1), (z0, z1) = room_box(model)
+    if x0 < -1e8:
+        return []          # no floor, wall or level face to count from (wall_measure's own rule): nothing is recorded
     bones = model.m["bones"]
     out = []
+
+    def under_a_pillar(b):
+        # a part anywhere below another pillar part (not only its direct child) is part of that pillar
+        while b["parent"] >= 0:
+            b = bones[b["parent"]]
+            if "pillar" in tokens(b["name"]):
+                return True
+        return False
     for i, b in enumerate(bones):
-        if "pillar" not in tokens(b["name"]):
-            continue
-        if b["parent"] >= 0 and "pillar" in tokens(bones[b["parent"]]["name"]):
+        if "pillar" not in tokens(b["name"]) or under_a_pillar(b):
             continue
         e = model.extent(model.under(i))
         if e is None:
-            continue
+            raise SystemExit(f"rooms: the pillar part {b['name']} of {model.key} has no faces to measure (stop and ask)")
         out.append({"part": b["name"],
                     "at": [round(((e[0][0] + e[0][1]) / 2 - x0) / UNIT, 3), round(((e[2][0] + e[2][1]) / 2 - z0) / UNIT, 3)],
                     "size": [round((e[0][1] - e[0][0]) / UNIT, 3), round((e[1][1] - e[1][0]) / UNIT, 3), round((e[2][1] - e[2][0]) / UNIT, 3)],
