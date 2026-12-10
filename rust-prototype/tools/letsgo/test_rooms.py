@@ -428,6 +428,22 @@ class Rules(unittest.TestCase):
             self.skipTest(f"importer packages missing: {e}")
         self.R = R
 
+    def test_an_escalator_is_both_its_cells_a_stairs_only_its_blocked_ones(self):
+        # The Pokemon Center's escalator up (metatiles 2d8 and 2d9, the second the warp a player steps on, a walkable cell) and its
+        # two cells are one piece's; a stairs' open cell is still the landing.
+        table = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))
+        up = [r for r in table["rows"] if r["kind"] == "escalator up" and r["tileset"] == "secondary/pokemon_center"][0]
+        self.assertEqual(up["ids"], ["2d8", "2d9"])
+        a, b = int(up["ids"][0], 16), int(up["ids"][1], 16)
+        cells = [a | (1 << 10), b, 0, 0]  # a blocked 2d8, the walkable warp 2d9; two plain cells
+        world_map = {"source": "T", "tiles": [[0, 0], [0, 0]], "cells": cells, "behaviors": [0, 0x6A, 0, 0],
+                     "tilesets": ["primary/general", "secondary/pokemon_center"]}
+        self.assertEqual(self.R.room_kinds(world_map, table, []), ({"escalator up": (2, 1, False)}, []))
+        # The same two cells as a stairs' metatiles (primary/building 016 blocked, 017 open): the blocked one only.
+        stairs = {"source": "T", "tiles": [[0, 0], [0, 0]], "cells": [0x016 | (1 << 10), 0x017, 0, 0], "behaviors": [0, 0x6C, 0, 0],
+                  "tilesets": ["primary/building", "secondary/pokemon_center"]}
+        self.assertEqual(self.R.room_kinds(stairs, table, []), ({"stairs up": (1, 1, False)}, []))
+
     def test_tokens(self):
         self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
         self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))
