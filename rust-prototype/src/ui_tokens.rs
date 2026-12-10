@@ -830,7 +830,7 @@ mod tests {
         let colour = regex_lite_colour();
         let mut bad = Vec::new();
         for file in MENU_FILES {
-            let text = std::fs::read_to_string(file).unwrap();
+            let text = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(file)).unwrap();
             for (n, line) in text.lines().enumerate() {
                 let code = line.split("//").next().unwrap_or("");
                 if colour.iter().any(|c| code.contains(c)) || has_number_in(code, "px(") || has_number_in(code, "font_size:") {
