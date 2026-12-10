@@ -835,7 +835,7 @@ foreach ($c in $naCases) {
     $naCode = $LASTEXITCODE
     Check ($naCode -eq $(if ($c.name -eq '-Check') { 1 } else { 3 }) -and $naOut -match 'no assets folder named' -and $naOut -match 'install-copy-0\.19\.4' -and $naOut -match '-Assets') "no -Assets: $($c.name) stops by name, says which folder to name, and starts no game (exit $naCode)"
 }
-# A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: the same exit code and the same output (digits aside).
+# A run that never reads assets is not refused for lacking -Assets: a -Round -NoLegs (no game, no exe) ends as it does WITH an assets folder: exit 0 and the line 'round: nothing to play' (both runs are checked for exactly those two things).
 $nxWt = Join-Path $top 'na-wt'
 New-Item -ItemType Directory -Force (Join-Path $nxWt 'rust-prototype') | Out-Null
 '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $nxWt 'rust-prototype\playtest-route.json')
@@ -851,6 +851,15 @@ $nxWithCode = $LASTEXITCODE
 Check ($nxCode -eq 0 -and $nxWithCode -eq 0 -and $nxOut -notmatch 'no assets folder named' -and $nxOut -match 'round: nothing to play' -and $nxWith -match 'round: nothing to play') "no -Assets: -Round -NoLegs plays nothing, is not refused and ends with exit 0 as it does with an assets folder (exit $nxCode and $nxWithCode)"
 # The cargo-test check path reads no assets and is not run here (it takes the real build slot): both of its sites keep the cargo-test-only exception, foot-slide is not in it.
 $ctSrc = [IO.File]::ReadAllText((Join-Path $here 'playtest.ps1'))
+$ctAst = [System.Management.Automation.Language.Parser]::ParseInput($ctSrc, [ref]$null, [ref]$null)
+function Count-AssetsAsks([string]$fn) {
+    $f = $ctAst.Find({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $a.Name -eq $fn }, $true)
+    if (-not $f) { return -1 }
+    @($f.FindAll({ param($a) $a -is [System.Management.Automation.Language.CommandAst] -and $a.GetCommandName() -eq 'Get-AssetsDir' }, $true)).Count
+}
+# Each site asks for the folder only where it is needed, counted in the function's own syntax tree: -Prove (Invoke-ProveCheck) asks once, -Check (Invoke-Check) twice
+# (the foot-slide branch of the no-game path, and the game path). An ask added anywhere else in either function changes the count and fails here.
+Check ((Count-AssetsAsks 'Invoke-ProveCheck') -eq 1 -and (Count-AssetsAsks 'Invoke-Check') -eq 2) 'no -Assets: the -Prove and -Check sites ask for the assets folder only where a foot-slide or game run needs it (syntax-tree counts 1 and 2)'
 Check (([regex]::Matches($ctSrc, '-ne ''foot-slide''\) \{ "[$]Assets" \} else \{ Get-AssetsDir \}')).Count -eq 1 -and $ctSrc -match '''foot-slide''\) \{ [$]script:AssetsDir = Get-AssetsDir') 'no -Assets: only a cargo-test check is exempt from the assets folder at both sites (-Prove and -Check); a foot-slide check asks for it'
 # A foot-slide check measures the made models in the assets folder: -Check and -Prove with none named stop by name (only a cargo-test check reads no assets).
 $fsOut = & $naShell -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $nxWt 2>&1 | Out-String
@@ -876,5 +885,5 @@ Check ($naSrc -notmatch 'DefaultAssets' -and $naSrc -notmatch 'output-smoke\x27\
 
 if ($wrong.Count) { Write-Output ("test-playtest FAILED: " + ($wrong -join '; ')); exit 1 }
 Write-Output 'test-playtest: all passed'
-# The last child run (a census that is meant to stop) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
+# The last child run (the waiting-proof round) leaves its exit code in $LASTEXITCODE: the verdict is the checks above.
 exit 0
