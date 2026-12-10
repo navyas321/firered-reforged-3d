@@ -470,8 +470,11 @@ pub(super) struct StorySmoke {
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
-    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds.
+    /// The beat (its index) whose still is already taken: the still is taken the first frame the beat's own condition holds and the box shows the whole line.
     still_beat: Option<usize>,
+    /// The beat whose condition holds on a lit screen and whose still is not taken yet: `drive` (PreUpdate) says it, `take_still` (after the
+    /// box's own update) takes it once the box shows the whole line, so the check reads the state the picture is of.
+    still_due: Option<usize>,
     /// What each beat's picture was asked for on: the beat, the map and the screen the game said were up at that frame (`picture_states` of the result).
     still_states: Vec<StillState>,
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
@@ -1093,17 +1096,15 @@ pub(super) fn drive(
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
     // arrival was pictured black in the dark of the way through), and after a battle's return has lifted its black (stills7-brock-badge-dark:
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
-    // The beat's still shows the beat: it is taken the first frame the beat's own condition holds on a lit screen, not when the field is
+    // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
     let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
-    if holds && sm.still_beat != Some(sm.beat) {
-        let shot = format!("story-{:02}.png", sm.beat + 1);
-        crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
-        sm.still_states.push(StillState::of(beat.name, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
-        sm.shots.push(shot);
-        sm.still_beat = Some(sm.beat);
-    }
-    if !busy && !menus && holds {
+    // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
+    // while a line prints is pictured when the box has finished it. `take_still` decides that after the box's own update of this frame (this
+    // system runs before it, so the printer it could read here is the last frame's), and the beat is reached only once its still is taken.
+    sm.still_due = (holds && sm.still_beat != Some(sm.beat)).then_some(sm.beat);
+    let still_now = sm.still_due.is_some();
+    if !busy && !menus && holds && !still_now {
         let name = beat.name;
         sm.note(format!("REACHED {name} (frame {}, map {} {:?})", sm.frames, s.game.map, s.game.position));
         sm.reached.push(serde_json::json!({ "beat": name, "frame": sm.frames, "map": s.game.map }));
@@ -1258,7 +1259,9 @@ pub(super) fn drive(
         return;
     }
     if busy {
-        if sm.frames % 14 == 0 && (s.game.dialogue.is_some() || field.active()) && (!town.open || sm.tm_shot) {
+        // No press on the frame a still is asked for: the picture is taken at the end of this frame, and a press now turns the printed page
+        // (main.rs `input` sees the printer done) before it is, so the still would show the next page.
+        if space_press_due(sm.frames, s.game.dialogue.is_some() || field.active(), !town.open || sm.tm_shot, still_now) {
             keys.press(KeyCode::Space);
         }
         return;
@@ -1969,6 +1972,48 @@ fn picture_screen(battle: bool, dialogue: bool, menu: bool, bag: bool, team: boo
     }
 }
 
+/// The leg's A press while a line or a script is up: one in 14 frames, once the town map allows it, and never on the frame a still is asked for
+/// (the picture is taken at the end of that frame; a press then turns the printed page first and the still shows the next one).
+fn space_press_due(frame: u32, talking: bool, town_map_allows: bool, still_now: bool) -> bool {
+    frame % 14 == 0 && talking && town_map_allows && !still_now
+}
+
+/// A still is due only for the frame whose beat check said so: this runs before `drive` every frame, so a frame `drive` leaves early (files
+/// loading, the naming screen, the lab picture) asks for no picture, and `take_still` finds nothing due on it.
+pub(super) fn forget_due_still(mut sm: ResMut<StorySmoke>) {
+    sm.still_due = None;
+}
+
+/// The still of the beat `drive` said is due, on the frame the box shows a whole line (this runs after the box's update, so the printer is the
+/// one the picture shows). A line or page still printing waits for a later frame; a page printed and waiting for its key is whole.
+pub(super) fn take_still(
+    mut c: Commands,
+    mut sm: ResMut<StorySmoke>,
+    s: Res<Simulation>,
+    printer: Res<super::field_hud::BoxPrinter>,
+    battle: Res<super::battle_screen::Screen>,
+    (menu, bag, team, town): (Res<super::start_menu::StartMenu>, Res<super::bag_screen::BagScreen>, Res<super::team_screen::Team>, Res<super::town_map_screen::TownMapScreen>),
+) {
+    let sm = &mut *sm;
+    let Some(due) = sm.still_due else { return };
+    let Some(path) = sm.result.clone() else { return };
+    if sm.still_beat == Some(due) || !the_line_is_whole(s.game.dialogue.is_some(), &printer) {
+        return;
+    }
+    let shot = format!("story-{:02}.png", due + 1);
+    crate::flat_check::shoot(&mut c, path.with_file_name(&shot));
+    sm.still_states.push(StillState::of(sm.beats[due].name, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
+    sm.shots.push(shot);
+    sm.still_beat = Some(due);
+    sm.still_due = None;
+}
+
+/// Whether the box shows a whole line: no line is on it, or the printer has printed the page on it (a page waiting for its key is whole; the
+/// printer's own `active` flag stays up until the whole message is done, text_printer.c 140, so it is not what is read).
+fn the_line_is_whole(dialogue: bool, printer: &super::field_hud::BoxPrinter) -> bool {
+    !dialogue || !printer.printing()
+}
+
 /// The run holds still while a picture it asked for waits to be taken, and then until the render side has handed each picture back and its file
 /// is written (`recorded`): the run is never ended with a picture in flight.
 fn hold_for_stills(pending: bool, shots: &[String], dir: &std::path::Path, recorded: impl Fn(&std::path::Path) -> bool) -> bool {
@@ -2239,6 +2284,102 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// The system itself: a due still is not taken while the box prints the line on it, and is taken, once, the frame the printer has printed
+    /// the page (the printer the system reads is the one the frame's box update left).
+    #[test]
+    fn take_still_asks_for_the_picture_only_when_the_box_shows_the_whole_line() {
+        use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let pages = vec!["A line that prints a letter at a time.".to_string()];
+        game.dialogue = Some(("TEST".to_string(), pages.clone(), 0));
+        let dir = std::env::temp_dir().join(format!("fr3d-take-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
+        sm.still_due = Some(0);
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(sm)
+        .insert_resource(printer)
+        .insert_resource(crate::battle_screen::Screen::new(false))
+        .init_resource::<crate::start_menu::StartMenu>()
+        .init_resource::<crate::bag_screen::BagScreen>()
+        .init_resource::<crate::team_screen::Team>()
+        .init_resource::<crate::town_map_screen::TownMapScreen>()
+        .add_systems(Update, take_still);
+        app.update();
+        assert!(app.world().resource::<StorySmoke>().shots.is_empty(), "the first letter is on the box: no picture asked for");
+        assert_eq!(app.world().resource::<StorySmoke>().still_due, Some(0));
+        while app.world().resource::<crate::field_hud::BoxPrinter>().printing() {
+            app.world_mut().resource_mut::<crate::field_hud::BoxPrinter>().print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        app.update();
+        let sm = app.world().resource::<StorySmoke>();
+        assert_eq!(sm.shots, vec!["story-01.png".to_string()], "the page is printed: the picture of beat 1 is asked for");
+        assert_eq!((sm.still_beat, sm.still_due, sm.still_states.len()), (Some(0), None, 1));
+        let mut pending = app.world_mut().query::<&crate::flat_check::PendingShot>();
+        assert_eq!(pending.iter(app.world()).count(), 1, "one picture is queued");
+        app.update();
+        assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A frame the walker leaves early (`drive` returns before it asks) asks for no picture: the due still of the frame before is forgotten
+    /// by `forget_due_still`, which main.rs runs before `drive`, so `take_still` has nothing due on it.
+    #[test]
+    fn a_frame_drive_leaves_early_has_no_due_still() {
+        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
+        sm.still_due = Some(3);
+        let mut app = App::new();
+        app.insert_resource(sm).add_systems(Update, forget_due_still);
+        app.update();
+        assert_eq!(app.world().resource::<StorySmoke>().still_due, None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// story-stills-taken-mid-print: a beat's picture waits while the box is still printing the line (K02.1 story-01 showed "A"), and is taken
+    /// once the real printer has printed the whole page, or when no line is on the box.
+    #[test]
+    fn a_beats_picture_waits_for_the_box_to_print_its_whole_line() {
+        use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+        let pages = vec!["A line that prints a letter at a time.".to_string()];
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        assert!(super::the_line_is_whole(false, &printer), "no line on the box: nothing to wait for");
+        assert_eq!(printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false), "A");
+        assert!(!super::the_line_is_whole(true, &printer), "the first letter is on the box: the line is not whole");
+        while printer.printing() {
+            assert!(!super::the_line_is_whole(true, &printer));
+            printer.print(&pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        assert_eq!(printer.progress(), (38, 38), "every letter of the page is on the box");
+        assert!(super::the_line_is_whole(true, &printer), "printed: the picture is taken");
+        // The frame the still is asked for takes no press, whichever frame of the 14 it is; the next press is the frame it was due.
+        for frame in 0..28u32 {
+            assert_eq!(super::space_press_due(frame, true, true, false), frame % 14 == 0, "frame {frame}: a press every 14th");
+            assert!(!super::space_press_due(frame, true, true, true), "frame {frame}: no press on the frame of a still");
+            assert!(!super::space_press_due(frame, false, true, false) && !super::space_press_due(frame, true, false, false), "frame {frame}");
+        }
     }
 
     /// stills14-k02-story-wrong-scene: the screen a picture is recorded on is what the game's flags say; and the run holds while a picture is
