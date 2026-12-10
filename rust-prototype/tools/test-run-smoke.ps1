@@ -25,7 +25,7 @@ switch ($Do) {
     'old-start' { Save $Result $Commit ($now - 3600000); exit 0 }
     'elsewhere' { Save (Join-Path $Elsewhere 'team-smoke-result.json') $Commit $now; exit 0 }
     'pass' { Save $Result $Commit $now; exit 0 }
-    # BL-3081: the graphics device lost at start. A test run ends with exit code 3 and this line.
+    # BL-3081: the graphics device lost. A test run ends with exit code 3 and this line.
     'lost-twice' { [Console]::Error.WriteLine('BL-3081: device lost at 1330 ms; ended (test run)'); exit 3 }
     'lost-once' {
         $mark = Join-Path $Elsewhere 'lost-once.mark'
@@ -84,14 +84,14 @@ try {
             $passed = $false
             $why = $_.Exception.Message
         }
-        # BL-3081 (lead, 12-08): a device lost at start fails the run, named, and the run is never started again (the stub's mark of its
+        # BL-3081 (lead, 12-08): a device lost fails the run, named, and the run is never started again (the stub's mark of its
         # first start is still there: a second start would have taken it and passed).
         $want = $case -in 'pass', 'dirty-quick'
         $said = if ($passed) { 'passed' } else { "failed ($why)" }
         if ($passed -ne $want) { $wrong += "${case}: the runner $said" }
         if ($case -in 'lost-once', 'lost-early') {
             $mark = Join-Path $elsewhere 'lost-once.mark'
-            if ($why -notmatch 'device was lost at start \(BL-3081\)' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost start must fail, named, with no second start ($why)" }
+            if ($why -notmatch 'device was lost \(BL-3081' -or -not (Test-Path $mark)) { $wrong += "${case}: a lost device must fail, named, with no second start ($why)" }
             if (Test-Path $mark) { Remove-Item $mark }
         }
         Write-Output ('{0,-12} {1}' -f $case, $said)
@@ -205,4 +205,4 @@ Remove-Item $mine -Force
     Remove-Item -Recurse -Force $top
 }
 if ($wrong) { throw ('run-smoke.ps1 judged wrongly: ' + ($wrong -join '; ')) }
-Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost at start fails the run, named, and is never started again'
+Write-Output 'run-smoke.ps1: an old result never passes for a new run; the build is read from the exe; a dirty build only with -Quick; at most two runs at once; no run without a test mode or with --fullscreen; a device lost fails the run, named, and is never started again'

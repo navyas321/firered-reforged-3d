@@ -30,6 +30,7 @@ def table():
     if _table is None:
         t = json.load(open(TABLE, encoding='utf-8'))
         t['_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['materials']]
+        t['_cave_rows'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t.get('cave_materials', [])]
         t['_doors'] = [(r['kind'], [re.compile(p) for p in r['patterns']]) for r in t['door_kinds']]
         t['_deck'] = [re.compile(p) for p in t.get('bridge_deck', [])]
         t['_fountains'] = [re.compile(p) for p in t.get('fountains', [])]
@@ -38,17 +39,20 @@ def table():
     return _table
 
 
-def kind(material):
-    """The kind of a material, or None when no row covers it."""
+def kind(material, cave=False):
+    """The kind of a material, or None when no row covers it. In a cave (`cave`) the table's `cave_materials` rows come first: a cave
+    has no trees, and the shadow table that is a tree's shade outdoors is a cave's floor there."""
     n = (material or '').lower()
-    if n not in _cache:
-        _cache[n] = next((k for k, pats in table()['_rows'] if any(p.search(n) for p in pats)), None)
-    return _cache[n]
+    key = (n, bool(cave))
+    if key not in _cache:
+        rows = (table()['_cave_rows'] if cave else []) + table()['_rows']
+        _cache[key] = next((k for k, pats in rows if any(p.search(n) for p in pats)), None)
+    return _cache[key]
 
 
 def is_ground(material, cave=False):
     """Part of the ground one walks on (the heightmap): ground and paving; rock too outside a cave."""
-    k = kind(material)
+    k = kind(material, cave)
     return k in ('ground', 'paving') or (k == 'rock' and not cave)
 
 
@@ -59,12 +63,12 @@ def is_floor_face(material, ny, cave=False):
     """MC-2: a triangle that is floor: ground, paving, and in a cave also an up-facing triangle (normal y `ny` above
     FLOOR_NORMAL) of a rock material: a cave's floor is drawn with cliff materials wearing the ground's picture, and
     its walls are the steep ones."""
-    return is_ground(material, cave) or (cave and kind(material) == 'rock' and ny > FLOOR_NORMAL)
+    return is_ground(material, cave) or (cave and kind(material, cave) == 'rock' and ny > FLOOR_NORMAL)
 
 
 def is_floor_or_wall(material, cave=False):
     """MC-10: a cave's floor and walls: ground, paving and rock of any slope (a part made only of these is bent to the levelled floor)."""
-    return is_ground(material, cave) or (cave and kind(material) == 'rock')
+    return is_ground(material, cave) or (cave and kind(material, cave) == 'rock')
 
 
 def is_grass(material, cave=False):
@@ -75,7 +79,7 @@ def is_grass(material, cave=False):
 
 def is_standing(material, cave=False):
     """A thing that stands in the way (SF-5): trees, buildings, fences, signs, props; and rock in a cave."""
-    k = kind(material)
+    k = kind(material, cave)
     return k in STANDING or (k == 'rock' and cave)
 
 
