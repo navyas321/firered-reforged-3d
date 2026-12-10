@@ -306,6 +306,8 @@ fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, f
 fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
     rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
 }
+/// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
+const ROUTE1_START: Cell = Cell(12, 36);
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // `--long-run-report <dir>`: the verdict on the files a long run left (also one that died), no window (long_run.rs).
@@ -567,6 +569,12 @@ fn main() {
             "pallet"
         },
     );
+    // The game's own start cells (D-1026): a map's computed `spawn` (tools/import_world.py) is for tools and tests; where a player starts is not moved
+    // by that rule. Pallet Town (the fly spot), the home (the whiteout spot) and the bedroom (the new game's cell) are FireRed's own cells and the
+    // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
+    if start_map.is_none() && !interior && route {
+        game.position = ROUTE1_START;
+    }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
         if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
