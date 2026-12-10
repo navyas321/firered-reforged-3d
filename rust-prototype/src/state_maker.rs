@@ -146,8 +146,8 @@ pub fn run(args: &[String], world: &World, intro: &Intro) -> Option<i32> {
         }
         None => return None,
     };
-    let (skipped, bug) = (option(args, "--skipped-leg"), option(args, "--bug"));
-    Some(match make(&from, &recipe, &out, skipped, bug, world, intro) {
+    let (skipped, bug, team) = (option(args, "--skipped-leg"), option(args, "--bug"), option(args, "--team"));
+    Some(match make(&from, &recipe, &out, skipped, bug, team, world, intro) {
         Ok(line) => {
             println!("[make-state] {line}");
             0
@@ -246,6 +246,31 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.place = Some(Place { map, cell: [m.spawn.0, m.spawn.1], facing: [0, 1] });
     }
     Ok(recipe)
+}
+
+/// The route's fast team (D-1029) ready for the maker: the lead and the carriers with the number of their HM's flag (read from the route's own
+/// `makes` rows).
+pub struct FastPlan {
+    lead: Give,
+    carriers: Vec<(Give, String, (String, String))>,
+}
+
+fn fast_plan(spec: &str) -> Result<FastPlan, String> {
+    let (file, _) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
+    let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
+    let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
+    let flag = |name: &str| {
+        route.legs.iter().flat_map(|l| l.makes.flags.iter()).find(|f| f.name == name).map(|f| (f.name.clone(), f.number.clone())).ok_or_else(|| format!("no leg of {file} sets {name}: the carrier's HM is never given"))
+    };
+    let mut carriers = Vec::new();
+    for c in &fast.carriers {
+        carriers.push((Give { species: c.species.clone(), level: c.level, teach: vec![c.taught.clone()] }, c.taught.clone(), flag(&c.flag)?));
+    }
+    Ok(FastPlan {
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new() },
+        carriers,
+    })
 }
 
 /// Where the marker of a made state is: `<state>.made.json`.
@@ -495,6 +520,27 @@ impl Maker<'_> {
         Ok(())
     }
 
+    /// The fast team (D-1029): the lead, then each carrier whose HM the story has given by now (its flag is set in the state being made), a
+    /// carrier's species checked against the game's own TM/HM table first (a species it refuses stops the maker by name, HM given or not).
+    fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
+        let mut gives = vec![Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }];
+        for (give, taught, (flag_name, flag_number)) in &plan.carriers {
+            let data = &self.session.data;
+            let (species, mv) = (data.id(&give.species)?, data.id(taught)?);
+            let machine = data.tm_moves.iter().position(|m| *m == mv).ok_or_else(|| format!("{taught} is no TM or HM move"))?;
+            if !data.can_learn_tmhm(species, machine) {
+                return Err(format!("{} cannot learn {taught}: the game's TM/HM table refuses it", give.species));
+            }
+            if self.session.state.events.flag_get(hex(flag_number)?) {
+                gives.push(Give { species: give.species.clone(), level: give.level, teach: give.teach.clone() });
+            } else {
+                self.changes.push(format!("{} (with {taught}) not in the team: {flag_name} is not set yet", give.species));
+            }
+        }
+        self.party(&gives)?;
+        Ok(())
+    }
+
     /// The team the recipe names, made as the game makes a Pokemon at a level (`Pokemon::create`: random IVs, the level's own moves) and
     /// given as a script gives one (`State::give_mon`), with the machines' moves taught.
     fn party(&mut self, gives: &[Give]) -> Result<(), String> {
@@ -524,9 +570,15 @@ impl Maker<'_> {
 }
 
 /// Makes the state and returns the line that says what was made.
-fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
     check_out(from, out)?;
     let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    let fast = match team {
+        Some("fast") => Some(fast_plan(recipe_spec)?),
+        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
+        None => None,
+    };
     // The game's own load, or a new Story game as NEW GAME starts one.
     let mut game = Game::new(world, "pallet");
     let mut session = if from == "new" {
@@ -549,7 +601,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     for step in &recipe.steps {
         maker.step(step)?;
     }
-    if let Some(gives) = &recipe.party {
+    if let Some(plan) = &fast {
+        maker.fast(plan)?;
+    } else if let Some(gives) = &recipe.party {
         maker.party(gives)?;
     }
     if let Some(level) = recipe.lead_level {
@@ -597,6 +651,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
         "bug": bug,
         "build": env!("CARGO_PKG_VERSION"),
         "set": changes,
+        "team": team,
     });
     std::fs::write(marker_of(out), serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
@@ -705,6 +760,65 @@ mod tests {
         }
         let (k13, p09) = (route_recipe(route_spec("K13").as_str(), false, &world).unwrap(), route_recipe(route_spec("P09").as_str(), false, &world).unwrap());
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
+    }
+
+    /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; a carrier is in the team only
+    /// once the story has given its HM (K13's seed has CUT, SURF and STRENGTH; a route that waits MACHAMP on the Ember Spa's HM06 leaves it out of K13's team), and knows the one move it carries; the marker names the team.
+    #[test]
+    fn the_fast_team_leads_with_mewtwo_and_carries_only_the_hms_the_story_has_given() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast");
+        let made = |seed: &str| {
+            let out = dir.join(format!("{seed}.json"));
+            let args: Vec<String> = ["--make-state", route_spec(seed).as_str(), "--out", out.to_str().unwrap(), "--team", "fast"].iter().map(|s| s.to_string()).collect();
+            assert_eq!(run(&args, &world, &intro), Some(0), "{seed} is made with the fast team");
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out.clone(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            (session, out)
+        };
+        let team = |s: &Session| s.state.party.iter().map(|m| (s.data.species_id_name(m.species), m.level)).collect::<Vec<_>>();
+        let route: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap()).unwrap();
+        let level = route["fast"]["level"].as_u64().unwrap() as u8;
+
+        let (k13, out) = made("K13");
+        assert_eq!(team(&k13), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50), ("MACHAMP".to_string(), 50)]);
+        let data = &k13.data;
+        for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (3, "MOVE_STRENGTH")] {
+            assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
+        }
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
+        assert_eq!(marker["team"].as_str(), Some("fast"));
+
+        // A carrier whose HM the story has not given by the seed's last leg is not in the team: MACHAMP waits on FLAG_GOT_HM06 (the Ember Spa's, S03).
+        let edited = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap().replace("\"flag\": \"FLAG_GOT_HM04\"", "\"flag\": \"FLAG_GOT_HM06\"");
+        let file = dir.join("late.json");
+        std::fs::write(&file, edited).unwrap();
+        let out = dir.join("late-out.json");
+        make("new", &format!("{}#K13", file.display()), &out, None, None, Some("fast"), &world, &intro).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let late = Session::open(out, true, &mut game, &world);
+        assert!(late.error.is_empty(), "{}", late.error);
+        assert_eq!(team(&late), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
+    }
+
+    /// D-1029: a carrier the game's own TM/HM table refuses stops the state maker, by the species' and the move's name; a team the route does not
+    /// know is refused.
+    #[test]
+    fn a_carrier_the_compatibility_table_refuses_and_an_unknown_team_stop_the_maker() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-refuse");
+        let text = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap();
+        let try_route = |name: &str, edited: String| {
+            let file = dir.join(format!("{name}.json"));
+            std::fs::write(&file, edited).unwrap();
+            let spec = format!("{}#K13", file.display());
+            make("new", &spec, &dir.join(format!("{name}-out.json")), None, None, Some("fast"), &world, &intro)
+        };
+        let e = try_route("charizard", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_CHARIZARD\"")).unwrap_err();
+        assert!(e.contains("SPECIES_CHARIZARD cannot learn MOVE_SURF"), "{e}");
+        let e = make("new", &route_spec("K13"), &dir.join("other.json"), None, None, Some("slow"), &world, &intro).unwrap_err();
+        assert!(e.contains("`fast` only"), "{e}");
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
