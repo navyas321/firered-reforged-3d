@@ -1,0 +1,9 @@
+{
+  "id": "ss-anne-deck-rule",
+  "areas": [
+    "ssanne_deck"
+  ],
+  "changes": "The S.S. Anne's open deck has ground under every cell you can walk on, and the rail is hung where Let's Go's own rail does not run",
+  "gains": "the S.S. Anne's deck drawn whole from Let's Go's model with floor under every walkable cell",
+  "at": "0.20.0"
+}

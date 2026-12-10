@@ -120,7 +120,7 @@ pub struct Room {
     pub turned: bool,
     /// RC-27: ways through that carry no doormat (a hole in a broken wall: Cerulean's burgled house).
     pub bare: Vec<Cell>,
-    /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_covers` says whether the import's scene stands under enough of it.
+    /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_stands` says whether the import's census leaves no walkable cell of it without ground.
     pub scene: bool,
 }
 
@@ -1662,10 +1662,11 @@ pub fn ground(map: &Map) -> Ground {
     }
 }
 
-/// A whole scene stands under enough of its map when its ground covers at least four of five of the walkable cells (the importer's fit,
-/// `covers` in the manifest). Under that the scene is not drawn and the stand-in's blocks are: a map never shows nothing under RED.
-pub fn scene_covers(covered: u64, total: u64) -> bool {
-    total > 0 && covered * 5 >= total * 4
+/// A whole scene is drawn when the import's census for it (`without_ground` in the manifest) says no walkable cell of its map is left without
+/// ground: the scene's own ground and the quads the importer laid under the cells it did not cover. Any other number, or none (a manifest without
+/// the census), and the stand-in's blocks are drawn: a map never shows nothing under RED. No share of the cells is allowed to go without.
+pub fn scene_stands(without_ground: Option<u64>) -> bool {
+    without_ground == Some(0)
 }
 
 #[cfg(test)]
@@ -2286,7 +2287,7 @@ mod tests {
         }
         println!("ground: {count:?}");
         assert!(count.get("Scene") == Some(&1));
-        assert!(scene_covers(111, 129) && scene_covers(4, 5) && !scene_covers(3, 5) && !scene_covers(0, 0) && !scene_covers(1000, 0));
+        assert!(scene_stands(Some(0)) && !scene_stands(Some(1)) && !scene_stands(Some(18)) && !scene_stands(None), "a scene with one walkable cell without ground, or no census, is not drawn");
     }
 
     /// The S.S. ANNE's maps are rooms like the rest and are counted: every one is listed and its plan names every fixture

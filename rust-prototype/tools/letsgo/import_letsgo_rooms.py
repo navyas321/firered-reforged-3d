@@ -43,7 +43,9 @@ import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
+import scene_ground  # noqa: E402
 import scene_pieces  # noqa: E402
+import world_fit  # noqa: E402
 import gfpak  # noqa: E402
 import scenery_kinds  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
@@ -1957,7 +1959,7 @@ def deck_pieces(dst, dest, map_name, plan, kinds, log, turn=0):
     return out
 
 
-def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, corrections=(), kinds=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -1990,15 +1992,40 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     left += leave_out_nodes(dst, names={x["part"] for x in pieces})      # a part a piece was cut from is not drawn in the whole scene too
     log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
+    # The deck rule, rule 1: a walkable cell the scene's ground does not cover gets a floor quad of the part that covers most of the walkable cells
+    # beside it; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
+    without = len(walk)   # a scene with no ground has none under any walkable cell
+    filled = []
+    low = {}
+    if ground and walk:
+        parts = scene_fit.ground_parts(dst)
+        # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
+        ground_now, _ = scene_fit.ground_cells(dst)
+        held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground_now, turn)}
+        runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
+        filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
+        for c, part, under in filled:
+            log(f"rooms: {room['map']}: ground filled at {c} from {part}; the scene holds under it: {under or 'nothing'}")
+        # The census is read back from the written glb: its ground now, not the fill's own list.
+        after, _ = scene_fit.ground_cells(dst)
+        without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
+        # Rule 4: what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell, part by part, with its cells.
+        low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y if floor_y is not None else lo[1], world_fit.HIGH, world_fit.CLEARANCE)
+        for part, (cs, bottom, top) in sorted(low.items()):
+            log(f"rooms: {room['map']}: UNDER CLEARANCE: {part} stands lower than {world_fit.CLEARANCE} cells over {len(cs)} walkable cells {cs[:12]}, "
+                f"from {bottom} to {top} cells over the floor there")
+        log(f"rooms: {room['map']}: census: parts under clearance over walkable cells {len(low)}")
+        log(f"rooms: {room['map']}: census: walkable cells without ground {without} of {len(walk)}")
     log(f"rooms: {room['map']}: whole scene {name}: extent {[round((b - a) / UNIT, 2) for a, b in zip(lo, hi)]} cells, at {at}, turn {turn}")
     entry = {
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
-                  "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
+                  "turn": turn, "covers": [covered, total], "without_ground": without, "under_clearance": {k: {"cells": [[c[0], c[1]] for c in v[0]], "lowest": v[1], "highest": v[2]} for k, v in sorted(low.items())},
+                  "filled": [[c[0], c[1]] for c, _, _ in filled], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
         "deck_pieces": pieces,
     }
     if ground:
-        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
+        entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log, table, corrections))
     return entry
 
 
@@ -2025,73 +2052,60 @@ def handrail_meshes(glb_path):
 
 
 def rail_points(glb_path, meshes, scale):
-    """D-699: the (x, z) of every vertex of the handrail meshes `meshes` of the scene, in the scene's cells (positions times `scale`)."""
+    """D-699: the (x, z) of the handrail meshes `meshes` of the scene, in the scene's cells (positions times `scale`): every vertex and points along
+    every triangle edge no further apart than RAIL_STEP, so that a long straight run is the run and not only its two ends."""
     data = open(glb_path, "rb").read()
     n = struct.unpack("<I", data[12:16])[0]
     j = json.loads(data[20:20 + n])
     binary = data[20 + n + 8:]
-    out = []
+
+    def read(acc, fmt, nc):
+        a = j["accessors"][acc]
+        bv = j["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        stride = bv.get("byteStride") or struct.calcsize("<" + fmt) * nc
+        return [struct.unpack_from("<" + fmt * nc, binary, off + stride * i) for i in range(a["count"])]
+    out = set()
     for mi in meshes:
         for pr in j["meshes"][mi]["primitives"]:
-            a = j["accessors"][pr["attributes"]["POSITION"]]
-            bv = j["bufferViews"][a["bufferView"]]
-            off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
-            for i in range(a["count"]):
-                x, _, z = struct.unpack_from("<3f", binary, off + 12 * i)
-                out.append((x * scale, z * scale))
-    return out
+            pos = read(pr["attributes"]["POSITION"], "f", 3)
+            ia = j["accessors"][pr["indices"]] if "indices" in pr else None
+            idx = [i[0] for i in read(pr["indices"], {5123: "H", 5125: "I"}[ia["componentType"]], 1)] if ia else list(range(len(pos)))
+            for t in range(0, len(idx) - 2, 3):
+                tri = [(pos[idx[t + k]][0] * scale, pos[idx[t + k]][2] * scale) for k in range(3)]
+                for a_, b_ in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
+                    steps = max(1, math.ceil(math.dist(a_, b_) / RAIL_STEP))
+                    for i in range(steps + 1):
+                        out.add((a_[0] + (b_[0] - a_[0]) * i / steps, a_[1] + (b_[1] - a_[1]) * i / steps))
+    return sorted(out)
 
 
+RAIL_STEP = 0.25   # cells: the spacing of the samples along the model's own rail (RAIL_ON is 0.6: a gap never lets an edge through)
 RAIL_ON = 0.6    # cells: an edge whose middle is this near a part of the model's rail has the model's rail on it (D-699: where the outline is concave)
 
 
-def rail_outline(points):
-    """D-699: the outline of the model's own rail on the deck plane: the convex hull (counter-clockwise) of its parts' footprint `points`."""
-    pts = sorted(set(points))
-    if len(pts) < 3:
-        return pts
-
-    def half(seq):
-        out = []
-        for p in seq:
-            while len(out) >= 2 and (out[-1][0] - out[-2][0]) * (p[1] - out[-2][1]) - (out[-1][1] - out[-2][1]) * (p[0] - out[-2][0]) <= 0:
-                out.pop()
-            out.append(p)
-        return out
-    lo, hi = half(pts), half(pts[::-1])
-    return lo[:-1] + hi[:-1]
-
-
-def inside_outline(outline, p):
-    """Whether point `p` lies inside the convex counter-clockwise `outline`."""
-    if len(outline) < 3:
-        return False
-    return all((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0 for a, b in zip(outline, outline[1:] + outline[:1]))
-
-
-def rail_edges(walk, pieces, floor_cells, own_rail):
-    """The edges [x, z, side] the deck's rail is hung on: a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a cell that is
-    neither walkable nor a piece of the plan's and that has the deck's floor under it, unless the edge lies inboard of the model's own
-    rail (its middle falls inside the outline of `own_rail`, the footprint of the model's rail parts in map cells, or on a part of it), where a rail along the
-    staircase edge of FireRed's blocked cells would cross the open deck as a zigzag (D-699). With no rail of its own, every edge is hung."""
-    outline = rail_outline(own_rail)
+def rail_edges(walk, pieces, kind_at, own_rail):
+    """The edges [x, z, side] the deck's rail is hung on (the deck rule, rule 2): a walkable cell's side (0 north, 1 east, 2 south, 3 west) toward a
+    cell FireRed draws as sea or as railing, or toward the map's edge (`kind_at(cell)`), unless it is a piece of the plan's or the model's own rail runs along that edge (a
+    sample of `own_rail`, the model's rail in map cells, within RAIL_ON of the edge's middle: D-699, the model's rail stays and ours goes only where
+    it has none). With no rail of its own, every such edge is hung."""
     edges = []
     for (x, z) in sorted(walk, key=lambda c: (c[1], c[0])):
         for side, (dx, dz) in enumerate(((0, -1), (1, 0), (0, 1), (-1, 0))):
             nb = (x + dx, z + dz)
-            if nb in walk or nb in pieces or nb not in floor_cells:
+            if nb in walk or nb in pieces or kind_at(nb) not in ("sea", "railing", "edge of the map"):
                 continue
             mid = (x + dx / 2, z + dz / 2)
-            if inside_outline(outline, mid) or any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
+            if any(math.hypot(px - mid[0], pz - mid[1]) < RAIL_ON for px, pz in own_rail):
                 continue
             edges.append([x, z, side])
     return edges
 
 
-def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
+def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
-    that FireRed blocks (not a piece of the plan's) with Let's Go's deck floor under it, or no cell at all. Returns the manifest keys to add
+    that FireRed draws as sea or as railing (not a piece of the plan's), and where the model's own rail does not already run along the edge (D-699). Returns the manifest keys to add
     (`rail`, `rail_cap`, `rail_edges`), none when the model has no straight run."""
     meshes = handrail_meshes(dst)
     box = room_cover.rail_box(dst, meshes, 1.0 / UNIT) if meshes else None
@@ -2111,12 +2125,15 @@ def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log):
     h = len(fr["tiles"])
     pieces = {(c[0], c[1]) for pc in (plan or []) for c in pc.get("cells", [])}
     ax, az = round(at[0]), round(at[2])
-    floor_cells = {(x + ax, z + az) for x, z in scene_fit.turned(ground, turn)}
-    # D-699: the model draws a smooth rail of its own round the outer deck; an edge of FireRed's staircase-shaped blocked cells that lies
-    # inside it is not hung (it showed as a zigzag across the open bow). The blocked cells stay blocked.
+    # D-699: the model draws a smooth rail of its own round the outer deck; an edge it runs along is not hung again.
     own = [(x * c_ + z * s_ + ax, -x * s_ + z * c_ + az) for x, z in rail_points(dst, meshes, 1.0 / UNIT)
            for s_, c_ in [(round(math.sin(math.radians(turn))), round(math.cos(math.radians(turn))))]]
-    edges = rail_edges(walk, pieces, floor_cells, own)
+
+    def kind_at(c):
+        if not (0 <= c[0] < w and 0 <= c[1] < h):
+            return "edge of the map"   # beyond FireRed's map there is no cell: the deck's open side, hung as before (D-699: "or no cell at all")
+        return fr_kind_at(fr, table, c, corrections, fr["source"])
+    edges = rail_edges(walk, pieces, kind_at, own)
     out = {"rail": {"path": "letsgo/rooms/" + os.path.basename(bar), "size": size, "source": "the scene's handrail, one cell of its straight run"},
            "rail_edges": edges}
     if post:
@@ -2227,7 +2244,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), kinds=table["kinds"])
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), table=table, corrections=rooms_data["corrections"], kinds=table["kinds"])
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")
