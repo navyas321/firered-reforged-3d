@@ -464,14 +464,21 @@ try {
     $k5k = @($tSk.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5real -and "$($k5k.start_state)" -eq $k5real -and $k5k.start_made -ne $true -and $sk5 -match ('seed K05: not made, the leg keeps its real start ' + [regex]::Escape($k5real))) "-Seeds leaves a leg's real start alone ($($k5k.start_state), made $($k5k.start_made))"
     # With no start, -Seeds makes the route's seed over a new game and puts it in the leg's start.
-    $tNo = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
+    # The row's start is derived from the reached K03's end state at every start of the runner (-Init), so for this check K03 is not reached; the table as it
+    # was is put back after it.
+    $tableFile = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $tableKept = Get-Content -Raw $tableFile
+    $tNo = $tableKept | ConvertFrom-Json
+    $k3n = @($tNo.rows) | Where-Object { $_.id -eq 'K03' }
+    $k3n.state = 'not-run'; $k3n.end_state = $null; $k3n.end_after = $null; $k3n.end_made = $false
     $k5n = @($tNo.rows) | Where-Object { $_.id -eq 'K05' }
     $k5n.start_state = $null; $k5n.start_after = $null; $k5n.start_made = $false
-    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json')
+    (ConvertTo-Json -InputObject $tNo -Depth 12) | Set-Content -Encoding ascii $tableFile
     $sd = Run-Playtest @('-Seeds')
     $tSd = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5d = @($tSd.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5d.start_made -eq $true -and "$($k5d.start_state)" -like '*seed-K05.json' -and (Test-Path -LiteralPath "$($k5d.start_state)")) "-Seeds made K05's seed state and set it as the leg's start ($($k5d.start_state))"
+    Set-Content -Encoding ascii $tableFile $tableKept
 
     # -AddRead with no -File files the committed read list (playtest-read-faults.json of the worktree).
     Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\playtest-read-faults.json') '[ {"kind":"stuck","signature":"stuck|test_map|read-one","leg":"K03","beat":"D1","map":"test_map","text":"Known from reading."} ]'
