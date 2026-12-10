@@ -2086,4 +2086,24 @@ mod chain_tests {
         assert_eq!(images.get(&leaf).expect("the leaf").asset_usage, RenderAssetUsages::default(), "the leaf, held by nothing, keeps both worlds' usage");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
     }
+
+    /// The order the flaky test above depended on, made by hand: `images` has already given a chainless picture its chain (done, many levels, both
+    /// worlds' usage) when `arrived_with_chain` reads the picture's `Added`: that is no chain that came in the file, so it is left alone.
+    #[test]
+    fn a_picture_images_already_mipped_is_not_taken_for_one_whose_chain_came_in_its_file() {
+        let (mut app, dir, _file, leaf, _ramp) = tree_app("--write-old", false);
+        {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            let picture = images.get_mut_untracked(&leaf).expect("the leaf arrived");
+            picture.texture_descriptor.mip_level_count = 6;
+        }
+        app.world_mut().resource_mut::<LgImages>().done.insert(leaf.id());
+        app.world_mut().write_message(AssetEvent::Added { id: leaf.id() });
+        app.update();
+        let lg = app.world().resource::<LgImages>();
+        assert!(!lg.from_file.contains(&leaf.id()) && !lg.gpu.contains(&leaf.id()), "a chain `images` built is not one that came in the file");
+        let picture = app.world().resource::<Assets<Image>>().get(&leaf).expect("the leaf");
+        assert_eq!(picture.asset_usage, RenderAssetUsages::default(), "it keeps both worlds' usage: no material holds it");
+        std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
 }
