@@ -50,11 +50,6 @@ pub fn script(behavior: u16, facing: Cell) -> Option<&'static str> {
     ROWS.iter().find(|r| r.0 == behavior && (!r.1 || facing == NORTH)).map(|r| r.2)
 }
 
-/// Whether some row answers a tile of this behaviour (for the free walk, which looks for the cells around him that answer A).
-pub fn answers(behavior: u16) -> bool {
-    ROWS.iter().any(|r| r.0 == behavior)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -64,8 +59,8 @@ mod tests {
         World::load(&game_data("world.json")).unwrap()
     }
 
-    /// Behaviours no map of the game has a tile of (FireRed's maps have none either: the decomp's rows are there for the table's sake).
-    const NOT_ON_ANY_MAP: [u16; 2] = [0xa0, 0xa1];
+    /// Behaviours no map of the game has a tile of (the decomp's rows are there for the table's sake).
+    const NOT_ON_ANY_MAP: [u16; 3] = [0xa0, 0xa1, 0x8c];
 
     /// A cell the player can stand on that faces `q` along `d`, where nothing but the tile itself can answer A at `q` (no person, sign, hidden item or bed).
     fn stand_facing(world: &World, map: &str, q: Cell, d: Cell) -> Option<Cell> {
@@ -149,12 +144,18 @@ mod tests {
             assert_eq!(pressed(&world, &map, p, d, true).as_deref(), Some(r.2), "{map} {q:?}: A facing {d:?} starts {}", r.2);
             assert_eq!(pressed(&world, &map, p, d, false), None, "{map} {q:?}: with the story's scripts off no script starts (a PC opens the boxes)");
             if r.1 {
-                let others = [SOUTH, EAST, WEST].into_iter().find_map(|d| find_tile(&world, r.0, d).map(|(m, q, p)| (d, m, q, p)));
-                let (d, map, q, p) = others.unwrap_or_else(|| panic!("{}: a tile of behaviour {:#x} the player can face from a side or from above", r.2, r.0));
-                assert_eq!(pressed(&world, &map, p, d, true), None, "{map} {q:?}: facing {d:?} the tile of {} starts nothing", r.2);
+                // Faced the wrong way (A pressed with the tile ahead but not facing north: what `interact_at` is asked from the free walk, or by a smoke), the tile starts nothing.
+                for wrong in [SOUTH, EAST, WEST] {
+                    let mut g = Game::new(&world, &map);
+                    g.position = p;
+                    g.facing = wrong;
+                    g.field_scripts = true;
+                    g.interact_at(&world, q);
+                    assert!(g.pending_script.is_none() && !g.script_locked, "{map} {q:?}: facing {wrong:?} the tile of {} starts nothing", r.2);
+                }
             }
             shown += 1;
         }
-        assert_eq!(shown, 30, "thirty rows are tried (the machine and the video game are on no map)");
+        assert_eq!(shown, 29, "29 rows are tried (the impressive machine, the video game and the snacks are on no map)");
     }
 }
