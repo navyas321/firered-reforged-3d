@@ -631,6 +631,10 @@ fn main() {
         .to_path_buf();
     // A long run keeps the game's crash log in its own folder, where its verdict reads it (long_run.rs).
     let long_dir = args.iter().position(|a| a == "--long-run").and_then(|i| args.get(i + 1)).map(PathBuf::from);
+    if args.iter().any(|a| a == "--long-run") && long_dir.is_none() {
+        eprintln!("long-run: --long-run wants a folder");
+        std::process::exit(2);
+    }
     if let Some(d) = &long_dir {
         if let Err(e) = std::fs::create_dir_all(d) {
             eprintln!("long-run: {}: {e}", d.display());

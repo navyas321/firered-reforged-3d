@@ -135,6 +135,9 @@ pub struct Facts {
     pub menus: u32,
     pub crash: Option<String>,
     pub softlocks: Vec<String>,
+    /// Where the run last was and the leg it walked (the progress file), and the legs it skipped.
+    pub last: String,
+    pub skipped: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -177,11 +180,8 @@ pub fn verdict(f: &Facts) -> Verdict {
         (None, _) => bad.push(format!("no memory row at minute {BASELINE_MINUTE}")),
     }
     let judged: Vec<&Slow> = f.slow.iter().filter(|s| s.map_seconds >= FIRST_MINUTE_S && !s.changing).collect();
-    for s in judged.iter().take(5) {
+    for s in &judged {
         bad.push(format!("frame of {:.0} ms at {:.1} minutes on {} ({:.0} s after entering it)", s.ms, s.seconds / 60., s.map, s.map_seconds));
-    }
-    if judged.len() > 5 {
-        bad.push(format!("... and {} more frames over {SLOW_MS:.0} ms", judged.len() - 5));
     }
     if !f.idle {
         if f.maps.len() < MIN_MAPS {
@@ -214,6 +214,12 @@ pub fn report(f: &Facts, v: &Verdict, command: &str) -> String {
         ));
     } else {
         t.push_str("memory: no value at minute 10 or no row after it\n");
+    }
+    t.push_str(&format!("last seen: {}
+", f.last));
+    for k in &f.skipped {
+        t.push_str(&format!("skipped leg {k}
+"));
     }
     t.push_str(&format!("maps walked {}, battles {}, menus {}, saves {}, loads {}\n", f.maps.len(), f.battles, f.menus, f.saves, f.loads));
     let over = f.slow.iter().filter(|s| s.map_seconds >= FIRST_MINUTE_S && !s.changing).count();
@@ -263,6 +269,8 @@ pub fn read_facts(dir: &Path) -> Result<(Facts, String), String> {
         loads: number(&v, "loads")? as u32,
         battles: number(&v, "battles")? as u32,
         menus: number(&v, "menus")? as u32,
+        last: format!("{} cell {} walking to {}", v["map"].as_str().ok_or("long-run-progress.json has no map")?, v["cell"], v["goal"].as_str().ok_or("long-run-progress.json has no goal")?),
+        skipped: v["skipped"].as_array().ok_or("long-run-progress.json has no skipped list")?.iter().map(|k| k.as_str().map(str::to_string).ok_or("a skipped leg is not text")).collect::<Result<_, _>>()?,
         ..Default::default()
     };
     let memory = dir.join("long-run-memory.csv");
@@ -362,6 +370,8 @@ pub(super) struct LongRun {
     saves: u32,
     loads: u32,
     done: bool,
+    bad_args: Option<String>,
+    learn_escaped: bool,
 }
 
 impl LongRun {
@@ -369,9 +379,21 @@ impl LongRun {
         let after = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
         let Some(dir) = after("--long-run").map(PathBuf::from) else { return Self::default() };
         let idle = args.iter().any(|a| a == "--long-idle");
-        let minutes: f64 = after("--long-minutes").and_then(|m| m.parse().ok()).unwrap_or(if idle { 60. } else { 120. });
-        let seed = after("--long-seed").and_then(|m| m.parse().ok()).unwrap_or(DEFAULT_SEED);
-        Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, ..default() }
+        // A flag with a value that is not a number is an error that ends the run at its start, never a quiet default.
+        let mut bad = None;
+        let mut number = |flag: &str, default: f64| -> f64 {
+            match after(flag).map(|v| v.parse::<f64>()) {
+                None => default,
+                Some(Ok(n)) => n,
+                Some(Err(_)) => {
+                    bad = Some(format!("{flag} wants a number, not `{}`", after(flag).map_or("", String::as_str)));
+                    default
+                }
+            }
+        };
+        let minutes = number("--long-minutes", if idle { 60. } else { 120. });
+        let seed = number("--long-seed", f64::from(DEFAULT_SEED)) as u32;
+        Self { dir: Some(dir), idle, target_s: minutes * 60., command: args.join(" "), seed, bad_args: bad, ..default() }
     }
     pub fn active(&self) -> bool {
         self.dir.is_some()
@@ -429,6 +451,9 @@ pub(super) fn drive(
     let s = &mut *s;
     let dt = f64::from(time.delta_secs());
     if !lr.begun {
+        if let Some(e) = lr.bad_args.take() {
+            return lr.fail(e, s, &mut exit);
+        }
         // The run's own saves folder and a Story game of its seed with a strong lead, as NEW GAME and the state-maker make one; the player
         // is put in Pallet Town. Nothing of the player's own saves is read or written.
         let world = s.world.clone();
@@ -531,8 +556,13 @@ pub(super) fn drive(
         }
         lr.was_in_battle = true;
         let key = if !battle.learn.is_empty() {
-            // "Forget which move?": B is "do not learn", then A.
-            Some(if lr.frames % 2 == 0 { KeyCode::Escape } else { KeyCode::Space })
+            // "Forget which move?": B is "do not learn", then A answers the "Stop learning?" question, each when the game waits for a key.
+            if director.choosing() || director.waiting_for_button() {
+                lr.learn_escaped = !lr.learn_escaped;
+                Some(if lr.learn_escaped { KeyCode::Escape } else { KeyCode::Space })
+            } else {
+                None
+            }
         } else if battle.use_next.as_ref().is_some_and(|u| u.shift && u.answer.is_none()) {
             if director.waiting_for_button() {
                 Some(KeyCode::Space)
@@ -650,6 +680,8 @@ mod tests {
             menus: 24,
             crash: None,
             softlocks: Vec::new(),
+            last: String::new(),
+            skipped: Vec::new(),
         }
     }
 
@@ -748,7 +780,7 @@ mod tests {
 
     fn progress(ended: Option<&str>, seconds: f64) -> String {
         serde_json::json!({ "command": "game.exe --long-run X --long-seed 7", "seed": 7, "idle": false, "target_minutes": 120, "seconds": seconds,
-            "maps": (0..44).map(|i| format!("map{i}")).collect::<Vec<_>>(), "battles": 3, "menus": 4, "saves": 12, "loads": 12, "ended": ended })
+            "map": "route1", "cell": [3, 4], "goal": "viridian", "skipped": ["x: no way (from a [1, 1])"], "maps": (0..44).map(|i| format!("map{i}")).collect::<Vec<_>>(), "battles": 3, "menus": 4, "saves": 12, "loads": 12, "ended": ended })
         .to_string()
     }
 
@@ -771,6 +803,8 @@ mod tests {
         let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
         assert!(text.starts_with("long run loop: PASS\n"), "{text}");
         assert!(text.contains("played 120.0 of 120 minutes (finished)"), "{text}");
+        assert!(text.contains("last seen: route1 cell [3,4] walking to viridian"), "{text}");
+        assert!(text.contains("skipped leg x: no way (from a [1, 1])"), "{text}");
         assert!(text.contains("memory: 1500 MB at minute 10, 1550 MB at minute 120"), "{text}");
         assert!(text.contains("to see it again: game.exe --long-run X --long-seed 7"), "{text}");
         let result: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(d.join("long-run-result.json")).unwrap()).unwrap();
@@ -792,6 +826,7 @@ mod tests {
         let text = std::fs::read_to_string(d.join("reports").join("long-run-1.0.0.txt")).unwrap();
         assert!(text.contains("long run loop: FAIL"), "{text}");
         assert!(text.contains("played 25.5 of 120 minutes (NOT finished)"), "{text}");
+        assert!(text.contains("last seen: route1"), "{text}");
         assert!(text.contains("FAIL crash: panic at src/x.rs: boom"), "{text}");
         assert!(text.contains("FAIL softlock: [softlock] no progress for 60 game seconds: map route1"), "{text}");
         let _ = std::fs::remove_dir_all(&d);
@@ -858,6 +893,8 @@ mod tests {
         assert!((l.target_s - 7200.).abs() < f64::EPSILON && !l.idle && l.seed == DEFAULT_SEED);
         let i = a(&["x", "--long-run", "D", "--long-idle", "--long-seed", "9"]);
         assert!((i.target_s - 3600.).abs() < f64::EPSILON && i.idle && i.seed == 9);
+        assert_eq!(a(&["x", "--long-run", "D", "--long-minutes", "soon"]).bad_args.as_deref(), Some("--long-minutes wants a number, not `soon`"));
+        assert_eq!(a(&["x", "--long-run", "D", "--long-seed", "-"]).bad_args.as_deref(), Some("--long-seed wants a number, not `-`"));
         let m = a(&["x", "--long-run", "D", "--long-minutes", "12"]);
         assert!((m.target_s - 720.).abs() < f64::EPSILON);
     }
