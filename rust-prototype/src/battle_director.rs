@@ -1032,6 +1032,8 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
             // waitmessage after a line keeps it up at least that long; one with no line before it waits on its own.
             ShowEvent::WaitMessage { frames } => {
                 let waits = f32::from(*frames);
+                // A wait with no line to hold is a Beat::Wait, which counts SECONDS on the beat clock: the frames at the game's frame length.
+                let secs = waits * firered_native_prototype::talk::FRAME_SECS;
                 match beats.pop() {
                     Some(Beat::Line(l)) => beats.push(Beat::Message(l, waits)),
                     Some(Beat::Message(l, s)) => beats.push(Beat::Message(l, s.max(waits))),
@@ -1039,9 +1041,9 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                     Some(page @ (Beat::Page(..) | Beat::Prize { waits: true, .. })) => beats.push(page),
                     Some(other) => {
                         beats.push(other);
-                        beats.push(Beat::Wait(waits));
+                        beats.push(Beat::Wait(secs));
                     }
-                    None => beats.push(Beat::Wait(waits)),
+                    None => beats.push(Beat::Wait(secs)),
                 }
             }
             ShowEvent::Pause { frames } => beats.push(Beat::Wait(f32::from(*frames) / 60.)),
@@ -5004,6 +5006,18 @@ RATTATA") } else { name.to_string() };
         p.step(0.6, false, false);
         p.step(0.01, false, false);
         assert!(p.choosing());
+    }
+
+    /// A waitmessage with no line before it is a Beat::Wait, which the player counts in seconds on the beat clock: 90 frames are 90 frames long
+    /// (they were once 90 seconds, which ran a turn's beats past 100 s).
+    #[test]
+    fn a_waitmessage_with_no_line_before_it_waits_its_frames_in_seconds() {
+        let frame = firered_native_prototype::talk::FRAME_SECS;
+        let alone = turn_beats(&[ShowEvent::WaitMessage { frames: 90 }], false, "", true);
+        assert_eq!(alone, vec![Beat::Wait(90. * frame), Beat::Choose]);
+        let icons = vec![(0u8, 1u32, 0u32)];
+        let after = turn_beats(&[ShowEvent::UpdateStatusIcon { icons: icons.clone() }, ShowEvent::WaitMessage { frames: 90 }], false, "", true);
+        assert_eq!(after, vec![Beat::Icons(icons), Beat::Wait(90. * frame), Beat::Choose]);
     }
 
     /// Finding text-speed-waitmessage-in-frames: a waitmessage counts the printer's own game frames (Cmd_waitmessage), not the beat clock, which
