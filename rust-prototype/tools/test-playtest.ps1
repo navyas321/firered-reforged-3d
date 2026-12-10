@@ -70,7 +70,14 @@ if ($env:FR3D_TEST_GPU_LOST) {
 if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"beat":"' + $env:FR3D_TEST_BEAT + '"}'); Start-Sleep -Seconds 60; exit 0 }
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
-    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"Go","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
+    $actText = 'Go'
+    if ($env:FR3D_TEST_TRAIN) {
+        # The walker's Train act: the stand-in writes what the walker writes (story_smoke.rs), one "the lead is level N" line per level it reports, in the
+        # error stream the run keeps as story-smoke-errors.log. FR3D_TEST_TRAIN = the levels, comma apart (K04's real rounds: 16,17 / 17,18,19 / 19,20 / 20).
+        $actText = 'Train(\"route4\", Leader(\"TRAINER_LEADER_MISTY\"), \"cerulean_center\")'
+        foreach ($lv in ($env:FR3D_TEST_TRAIN -split ',')) { [Console]::Error.WriteLine("[story-smoke] training on route4: the lead is level $lv") }
+    }
+    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"' + $actText + '","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
     Set-Content -Encoding ascii (Join-Path $dir 'story-state-leg.json') '{"state":{"map":"m1","position":[4,4]}}'
     $cut = [ordered]@{ passed = $true; picture_run = $false; leg = $true; beats = @('F1'); reached = @(); stopped_at = $null; pictures = @(); frames = 500; error = $null; log = @('cut'); commit = $commit; started = $started }
     (ConvertTo-Json -InputObject $cut -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -470,6 +477,22 @@ try {
     $t5L = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k5L = @($t5L.rows) | Where-Object { $_.id -eq 'K05' }
     Check ($k5L.state -eq 'partial') "a clock-cut leg whose map, cell and act stood still but whose script label advanced plays on (row $($k5L.state))"
+    # The walker's Train act: a round in which the lead's level rose is progress (K04's real rounds 16 to 17, 17 to 19, 19 to 20); one in which it did not
+    # (20 to 20) is the bug, named as a Train round that gained no level. The act, cell and label are the ones the row's last round left.
+    $env:FR3D_TEST_CUT = 'label'
+    foreach ($tr in @('16,17', '17,18,19', '19,20')) {
+        $env:FR3D_TEST_TRAIN = $tr
+        [void](Run-Playtest @('-Round', '-Only', 'K05'))
+        $rowT = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K05' }
+        Check ($rowT.state -eq 'partial') "a Train round in which the lead went $($tr -replace ',', ' to ') is progress, the leg goes on (row $($rowT.state))"
+    }
+    $env:FR3D_TEST_TRAIN = '20'
+    [void](Run-Playtest @('-Round', '-Only', 'K05'))
+    $rowT = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K05' }
+    $trainBug = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | ForEach-Object { Get-Content -Raw $_.FullName | ConvertFrom-Json } | Where-Object { $_.kind -eq 'beat-timeout' -and $_.text -match '^a Train round of .* gained no level \(the lead stayed at level 20\)$' })
+    Check ($rowT.state -eq 'bug' -and $trainBug.Count -eq 1) "a Train round in which the lead stayed at level 20 is the bug, named as such (row $($rowT.state), $($trainBug.Count) record)"
+    $env:FR3D_TEST_TRAIN = $null
+    [void](Run-Playtest @('-Release', '-Leg', 'K05'))
     $env:FR3D_TEST_CUT = 'still'
     $cut2 = Run-Playtest @('-Round', '-Only', 'K05')
     $t5b = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
