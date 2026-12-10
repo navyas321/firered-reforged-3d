@@ -285,13 +285,20 @@ def merge_manifest(manifest, entries):
     return kept + sorted(entries, key=lambda e: e['key'])
 
 
+def restore_folder(folder):
+    """An earlier run that died between put_folder's two moves left the kind's folder missing and its old one as `<folder>.old`: the only copy, put back.
+    The import does this for every kind before anything can fail it."""
+    old = folder + '.old'
+    if not os.path.isdir(folder) and os.path.isdir(old):
+        os.replace(old, folder)
+
+
 def put_folder(folder, files):
     """Puts a kind's files {name: bytes} in `folder` whole: they are written into a folder of their own beside it (`<folder>.new`) and that is moved into
     the place only when every file is written. A write that fails leaves the old folder as it was; a look an earlier run made and this run drops
     is not there after (the old folder is replaced, not added to)."""
     new, old = folder + '.new', folder + '.old'
-    if not os.path.isdir(folder) and os.path.isdir(old):
-        os.replace(old, folder)      # an earlier run died between its two moves: the old folder is the only copy, put it back first
+    restore_folder(folder)
     for stale in (new, old):
         if os.path.isdir(stale):
             shutil.rmtree(stale)

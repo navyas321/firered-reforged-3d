@@ -149,6 +149,17 @@ def test_a_run_that_died_between_the_two_moves_leaves_the_old_folder_to_be_put_b
     assert sorted(p.name for p in folder.parent.iterdir()) == ['bd0152']
 
 
+def test_a_kind_that_fails_early_still_gets_the_folder_a_killed_run_left_as_old_back(tmp_path):
+    bu = made_up_bu(lambda r: tr.tiny_png())
+    bu.read_motion_timing = lambda romfs: [timing(153, 0, Buturi01=7)]      # no hit row for 152: it fails its table check
+    (tmp_path / 'models' / 'bd0152.old').mkdir(parents=True)
+    (tmp_path / 'models' / 'bd0152.old' / 'bd0152.glb').write_bytes(b'only copy')
+    cat = [info(row(152)), info(row(152, 0, 0, 1))]
+    assert bi.finish('romfs', str(tmp_path), [152], cat, bu, NO_BALLS) == 1
+    assert (tmp_path / 'models' / 'bd0152' / 'bd0152.glb').read_bytes() == b'only copy'
+    assert not (tmp_path / 'models' / 'bd0152.old').exists()
+
+
 def test_a_look_an_earlier_run_made_and_this_run_drops_is_not_there_after_the_run(tmp_path):
     other = tr.tiny_png()[:-12] + b'\x00' * 12
     cat = [info(row(152)), info(row(152, 0, 0, 1))]

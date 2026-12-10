@@ -68,6 +68,7 @@ def finish(romfs, out, kinds, catalog, bu, bb):
     origin_hash = bc.crc_path(br.SKELETON_ROOT)
     for v in variants:
         try:
+            st.restore_folder(os.path.join(models, v['key']))     # before anything can fail this kind: a killed run's only copy of its folder
             made, clips, speed, missing, looks = {}, None, {}, [], {}
             if st.shiny_problems(v):
                 raise ValueError('; '.join(st.shiny_problems(v)))
