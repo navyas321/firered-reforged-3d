@@ -3609,6 +3609,28 @@ mod tests {
         }
     }
 
+    /// The setmetatile lines of one Cinnabar Gym door script as the decomp's text gives them (x, y, the metatile's number from metatile_labels.h, whether
+    /// it blocks), read from the source, not from the game's own script data.
+    fn decomp_cinnabar_door(n: usize) -> Vec<(i32, i32, u16, bool)> {
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/reference/pokefirered");
+        let scripts = std::fs::read_to_string(format!("{root}/data/maps/CinnabarIsland_Gym/scripts.inc")).expect("the gym's scripts.inc");
+        let labels = std::fs::read_to_string(format!("{root}/include/constants/metatile_labels.h")).expect("metatile_labels.h");
+        let start = scripts.find(&format!("CinnabarIsland_Gym_EventScript_OpenDoor{n}::")).unwrap_or_else(|| panic!("OpenDoor{n}"));
+        let body = &scripts[start..];
+        let body = &body[..body.find("	return").expect("the door script returns")];
+        let metatile = |name: &str| {
+            let line = labels.lines().find(|l| l.split_whitespace().nth(1) == Some(name)).unwrap_or_else(|| panic!("{name} in metatile_labels.h"));
+            u16::from_str_radix(line.split_whitespace().nth(2).unwrap().trim_start_matches("0x"), 16).unwrap()
+        };
+        body.lines()
+            .filter_map(|l| l.trim().strip_prefix("setmetatile"))
+            .map(|l| {
+                let a: Vec<&str> = l.split(',').map(str::trim).collect();
+                (a[0].parse().unwrap(), a[1].parse().unwrap(), metatile(a[2]), a[3] == "1")
+            })
+            .collect()
+    }
+
     /// Cinnabar Gym's quiz gates (CinnabarIsland_Gym scripts.inc): each OpenDoorN script of FireRed, run as the field runs it, sets the cells of
     /// its gate with `setmetatile`; applied to the gym's own map they leave every cell it names walkable (impassable 0) except the one barrier
     /// cell the script itself marks impassable, and the gates the map has when it loads are shut (some cell of each is blocked before).
@@ -3631,11 +3653,13 @@ mod tests {
                     Step::Host(h) => panic!("{label}: {h:?}"),
                 }
             }
-            assert!(!sets.is_empty(), "{label} sets no metatile");
-            assert!(sets.iter().any(|(c, _, _)| !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
+            let want = decomp_cinnabar_door(door);
+            assert_eq!(sets.iter().map(|(c, m, i)| (c.0, c.1, *m, *i)).collect::<Vec<_>>(), want, "{label}: the decomp's own setmetatile lines");
+            assert!(sets.iter().any(|(c, _, i)| !i && !map.terrain_walkable(*c)), "{label}: its gate is shut before it runs");
             for (c, metatile, impassable) in &sets {
                 map.set_metatile(*c, *metatile, *impassable);
-                assert_eq!(map.terrain_walkable(*c), !impassable, "{label}: {c:?}");
+                assert_eq!(map.cell(*c) & 0x3ff, *metatile, "{label}: {c:?}");
+                assert!(*impassable || map.terrain_walkable(*c), "{label}: {c:?} is open after");
             }
         }
     }
@@ -3689,10 +3713,13 @@ mod tests {
         // In the map: every cell the six doors name is walkable after (but for the barrier cell a script itself marks impassable), and some were not before.
         let mut world = world();
         let map = world.maps.iter_mut().find(|m| m.source == "CinnabarIsland_Gym").expect("the Cinnabar Gym");
-        assert!(all.iter().any(|(x, y, _, _)| !map.terrain_walkable(Cell(*x, *y))), "the gates are shut as the map loads");
+        for (n, door) in doors.iter().enumerate() {
+            assert_eq!(*door, decomp_cinnabar_door(n + 1), "door {} against the decomp's own lines", n + 1);
+            assert!(door.iter().any(|(x, y, _, i)| !i && !map.terrain_walkable(Cell(*x, *y))), "door {} is shut as the map loads", n + 1);
+        }
         for (x, y, metatile, impassable) in &all {
             map.set_metatile(Cell(*x, *y), *metatile, *impassable);
-            assert_eq!(map.terrain_walkable(Cell(*x, *y)), !impassable, "({x}, {y})");
+            assert!(*impassable || map.terrain_walkable(Cell(*x, *y)), "({x}, {y}) is open after");
         }
     }
 
