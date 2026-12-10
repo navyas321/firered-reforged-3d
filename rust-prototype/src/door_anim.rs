@@ -562,7 +562,7 @@ mod pose_tests {
             let panel = PanelBox { centre: (10.0, 5.0), half };
             for (amount, by) in [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)] {
                 let p = pose(true, out, &panel, (10.0, 5.0), amount);
-                near(p.at, (10.0 + left.0 * by, 5.0 + left.1 * by));
+                assert_eq!(p.at, (10.0 + left.0 * by, 5.0 + left.1 * by), "sliding, facing {out:?}, amount {amount}");
                 assert_eq!(p.yaw, 0.0, "a sliding door is never turned");
             }
         }
