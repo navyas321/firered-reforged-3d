@@ -3059,7 +3059,7 @@ mod tests {
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
     /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
-    /// wall, or another kind in the Trainer Tower's lobby) are these 103, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// wall, or another kind in the Trainer Tower's lobby) are these 83, exactly; and the Saffron gates have no corrections row naming a kind.
     #[test]
     fn mb_counter_names_a_counter() {
         let expected: &[(&str, &[(i32, i32)])] = &[
@@ -3074,7 +3074,7 @@ mod tests {
             ("Route18_EastEntrance_1F", &[(7, 10)]),
             ("Route5_SouthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
             ("Route6_NorthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
-            ("TrainerTower_Lobby", &[(7, 5), (8, 5), (10, 5), (11, 5), (8, 6), (10, 6), (8, 7), (10, 7), (1, 8), (8, 8), (10, 8), (1, 9), (7, 9), (10, 9), (11, 9), (1, 10), (2, 10), (3, 10), (4, 10), (5, 10), (6, 10), (7, 10), (11, 10), (12, 10), (13, 10), (14, 10), (16, 10), (18, 10)]),
+            ("TrainerTower_Lobby", &[(8, 5), (10, 5), (8, 6), (10, 6), (8, 7), (10, 7), (8, 8), (10, 8)]),
             ("UndergroundPath_EastEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
             ("UndergroundPath_NorthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
             ("UndergroundPath_SouthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
