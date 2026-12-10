@@ -1235,7 +1235,7 @@ pub(crate) mod tests {
     fn v020_saves_load() {
         let world = world();
         for name in ["v0.2.0-save-a.json", "v0.2.0-save-b.json"] {
-            let fixture = Path::new("tests/fixtures").join(name);
+            let fixture = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name);
             let copy = std::env::temp_dir().join(format!("fr3d-{}-{name}", std::process::id()));
             std::fs::copy(&fixture, &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut game = Game::new(&world, "pallet");
@@ -1262,7 +1262,7 @@ pub(crate) mod tests {
     fn the_owners_saves_from_before_0_18_0_load_and_give_their_cards() {
         let (world, data) = (world(), Data::source());
         for (name, place, badges, seconds) in OWNER_SAVES {
-            let file = Path::new("tests/fixtures").join(name);
+            let file = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name);
             let card = read_summary(&file, &data, &world).unwrap_or_else(|e| panic!("{name}: {e}"));
             assert_eq!((card.place.as_str(), card.badges, card.play_seconds), (place, badges, seconds), "{name}: its card");
             let copy = std::env::temp_dir().join(format!("fr3d-owner-{}-{name}", std::process::id()));
@@ -1280,7 +1280,7 @@ pub(crate) mod tests {
     #[test]
     fn a_saved_person_the_map_no_longer_has_is_left_out_and_nothing_else_is() {
         let (world, data) = (world(), Data::source());
-        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let file = &std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/pre-0.18.0-owner-save-3.json");
         let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let loaded = read_save(file, &data, &world).unwrap();
         for (map, templates) in raw["actors"].as_object().unwrap() {
@@ -1303,7 +1303,7 @@ pub(crate) mod tests {
     #[test]
     fn a_wrong_template_for_an_object_the_map_has_still_refuses_the_save() {
         let (world, data) = (world(), Data::source());
-        let file = Path::new("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let file = &std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/pre-0.18.0-owner-save-3.json");
         let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let cases: [(&str, fn(&mut Vec<serde_json::Value>)); 4] = [
             ("a cell beyond the map", |t| t[0]["at"] = serde_json::json!([-1, 0])),
@@ -1327,7 +1327,7 @@ pub(crate) mod tests {
     #[test]
     fn every_saved_game_kept_in_the_fixtures_loads() {
         let world = world();
-        let mut names: Vec<String> = std::fs::read_dir("tests/fixtures")
+        let mut names: Vec<String> = std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures"))
             .unwrap()
             .filter_map(|e| e.ok()?.file_name().into_string().ok())
             .filter(|n| n.contains("save") && n.ends_with(".json"))
@@ -1336,7 +1336,7 @@ pub(crate) mod tests {
         assert!(names.len() >= 11, "the kept saves: {names:?}");
         for name in names {
             let copy = std::env::temp_dir().join(format!("fr3d-kept-{}-{name}", std::process::id()));
-            std::fs::copy(Path::new("tests/fixtures").join(&name), &copy).unwrap();
+            std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(&name), &copy).unwrap();
             let mut game = Game::new(&world, "pallet");
             let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
@@ -1375,7 +1375,7 @@ pub(crate) mod tests {
         let fixtures = ["v0.10.0-save.json", "v0.15.0-save.json", "v0.17.0-save.json", "v0.17.4-save.json"];
         for name in fixtures {
             let copy = std::env::temp_dir().join(format!("fr3d-carry-{}-{name}", std::process::id()));
-            std::fs::copy(Path::new("tests/fixtures").join(name), &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
+            std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures").join(name), &copy).unwrap_or_else(|e| panic!("{name}: {e}"));
             let mut game = Game::new(&world, "pallet");
             let mut session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
             assert!(session.error.is_empty(), "{name}: {}", session.error);
@@ -1396,7 +1396,7 @@ pub(crate) mod tests {
         let mut game = Game::new(&world, "pallet");
         let mut session = Session::open_with_seed(own.clone(), true, &mut game, &world, 3);
         let from = std::env::temp_dir().join(format!("fr3d-carry-{}-from.json", std::process::id()));
-        std::fs::copy("tests/fixtures/v0.17.4-save.json", &from).unwrap();
+        std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/v0.17.4-save.json"), &from).unwrap();
         let mut loaded_game = Game::new(&world, "pallet");
         let loaded = Session::open_with_seed(from.clone(), true, &mut loaded_game, &world, 1);
         session.state.party = loaded.state.party.clone();
