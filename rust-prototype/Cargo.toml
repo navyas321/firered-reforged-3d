@@ -1,5 +1,7 @@
 [workspace]
 members = ["app"]
+# A bare cargo command at rust-prototype covers the lib package and the game app, as it did when they were one package.
+default-members = [".", "app"]
 
 # The one version of the whole workspace: the line the release pull request bumps, CI checks against ../VERSION and Setup's test reads.
 [workspace.package]

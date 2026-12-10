@@ -25,8 +25,8 @@ try {
     foreach ($line in $lines) {
         $crate, $name = $line.Trim() -split '\s+', 2
         $target = switch ($crate) {
-            'lib' { @('-p', 'fr3d-core', '--lib', '--no-default-features') }
-            'bin' { @('-p', 'firered-native-prototype', '--bin', 'firered-native-prototype') }
+            'lib' { @('--lib', '--no-default-features') }
+            'bin' { @('--bin', 'firered-native-prototype') }
             default { throw "slow-tests.txt: '$line' must start with lib or bin" }
         }
         "=== $line"

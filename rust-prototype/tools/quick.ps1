@@ -90,20 +90,20 @@ if ($needBuild) {
     try {
         if ($code) {
             # The game-free parts, as CI runs them (no renderer).
-            $out = Invoke-Native { cargo run -q -p fr3d-core --bin firered-core-check --no-default-features --locked }
+            $out = Invoke-Native { cargo run -q --bin firered-core-check --no-default-features --locked }
             if ($LASTEXITCODE) { $failed += 'core check'; $out | Select-Object -Last 20 }
-            $out = Invoke-Native { cargo test -q -p fr3d-core --lib --no-default-features --locked }
+            $out = Invoke-Native { cargo test -q --lib --no-default-features --locked }
             if ($LASTEXITCODE) { $failed += 'library tests'; $out | Select-Object -Last 40 }
             $out | Select-String -Pattern '^test result' | ForEach-Object { "         library: $_" }
             Step 'core check and library tests done'
         }
         # The game, then its unit tests (all of them, not only the ones CI picks).
-        $out = Invoke-Native { cargo build -q --locked -p firered-native-prototype --bin firered-native-prototype }
+        $out = Invoke-Native { cargo build -q --locked --bin firered-native-prototype }
         $out | Select-String -Pattern '^(warning|error)' | ForEach-Object { "         $_" }
         if ($LASTEXITCODE) { $failed += 'development build'; $out | Select-Object -Last 40 } else { $exe = Join-Path $target 'debug/firered-native-prototype.exe' }
         Step "development build $(if ($exe) { 'done' } else { 'FAILED' })"
         if ($code -and $exe) {
-            $out = Invoke-Native { cargo test -q --locked -p firered-native-prototype --bin firered-native-prototype }
+            $out = Invoke-Native { cargo test -q --locked --bin firered-native-prototype }
             if ($LASTEXITCODE) { $failed += 'game unit tests'; $out | Select-Object -Last 40 }
             $out | Select-String -Pattern '^test result' | ForEach-Object { "         game: $_" }
             Step 'game unit tests done'

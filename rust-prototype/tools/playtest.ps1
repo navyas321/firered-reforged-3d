@@ -2336,7 +2336,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
     try {
         $saved = $env:CARGO_TARGET_DIR; $env:CARGO_TARGET_DIR = $tgt
         Push-Location $proto
-        try { $out = (& cargo.exe test -p fr3d-core -p firered-native-prototype --release every_warp_of_a_room_shows_its_marker -- --nocapture 2>&1 | Out-String) } finally { Pop-Location; if ($null -eq $saved) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue } else { $env:CARGO_TARGET_DIR = $saved } }
+        try { $out = (& cargo.exe test --release every_warp_of_a_room_shows_its_marker -- --nocapture 2>&1 | Out-String) } finally { Pop-Location; if ($null -eq $saved) { Remove-Item Env:CARGO_TARGET_DIR -ErrorAction SilentlyContinue } else { $env:CARGO_TARGET_DIR = $saved } }
     } finally { Exit-PcLock $hold }
     $dir = Join-Path $BuildDir 'census'
     Set-Content -Encoding ascii -LiteralPath (Join-Path $dir 'warp-census.txt') -Value $out

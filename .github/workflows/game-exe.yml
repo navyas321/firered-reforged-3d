@@ -106,7 +106,7 @@ jobs:
       - name: Build the game exe (release)
         run: |
           $env:PATH = "$env:CARGO_HOME\bin;C:\msys64\mingw64\bin;$env:PATH"
-          cargo build -p firered-native-prototype --release --locked
+          cargo build --release --locked
           if ($LASTEXITCODE) { throw 'the game exe did not build in release' }
 
       - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
