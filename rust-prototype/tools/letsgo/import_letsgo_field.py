@@ -45,7 +45,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, wet_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
@@ -3574,6 +3574,15 @@ def unmade_without_files(out, order, named):
     return [m for m in order if m not in named and (m not in held or not whole(m))]
 
 
+def water_pass(out, log=print):
+    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts."""
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    maps_ = world()
+    for mid in manifest:
+        if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
+            wet_rules.apply(out, mid, maps_[mid], log=log)
+
+
 def in_whole_order(out, order):
     """scenery.json as a whole import writes it: the maps the released importer made first (as they stand), then the maps of `order` in its order."""
     path = os.path.join(out, 'scenery.json')
@@ -3736,6 +3745,7 @@ def main(romfs, out, work, only=None, log=print):
                                         FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
             write_walls(out, log=log)
+            water_pass(out, log=print)
             if whole:
                 in_whole_order(out, whole)
             return
@@ -3751,6 +3761,7 @@ def main(romfs, out, work, only=None, log=print):
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+        water_pass(out, log=print)
         if whole:
             in_whole_order(out, whole)
         return
