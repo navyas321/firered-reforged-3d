@@ -181,6 +181,8 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The map asked for is the Town Map item's (the only one with a switch button), not a wall map.
+    pub(super) town_map_item: bool,
     /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
@@ -509,6 +511,7 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            town_map_item: false,
             hall_of_fame: 0,
             hof_pc: false,
             hof_reshow: false,
@@ -813,7 +816,8 @@ impl Field {
             // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
             // move by their own movement types (PA-5, 0.9.0 C-3).
             let map = simulation.game.map.clone();
-            if self.actors.map != map || !self.actors.fixture {
+            // (A warp onto the same map loads its people afresh too: nobody stands on, or steps into, the cell the player was placed on.)
+            if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
@@ -2156,6 +2160,8 @@ fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut 
     field.league_light = None;
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
+    field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
     {
         let Field {
@@ -5824,6 +5830,7 @@ pub(super) fn update(
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
                             field.town_map = 1;
+                            field.town_map_item = false;
                         }
                         // GetBattleOutcome (field_specials.c 153-156): gBattleOutcome of the battle that just ended.
                         "GetBattleOutcome" => {
@@ -7310,13 +7317,12 @@ mod text_tests {
 /// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
 /// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
 /// places them again.
-/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes
-/// (`Game::warps`), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
+/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes (`Simulation::place`
+/// raises `Game::warps` for a placement on the map he is on; a different map is a load by its change), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
 /// scripts run on entering, the player is held until they are over) and lets him go afterwards.
 pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
     simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
     simulation.went_through = true;
-    simulation.game.warps = simulation.game.warps.wrapping_add(1);
     simulation.game.script_locked = false;
     simulation.game.dialogue = None;
     Ok(())
@@ -9287,6 +9293,67 @@ pub(crate) mod chooser_tests {
             app.update();
         }
         app
+    }
+
+    /// run-placement-onto-a-stepping-person: a placement onto the map the player is already on (a run's `Simulation::place`) loads the map's people
+    /// afresh, as a warp onto the same map does (FireRed's LoadMapFromWarp), so a person who has begun a step into the cell cannot be inside him.
+    /// Pallet Town: wait until a person has begun a step, place the player on the cell it steps into, and over the frames after, no person stands on
+    /// the player's cell or is stepping into it.
+    #[test]
+    fn a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        // The game as played: the people's own movements are on, and each update is one frame of time.
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        let mut into = None;
+        for _ in 0..20_000 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            app.update();
+            let field = app.world().resource::<Field>();
+            if let Some(a) = field.actors.actors.iter().find(|a| a.also().is_some() && a.at != a.also().unwrap()) {
+                into = Some(a.at);
+                break;
+            }
+        }
+        let into = into.expect("a person begins a step");
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        app.world_mut().resource_mut::<Simulation>().place(&map, into, None);
+        for _ in 0..60 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            app.update();
+            let field = app.world().resource::<Field>();
+            let at = app.world().resource::<Simulation>().game.position;
+            assert_eq!(at, into, "the player stays where he was placed");
+            for a in &field.actors.actors {
+                assert!(a.at != at && a.also() != Some(at), "a person ({:?}, stepping from {:?}) is inside the player's cell {at:?}", a.at, a.also());
+            }
+        }
+    }
+
+    /// The two sides of one rule: a run's `place` onto the map he is on is a warp (the people are loaded afresh: `Game::warps` goes up), and a landing
+    /// from the sky (`land`: the map is already drawn under him, he comes down on it) is movement: no warp is counted and the people keep their cells
+    /// (each is still where it was, or one step on, a frame later).
+    #[test]
+    fn a_run_placing_the_player_is_a_warp_and_a_landing_from_the_sky_is_not() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        for _ in 0..200 {
+            app.update();
+        }
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        let cell = app.world().resource::<Simulation>().game.position;
+        let people = |app: &App| app.world().resource::<Field>().actors.actors.iter().map(|a| a.at).collect::<Vec<_>>();
+        let before = people(&app);
+        assert!(!before.is_empty(), "Pallet Town has people");
+        let warps = app.world().resource::<Simulation>().game.warps;
+        app.world_mut().resource_mut::<Simulation>().land(&map, cell);
+        assert_eq!(app.world().resource::<Simulation>().game.warps, warps, "a landing is not a warp");
+        app.update();
+        let after = people(&app);
+        assert_eq!(after.len(), before.len());
+        for (b, a) in before.iter().zip(&after) {
+            assert!((b.0 - a.0).abs() + (b.1 - a.1).abs() <= 1, "a person went from {b:?} to {a:?} at a landing: the people were loaded again");
+        }
+        app.world_mut().resource_mut::<Simulation>().place(&map, cell, None);
+        assert_ne!(app.world().resource::<Simulation>().game.warps, warps, "a run's placement onto the map he is on is a warp");
     }
 
     /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),

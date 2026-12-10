@@ -52,6 +52,8 @@ mod move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
+#[cfg(all(test, feature = "shader-check"))]
+mod shader_compile;
 mod evolution_screen;
 mod trade_cable;
 mod trade_cable_screen;
@@ -532,7 +534,22 @@ impl Simulation {
     /// set only the tile left free movement on the old map, where every step was blocked), and the
     /// screen cuts to the new place instead of sliding there. Every way to another place goes through
     /// here (BL-2935): doors and stairs, scripted warps, whiteout, I'm stuck and loading a save.
+    ///
+    /// A placement onto the map the player is already on counts as a map load, as a warp onto the same map does (FireRed's LoadMapFromWarp
+    /// reloads the map and every object event with it, so a person never stands on, or steps into, the player's cell): `Game::warps` goes up, and
+    /// the field loads the map's people afresh. One rule for every caller, a run's placement included.
     pub(crate) fn place(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
+        if self.game.map == map {
+            self.game.warps = self.game.warps.wrapping_add(1);
+        }
+        self.put(map, cell, facing);
+    }
+    /// A landing from the sky (flight's fall, FL-13): the map is already drawn under him and he comes down on it, so this is movement and not a
+    /// warp. The map's people keep their cells and no entry script runs: the same placement as `place`, without the warp count.
+    pub(crate) fn land(&mut self, map: &str, cell: Cell) {
+        self.put(map, cell, None);
+    }
+    fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {
