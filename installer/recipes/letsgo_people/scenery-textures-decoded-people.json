@@ -1,0 +1,7 @@
+{
+  "id": "scenery-textures-decoded-people",
+  "areas": "all",
+  "changes": "Every picture of a person comes with its smaller sizes already made, so the game no longer keeps a full-size copy of each one in memory while it makes them",
+  "gains": "people who take less memory",
+  "at": 10
+}

@@ -1,0 +1,9 @@
+{
+  "id": "stills10-cerulean-gym-no-pool",
+  "areas": [
+    "cerulean_gym"
+  ],
+  "changes": "Misty's pool in the Cerulean Gym is Let's Go's own water, not a flat blue",
+  "gains": "Let's Go's own water in Misty's pool",
+  "at": 27
+}
