@@ -1308,7 +1308,7 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
     if plan.register {
-        plan.registry.register(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+        plan.registry.register(&plan.dir, &version, made, system::folder_size(&plan.dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
         cx.log(if plan.leave_shortcuts { "uninstall entry added; shortcuts left as they are (--no-shortcuts)" } else { "shortcuts and uninstall entry added" });
     } else {
         cx.log(if plan.leave_shortcuts { "shortcuts left as they are (--no-shortcuts); no uninstall entry (--no-register)" } else { "shortcuts added; no uninstall entry (--no-register)" });
