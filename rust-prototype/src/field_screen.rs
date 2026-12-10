@@ -11618,7 +11618,14 @@ mod songs_reach_the_music_tests {
     fn sweet_scent_runs_in_the_fields_frames_and_its_red_stays_into_the_battle() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let dir = songs("scent", &[]);
-        let at = world.map("route1").spawn;
+        // Where he stands must be a land encounter tile (SweetScentWildEncounter, wild_encounter.c 464-505: the tile's type is land): the first
+        // cell of Route 1, by the map's own data, that is land encounter, can be stood on and holds no person. (The map's spawn is the importer's
+        // computed start, not a grass cell.)
+        let route = world.map("route1");
+        let at = (0..route.height() as i32)
+            .flat_map(|y| (0..route.width() as i32).map(move |x| Cell(x, y)))
+            .find(|&c| route.encounter_type(c) == 1 && route.terrain_walkable(c) && route.npcs.iter().all(|n| n.at != c))
+            .expect("Route 1 has a land encounter cell");
         let mut a = app(&world, "route1", at, Cell(0, 1), &dir, &[], true);
         // The map's entry first: the scent is used from a field that takes keys.
         for _ in 0..600 {
