@@ -67,11 +67,17 @@ pub fn is_surface_panic(message: &str) -> bool {
     m.contains("swap chain texture") || m.contains("surface::present") || m.contains("surface::get_current_texture") || (m.contains("surface") && (m.contains("lost") || m.contains("outdated") || m.contains("not configured")))
 }
 
-/// The text the game stops with for an error wgpu reports that no one asked for (`Device::on_uncaptured_error`): any such error ends the
-/// game at the first one, by name. `kind` is the first word of its Debug form (`OutOfMemory`, `Validation`, `Internal`). wgpu's own text of the
-/// error already holds its whole cause tree (the command, the pass or encoder label, the pipeline or bind group and the sizes), so it is kept as it is.
-pub fn uncaptured_stop_text(kind: &str, ms: u128, error: &dyn std::fmt::Display) -> String {
-    format!("wgpu {kind} error {ms} ms after the start: {error}")
+/// The kind of an error wgpu reports that no one asked for (`Device::on_uncaptured_error`, `wgpu::Error`): the first word of its Debug form
+/// (`OutOfMemory`, `Validation`, `Internal`; wgpu 26 api/device.rs:703-720, a derived Debug).
+pub fn error_kind(debug: &str) -> &str {
+    debug.split([' ', '{', '(']).next().expect("split yields at least one item")
+}
+
+/// The text the game stops with for such an error: any of them ends the game at the first one, by name. The kind comes from the error's Debug
+/// form (`error_kind`); wgpu's own Display text of the error already holds its whole cause tree (the command, the pass or encoder label, the
+/// pipeline or bind group and the sizes; `Error::Validation` writes its description, device.rs:739-745), so it is kept as it is.
+pub fn uncaptured_stop_text(error: &(impl std::fmt::Debug + std::fmt::Display), ms: u128) -> String {
+    format!("wgpu {} error {ms} ms after the start: {error}", error_kind(&format!("{error:?}")))
 }
 
 #[cfg(test)]
@@ -108,19 +114,45 @@ mod tests {
         assert!(!is_surface_panic("index out of bounds: the len is 3 but the index is 7"));
     }
 
+    /// A stand-in with the layout of wgpu 26's `Error::Validation { source, description }` (api/device.rs:703-716: the same derived Debug and the
+    /// Display that writes the description, :739-743): a real wgpu error needs a GPU device, which CI has not. The function under test is the one
+    /// the game's callback calls on the real error.
+    #[derive(Debug)]
+    #[allow(dead_code)]
+    enum Error {
+        Validation { source: Box<dyn std::error::Error + Send + Sync>, description: String },
+    }
+    impl std::fmt::Display for Error {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let Error::Validation { description, .. } = self;
+            f.write_str(description)
+        }
+    }
+
+    #[test]
+    fn the_kind_of_an_error_is_the_first_word_of_its_debug_form() {
+        assert_eq!(error_kind("OutOfMemory { source: Foo }"), "OutOfMemory");
+        assert_eq!(error_kind("Validation { source: Foo, description: \"x\" }"), "Validation");
+        assert_eq!(error_kind("Internal(Foo)"), "Internal");
+    }
+
     /// A validation error stops the game with its kind, the time and wgpu's whole text (here the text wgpu 26 writes for a binding that is
     /// smaller than the shader expects: the command, the pass and the sizes).
     #[test]
     fn an_uncaptured_validation_error_stops_the_game_with_wgpus_whole_text() {
-        let error = "Validation Error
+        let error = Error::Validation {
+            source: "the source".into(),
+            description: "Validation Error
 
 Caused by:
   In a draw command, kind: Draw
     In render pass `main_opaque_pass_3d`
       Buffer is bound with size 96 where the shader expects 112 in group[3] compact index 0
-";
+"
+            .to_string(),
+        };
         assert_eq!(
-            uncaptured_stop_text("Validation", 1234, &error),
+            uncaptured_stop_text(&error, 1234),
             "wgpu Validation error 1234 ms after the start: Validation Error
 
 Caused by:
