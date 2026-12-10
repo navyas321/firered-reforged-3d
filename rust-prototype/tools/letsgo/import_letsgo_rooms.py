@@ -43,6 +43,7 @@ import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
+import scene_pieces  # noqa: E402
 import gfpak  # noqa: E402
 import scenery_kinds  # noqa: E402
 from import_letsgo_kit import piece_from_tris, norms  # noqa: E402
@@ -1839,7 +1840,27 @@ def leave_out_nodes(path, pattern=LOOSE_DECK):
     return out
 
 
-def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
+def deck_pieces(dst, dest, map_name, plan, kinds, log):
+    """Deck rule 3: FireRed's plan pieces (tables, crates, barrels...) cut from the scene's own parts, one glb each, placed by FireRed's cell
+    (`scene_pieces`); run BEFORE `leave_out_nodes`, which takes the parts out of the scene. A piece with no part of its kind in this scene is listed
+    in the log, never guessed. Returns the manifest list (`deck_pieces`)."""
+    boxes = scene_pieces.node_boxes(dst)
+    taken, listed = scene_pieces.take(plan or [], kinds, boxes)
+    out = []
+    for i, piece in enumerate(taken):
+        name = f"{map_name}_piece_{i:02d}_{piece['kind']}.glb"
+        cut = scene_pieces.cut_part(dst, piece["part"], os.path.join(dest, name))
+        entry = scene_pieces.place(piece, cut)
+        entry["path"] = "letsgo/rooms/" + name
+        out.append(entry)
+        log(f"rooms: {map_name}: piece {piece['kind']} at {piece['cells']} from the scene's {piece['part']}, scale {entry['scale']}")
+    for x in listed:
+        log(f"rooms: {map_name}: NO PART for {x['kind']} at {x['cells']}: {x['why']}")
+    log(f"rooms: {map_name}: census: FireRed pieces drawn {len(taken)} of {len(taken) + len(listed)}")
+    return out
+
+
+def scene_room(romfs, room, fr, dest, work, log=print, plan=None, kinds=None):
     """A room drawn as ONE whole scene (rooms.json `"scene": true`: the S.S. Anne's deck, an open-air scene and not a closed
     room): the Let's Go model converted whole to `rooms/<map>_scene.glb`, one cell to 100 of its units, and its manifest entry:
     no floor, wall or pieces. `at` is where the scene's origin stands from the map's own origin, in cells: its middle over the
@@ -1849,6 +1870,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
     texdir = textures_for(romfs, folder, work)
     dst = os.path.join(dest, room["map"] + "_scene.glb")
     gf2glb.convert(os.path.join(romfs, "bin", "field", "model", folder, name + ".gfbmdl"), texdir, dst, root=(0.0, 0.0, 1.0 / UNIT))
+    pieces = deck_pieces(dst, dest, room["map"], plan, kinds or {}, log)
     left = leave_out_nodes(dst)
     log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     lo, hi = glb_box(dst)
@@ -1873,6 +1895,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None):
         "scene": {"path": "letsgo/rooms/" + os.path.basename(dst), "source": f"bin/field/model/{room['letsgo']}.gfbmdl", "at": at,
                   "turn": turn, "covers": [covered, total], "sha256": hashlib.sha256(open(dst, "rb").read()).hexdigest()},
         "pieces": {},
+        "deck_pieces": pieces,
     }
     if ground:
         entry["scene"].update(deck_rail(dst, dest, room["map"], ground, floor_y if floor_y is not None else lo[1], turn, at, fr, plan, log))
@@ -2104,7 +2127,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             if fr is None:
                 log(f"rooms: {name}: not in the game's world import; not built")
                 continue
-            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name))
+            manifest["rooms"][name] = scene_room(romfs, room, fr, dest, work, log, plan=plans.get(name), kinds=table["kinds"])
             continue
         if room.get("status"):
             log(f"rooms: {name}: not built (status): {room['status']}")

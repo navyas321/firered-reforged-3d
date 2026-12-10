@@ -67,5 +67,138 @@ def take(plan, kinds, boxes):
             listed.append({"kind": kind, "cells": piece["cells"], "why": f"no part of this scene is named by {words}"})
             continue
         part = cands[0][1]
-        taken.append({"kind": kind, "cells": piece["cells"], "part": part, "footprint": [round(v, 3) for v in footprint(boxes[part])]})
+        taken.append({"kind": kind, "cells": piece["cells"], "size": piece["size"], "part": part, "footprint": [round(v, 3) for v in footprint(boxes[part])]})
     return taken, listed
+
+
+def _read_glb(path):
+    import json
+    import struct
+    data = open(path, "rb").read()
+    n = struct.unpack_from("<I", data, 12)[0]
+    j = json.loads(data[20:20 + n])
+    off = 20 + n
+    ln = struct.unpack_from("<I", data, off)[0]
+    return j, data[off + 8:off + 8 + ln]
+
+
+def _write_glb(path, j, blob):
+    import json
+    import struct
+    blob = bytes(blob) + b"\0" * (-len(blob) % 4)
+    j["buffers"] = [dict(byteLength=len(blob))]
+    body = json.dumps(j, separators=(",", ":")).encode()
+    body += b" " * (-len(body) % 4)
+    out = b"glTF" + struct.pack("<II", 2, 12 + 8 + len(body) + 8 + len(blob)) + struct.pack("<I", len(body)) + b"JSON" + body \
+        + struct.pack("<I", len(blob)) + b"BIN\0" + blob
+    open(path, "wb").write(out)
+
+
+def cut_part(src, part, dst):
+    """Cuts the node named `part` out of the scene glb `src` into its own glb `dst`: only its meshes, accessors, views, materials, textures and pictures
+    (re-numbered, the bytes copied), under one root node scaled 1/UNIT (so the glb is in cells) and moved so the part's footprint is centred on
+    the origin and its lowest point on y = 0. Returns {"footprint": (width, depth) in cells, "height": cells}. A part no node of the scene carries
+    stops the cut (no guess)."""
+    j, blob = _read_glb(src)
+    nodes = [n for n in j["nodes"] if n.get("name") == part and "mesh" in n]
+    if not nodes:
+        raise SystemExit(f"scene_pieces: the scene holds no part named {part}")
+    new = dict(asset=j["asset"], scene=0, scenes=[dict(nodes=[0])], nodes=[], meshes=[], accessors=[], bufferViews=[], materials=[], textures=[],
+               images=[], samplers=[])
+    out = bytearray()
+    maps = {k: {} for k in ("accessors", "bufferViews", "materials", "textures", "images", "samplers")}
+
+    def view(i):
+        if i not in maps["bufferViews"]:
+            v = dict(j["bufferViews"][i])
+            while len(out) % 4:
+                out.append(0)
+            start = v.get("byteOffset", 0)
+            out.extend(blob[start:start + v["byteLength"]])
+            v["byteOffset"] = len(out) - v["byteLength"]
+            v["buffer"] = 0
+            maps["bufferViews"][i] = len(new["bufferViews"])
+            new["bufferViews"].append(v)
+        return maps["bufferViews"][i]
+
+    def accessor(i):
+        if i not in maps["accessors"]:
+            a = dict(j["accessors"][i])
+            a["bufferView"] = view(a["bufferView"])
+            maps["accessors"][i] = len(new["accessors"])
+            new["accessors"].append(a)
+        return maps["accessors"][i]
+
+    def sampler(i):
+        if i not in maps["samplers"]:
+            maps["samplers"][i] = len(new["samplers"])
+            new["samplers"].append(dict(j["samplers"][i]))
+        return maps["samplers"][i]
+
+    def image(i):
+        if i not in maps["images"]:
+            im = dict(j["images"][i])
+            if "bufferView" in im:
+                im["bufferView"] = view(im["bufferView"])
+            maps["images"][i] = len(new["images"])
+            new["images"].append(im)
+        return maps["images"][i]
+
+    def texture(i):
+        if i not in maps["textures"]:
+            t = dict(j["textures"][i])
+            if "source" in t:
+                t["source"] = image(t["source"])
+            if "sampler" in t:
+                t["sampler"] = sampler(t["sampler"])
+            maps["textures"][i] = len(new["textures"])
+            new["textures"].append(t)
+        return maps["textures"][i]
+
+    def material(i):
+        if i not in maps["materials"]:
+            m = __import__("copy").deepcopy(j["materials"][i])
+            for holder in (m.get("pbrMetallicRoughness", {}), m):
+                for key, val in list(holder.items()):
+                    if isinstance(val, dict) and "index" in val and key.endswith("Texture"):
+                        val["index"] = texture(val["index"])
+            maps["materials"][i] = len(new["materials"])
+            new["materials"].append(m)
+        return maps["materials"][i]
+    lo, hi = [1e18] * 3, [-1e18] * 3
+    mesh_nodes = []
+    for nd in nodes:
+        prims = []
+        for pr in j["meshes"][nd["mesh"]]["primitives"]:
+            q = dict(pr)
+            q["attributes"] = {k: accessor(v) for k, v in pr["attributes"].items()}
+            if "indices" in pr:
+                q["indices"] = accessor(pr["indices"])
+            if "material" in pr:
+                q["material"] = material(pr["material"])
+            prims.append(q)
+            pos = j["accessors"][pr["attributes"]["POSITION"]]
+            for k in range(3):
+                lo[k] = min(lo[k], pos["min"][k])
+                hi[k] = max(hi[k], pos["max"][k])
+        new["meshes"].append(dict(name=part, primitives=prims))
+        mesh_nodes.append(len(new["nodes"]) + 2)
+        new["nodes"].append(None)
+    # node 0: the root, scaled to cells; node 1: the centring node (footprint centred on the origin, lowest point on y = 0); then the mesh nodes
+    new["nodes"] = [dict(name="piece", scale=[1 / UNIT] * 3, children=[1]),
+                    dict(name="centred", translation=[-(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2], children=mesh_nodes)]         + [dict(name=part, mesh=i) for i in range(len(mesh_nodes))]
+    for k in [k for k, v in new.items() if v == []]:
+        del new[k]
+    _write_glb(dst, new, out)
+    return {"footprint": ((hi[0] - lo[0]) / UNIT, (hi[2] - lo[2]) / UNIT), "height": (hi[1] - lo[1]) / UNIT}
+
+
+def place(piece, cut):
+    """The manifest entry of one taken piece, placed by FireRed's cell and nothing else: `at` is the middle of the piece's cells (cell units from the
+    map's origin, x and z), `scale` the one scale that fits the part's footprint into the piece's size (the smaller of the two ratios), so the
+    piece stands inside its own cells whatever the scene's size. `cut` is `cut_part`'s answer for the part."""
+    cells = piece["cells"]
+    at = [(min(c[0] for c in cells) + max(c[0] for c in cells)) / 2, (min(c[1] for c in cells) + max(c[1] for c in cells)) / 2]
+    fw, fd = cut["footprint"]
+    return {"kind": piece["kind"], "cells": cells, "part": piece["part"], "at": at,
+            "scale": round(min(piece["size"][0] / fw, piece["size"][1] / fd), 4)}

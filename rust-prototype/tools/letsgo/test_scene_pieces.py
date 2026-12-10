@@ -57,5 +57,49 @@ class TakePieces(unittest.TestCase):
         self.assertEqual(P.size_cost((0.0, 1.0), (1.0, 1.0)), float("inf"))
 
 
+class CutPieces(unittest.TestCase):
+    def test_a_part_is_cut_out_whole_and_centred_on_its_cell(self):
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0)), ("shipchair01", (31, 4), (0.5, 0.5))])
+        dst = os.path.join(tempfile.mkdtemp(), "table.glb")
+        cut = P.cut_part(path, "table02", dst)
+        self.assertEqual(cut, {"footprint": (1.0, 1.0), "height": 0.8})
+        j, blob = P._read_glb(dst)
+        self.assertEqual([n["name"] for n in j["nodes"] if "mesh" in n], ["table02"], "only the part is in the piece: the chair is not")
+        self.assertEqual(len(j["meshes"]), 1)
+        self.assertEqual(j["nodes"][0]["scale"], [0.01, 0.01, 0.01], "the piece is in cells")
+        self.assertEqual(j["nodes"][1]["translation"], [-3000.0, 0.0, -400.0], "the footprint's middle (30, 4) goes to the origin, the lowest point to y = 0")
+        self.assertEqual(j["accessors"][j["meshes"][0]["primitives"][0]["attributes"]["POSITION"]]["count"], 4)
+        self.assertEqual(len(j["materials"]), 1)
+
+    def test_a_part_the_scene_does_not_hold_stops_the_cut(self):
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0))])
+        with self.assertRaises(SystemExit):
+            P.cut_part(path, "barrel01", os.path.join(tempfile.mkdtemp(), "x.glb"))
+
+    def test_a_piece_is_placed_by_firereds_cell_and_fits_its_own_size(self):
+        piece = {"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92], "part": "table02"}
+        self.assertEqual(P.place(piece, {"footprint": (1.0, 2.0), "height": 0.8}),
+                         {"kind": "table", "cells": [[8, 7]], "part": "table02", "at": [8.0, 7.0], "scale": 0.46})
+        wide = {"kind": "table", "cells": [[12, 7], [13, 7]], "size": [1.84, 0.92], "part": "t"}
+        self.assertEqual(P.place(wide, {"footprint": (2.0, 1.0), "height": 1.0})["at"], [12.5, 7.0])
+
+
+class DeckPiecesThroughTheImporter(unittest.TestCase):
+    def test_the_importers_deck_pieces_cut_what_the_scene_has_and_list_what_it_has_not(self):
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        path = scene_with_parts([("table02", (30, 4), (1.0, 1.0)), ("table_big", (40, 4), (3.0, 2.0))])
+        dest = tempfile.mkdtemp()
+        plan = [{"kind": "table", "cells": [[8, 7]], "size": [0.92, 0.92]}, {"kind": "barrel", "cells": [[14, 5]], "size": [0.92, 0.92]},
+                {"kind": "table", "cells": [[12, 7]], "size": [2.8, 2.0]}]
+        lines = []
+        out = R.deck_pieces(path, dest, "SSAnne_Deck", plan, KINDS, lines.append)
+        self.assertEqual([(e["kind"], e["cells"], e["part"], e["at"], e["path"]) for e in out],
+                         [("table", [[8, 7]], "table02", [8.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_00_table.glb"),
+                          ("table", [[12, 7]], "table_big", [12.0, 7.0], "letsgo/rooms/SSAnne_Deck_piece_01_table.glb")])
+        self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in out))
+        self.assertTrue(any("NO PART for barrel at [[14, 5]]" in x for x in lines))
+        self.assertIn("rooms: SSAnne_Deck: census: FireRed pieces drawn 2 of 3", lines)
+
+
 if __name__ == "__main__":
     unittest.main()
