@@ -863,9 +863,10 @@ def bridge_footprint(parts, skip=None):
 
 
 def wet_land_cells(fm):
-    """The cells of waterfall and shallow water (area_rules.WET_BEHAVIOURS): land by the map's letters, but the sea lies over them as it always has."""
+    """The cells whose behaviour is water of any kind (area_rules.WET_BEHAVIOURS: every surfable behaviour, shallow and underwater, currents included):
+    land by the map's letters, but the sea lies over them as it always has. A map with no `behaviors` is an error (KeyError), never "no wet cells"."""
     w = len(fm['tiles'][0])
-    return {(i % w, i // w) for i, b in enumerate(fm.get('behaviors') or []) if b in area_rules.WET_BEHAVIOURS}
+    return {(i % w, i // w) for i, b in enumerate(fm['behaviors']) if b in area_rules.WET_BEHAVIOURS}
 
 
 def water_cut(tx, tz, cells, extent):
