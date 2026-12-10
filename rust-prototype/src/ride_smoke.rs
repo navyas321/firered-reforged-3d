@@ -219,10 +219,10 @@ enum Step {
     SetupFieldMoves,
     /// On an open card: HM, then the field move `k` in its list, A (by what the screen shows).
     UseFieldMove(usize),
-    /// In SOFTBOILED's chooser: the cursor to slot n, A (a chooser that never opens is stopped by the run's guard, which names this step).
+    /// In SOFTBOILED's chooser: the cursor to slot n, A (a chooser that never opens is read at the line's job check, which names this step from the run's log).
     ChooseCard(usize),
-    /// TELEPORT has ended: the field's teleport is over and the player is free again (a run that never gets there is stopped by the run's
-    /// own guard, which names this step).
+    /// TELEPORT has ended: the field's teleport is over and the player is free again (a run that never gets there is read at the line's job
+    /// check, which names this step from the run's log).
     TeleportDone,
     /// The player's model is drawn (a person model of the player, shown).
     PlayerDrawn,
@@ -349,8 +349,6 @@ pub(super) struct RideSmoke {
     min_checks: usize,
     /// The hour the script holds (SetHour), for the clock checks.
     hour: f32,
-    /// A cap on the frames of a run (0: the usual 30 000); the map tour is long.
-    max_frames: u32,
     /// The map tour: the maps to visit, the place in the list, the maps pictured and the maps that could not be.
     tour: Vec<String>,
     tour_i: usize,
@@ -394,10 +392,10 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("capture") {
-            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, max_frames: 2_000_000, ..default() };
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
-            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("readme") {
             return Self { result: enabled.then_some(result), script: readme_script(), min_checks: 1, ..default() };
@@ -481,6 +479,8 @@ impl RideSmoke {
         self.at += 1;
         self.t = 0;
         self.sub = 0;
+        // A run is never failed for being slow: one that hangs is read at the line's job check, and this line says which step it is on.
+        println!("ride smoke: step {} {:?}", self.at, self.script.get(self.at));
     }
 }
 
@@ -1057,11 +1057,6 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > if sm.max_frames == 0 { 30_000 } else { sm.max_frames } {
-        sm.check("finishes in time", false, format!("stopped at step {} {:?}", sm.at, sm.script.get(sm.at)));
-        finish(sm, &mut exit, &session);
-        return;
-    }
     let Some(step) = sm.script.get(sm.at).cloned() else {
         // The run ends as the story bot's `capture` does (#777): no picture pending (the drive returns above while one is) and every
         // picture it asked for on disk (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came
@@ -1632,7 +1627,7 @@ pub(super) fn drive(
             let done = if rising { s.game.sky.as_ref().is_some_and(|k| k.rising && !k.moving()) } else { s.game.sky.is_none() };
             if done {
                 sm.next();
-            } else if let Some(said) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+            } else if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
                 let what = if rising { "the rise ends high in the sky" } else { "the landing ends on the ground" };
                 sm.check(what, false, format!("the game said {said:?} at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky));
                 sm.next();
@@ -2068,7 +2063,7 @@ pub(super) fn drive(
                     );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
                     // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
-                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    // rest of its batch with it (without it the whole batch would hang on that map, and every map after it get no sheet).
                     sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
                     sm.tour_i += 1;
                     sm.t = 0;
