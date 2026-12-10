@@ -2260,7 +2260,7 @@ mod tests {
     }
 
     /// D-1029: the move is taught to the first card the party screen marks ABLE, never to the lead because it is first: the verdicts are the real
-    /// `pokemon_screen::verdict` of a TM chooser over a real party on the game's data (a PIKACHU cannot learn CUT, a BULBASAUR can, a SQUIRTLE can,
+    /// `pokemon_screen::verdict` of a TM chooser over a real party on the game's data (a PIKACHU cannot learn CUT, a SQUIRTLE cannot (the game's own table), a BULBASAUR can,
     /// a BULBASAUR that knows it is LEARNED); no ABLE card is None (the smoke then notes it once and closes the chooser, it does not press A on a card that cannot learn).
     #[test]
     fn the_teaching_goes_to_the_first_card_marked_able() {
@@ -2277,8 +2277,8 @@ mod tests {
         let rules = core::Rules::firered();
         let verdicts = |party: &[Pokemon]| -> Vec<Option<&'static str>> { party.iter().map(|p| crate::pokemon_screen::verdict(&team, &d, p, rules)).collect() };
         let party = [pikachu.clone(), knows.clone(), squirtle.clone(), bulbasaur.clone()];
-        assert_eq!(verdicts(&party), [Some("NOT ABLE"), Some("LEARNED"), Some("ABLE"), Some("ABLE")]);
-        assert_eq!(able_card(&verdicts(&party)), Some(2));
+        assert_eq!(verdicts(&party), [Some("NOT ABLE"), Some("LEARNED"), Some("NOT ABLE"), Some("ABLE")]);
+        assert_eq!(able_card(&verdicts(&party)), Some(3));
         assert_eq!(able_card(&verdicts(&[pikachu, knows])), None);
     }
 
