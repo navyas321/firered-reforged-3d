@@ -15,7 +15,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import room_cover  # noqa: E402
+import game_data, room_cover  # noqa: E402
 
 WALL_HIGH = 2.8        # rooms.rs WALL_HIGH: what a way up leads to
 REACH = 0.9            # a staircase reaches when it stands at least this share of WALL_HIGH (Red's 1F stairs: 2.546 of 2.8)
@@ -32,7 +32,7 @@ def audit(assets, proto=PROTO, only=None):
     manifest = load(os.path.join(rooms_dir, "rooms.json"))["rooms"]
     plans = load(os.path.join(proto, "room-plans.json"))["rooms"]
     kinds = load(os.path.join(proto, "room-kinds.json"))["kinds"]
-    world = {m["source"]: m for m in load(os.path.join(proto, "data", "world.json"))["maps"]}
+    world = {m["source"]: m for m in load(game_data.data_file("world.json", proto))["maps"]}
     bare_rows, way_rows = [], []
     for name in sorted(manifest):
         if only and name not in only:

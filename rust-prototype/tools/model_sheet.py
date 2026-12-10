@@ -46,6 +46,8 @@ Measured, never failing a kind (D-48: the owner kept the classic look, whose sha
   failure.
 """
 import json, os, struct, sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -214,7 +216,7 @@ def geometry_and_effects(path):
 
 def main(pics, models):
     manifest = {e['key']: e for e in json.load(open(os.path.join(models, 'slice-models.json'), encoding='utf-8'))}
-    core_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(models))), 'data', 'core.json')
+    core_path = game_data.data_file('core.json', os.path.dirname(os.path.dirname(os.path.abspath(models))))
     species = json.load(open(core_path, encoding='utf-8'))['species'] if os.path.exists(core_path) else {}
     kinds = sorted((e['dex'], k) for k, e in manifest.items() if e.get('dex'))
     log = {}

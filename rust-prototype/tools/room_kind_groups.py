@@ -15,6 +15,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(HERE)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'letsgo'))
+import game_data  # noqa: E402
 PRIMARY_COUNT = 0x280
 DEFAULT = ["PokemonTower_%dF" % i for i in range(1, 8)] + ["RocketHideout_B%dF" % i for i in range(1, 5)]
 
@@ -44,7 +46,7 @@ def main(argv):
         letsgo, argv = argv[1], argv[2:]
     names = argv or DEFAULT
     table = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))
-    world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+    world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
     rooms = {r["map"]: r for r in json.load(open(os.path.join(PROTO, "rooms.json"), encoding="utf-8"))["rooms"]}
     total = collections.Counter()
     for name in names:
