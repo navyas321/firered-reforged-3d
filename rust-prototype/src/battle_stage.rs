@@ -1451,15 +1451,9 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
     let table = ArcTable { near, far, range, dist: battle_camera::raise_to_neighbours(&dist) };
     // BC-2: while the game waits the eye never moves more than 0.4 m a second, for every arc: one that starts at home as well as one that
     // starts past it (turned for RED), whose clock is the shortest (`half_secs`). Far back for a big Pokemon (a 4.5 m foe against a 0.25 m
-    // one moved the eye about 0.67 m/s) the eye would move faster: the arc is shortened a step at a time until it holds, and with none that
-    // does there is no arc, the eye stands at the arc's start and the distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
-    let mut table = table;
-    while table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
-        table.far = (table.far - battle_camera::ARC_STEP).max(0.);
-        let keep = (table.far / battle_camera::ARC_STEP).round() as usize + 1;
-        table.dist.truncate(keep);
-    }
-    if table.far < battle_camera::ARC_LEAST {
+    // one moved the eye about 0.67 m/s) the eye would move faster: then there is no arc, the eye stands at the arc's start and the
+    // distance breathes (BC-4; the lead 12-09, a 4.5 m player Pokemon).
+    if table.far > 0. && arc_eye_speed(&table, layout, subjects) > battle_camera::EYE_SPEED_MAX {
         let first = table.dist[0];
         return ArcTable { near, far: 0., range, dist: vec![first] };
     }
