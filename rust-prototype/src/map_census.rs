@@ -44,7 +44,7 @@ fn miss(m: &mut Misses, map: &str, what: impl Into<String>) {
 
 /// The decomp's region sections: id -> (name, placed on the region map).
 fn decomp_sections() -> Option<BTreeMap<String, (String, bool)>> {
-    let text = std::fs::read_to_string("reference/pokefirered/src/data/region_map/region_map_sections.json").ok()?;
+    let text = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/src/data/region_map/region_map_sections.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let list = v["map_sections"].as_array()?;
     let by: BTreeMap<&str, &serde_json::Value> = list.iter().filter_map(|s| s["id"].as_str().map(|i| (i, s))).collect();
@@ -60,7 +60,7 @@ fn decomp_sections() -> Option<BTreeMap<String, (String, bool)>> {
 
 /// The decomp's map.json of a map by its source name.
 fn decomp_map(source: &str) -> Option<serde_json::Value> {
-    let text = std::fs::read_to_string(Path::new("reference/pokefirered/data/maps").join(source).join("map.json")).ok()?;
+    let text = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/data/maps").join(source).join("map.json")).ok()?;
     serde_json::from_str(&text).ok()
 }
 
@@ -170,7 +170,7 @@ fn census(world: &World) -> (Misses, String) {
     let mut kinds = BTreeMap::new();
     scenes(world, &mut out, &mut kinds);
     // Decomp maps the world does not hold.
-    if let Ok(dir) = std::fs::read_dir("reference/pokefirered/data/maps") {
+    if let Ok(dir) = std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/data/maps")) {
         let have: BTreeSet<&str> = world.maps.iter().map(|m| m.source.as_str()).collect();
         for entry in dir.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();

@@ -53,6 +53,18 @@ fn refusal(game: &firered_native_prototype::Game) -> Option<firered_native_proto
 }
 
 #[cfg(test)]
+mod min_checks_tests {
+    use super::{gym_script, signal_checks, weather_script};
+
+    /// The gym smoke has one Scenery step, the weather smoke three Scenery and three Weather steps: neither can pass having checked nothing.
+    #[test]
+    fn the_picture_only_smokes_must_make_the_checks_their_signal_steps_record() {
+        assert_eq!(signal_checks(&gym_script()), 1);
+        assert_eq!(signal_checks(&weather_script()), 6);
+    }
+}
+
+#[cfg(test)]
 mod pace_tests {
     use super::{ride_pace, BICYCLE_PACE, BICYCLE_STEP, RIDE_CELLS, WATER_STEP};
 
@@ -410,13 +422,13 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("weather") {
-            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: signal_checks(&weather_script()), ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("gym") {
-            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: signal_checks(&gym_script()), ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
@@ -474,6 +486,11 @@ impl RideSmoke {
             eprintln!("[ride-smoke] FAIL {name}: {detail}");
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
+    }
+    /// A step that ran out of frames before its signal: a named failure, so the run does not pass on in silence.
+    fn ran_out(&mut self, why: String) {
+        let name = format!("{:?} ends", self.script.get(self.at));
+        self.check(&name, false, why);
     }
     fn next(&mut self) {
         self.at += 1;
@@ -541,6 +558,12 @@ fn seeker_script() -> Vec<Step> {
 /// the steps walked, the fee. Pictures ride-daycare-*.png.
 /// PR #580 (the owner's 0.17.3 bug: the first switch in LT. SURGE's gym removed the Let's Go room): the gym just after entry, beams full,
 /// then after the script that the first trash-can switch runs (half the beams). Pictures ride-gym-*.png.
+/// The checks a script of pictures alone must still make: each Scenery and each Weather step records one (passed when its signal came, failed by name
+/// when it did not), so a smoke that checked nothing cannot pass.
+fn signal_checks(script: &[Step]) -> usize {
+    script.iter().filter(|s| matches!(s, Step::Scenery | Step::Weather)).count()
+}
+
 fn gym_script() -> Vec<Step> {
     vec![
         Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn,
@@ -1202,6 +1225,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 300 {
                 sm.walked = None;
+                sm.ran_out(format!("no step was taken: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1211,6 +1235,7 @@ pub(super) fn drive(
             if s.game.surf.is_none() && s.game.motion.is_none() && sm.t > 5 {
                 sm.next();
             } else if sm.t > 600 {
+                sm.ran_out(format!("still on the water or moving: at {:?} on {} (surf {:?})", s.game.position, s.game.map, s.game.surf.is_some()));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1234,6 +1259,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 400 {
                 sm.boulder_to = boulder;
+                sm.ran_out(format!("the boulder's push never ended: pushing {} at {:?} on {}", s.game.pushing, s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1310,7 +1336,10 @@ pub(super) fn drive(
         }
         Step::WalkUntilSteps(n) => {
             let steps = session.state.route5_day_care.as_ref().map_or(0, |d| d.steps);
-            if steps >= n || sm.t > 9000 {
+            if steps >= n {
+                sm.next();
+            } else if sm.t > 9000 {
+                sm.ran_out(format!("{steps} of {n} day-care steps counted"));
                 sm.next();
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
@@ -1404,7 +1433,10 @@ pub(super) fn drive(
             sm.next();
         }
         Step::UntilEmpty => {
-            if session.state.vs_seeker.battery == 0 || sm.t > 900 {
+            if session.state.vs_seeker.battery == 0 {
+                sm.next();
+            } else if sm.t > 900 {
+                sm.ran_out(format!("the VS SEEKER's battery is {}, not 0", session.state.vs_seeker.battery));
                 sm.next();
             }
         }
@@ -1492,7 +1524,11 @@ pub(super) fn drive(
             let up = field.actors.emote_of(9);
             let shown: Vec<Vec3> = marks.iter().filter(|(n, _, v)| n.emote && n.id == 9 && **v != Visibility::Hidden).map(|(_, t, _)| t.translation).collect();
             // A mark that has just started is waited for until it has been shown a frame (the parts follow the counter by one frame).
-            if (up > 0 && !shown.is_empty() && up < 55) || sm.t > 600 {
+            let started = up > 0 && !shown.is_empty() && up < 55;
+            if started || sm.t > 600 {
+                if !started {
+                    sm.ran_out(format!("the mark never showed: counter {up}, parts shown {}", shown.len()));
+                }
                 let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
                 let ground = ben.map_or(0., |at| scenery.ground(p.letsgo_scenery, &s.game.map, at.0 as f32, at.1 as f32));
                 let cam = camera.single().ok();
@@ -1506,7 +1542,10 @@ pub(super) fn drive(
         }
         Step::UntilMarked => {
             let marked = field.actors.actors.iter().any(|a| a.object.local_id == 9 && a.emote > 0);
-            if marked || sm.t > 600 {
+            if marked {
+                sm.next();
+            } else if sm.t > 600 {
+                sm.ran_out("no mark above the person with local id 9".into());
                 sm.next();
             }
         }
@@ -2306,6 +2345,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 600 {
                 sm.walked = None;
+                sm.ran_out(format!("fewer than three steps: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -2316,6 +2356,7 @@ pub(super) fn drive(
                 sm.battle_seen = true;
                 sm.next();
             } else if sm.t > 3000 {
+                sm.ran_out(format!("no battle began: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 // Up and down through the grass of Route 1's north patch.
@@ -2338,6 +2379,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 400 {
                 sm.walked = None;
+                sm.ran_out(format!("the walk never ended: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -2372,7 +2414,10 @@ pub(super) fn drive(
         }
         // No time decides it: the weather's own state, a fog picture that failed is a failed check with its name.
         Step::Weather => match weather.shown_on(&s.game.map, &server) {
-            Ok(true) => sm.next(),
+            Ok(true) => {
+                sm.check(&format!("the weather of {} is on the screen", s.game.map), true, "shown".into());
+                sm.next();
+            }
             Ok(false) => {}
             Err(e) => {
                 sm.check(&format!("the weather of {} is on the screen", s.game.map), false, e);
@@ -2403,6 +2448,7 @@ pub(super) fn drive(
                 sm.cam_last = now;
                 if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
                     sm.cam_last = None;
+                    sm.check(&format!("the scenery of {} is loaded", s.game.map), true, "settled".into());
                     sm.next();
                 } else if sm.t % 600 == 0 {
                     eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", s.game.map, loaded.waiting, pipes.0, view.cut);

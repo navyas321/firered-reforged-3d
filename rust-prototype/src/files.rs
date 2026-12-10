@@ -224,7 +224,7 @@ mod tests {
     fn a_0_6_0_folder_is_save_1_and_the_autosave_unchanged() {
         let world = world();
         let base = folder("old");
-        let fixture = Path::new("tests/fixtures/v0.2.0-save-a.json");
+        let fixture = &std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/v0.2.0-save-a.json");
         std::fs::copy(fixture, path(&base, Slot::Manual(1))).unwrap();
         std::fs::copy(fixture, path(&base, Slot::Autosave)).unwrap();
         let before = std::fs::read(path(&base, Slot::Manual(1))).unwrap();
@@ -374,7 +374,7 @@ mod tests {
     fn no_text_names_the_recycle_bin() {
         let lit = regex_lite_strings;
         let mut hits = Vec::new();
-        for dir in ["src", "../installer/src"] {
+        for dir in [std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src"), std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("app-base/src"), std::path::Path::new(firered_native_prototype::REPO_ROOT).join("installer/src")] {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let p = entry.path();
                 if p.extension().and_then(|e| e.to_str()) != Some("rs") {

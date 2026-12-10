@@ -159,7 +159,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
 /// Each screen's source, read for the keys it uses.
 const SOURCES: &[(&str, &str)] = &[
     ("team_screen.rs", include_str!("team_screen.rs")),
-    ("name_entry.rs", include_str!("name_entry.rs")),
+    ("name_entry.rs", include_str!("../app-base/src/name_entry.rs")),
     ("bag_screen.rs", include_str!("bag_screen.rs")),
     ("trainer_card.rs", include_str!("trainer_card.rs")),
     ("fame_screen.rs", include_str!("fame_screen.rs")),
@@ -343,9 +343,8 @@ fn every_player_facing_binding_is_on_the_guide() {
 /// no screen hands the cue a keyboard constant or a key word. Every source file is read, so a new screen that spawns a cue is covered.
 #[test]
 fn no_screen_gives_a_wait_cue_a_keyboard_label() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut bad = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+    for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()).flatten() {
         let path = entry.path();
         if path.extension().is_none_or(|e| e != "rs") {
             continue;
