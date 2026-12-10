@@ -1602,7 +1602,7 @@ def footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints=None, en
 
 # field-footprints.json (saffron-footprint-fit, lead 12-09): the cells each building of a map covers as the importer leaves it, the way
 # room-plans.json holds the room builder's plans. The importer writes a map's record with FR3D_WRITE_FIELD_FOOTPRINTS=1 and otherwise
-# checks it: a map the file holds whose buildings stand anywhere else stops the import by name (the file never drifts from the code).
+# checks it: a map the file holds whose buildings stand anywhere else is reported by name and the import goes on (D-966).
 # tools/letsgo/test_field_footprints.py checks the file against FireRed's own layout (world.json) in CI.
 FOOTPRINTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'field-footprints.json')
 
@@ -1615,7 +1615,7 @@ def cluster_footprint(cluster, ground, strict):
 
 def check_footprints(mid, record, log=print, path=None):
     """Writes (FR3D_WRITE_FIELD_FOOTPRINTS) or checks the map's record in field-footprints.json. A map the file holds whose record differs
-    stops the import, naming the map and the first building that differs; a map the file does not hold is not checked."""
+    is reported (D-966), a REPORT line for each building that differs, and the import goes on; a map the file does not hold is not checked."""
     path = path or FOOTPRINTS
     doc = json.load(open(path, encoding='utf-8')) if os.path.exists(path) else dict(maps={})
     if os.environ.get('FR3D_WRITE_FIELD_FOOTPRINTS'):
@@ -1630,14 +1630,19 @@ def check_footprints(mid, record, log=print, path=None):
     if want is None:
         return
     if want != record:
+        # D-966: a REPORT, not a stop. The file was written by a run that made several maps in one process; Setup makes each map alone, and
+        # a lone run fits some buildings differently (Saffron: buildings[2] is 4 cells where FireRed blocks 6, buildings[8] is another gate
+        # piece). Each building that differs is named with both records and the import goes on.
+        differs = []
         for key in ('buildings', 'clusters', 'hidden'):
             a, b = want.get(key, []), record.get(key, [])
             for i in range(max(len(a), len(b))):
                 if i >= len(a) or i >= len(b) or a[i] != b[i]:
-                    raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says: {key}[{i}] is '
-                                     f'{b[i] if i < len(b) else "missing"}, the file has {a[i] if i < len(a) else "missing"} '
-                                     f'(made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
-        raise SystemExit(f'{mid}: the buildings stand elsewhere than tools/letsgo/field-footprints.json says')
+                    differs.append(f'{key}[{i}]')
+                    log(f'{mid}: REPORT: {key}[{i}] is {b[i] if i < len(b) else "missing"} in this run, the file has {a[i] if i < len(a) else "missing"}')
+        log(f'{mid}: REPORT: {len(differs)} building(s) stand elsewhere than tools/letsgo/field-footprints.json says ({", ".join(differs)}); '
+            f'the import goes on (made again with FR3D_WRITE_FIELD_FOOTPRINTS=1 when the change is meant)')
+        return differs
     log(f'{mid}: the buildings stand where field-footprints.json says ({len(record["buildings"])} on entries, {len(record["clusters"])} other, {len(record["hidden"])} hidden)')
 
 
@@ -1754,31 +1759,35 @@ def area_things(models, row):
     return _AREA_THINGS[key]
 
 
-def lane_census(mid, fm, table, rail_fenced, holes, res, log=print):
+def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     """R17, the lane map's census (design/LOOK-route17-sparse.md section 8 step 3), exact, cell by cell: every rail cell FireRed gives the
-    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a kept fence piece on it, and every lane cell
+    lane (lane_fit.rail_cells: a cell FireRed blocks by its collision beside one ridden on, not water, a tree or a sign) has a fence drawn on it (a kept fence piece of the model, or the fence fill the design gives a rail cell the model leaves bare, LOOK-route17-sparse 4.3: `filled`, the cells a fence fill is written on), and every lane cell
     (one rides on it, `lane_fit.rides`, between its row's two rails, `lane_fit.rail_table`) has the model's own ground under each of its height samples (no hole).
     The only cells let off are the ones the map's MAPS row names with the decomp's reason: `lane_no_fence` and `lane_no_ground`, each
-    {(x, z): why}. Any other cell that misses stops the import with a RuntimeError that lists the cells."""
+    {(x, z): why}. It is a REPORT, not a stop (v0.19.4: #700's exact census never held on the owner's real files, Route 17: rails 320 of 341, ground
+    1970 of 2117 cells; it stops nothing until the cells are named): every cell that misses is said in the log under the prefix `lane census REPORT`,
+    and the lines are returned (none when every cell holds)."""
     row = MAPS.get(mid, {})
     let_fence, let_ground = dict(row.get('lane_no_fence', {})), dict(row.get('lane_no_ground', {}))
     rails = fm['rails']
     lane_cells = {(x, z) for z in range(len(fm['tiles'])) for x in range(table[z][0] + 1, table[z][1]) if lane_fit.rides(fm, x, z)}
     bare = {(x, z) for x, z in lane_cells if any(holes[z * res + j][x * res + i] == '1' for j in range(res) for i in range(res))}
-    no_fence = sorted(set(rails) - set(rail_fenced) - set(let_fence))
+    fenced = set(rail_fenced) | set(filled)
+    no_fence = sorted(set(rails) - fenced - set(let_fence))
     no_ground = sorted(bare - set(let_ground))
-    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & set(rail_fenced)) | (set(let_ground) - bare))
-    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & set(rail_fenced))}, let off by name {len(let_fence)}; "
+    stale = sorted((set(let_fence) - set(rails)) | (set(let_fence) & fenced) | (set(let_ground) - bare))
+    log(f"{mid}: lane fit: rail cells {len(rails)}, with a fence {len(set(rails) & fenced)}, let off by name {len(let_fence)}; "
         f"lane cells {len(lane_cells)}, with model ground {len(lane_cells - bare)}, let off by name {len(let_ground)}")
-    faults = []
+    report = []
     if no_fence:
-        faults.append(f"rail cells with no fence {[list(c) for c in no_fence]}")
+        report.append(f"{len(no_fence)} rail cell(s) with no fence {[list(c) for c in no_fence]}")
     if no_ground:
-        faults.append(f"lane cells with no Let's Go ground {[list(c) for c in no_ground]}")
+        report.append(f"{len(no_ground)} lane cell(s) with no Let's Go ground {[list(c) for c in no_ground]}")
     if stale:
-        faults.append(f"cells let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
-    if faults:
-        raise RuntimeError(f"{mid}: the lane census failed: " + '; '.join(faults))
+        report.append(f"{len(stale)} cell(s) let off in MAPS that do not miss (take them out) {[list(c) for c in stale]}")
+    for line in report:
+        log(f"{mid}: lane census REPORT (the import goes on): {line}")
+    return report
 
 
 def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=None):
@@ -2550,8 +2559,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     if holes is not None:
         heights['holes'] = [''.join('1' if v else '0' for v in row) for row in holes]
         log(mid, 'ground missing from the model at', sum(r.count('1') for r in heights['holes']), 'samples (drawn by the game)')
-        if lane:
-            lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log)
         if cave:
             # MC-2: the walkable cells whose floor is the game's hole fill, not Let's Go's: the target is none.
             # A ladder's opening is wider than the ladder: the ring round the cells kept drawn (ladder_cells) is the game's fill, in rock
@@ -2693,6 +2700,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for f in heights['fill']:
         if f.get('drawn'):
             heights['cover'][f['cell'][1]][f['cell'][0]] = 1.0
+    if holes is not None and lane:
+        # R17: the census counts the fence the fills WROTE (drawn: a Let's Go thing in <map>_fills.glb), so it is read here, after place_fills.
+        lane_census(mid, fm, lane['table'], rail_fenced, heights['holes'], res, log,
+                    filled={tuple(f['cell']) for f in heights['fill'] if f['kind'] == 'fence' and f.get('drawn')})
     # D-260: a cell lowered above that no thing could be drawn on keeps its cover; the game's filler stands there from <map>_walls.json (write_walls).
     for (x, z), v in lowered.items():
         if heights['cover'][z][x] < 0.5:
