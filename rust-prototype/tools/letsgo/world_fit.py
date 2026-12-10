@@ -179,6 +179,17 @@ def entry_face(entry, opening):
     return tile_face(entry['at'], side if side else opening)
 
 
+# FireRed's LAYOUT_ISLAND_HARBOR (the ferry room every Sevii island, Navel Rock and Birth Island board from) is the one layout wearing this secondary tileset.
+ISLAND_HARBOR_TILESET = 'secondary/island_harbor'
+
+
+def is_gangway(to):
+    """A warp into a ferry harbour (the map dict `to`, by FireRed's own tileset of LAYOUT_ISLAND_HARBOR, not by its name) is the end of the island's pier,
+    entered by a south arrow warp: no door of a building, so no entry and no building stands on it (a Route 25 house stood on Birth Island's pier,
+    its walls over cells the island's rock then lost)."""
+    return ISLAND_HARBOR_TILESET in to['tilesets']
+
+
 def entries(fm, maps):
     """FireRed's ways in on this map (SF-4): the warps into a building (an indoor map), and on a map joined to others
     by connections the warps into a map joined to none (a cave mouth). Warp cells side by side into the same map
@@ -188,6 +199,8 @@ def entries(fm, maps):
     width = len(fm['tiles'][0])
     for w in fm['warps']:
         to = maps.get(w['map'], {})
+        if is_gangway(to):
+            continue
         if not (to.get('indoor') or (fm['connections'] and to and not to.get('connections') and w['map'] != fm['id'])):
             continue
         x, z = w['at']
