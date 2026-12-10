@@ -3225,6 +3225,7 @@ def make_ship(mid, rows, models, out, work, wet=None):
 # draws FireRed's own ground, except over water; the sea edges are the dock's three open sides (its north side is Vermilion's streets).
 # R2 / R3 (harbour_rules.py): the maps whose walk surfaces are drawn over water that FireRed walks beside (the census's D and A classes).
 HARBOUR_MAPS = ('vermilion', 'ssanne_exterior')
+# The S.S. Anne's dock stays in this hand set: no field of FireRed's data tells it from a room (map_type INDOOR, tileset vermilion_city), unlike the island harbours (world_fit.is_gangway).
 HARBOURS = {'ssanne_exterior': dict(like='vermilion')}      # E2: the dock's place (its shift from the town) is read from its warps (harbour_rules.place_from_warps)
 
 
