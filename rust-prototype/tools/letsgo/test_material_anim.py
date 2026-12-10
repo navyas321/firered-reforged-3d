@@ -115,7 +115,7 @@ def test_a_clip_with_nothing_moving_has_no_material():
     assert ma.decode(clip([('hull', [track('Tex01_Translate_U', 1, 0.0)], [])]))['materials'] == {}
 
 
-def test_per_frame_track_keeps_every_frame_and_a_colour_track_moves_in_three_floats():
+def test_per_frame_track_keeps_every_frame():
     d = ma.decode(clip([('m', [track('Emissive_Intensity', 2, [0.5, 1.0, 0.5])], [])], frames=3))
     assert d['materials']['m']['Emissive_Intensity']['keys'] == [[0, 0.5], [1, 1.0], [2, 0.5]]
 
@@ -149,6 +149,10 @@ def test_a_file_that_is_not_in_the_layout_is_named_and_not_decoded():
         ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0], [50, 20])], [])]))
     with pytest.raises(ma.MaterialAnimError, match='going back or past the end of the clip of 100 frames'):
         ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0], [0, 100])], [])]))
+    with pytest.raises(ma.MaterialAnimError, match='framed track has 2 frames and 3 values'):
+        ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0, 0.5], [0, 50])], [])]))
+    with pytest.raises(ma.MaterialAnimError, match='framed track has 3 frames and 2 values'):
+        ma.decode(clip([('a', [track('Transparent', 3, [0.0, 1.0], [0, 50, 90])], [])]))
     with pytest.raises(ma.MaterialAnimError, match='track of kind 4'):
         ma.decode(clip([('a', [track('Transparent', 4, [0.0, 1.0], [0, 99])], [])]))
 

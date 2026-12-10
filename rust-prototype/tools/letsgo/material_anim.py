@@ -36,6 +36,8 @@ def _keys(kind, table, width, frames):
     fixed track left out of the table is the FlatBuffer default 0. Layouts the decoder was not read from raise."""
     if kind not in (1, 2, 3):
         raise MaterialAnimError('a track of kind %d' % kind)
+    if kind == 3 and table._vec(0)[0] != table._vec(1)[0]:
+        raise MaterialAnimError('a framed track has %d frames and %d values' % (table._vec(0)[0], table._vec(1)[0]))
     keys = gfbanm._vec_track(kind, table, frames, width)
     if kind == 1 and keys[0][1] is None:
         keys = [(0, (0.0,) * width)]
