@@ -210,6 +210,8 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
         dir: dir.clone(),
         start_menu: shortcuts,
         desktop: shortcuts,
+        // --no-shortcuts: Setup adds none and leaves the existing ones alone (it used to delete its own, as an unticked box does).
+        leave_shortcuts: !shortcuts,
         // A test or proof run never writes the player's own Add/Remove Programs entry.
         register: !flag("--no-register"),
         registry: system::Registry::real(),
