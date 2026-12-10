@@ -1478,6 +1478,16 @@ pub(crate) fn ground_base(measured: Option<[f32; 3]>, cave: bool) -> [f32; 3] {
     if cave { [1., 1., 1.] } else { measured.unwrap_or([1., 1., 1.]) }
 }
 /// Which of spawn_ground's three pictures a quad wears: 2 the cliff picture for a face, else 1 the soil for a cave's floor, else 0 the grass.
+/// D-1007: whether the cell of FireRed's tile `tile` is drawn as a face (the cliff picture) over all its quads, from the rises of its quads
+/// (`rises`, tiles). A ledge cell (L: FireRed's jump behaviours) is a face when any of its quads rises at all; a blocked or water cell
+/// (X, W) when any rises over `steep`; a cell one walks on is never a face, at any slope.
+pub(crate) fn cell_is_face(tile: u8, mut rises: impl Iterator<Item = f32>, steep: f32) -> bool {
+    match tile {
+        b'L' => rises.any(|r| r > 0.),
+        b'X' | b'W' => rises.any(|r| r > steep),
+        _ => false,
+    }
+}
 /// The cliff picture is tiled by height (v = -y * 2) and has a band of green moss at its top and foot, so a FLAT floor at the wrong
 /// height wore it as a green sheet (Diglett's Cave's south entrance): only a face wears it, and underground nothing is grass.
 pub(crate) fn ground_kind(face: bool, cave: bool) -> usize {
@@ -1524,6 +1534,7 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
     let mut parts: [(Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>); 3] = Default::default();
     let mut soil: (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>, Vec<[f32; 4]>) = Default::default();
     let mut next_row = nz;
+    let mut cell_face: std::collections::HashMap<(i32, i32), bool> = std::collections::HashMap::new();
     for j in first_row..nz {
         for i in 0..nx {
             if only.is_some_and(|o| !o.get(j * nx + i).copied().unwrap_or(false)) {
@@ -1552,7 +1563,23 @@ fn spawn_ground_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
             // whatever its slope; the cliff picture is tiled by world height and width below (u along, v by height).
             let (mx, mz) = (((x0 + x1) / 2.).round() as i32, ((z0 + z1) / 2.).round() as i32);
             let walked = g.walked_ground && m.in_bounds(Cell(mx, mz)) && !matches!(m.tiles[mz as usize].as_bytes()[mx as usize], b'X' | b'W' | b'L');
-            let k = ground_kind(rise > STEEP && !walked, cave);
+            // D-1007: FireRed's cell decides, one answer per cell. A cell one walks on is ground at any slope (`walked`); a ledge cell
+            // (FireRed's jump behaviours, tile L) or a blocked or water cell is one face or none over all its quads (`cell_is_face`), so the
+            // picture never flips inside a cell. A file that does not say `walked_ground` keeps the quad's own rise.
+            let face = if g.walked_ground && !walked && m.in_bounds(Cell(mx, mz)) {
+                let res = g.res().round() as i32;
+                *cell_face.entry((mx, mz)).or_insert_with(|| {
+                    let rises = (0..res).flat_map(|a| (0..res).map(move |b| (a, b))).map(|(a, b)| {
+                        let (ci, cj) = ((mx * res + a) as usize, (mz * res + b) as usize);
+                        let ys = [(ci, cj), (ci, cj + 1), (ci + 1, cj + 1), (ci + 1, cj)].map(|(ii, jj)| height(lattice(g, ii), lattice(g, jj)));
+                        ys.iter().cloned().fold(f32::MIN, f32::max) - ys.iter().cloned().fold(f32::MAX, f32::min)
+                    });
+                    cell_is_face(m.tiles[mz as usize].as_bytes()[mx as usize], rises, STEEP)
+                })
+            } else {
+                rise > STEEP && !walked
+            };
+            let k = ground_kind(face, cave);
             // The ground's slope here (corners: (x0,z0), (x0,z1), (x1,z1), (x1,z0)): the normal faces up and downhill,
             // so a terrace face is lit from its open side.
             let dx = (ys[2] + ys[3] - ys[0] - ys[1]) / (2. * step);
@@ -3002,10 +3029,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
     if !plan.water.is_empty() {
         const DEPTH: f32 = 0.3;
         let mut surface = Quads::default();
+        let mut net = Quads::default();
         let mut edges = Quads::default();
         for cell in &plan.water {
             let r = Rect::of_cell(*cell);
-            surface.floor(r, -DEPTH, look.water.as_ref().map_or(1., |w| w.1));
+            surface.floor(r, -DEPTH, 1.);
+            if let Some(w) = &look.water {
+                net.floor(r, -DEPTH + 0.002, w.cells);
+            }
             for (d, n) in [(Cell(1, 0), Vec3::NEG_X), (Cell(-1, 0), Vec3::X), (Cell(0, 1), Vec3::NEG_Z), (Cell(0, -1), Vec3::Z)] {
                 let o = cell.offset(d);
                 if !plan.floor.contains(&o) {
@@ -3020,7 +3051,11 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         }
         // stills10-cerulean-gym-no-pool: the room's own water (Let's Go's pool); a room made before the import gave it one (Setup not run again)
         // has no `water` in its rooms.json and keeps the field's water colour.
-        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.0.clone()));
+        surface.spawn(c, meshes, look.water.as_ref().map_or_else(|| a.colors[WATER].clone(), |w| w.body.clone()));
+        // The net map's ripples lie over the body as added light (Let's Go's WaterNetTex01), only where the room has its own water.
+        if let Some(w) = &look.water {
+            net.spawn(c, meshes, w.net.clone());
+        }
         edges.spawn(c, meshes, look.floor.0.clone());
     }
     // A floor cell whose behaviour the player must see: FireRed's own picture of that cell on the room's floor.
@@ -4633,6 +4668,11 @@ pub(super) fn rebuild(
     if fade.as_ref().is_some_and(|f| f.fresh || s.went_through) {
         return;
     }
+    // The map's scene files are asked for by `keep_scenes` (after the input that sets the map); a rebuild before they are asked for would draw the
+    // map without its trees and houses and clear `dirty`, so nothing would draw them later. It stays dirty until they are (not for a map with none).
+    if preferences.letsgo_scenery && !s.world.map(&s.game.map).indoor && residency.awaits_pieces(&s.game.map, &scenery.scenes) {
+        return;
+    }
     s.dirty = false;
     let m = s.world.map(&s.game.map);
     let inside = m.indoor;
@@ -5147,6 +5187,21 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_ramp_is_ground_on_a_walked_cell_and_one_face_on_a_ledge_cell() {
+        // D-1007, Route 1's ledge end: a column of quads rising 0.156, 0.219, 0.281, 0.344.
+        let column = [0.156_f32, 0.219, 0.281, 0.344];
+        assert!(!cell_is_face(b'.', column.iter().cloned(), 0.2), "a walkable cell is ground at any slope");
+        assert!(!cell_is_face(b'g', column.iter().cloned(), 0.2));
+        assert!(cell_is_face(b'L', column.iter().cloned(), 0.2), "a ledge cell is one face, the 0.156 quad too");
+        assert!(cell_is_face(b'L', [0.0_f32, 0.0, 0.01].iter().cloned(), 0.2), "any rise on a ledge cell");
+        assert!(!cell_is_face(b'L', [0.0_f32; 4].iter().cloned(), 0.2), "a flat ledge cell is ground");
+        // a blocked cell is a face when any quad of it passes the steepness, all its quads then wear it: no flip inside the cell
+        assert!(cell_is_face(b'X', column.iter().cloned(), 0.2));
+        assert!(!cell_is_face(b'X', column[..1].iter().cloned(), 0.2));
+        assert_eq!(ground_kind(cell_is_face(b'L', column.iter().cloned(), 0.2), false), 2);
+        assert_eq!(ground_kind(cell_is_face(b'.', column.iter().cloned(), 0.2), false), 0);
+    }
     /// A map whose import made no ground picture is never asked for one (it drew the block ground and logged "Path not found").
     #[test]
     fn a_map_absent_from_the_installed_ground_pictures_makes_no_request() {
