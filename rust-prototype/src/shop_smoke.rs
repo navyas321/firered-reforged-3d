@@ -50,6 +50,8 @@ pub(super) struct ShopSmoke {
     battle_from: Option<u32>,
     /// The Gym stage: the step it is at, the frame that step began, whether its script has been seen running, the two switch cans.
     gym: (u8, u32, bool, [u16; 2]),
+    /// The frames in which nothing was loading: `frames` counts these only (smoke_clock.rs, D-946).
+    clock: super::smoke_clock::Frames,
     frames: u32,
     /// NO BAG LIMIT's own row as the game had it before the full-pocket case set it off (put back after that case).
     bag_row: Option<bool>,
@@ -91,13 +93,18 @@ pub(super) fn drive(
     (mut battle, music): (ResMut<super::battle_screen::Screen>, Res<super::music::Music>),
     mut exit: MessageWriter<AppExit>,
     (screen, draw): (Res<ShopScreen>, Res<ShopDraw>),
+    loading: super::smoke_clock::Loading,
 ) {
     let Some(path) = sm.result.clone() else { return };
     let sm = &mut *sm;
     if sm.stage == Stage::Done {
         return;
     }
-    sm.frames += 1;
+    // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    if !sm.clock.counts(loading.pending(), "scene files and people") {
+        return;
+    }
+    sm.frames = sm.clock.counted;
     sm.t += 1;
     for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowUp, KeyCode::ArrowRight, KeyCode::ShiftLeft] {
         keys.release(k);

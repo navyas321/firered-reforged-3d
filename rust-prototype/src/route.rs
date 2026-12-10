@@ -4,7 +4,7 @@
 //! from the south, people stand in the way), the same `World::destination` across map edges, and the same arrival
 //! on a warp tile (`Game::arrive`: the warp's map and cell, a door's threshold cleared). Nothing here moves the player:
 //! the caller presses the first direction and asks again, so people who walk are met as they stand.
-use crate::{Cell, Collision, EAST, MB_STOP_SPINNING, NORTH, SOUTH, WEST, World, collision, spin_direction, surfable_behavior};
+use crate::{Cell, Collision, EAST, MB_STOP_SPINNING, NORTH, SOUTH, WEST, World, collision, spin_direction, step_elevation, surfable_behavior};
 use std::collections::{HashMap, VecDeque};
 
 /// Where a step can start: the map, the cell and the elevation the player stands at.
@@ -18,9 +18,9 @@ pub struct At {
 /// No search looks at more places than this (the whole of Kanto's walkable cells is far less).
 const LIMIT: usize = 400_000;
 
-/// The elevation a step from `at` is checked against: FireRed's currentElevation (Game::collision_elevation), 0 on a 0 cell, else the one kept.
+/// The elevation a step from `at` is checked against: FireRed's currentElevation, from the game's own rule (`step_elevation`, also `Game::collision_elevation`).
 fn stepping(world: &World, at: &At) -> u8 {
-    if world.map(&at.map).elevation(at.cell) == 0 { 0 } else { at.elevation }
+    step_elevation(world, &at.map, at.cell, at.elevation)
 }
 
 /// Where one step in direction `d` from `at` ends, as the game moves the player; None where it cannot go.

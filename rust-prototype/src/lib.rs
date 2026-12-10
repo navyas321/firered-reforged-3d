@@ -491,6 +491,11 @@ pub struct Map {
     /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
     #[serde(default)]
     pub region_section: String,
+    /// FireRed's `floor_number` (the map header's floorNum, data/maps/<Map>/map.json): the floor this map is on, 0 for the ground floor, below 0 for
+    /// a basement (-1 for Rocket Hideout B1F). The rooms import reads it to tell the way down of an undirected stairs warp (the destination's
+    /// number against this map's). 0 in an import from before it.
+    #[serde(default)]
+    pub floor_number: i32,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -944,6 +949,7 @@ impl Map {
             requires_flash: false,
             weather: String::new(),
             region_section: String::new(),
+            floor_number: 0,
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -1053,6 +1059,12 @@ pub fn camera_direction(x: i32, z: i32, yaw: f32, diagonal: bool) -> Option<Cell
         Some(Cell(0, if z > 0. { 1 } else { -1 }))
     }
 }
+/// FireRed's currentElevation for a step from `cell` of `map` by one who keeps `kept` (`Game::elevation`): 0 on a 0 cell, else the one kept. The one
+/// rule: `Game::collision_elevation` and every search that walks the player (route, flight, the puzzle rigs) read it here.
+pub fn step_elevation(world: &World, map: &str, cell: Cell, kept: u8) -> u8 {
+    if world.map(map).elevation(cell) == 0 { 0 } else { kept }
+}
+
 pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Collision {
     if d.0.abs() == 1 && d.1.abs() == 1 {
         return diagonal_collision(world, id, p, elevation, d);
@@ -1514,7 +1526,7 @@ impl Game {
     /// FireRed's currentElevation, the one `GetCollisionAtCoords` hands IsElevationMismatchAt (8346-8362, 4838): the elevation of the cell he stands
     /// on, so 0 on a 0 cell ("any": an elevation-0 object steps on to every elevation), else the one `apply_elevation` kept.
     pub fn collision_elevation(&self, world: &World) -> u8 {
-        if world.map(&self.map).elevation(self.position) == 0 { 0 } else { self.elevation }
+        step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
@@ -1809,6 +1821,15 @@ mod tests {
     }
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
+    }
+    /// D-956: the world carries each map's floor number as FireRed's own map.json gives it: the reader keeps it (not ignored as an unknown field).
+    #[test]
+    fn the_world_keeps_each_maps_floor_number() {
+        let w = world();
+        let floor = |id: &str| w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no map {id}")).floor_number;
+        assert_eq!(floor("rocket_hideout_b1f"), -1, "data/maps/RocketHideout_B1F/map.json: floor_number -1");
+        assert_eq!(floor("underground_path_north_entrance"), 0, "data/maps/UndergroundPath_NorthEntrance/map.json: floor_number 0");
+        assert_eq!(floor("rocket_hideout_b4f"), -4, "data/maps/RocketHideout_B4F/map.json: floor_number -4");
     }
     /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
     /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
@@ -2518,6 +2539,55 @@ mod tests {
         complete(&mut g, &w, EAST, false);
         complete(&mut g, &w, EAST, false);
         assert_eq!((g.position, g.elevation), (Cell(3, 2), 4), "a 15 cell keeps the height, and the 3 beyond it is a mismatch against it");
+    }
+    /// `step_elevation`, the one rule every walk of the player reads (Game::collision_elevation, route, flight, the puzzle rigs): FireRed's currentElevation
+    /// (event_object_movement.c 8346-8362, 8400-8412) is 0 on a 0 cell ("any"), and on any other cell, a 15 cell included (which changes nothing), the elevation
+    /// he kept. Pallet Town's top row made 0, 15, 4: whatever he kept, the 0 cell gives 0, the 15 cell and the 4 cell give what he kept.
+    #[test]
+    fn step_elevation_is_zero_on_a_zero_cell_and_the_kept_one_elsewhere() {
+        let mut w = world();
+        let id = "pallet";
+        let width = w.map(id).width();
+        let m = w.maps.iter_mut().find(|m| m.id == id).unwrap();
+        for (x, e) in [(2usize, 0u16), (3, 15), (4, 4)] {
+            let i = 2 * width + x;
+            m.cells[i] = (m.cells[i] & 0x0fff) | (e << 12);
+        }
+        for kept in [0u8, 3, 4, 5] {
+            assert_eq!(step_elevation(&w, id, Cell(2, 2), kept), 0, "a 0 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(3, 2), kept), kept, "a 15 cell, kept {kept}");
+            assert_eq!(step_elevation(&w, id, Cell(4, 2), kept), kept, "a 4 cell, kept {kept}");
+            for x in 2..=4 {
+                let mut g = Game::new(&w, id);
+                g.position = Cell(x, 2);
+                g.elevation = kept;
+                assert_eq!(g.collision_elevation(&w), step_elevation(&w, id, Cell(x, 2), kept), "Game::collision_elevation reads the same rule: cell {x}, kept {kept}");
+            }
+        }
+    }
+    /// The pin under `step_elevation`: FireRed keeps the last currentElevation when a step goes from a 0 cell onto a 15 cell (event_object_movement.c
+    /// 8405-8408), which `step_elevation` (one rule, the kept height) does not carry. No cell of the made world has elevation 15, so that case is
+    /// unreachable; if the data ever gets one, this fails with the map and cell and that case becomes reachable, to be ported (current and previous
+    /// elevation as a pair carried by every search).
+    #[test]
+    fn no_cell_of_the_world_has_elevation_15() {
+        let w = world();
+        let found: Vec<String> = w
+            .maps
+            .iter()
+            .flat_map(|m| {
+                let (width, height) = (m.width(), m.height());
+                (0..height)
+                    .flat_map(move |y| (0..width).map(move |x| (x, y)))
+                    .filter(|&(x, y)| m.elevation(Cell(x as i32, y as i32)) == 15)
+                    .map(|(x, y)| format!("{} ({x}, {y})", m.id))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert!(
+            found.is_empty(),
+            "elevation 15 cells exist: {found:?}; a step from a 0 cell onto one keeps currentElevation 0 in FireRed (event_object_movement.c 8405-8408), which step_elevation does not carry yet"
+        );
     }
     /// From the water (elevation 1) a surfer climbs out on to land of height 3 (CanStopSurfing): he is on foot at the land's elevation. Pallet
     /// Town's south shore: the water (8, 17), the land (8, 16).
