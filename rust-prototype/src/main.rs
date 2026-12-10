@@ -87,6 +87,7 @@ mod story_smoke;
 mod story_order;
 mod state_maker;
 mod story_smoke_boulders;
+mod story_heal;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;

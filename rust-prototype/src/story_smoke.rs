@@ -28,7 +28,7 @@
 //! FR3D_STORY_HALF=first ends the run at Cerulean City, FR3D_STORY_HALF=second at MISTY's CASCADEBADGE; the third half (the
 //! THUNDERBADGE) starts from the state the second leaves: FR3D_STORY_FROM=<story-state-04.json of the second half's run>,
 //! FR3D_STORY_AFTER=MISTY's CASCADEBADGE.
-use super::{Simulation, battle_screen, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_after, story_smoke_sevii, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
+use super::{Simulation, battle_screen, story_heal, field_screen, launcher, persistence, story_smoke_cascade, story_smoke_flute, story_smoke_league, story_smoke_marsh, story_smoke_rainbow, story_smoke_after, story_smoke_sevii, story_smoke_soul, story_smoke_thunder, story_smoke_volcano, welcome_screen};
 use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use firered_native_prototype::Cell;
@@ -646,6 +646,19 @@ fn needs_heal(session: &persistence::Session) -> bool {
     session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
 }
 
+/// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
+fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
+    use firered_native_prototype::item_use;
+    list.iter()
+        .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
+        .filter_map(|(id, _)| {
+            // An item whose row has no price is not weighed (the dearest-first rule needs one): it is left out, not given a made-up price.
+            let price = session.data.items.get(id)?.fields.get("price")?.parse::<u32>().ok()?;
+            Some(story_heal::Heal { id: *id, price })
+        })
+        .collect()
+}
+
 /// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
 fn usable_not(battle: &battle_screen::Screen, i: usize) -> bool {
     let me = &battle.battle.mons[0];
@@ -1191,10 +1204,29 @@ pub(super) fn drive(
                 } else {
                     return;
                 }
+            } else if let Some(open) = &battle.bag {
+                // D-1014: the BAG is up for a healing item, as a player uses it: to the ITEMS pocket, the dearest potion's row of the page,
+                // then the team screen asks who (the lead, the one row the cycle below reaches on a one-Pokemon team).
+                const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+                let list = battle_screen::battle_items(&session, 0);
+                match story_heal::best_heal(&bag_heals(&session, &list)) {
+                    None => KeyCode::Escape,
+                    Some(_) if open.pocket != 0 => KeyCode::ArrowRight,
+                    Some(h) => match story_heal::row_on_page(&list, h.id, open.cursor()) {
+                        Some(row) => ROWS[row],
+                        None => KeyCode::ArrowDown,
+                    },
+                }
             } else if battle.team.is_some() {
                 [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6][(sm.frames / 20 % 6) as usize]
             } else if sm.frames % 40 == 0 {
-                best_move(&battle)
+                let lead = &battle.battle.mons[0];
+                if battle.battle.winner.is_none() && story_heal::lead_hurt(lead.hp, lead.stats[0]) && !bag_heals(&session, &battle_screen::battle_items(&session, 0)).is_empty() {
+                    // D-1014: under half its HP with a healing item in the bag: the BAG (7), as a player opens it.
+                    KeyCode::Digit7
+                } else {
+                    best_move(&battle)
+                }
             } else {
                 KeyCode::Space
             };
