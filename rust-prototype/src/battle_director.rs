@@ -4943,7 +4943,7 @@ RATTATA") } else { name.to_string() };
     }
 
     /// Finding text-speed-waitmessage-in-frames: a waitmessage counts the printer's own game frames (Cmd_waitmessage), not the beat clock, which
-    /// stands still in a hold (MO-22). A line waited 120 frames is read 120 frames after it was printed, hold or no hold; it is up at 118.
+    /// stands still in a hold (MO-22). A line waited 120 frames is counted 120 frames after it was printed, hold or no hold (the next beat starts on the frame after); it is up at 118.
     #[test]
     fn a_waitmessage_counts_game_frames_not_the_beat_clock_a_hold_stills() {
         let frame = firered_native_prototype::talk::FRAME_SECS;
@@ -4962,7 +4962,9 @@ RATTATA") } else { name.to_string() };
                 p.step(frame, false, false);
                 frames += 1;
             }
-            assert_eq!(frames, 120, "hold {hold}: the line is up 120 frames after it was printed");
+            // The script runs before the controllers each frame (BattleMainCB1): the printer clears its flag in the print step, the waitmessage then
+            // counts 120 frames (++gPauseCounterBattle >= toWait), and the next command (the choice) starts on the frame after the count ends.
+            assert_eq!(frames, 121, "hold {hold}: the choice comes 120 counted frames plus the one that starts it after the line was printed");
         }
     }
 
