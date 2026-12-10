@@ -91,13 +91,13 @@ class DeckGround(unittest.TestCase):
         import gf2glb
         g = gf2glb.GLB()
         g.j["materials"].append(dict(name="m"))
-        g.j["nodes"] += [dict(name="letsgo_root", children=[1, 2, 3]), dict(name="floor", mesh=0), dict(name="beam", mesh=1), dict(name="hull", mesh=2)]
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1, 2, 3, 4]), dict(name="floor", mesh=0), dict(name="beam", mesh=1), dict(name="hull", mesh=2), dict(name="tall", mesh=3)]
         def quad(y0, y1, x):
             # a wall one cell wide at cell x from y0 to y1 (raw), made of two triangles
             pos = [(x * 100.0 - 20, y0, 0.0), (x * 100.0 + 20, y0, 0.0), (x * 100.0 + 20, y1, 0.0), (x * 100.0 - 20, y1, 0.0)]
             return pos, [0, 1, 2, 0, 2, 3]
         for name, (pos, idx) in (("floor", ([(-50.0, 0.0, -50.0), (-50.0, 0.0, 450.0), (450.0, 0.0, 450.0), (450.0, 0.0, -50.0)], [0, 1, 2, 0, 2, 3])),
-                                 ("beam", quad(120.0, 160.0, 1)), ("hull", quad(-300.0, -10.0, 3))):
+                                 ("beam", quad(120.0, 160.0, 1)), ("hull", quad(-300.0, -10.0, 3)), ("tall", quad(100.0, 500.0, 4))):
             g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", 5125, 34963))]))
         g.j["scenes"][0]["nodes"] = [0]
         for k in ("textures", "images"):
@@ -107,8 +107,9 @@ class DeckGround(unittest.TestCase):
         g.save(path)
         walk = {(x, 0) for x in range(5)}
         low = S.under_clearance(path, walk, 0, (0, 0), 0.0, 0.25, 2.0)
-        self.assertEqual(sorted(low), ["beam"], "the beam hangs over cell 1 between 1.2 and 1.6 cells: listed; the hull is under the floor and the floor is the ground: neither")
+        self.assertEqual(sorted(low), ["beam", "tall"], "the beam hangs over cell 1 between 1.2 and 1.6 cells and a wall rises through the window over cell 4 (middle above it): listed; the hull is under the floor and the floor is the ground: neither")
         self.assertEqual(low["beam"], ([(1, 0)], 1.2, 1.6))
+        self.assertEqual(low["tall"], ([(4, 0)], 1.0, 5.0))
 
     def test_a_scene_with_no_ground_under_the_walkable_cells_stops(self):
         path = made_scene({(50, 50)})

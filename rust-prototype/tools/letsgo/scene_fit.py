@@ -45,11 +45,11 @@ def _triangle_cells(a, b, c):
     return cells
 
 
-def ground_parts(path, low=-5.0, high=75.0, up=True):
+def ground_parts(path, low=-5.0, high=75.0, up=True, span=False):
     """The scene's walking ground by part: {(mesh, primitive): (cells, material, uv_fit)}, the cells (x, z) that part's up-facing triangles whose
     middle lies between `low` and `high` raw units high cover, its material, and `uv_fit`: the 3 x 2 matrix (least squares over those
     triangles' corners) that takes a point (x, z, 1) in raw units to the part's picture coordinates, and the lowest raw y of those triangles.
-    `up` False: triangles of every facing."""
+    `up` False: triangles of every facing. `span` True: a triangle counts when any part of its height lies in [low, high), not only its middle."""
     import numpy as np
     j, blob = _glb(path)
     out = {}
@@ -68,7 +68,8 @@ def ground_parts(path, low=-5.0, high=75.0, up=True):
                 v = (c[0] - a[0], c[1] - a[1], c[2] - a[2])
                 ny = u[2] * v[0] - u[0] * v[2]
                 mid = (a[1] + b[1] + c[1]) / 3
-                if (up and ny <= 0) or not low <= mid < high:
+                ys = (a[1], b[1], c[1])
+                if (up and ny <= 0) or not ((min(ys) < high and max(ys) >= low) if span else low <= mid < high):
                     continue
                 floor = mid if floor is None else min(floor, mid)
                 if uv:
@@ -133,7 +134,7 @@ def fit(floor, walk, reach=8):
 
 def under_clearance(path, walk, turn, slide, floor_y, head, clearance):
     """Deck rule 4: {part name: (the walkable cells it stands lower than the clearance over, its lowest and highest point over those cells in cells
-    measured from the floor)}: the scene's triangles (any facing) whose middle lies from `head` over the floor (what is at or under the ground
+    measured from the floor)}: the scene's triangles (any facing) any part of whose height lies from `head` over the floor (what is at or under the ground
     is no obstacle: world_fit.HIGH) to `clearance` over it (both in cells, world_fit), laid on the map as the fit laid the scene (`turn`, `slide`).
     The lowest and highest point are of every triangle of that part over those cells, whatever its height, so hull under the floor and wall above
     it can be told apart. A part that does is listed; none is left out."""
@@ -141,7 +142,7 @@ def under_clearance(path, walk, turn, slide, floor_y, head, clearance):
     ax, az = slide
     drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
     out = {}
-    for (mi, pi), (cells, _, _, _) in ground_parts(path, floor_y + head * UNIT, floor_y + clearance * UNIT, up=False).items():
+    for (mi, pi), (cells, _, _, _) in ground_parts(path, floor_y + head * UNIT, floor_y + clearance * UNIT, up=False, span=True).items():
         here = sorted(walk & {(x + ax, z + az) for x, z in turned(cells, turn)})
         if not here:
             continue

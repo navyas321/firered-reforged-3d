@@ -1,5 +1,5 @@
 """Rule 1 of the open-air scene room (design ROOMS-ss-anne-deck-rule): every walkable cell of FireRed's map has ground. The cells the scene's own ground
-does not cover get one floor quad each, of the part that covers most of the walkable cells beside them (`scene_fit.fill_parts`), written into the scene's
+does not cover get one floor quad each, of the one part that covers the most walkable cells (`scene_fit.fill_parts`), written into the scene's
 glb as one more mesh under its root node, in the part's own material and picture coordinates (the part's least-squares map from position to picture).
 The quads are laid at the part's own floor height. What the scene holds under such a cell (sea, hull, nothing) is returned, so a quad that hangs over
 open sea is listed and not hidden."""
@@ -51,7 +51,7 @@ def unturned(cell, turn, slide):
 
 def what_is_under(every, names, scene_cell):
     """The names of the scene's parts (any height) that have a triangle over `scene_cell`: what the scene holds under a filled cell. `every` is
-    `scene_fit.ground_parts(path, -1e9, 1e9)`, `names` the glb's mesh names."""
+    `scene_fit.ground_parts(path, -1e9, 1e9, up=False)`, `names` the glb's mesh names."""
     return sorted({names[mi] for (mi, pi), v in every.items() if scene_cell in v[0]})
 
 
@@ -60,7 +60,7 @@ def fill(path, parts, runs, turn, slide):
     under it])] for every cell filled. `parts` is `scene_fit.ground_parts` of the same glb."""
     j, blob = _read(path)
     listing = []
-    every = scene_fit.ground_parts(path, -1e9, 1e9)
+    every = scene_fit.ground_parts(path, -1e9, 1e9, up=False)
     names = [m.get("name") or f"mesh{i}" for i, m in enumerate(j["meshes"])]
     root = j["scenes"][j["scene"]]["nodes"][0] if "scene" in j else j["scenes"][0]["nodes"][0]
     for key in sorted({k for _, k in runs}):

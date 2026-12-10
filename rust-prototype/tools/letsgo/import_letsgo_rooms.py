@@ -1875,7 +1875,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
     # The deck rule, rule 1: a walkable cell the scene's ground does not cover gets a floor quad of the part that covers most of the walkable cells
     # beside it; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
-    without = 0
+    without = len(walk)   # a scene with no ground has none under any walkable cell
     filled = []
     low = {}
     if ground and walk:
@@ -1888,7 +1888,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         open_sea = [c for c, _, under in filled if not [u for u in under if u.startswith(HULL_PARTS)]]
         if open_sea:
             log(f"rooms: {room['map']}: {len(open_sea)} filled cells have only sea under them (no hull): {open_sea}")
-        without = len(walk - held - {c for c, _, _ in filled})
+        # The census is read back from the written glb: its ground now, not the fill's own list.
+        after, _ = scene_fit.ground_cells(dst)
+        without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
         # Rule 4: what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell, part by part, with its cells.
         low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y if floor_y is not None else lo[1], world_fit.HIGH, world_fit.CLEARANCE)
         for part, (cs, bottom, top) in sorted(low.items()):
@@ -1984,7 +1986,7 @@ def rail_edges(walk, pieces, kind_at, own_rail):
 def deck_rail(dst, dest, map_name, ground, floor_y, turn, at, fr, plan, log, table, corrections):
     """D-587: the deck's own handrail along its inner edge. One cell of the straight run of the model's handrail is cut (`room_cover.rail_box`,
     `straight_run`) with an end post, and the edges it hangs on are listed: where a walkable cell of FireRed's map has, on one side, a cell
-    that FireRed blocks (not a piece of the plan's) with Let's Go's deck floor under it, or no cell at all. Returns the manifest keys to add
+    that FireRed draws as sea or as railing (not a piece of the plan's). Returns the manifest keys to add
     (`rail`, `rail_cap`, `rail_edges`), none when the model has no straight run."""
     meshes = handrail_meshes(dst)
     box = room_cover.rail_box(dst, meshes, 1.0 / UNIT) if meshes else None
