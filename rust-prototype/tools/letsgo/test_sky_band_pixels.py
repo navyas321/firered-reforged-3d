@@ -42,8 +42,9 @@ def picture(cam, line_rows=()):
             img[y, x] = SKY if y + 0.5 < rows[x] else GROUND
     for a, b, off in line_rows:
         for x in range(a, b + 1):
-            if 0 <= int(rows[x]) + off < H:
-                img[int(rows[x]) + off, x] = GROUND
+            y = int(rows[x]) + off
+            assert 0 <= y < H, "the painted line row %d of column %d is outside the picture: the test would test nothing" % (y, x)
+            img[y, x] = GROUND
     return img
 
 
