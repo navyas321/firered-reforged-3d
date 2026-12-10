@@ -159,7 +159,7 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
 /// Each screen's source, read for the keys it uses.
 const SOURCES: &[(&str, &str)] = &[
     ("team_screen.rs", include_str!("team_screen.rs")),
-    ("name_entry.rs", include_str!("name_entry.rs")),
+    ("name_entry.rs", include_str!("../app-base/src/name_entry.rs")),
     ("bag_screen.rs", include_str!("bag_screen.rs")),
     ("trainer_card.rs", include_str!("trainer_card.rs")),
     ("fame_screen.rs", include_str!("fame_screen.rs")),
