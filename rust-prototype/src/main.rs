@@ -942,10 +942,16 @@ fn main() {
     if (closed_unexpectedly.is_some() && !qa) || report_smoke {
         title_screen.closed_unexpectedly(base.clone());
     }
+    // FireRed's own part of Setup never made (no battle pictures, music or item pictures): the player is told, at every start it is true.
+    if !qa && persistence.notice.is_none() {
+        if let Some(line) = imports::never_made(&asset_root) {
+            persistence.notice = Some((line, 10.));
+        }
+    }
     // BL-2928 A3: once per version, one line when an older import is still waiting after the update.
     if !qa && persistence.notice.is_none() && prefs.import_line != env!("CARGO_PKG_VERSION") {
         if let Some(line) = imports::still_missing(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
             prefs.import_line = env!("CARGO_PKG_VERSION").into();
             prefs.save();
         }
@@ -953,13 +959,13 @@ fn main() {
     // An install whose scenery files are not all there draws plain blocks where they are missing: the player is told why, at every start it is true.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_scenery(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     // The same for a file the item pictures need (D-592): the picture is blank, never another in its place, and the player is told.
     if !qa && persistence.notice.is_none() {
         if let Some(line) = imports::stale_items(&asset_root) {
-            persistence.notice = Some((line, 10.));
+            persistence.notice = Some((line, 600.));
         }
     }
     let pos = cell_position(game.position);
@@ -1833,8 +1839,9 @@ fn input(
         // RETURN TO TITLE (H-13): FireRed's YES saves first; then the launcher, its cards read again.
         title_screen.pending = None;
         if save && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         }
         let world = s.world.clone();
         title_screen.open_on(session.folder(), &world);
@@ -1847,7 +1854,7 @@ fn input(
             Ok(()) => {
                 exit.write(AppExit::Success);
             }
-            Err(e) => session.notice = Some((format!("Could not save: {e}"), 4.)),
+            Err(e) => session.notice = Some((format!("Could not save: {e}"), crate::persistence::NOTE_FRAMES)),
         }
     }
     if let Some(act) = title_screen.pending.take() {
@@ -1966,7 +1973,7 @@ fn input(
         // The rival practice battle from the save (BL-3113, D-296); no team Pokémon able to battle: one line, no battle.
         match battle_screen::Screen::practice(&session) {
             Ok(practice) => *battle = practice,
-            Err(line) => session.notice = Some((line, 4.)),
+            Err(line) => session.notice = Some((line, crate::persistence::NOTE_FRAMES)),
         }
     }
     let grab = p.third_person && p.captured && !p.menu && !battle.active && window.0.focused;
@@ -1989,8 +1996,9 @@ fn input(
     // of its own yet, SAVE's menu opens. A test run's own file is saved as before.
     if keys.just_pressed(KeyCode::F5) && !p.menu && field_screen::may_save(&field, &s.game, battle.active, director.returning()) {
         if start_menu::quick_save_direct(&session) {
-            let line = session.save_now(&s.game).unwrap_or_else(|e| format!("Could not save: {e}"));
-            session.notice = Some((line, 4.));
+            let saved = session.save_now(&s.game);
+            let frames = if saved.is_ok() { crate::persistence::SAVE_LINE_FRAMES } else { crate::persistence::NOTE_FRAMES };
+            session.notice = Some((saved.unwrap_or_else(|e| format!("Could not save: {e}")), frames));
         } else if !menu.open {
             menu.open = true;
             menu.just_changed = true;
@@ -2517,6 +2525,16 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         _ => false,
     }
 }
+/// The item PC's quantity box says "<question><amount>" (`field_screen` builds the page with `item_pc::amount_text`): the pages with the page `index`
+/// cut to the question, the question and the amount. `amount` None (the quantity is not asked): the page whole and no amount. A page that does not
+/// end with the amount the game says it has is a fault in the game's own page and stops here.
+fn item_pc_keyed(pages: &[String], index: usize, page: &str, amount: Option<&str>) -> (Vec<String>, String, String) {
+    let Some(amount) = amount else { return (pages.to_vec(), page.to_string(), String::new()) };
+    let question = page.strip_suffix(amount).unwrap_or_else(|| panic!("the item PC's quantity page {page:?} does not end with its amount {amount:?}"));
+    let mut keyed = pages.to_vec();
+    keyed[index] = question.to_string();
+    (keyed, question.to_string(), amount.to_string())
+}
 /// What the field's box shows: the page as far as the printer has printed it, and the game's own lines (the speed hint, a notice, an
 /// error: `body[said..]`) whole after it. They were shown with the whole page at once while the printer kept running, so A only sped up
 /// what was already on screen.
@@ -2654,7 +2672,12 @@ fn hud(
             let held = keys.pressed(KeyCode::Space) || keys.pressed(KeyCode::Enter) || keys.pressed(KeyCode::Backspace);
             let new_press = keys.just_pressed(KeyCode::Space) || keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::Backspace);
             let dt = if replay.enabled { (1. / TICK_HZ) as f32 } else { time.delta_secs().min(0.25) * f32::from(p.game_speed) };
-            let printed = printer.print(pages, *i, &body[..said], dt, speed, new_press, held);
+            // The item PC (item_pc.c): the quantity question and the lists' lines (the storages' descriptions, "X is selected.", the WITHDRAW and
+            // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
+            // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
+            let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
+            let mut printed = printer.print_message(field.messages, &keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
+            printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
         None => {
@@ -3260,5 +3283,87 @@ mod with_printed_page_tests {
     fn a_box_of_a_line_is_the_printed_text_alone() {
         assert_eq!(with_printed_page("Hel".to_string(), "Hello", 5, true), "Hel");
         assert_eq!(with_printed_page(String::new(), "Saved.", 0, false), "Saved.");
+    }
+}
+
+/// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question at once and the amount in a window of its own, and 973 the amount
+/// again at each arrow; the deposit's are item_menu.c 1314 and 1318): the question is shown whole at every amount, the amount apart.
+#[cfg(test)]
+mod item_pc_question_tests {
+    use super::item_pc_keyed;
+    use firered_native_prototype::item_pc::amount_text;
+    use firered_native_prototype::core::{Data, Slot, State, PC_ITEMS_COUNT};
+    use firered_native_prototype::item_pc::{Flow, Out};
+    use firered_native_prototype::talk::{FRAME_SECS, INSTANT_SETTING};
+
+    /// The game's own question: the item PC's flow, from the BAG with five POTIONs, deposit (rows 0, 1, 0), as `Flow::out` gives it.
+    fn game_question() -> String {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        let State { bag, events, .. } = &mut state;
+        assert!(bag.add(&data, events, data.ids["ITEM_POTION"], 5));
+        let mut flow = Flow::new(true);
+        for row in [0, 1, 0] {
+            flow.answer(row, &data, &mut state);
+        }
+        let Out::Ask { question, .. } = flow.out(&data, &state) else { panic!("the quantity is asked: {:?}", flow.phase) };
+        question
+    }
+    /// The page field_screen.rs makes of it: the question and `amount_text`.
+    fn page(n: u16) -> String {
+        format!("{}{}", game_question(), amount_text(n))
+    }
+
+    #[test]
+    fn the_amount_is_split_off_the_question_only_while_asking() {
+        let p = page(2);
+        let a = amount_text(2);
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, Some(&a));
+        assert_eq!((keyed, q, amount), (vec![game_question()], game_question(), "  \u{d7}002".to_string()));
+        let (keyed, q, amount) = item_pc_keyed(&[p.clone()], 0, &p, None);
+        assert_eq!((keyed, q, amount), (vec![p.clone()], p, String::new()));
+    }
+
+    #[test]
+    #[should_panic(expected = "does not end with its amount")]
+    fn a_quantity_page_without_its_amount_stops() {
+        item_pc_keyed(&["Take out items from the PC.".to_string()], 0, "Take out items from the PC.", Some("  \u{d7}002"));
+    }
+
+    /// The game prints the question at once (speed 0): every press shows it whole and unchanged, whatever the amount is.
+    #[test]
+    fn the_question_is_shown_whole_at_once_at_every_amount() {
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for n in [1u16, 1, 2, 3, 10] {
+            let (pages, question, amount) = item_pc_keyed(&[page(n)], 0, &page(n), Some(&amount_text(n)));
+            let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
+            assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
+        }
+    }
+}
+
+/// TEXT SPEED: the same pages shown twice in a row are two messages when the field counted two (a repeated message, the same item PC line
+/// twice): the second is printed again from its first letter, not passed on as the first's finished page.
+#[cfg(test)]
+mod message_identity_tests {
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_same_pages_under_a_new_message_count_are_printed_again() {
+        let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        let mut fresh = crate::field_hud::BoxPrinter::default();
+        fresh.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let first_frame = fresh.progress().0;
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for _ in 0..30 {
+            printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        let before = printer.progress().0;
+        assert!(before > first_frame, "the first message has printed on past its first frame: {before} letters");
+        printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 >= before, "the same message count goes on");
+        printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
     }
 }
