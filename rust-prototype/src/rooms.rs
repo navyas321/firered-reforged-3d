@@ -2658,12 +2658,14 @@ mod tests {
                     assert!(p.floor.contains(c), "{}: the mat cell {:?} of the passage door {:?} is not on the floor", m.source, c, d.row);
                 }
                 // every cell of the passage, from the warp to the door, is a door cell
+                let mut matched = 0;
                 for wp in m.warps.iter().filter(|wp| wp.source_index != LANE && (wp.at.0 == mouth.0 || wp.at.1 == mouth.1)) {
                     let (dx, dy) = ((mouth.0 - wp.at.0).signum(), (mouth.1 - wp.at.1).signum());
                     if (dx, dy) != (d.toward.0, d.toward.1) || !p.door_cells.contains(&wp.at) {
                         continue;
                     }
                     assert!(!p.doors.iter().any(|o| o.row != d.row && o.row.contains(&wp.at)), "{}: a second door stands on the warp {:?}", m.source, wp.at);
+                    matched += 1;
                     let mut c = wp.at;
                     let mut cells = Vec::new();
                     loop {
@@ -2680,6 +2682,7 @@ mod tests {
                     assert_eq!(n, 1, "{}: the warp {:?} ends with {n} doors in its passage", m.source, wp.at);
                     assert!(!p.pieces.iter().any(|q| q.kind == "cabin door" && q.cells.iter().any(|qc| cells.contains(qc))), "{}: a cabin door of the ship's rule stands in the passage of the warp {:?}", m.source, wp.at);
                 }
+                assert!(matched >= 1, "{}: no warp was matched to the passage door {:?}", m.source, mouth);
             }
             if !p.passage_doors.is_empty() {
                 fired.insert(m.source.clone(), p.passage_doors.clone());
