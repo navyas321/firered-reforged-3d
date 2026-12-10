@@ -15,7 +15,8 @@ PROTO = os.path.dirname(TOOLS)
 # make_data.ps1's own steps read and write the data/ of the private copy of the tree they run in (an old FR3D_GAME_DATA in the
 # environment must never reach them), and tools/letsgo_released is the importer exactly as a release shipped it (it is not edited).
 OWN_DATA = {('tools', 'import_world'), ('tools', 'import_actors'), ('tools', 'import_art'), ('tools', 'import_core'),
-            ('tools', 'import_field'), ('tools', 'import_trainer_tower'), ('letsgo_released', 'import_letsgo_field')}
+            ('tools', 'import_field'), ('tools', 'import_trainer_tower'),
+            ('tools', 'import_modern'), ('tools', 'import_battle_all'), ('tools', 'import_braille'), ('tools', 'import_encounters'), ('letsgo_released', 'import_letsgo_field')}
 
 
 def with_setting(value, call):
@@ -46,7 +47,7 @@ def test_with_nothing_set_or_an_empty_setting_it_is_the_trees_data_folder():
 
 
 def test_no_python_tool_reads_the_trees_made_data_by_hand():
-    names = r'(world|world-report|actors|core|field|trainer_tower)'
+    names = r'(world|world-report|actors|core|field|trainer_tower|modern|battle_all|encounters|braille)'
     by_hand = re.compile(r"""['"]data['"]\s*[,/]\s*['"]""" + names + r"""\.json['"]|['"]data/""" + names + r"""\.json['"]""")
     found = []
     for folder in (TOOLS, HERE, os.path.join(TOOLS, 'letsgo_released'), os.path.join(os.path.dirname(PROTO), 'installer')):
@@ -54,7 +55,8 @@ def test_no_python_tool_reads_the_trees_made_data_by_hand():
             if not name.endswith('.py') or (os.path.basename(folder), name[:-3]) in OWN_DATA or name == 'test_game_data.py':
                 continue
             for n, line in enumerate(open(os.path.join(folder, name), encoding='utf-8'), 1):
-                if by_hand.search(line) and not line.lstrip().startswith('#'):
+                # (a path under the installer's STAGE folder is the payload being built, not the tree's data)
+                if by_hand.search(line) and not line.lstrip().startswith('#') and 'STAGE /' not in line:
                     found.append('%s/%s:%d: %s' % (os.path.basename(folder), name, n, line.strip()[:100]))
     assert not found, 'read the made data through game_data.data_file: ' + '; '.join(found)
 

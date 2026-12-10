@@ -247,7 +247,8 @@ class Rules(unittest.TestCase):
         self.assertEqual((m[52], m[55], m[22]), ('FIRE', 'WATER', 'GRASS'))
 
     def test_the_shipped_move_table_is_what_the_games_data_makes(self):
-        data = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'data')
+        import game_data
+        data = game_data.data_dir(os.path.dirname(os.path.dirname(HERE)))
         if not (os.path.exists(os.path.join(data, 'modern.json')) and os.path.exists(os.path.join(data, 'battle_all.json'))):
             if os.environ.get('CI'):
                 self.fail('CI has the game data at this step: effects-moves.json cannot be checked')
