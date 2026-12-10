@@ -1261,7 +1261,10 @@ def stairs_entry(model, tris, e):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
     going down (below the floor) the highest."""
     (x0, x1), (y0, y1), (z0, z1) = e
-    down = flight_way(e) == "down"   # D-956: the flight's own extents decide, the same rule that picks it
+    way = flight_way(e)   # D-956: the flight's own extents decide, the same rule that picks it (here the extents of the piece as made: its wall panel left out)
+    if way is None:
+        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (heights {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
+    down = way == "down"
     strips = {0: [], 1: [], 2: [], 3: []}
     for t in tris:
         for v in t[1]:

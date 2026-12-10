@@ -724,6 +724,16 @@ class Rules(unittest.TestCase):
         # a flight that descends and rises the same is neither (named by the caller, never guessed).
         self.assertIsNone(R.flight_way(ext(-100, 100)))
         self.assertIsNone(R.flight_way(ext(0, 0)))
+        # stairs_entry turns the side one steps on from to face south by the same rule: a flight as made (triangles by their corners), rising
+        # toward +z (low edge at -z) is stepped on from -z (a half turn), one sinking toward -z (a way down, high edge at +z) from +z; a flight with
+        # no way stops by name.
+        tri = lambda pts: (0, [0, 1, 2], (pts,))
+        rise = [tri([(0, 0, 0), (100, 0, 0), (0, 300, 100)]), tri([(100, 0, 0), (100, 300, 100), (0, 300, 100)])]
+        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (0, 300), (0, 100))), 2)
+        sink = [tri([(0, -590, 0), (100, -590, 0), (0, 55, 100)]), tri([(100, -590, 0), (100, 55, 100), (0, 55, 100)])]
+        self.assertEqual(R.stairs_entry(None, sink, ((0, 100), (-590, 55), (0, 100))), 0)
+        with self.assertRaises(ValueError):
+            R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)))
 
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
