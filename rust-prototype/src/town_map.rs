@@ -50,6 +50,8 @@ pub struct TownMap {
     /// Every section from SEVII_MAPSEC_START (= MAPSEC_ONE_ISLAND) on, in the order of region_map_sections.json (InitRegionMapType 1032 looks only
     /// these up in the pages' lists). The import writes it; a world without it does not load.
     pub sevii: Vec<String>,
+    /// Every section before SEVII_MAPSEC_START, in region_map_sections.json's order: the ones InitRegionMapType opens Kanto's page for. The import writes it.
+    pub kanto: Vec<String>,
     pub unlock: Unlock,
     /// Navel Rock and Birth Island are no section to the cursor until this flag (GetMapsecUnderCursor, region_map.c 2932).
     pub hidden_until: HashMap<String, u16>,
@@ -116,7 +118,7 @@ impl TownMap {
         if self.sevii.iter().any(|s| s == section) {
             panic!("section {section} is from SEVII_MAPSEC_START on and in no sSeviiMapsecs list (region_map.c 1032-1045 would read past the array)");
         }
-        assert!(self.names.contains_key(section), "{section} is no map section of region_map_sections.json, so the town map has no page to open on");
+        assert!(self.kanto.iter().any(|s| s == section), "{section} is no map section of region_map_sections.json, so the town map has no page to open on");
         0
     }
     /// The pages the player can show. Without FLAG_SYS_SEVII_MAP_123 there is no switch button (InitRegionMapType 1028-1029), so the map shows
