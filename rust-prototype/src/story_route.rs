@@ -435,15 +435,69 @@ mod tests {
                 }
             }
         }
-        // The seeds: the legs before their leg, in order, NEW GAME's first Pokemon.
-        assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ["K13", "S01", "P01", "P09"]);
+        // The seeds: one for every leg from K03 on, in the route's order (playtest-seeds-and-k02: every leg can start without the legs
+        // before it; K01 starts from a new game and K02 from K01's end), each the legs before its leg, in order, NEW GAME's first Pokemon.
+        assert_eq!(route.seeds.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(), ids[2..]);
         for s in &route.seeds {
+            assert_eq!(s.for_leg, s.id, "seed {} is for its own leg", s.id);
             let at = ids.iter().position(|i| *i == s.for_leg).unwrap();
             assert_eq!(s.apply.iter().map(String::as_str).collect::<Vec<_>>(), ids[..at], "seed {}", s.id);
             assert!(s.made && s.from == "NEW GAME", "seed {}", s.id);
             assert!(define(&species, &s.lead).is_some(), "seed {}: {}", s.id, s.lead);
         }
         assert_eq!(route.seeds.iter().find(|s| s.id == "P01").and_then(|s| s.dex_owned), Some(60));
+    }
+
+    /// Every place FireRed's own scripts fight the rival (a decomp map whose scripts.inc has a TRAINER_RIVAL_ battle) has a beat of its own in the
+    /// chain, and a leg whose proof reads the variable its script sets (0.18.2): a rival fight can no longer fall out of the route unseen. No window.
+    #[test]
+    fn every_place_the_rival_is_fought_has_a_beat_and_a_proof() {
+        // (decomp map, its beat's name in the chain, the variable its script sets after the fight, the value the leg proves, the leg that proves it).
+        // The beat lies inside that leg's span, so the proof is read at the end of the leg the fight is in.
+        const PLACES: [(&str, &str, &str, u16, &str); 7] = [
+            // PalletTown_ProfessorOaksLab/scripts.inc 478: the lab's scene moves on after the first battle; K01 proves its later value 6 (678).
+            ("PalletTown_ProfessorOaksLab", "Your rival's first battle", "VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB", 6, "K01"),
+            // Route22/scripts.inc 45: the early fight sets 2 (Oak's lab set 1; Cerulean sets 2 for a player who skipped it, after K02 ends).
+            ("Route22", "Route 22's rival", "VAR_MAP_SCENE_ROUTE22", 2, "K02"),
+            // Route22/scripts.inc 195: the second fight, before Victory Road, sets 4 (the Viridian Gym's 3 comes before it).
+            ("Route22", "Route 22's rival, the second fight", "VAR_MAP_SCENE_ROUTE22", 4, "K19"),
+            ("CeruleanCity", "The rival at the Nugget Bridge's end", "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", 1, "K05"),
+            ("SSAnne_2F_Corridor", "The ship's trainers and the rival", "VAR_MAP_SCENE_S_S_ANNE_2F_CORRIDOR", 1, "K06"),
+            ("PokemonTower_2F", "The rival on the Tower's second floor", "VAR_MAP_SCENE_POKEMON_TOWER_2F", 1, "K10"),
+            ("SilphCo_7F", "The rival on 7F", "VAR_MAP_SCENE_SILPH_CO_7F", 1, "K14"),
+        ];
+        let root = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/data/maps");
+        let mut fought_in: Vec<String> = Vec::new();
+        for d in std::fs::read_dir(&root).unwrap_or_else(|e| panic!("the decomp's maps ({e}): the importers' reference folder is needed (tools/fetch-reference.ps1)")) {
+            let d = d.unwrap_or_else(|e| panic!("reading {}: {e}", root.display()));
+            // The maps folder also holds files (map_groups.json, .gitignore); each map is a folder.
+            if !d.file_type().unwrap_or_else(|e| panic!("{}: {e}", d.path().display())).is_dir() {
+                continue;
+            }
+            let scripts = d.path().join("scripts.inc");
+            // Every map folder of the decomp has its scripts.inc; one that cannot be read stops the census by name.
+            let text = std::fs::read_to_string(&scripts).unwrap_or_else(|e| panic!("{}: {e}", scripts.display()));
+            if text.contains("TRAINER_RIVAL_") {
+                fought_in.push(d.file_name().to_string_lossy().into_owned());
+            }
+        }
+        fought_in.sort();
+        let mut known: Vec<&str> = PLACES.iter().map(|p| p.0).collect();
+        known.sort();
+        known.dedup();
+        assert_eq!(fought_in.iter().map(String::as_str).collect::<Vec<_>>(), known, "FireRed fights the rival in these maps; each needs a row here, a beat and a proof");
+        let chain = super::super::story_smoke::chain();
+        let route = route();
+        let names: Vec<&str> = chain.iter().map(|b| b.name).collect();
+        let spans = route.spans(&names).unwrap_or_else(|e| panic!("the route's legs: {e}"));
+        for (map, beat, var, value, leg) in PLACES {
+            let at = names.iter().position(|n| *n == beat).unwrap_or_else(|| panic!("{map}: no beat of the chain is named {beat:?}"));
+            let li = route.legs.iter().position(|l| l.id == leg).unwrap_or_else(|| panic!("no leg {leg}"));
+            let span = spans.iter().find(|s| s.leg == li).unwrap_or_else(|| panic!("{map}: leg {leg} is not written, so it has no span"));
+            assert!((span.first..=span.last).contains(&at), "{map}: the beat {beat:?} (beat {at}) is not in leg {leg} (beats {}..={})", span.first, span.last);
+            let proofs = &route.legs[li].proofs;
+            assert!(proofs.iter().any(|p| matches!(p, Proof::Var { name, value: Some(v), .. } if name == var && *v == value)), "{map}: leg {leg} does not prove {var} = {value}");
+        }
     }
 
     /// A made state wakes from a whiteout where the real run would (the K04.1 stop, 12-08: K03.made.json kept the new game's home, the real K03
