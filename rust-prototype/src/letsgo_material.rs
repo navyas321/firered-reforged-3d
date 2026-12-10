@@ -1066,6 +1066,11 @@ pub(super) fn images(
             // before its pictures carried their chains) it is to be mipped, clamped and made GPU-only again, not skipped as done.
             // (A copy that comes with its chain is `arrived_with_chain`'s, which has no done check.)
             AssetEvent::Removed { id } => {
+                // A fresh copy with its chain already in the main world (`arrived_with_chain` ran in PostUpdate, a frame ahead of this
+                // event) keeps what it set.
+                if images.get(*id).is_some_and(|i| i.texture_descriptor.mip_level_count > 1) {
+                    continue;
+                }
                 lg_images.done.remove(id);
                 lg_images.clamped.remove(id);
                 lg_images.gpu.remove(id);
@@ -1924,6 +1929,7 @@ mod chain_tests {
             let mut images = app.world_mut().resource_mut::<Assets<Image>>();
             assert!(images.remove(&leaf).is_some() && images.remove(&ramp).is_some(), "the first copies were in the main world to take");
         }
+        app.update();
         app.update();
         {
             let lg = app.world().resource::<LgImages>();
