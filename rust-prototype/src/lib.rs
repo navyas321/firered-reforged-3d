@@ -491,6 +491,11 @@ pub struct Map {
     /// FireRed's `region_map_section` (MAPSEC_ROUTE_23...): the bike song's exclusions read it (Overworld_MusicCanOverrideMapMusic).
     #[serde(default)]
     pub region_section: String,
+    /// FireRed's `floor_number` (the map header's floorNum, data/maps/<Map>/map.json): the floor this map is on, 0 for the ground floor, below 0 for
+    /// a basement (-1 for Rocket Hideout B1F). The rooms import reads it to tell the way down of an undirected stairs warp (the destination's
+    /// number against this map's). 0 in an import from before it.
+    #[serde(default)]
+    pub floor_number: i32,
     /// The map's own song, by its number in FireRed's song table (U1); 0 when the data has none.
     #[serde(default)]
     pub music: u16,
@@ -944,6 +949,7 @@ impl Map {
             requires_flash: false,
             weather: String::new(),
             region_section: String::new(),
+            floor_number: 0,
             music: 0,
             props: vec![],
             npcs: vec![],
@@ -1779,6 +1785,15 @@ mod tests {
     }
     fn world() -> World {
         World::load(&game_data("world.json")).unwrap()
+    }
+    /// D-956: the world carries each map's floor number as FireRed's own map.json gives it: the reader keeps it (not ignored as an unknown field).
+    #[test]
+    fn the_world_keeps_each_maps_floor_number() {
+        let w = world();
+        let floor = |id: &str| w.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("no map {id}")).floor_number;
+        assert_eq!(floor("rocket_hideout_b1f"), -1, "data/maps/RocketHideout_B1F/map.json: floor_number -1");
+        assert_eq!(floor("underground_path_north_entrance"), 0, "data/maps/UndergroundPath_NorthEntrance/map.json: floor_number 0");
+        assert_eq!(floor("rocket_hideout_b4f"), -4, "data/maps/RocketHideout_B4F/map.json: floor_number -4");
     }
     /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
     /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
