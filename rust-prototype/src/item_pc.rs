@@ -331,6 +331,13 @@ mod tests {
         answer(&mut flow, 0, &data, &mut crowded);
         assert_eq!(flow.phase, Phase::Message("There is no more\nroom in the BAG.".into(), Next::Withdraw(0)));
         assert_eq!(crowded.pc_count(), 1, "the POTION stays in the PC");
+        assert!(flow.instant(), "the no-room line is printed at once (item_pc.c 910)");
+        // A withdrawal that works (the one POTION a new game's PC holds, taken at once): the 'Withdrew' line is printed at once too (904).
+        let mut fresh = State::new(&data, 42, 1234);
+        let mut flow = Flow { bedroom: true, phase: Phase::WithdrawMenu { from: 0 } };
+        answer(&mut flow, 0, &data, &mut fresh);
+        assert!(matches!(flow.phase, Phase::Message(ref t, Next::Withdraw(_)) if t.starts_with("Withdrew")), "{:?}", flow.phase);
+        assert!(flow.instant(), "the Withdrew line is printed at once (item_pc.c 904)");
     }
 
     /// The rules through FireRed's own script, headless: A on the bedroom's PC runs the script, the storage's WITHDRAW takes the
