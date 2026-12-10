@@ -77,6 +77,26 @@ def test_a_name_that_is_no_map_of_the_importer_stops_the_run():
         raise AssertionError('a name no map answers to must stop the run')
 
 
+def test_a_manifest_after_some_maps_keeps_the_others_entries_in_their_order():
+    base = {'pallet': 1, 'route1': 1, 'route2': 1, 'route24': 1}
+    after = f.keep_entries(base, {'pallet': 2, 'route1': 2, 'route24': 3, 'brand_new': 3})
+    assert list(after) == ['pallet', 'route1', 'route2', 'route24', 'brand_new']
+    assert after == {'pallet': 2, 'route1': 2, 'route2': 1, 'route24': 3, 'brand_new': 3}
+
+
+def test_the_maps_that_read_a_named_map_are_made_again_with_it():
+    maps = {m: {'connections': [{'map': n} for n in c]} for m, c in {'a': [], 'b': ['a'], 'c': ['b'], 'd': [], 'e': ['d']}.items()}
+    real = f.fill_sources
+    f.fill_sources = lambda mid, maps_, order=None: []
+    try:
+        assert f.with_dependents(['a'], ['a', 'b', 'c', 'd', 'e'], maps) == ['a', 'b', 'c'], 'b reads a, c reads b'
+        assert f.with_dependents(['d'], ['a', 'b', 'c', 'd', 'e'], maps) == ['d', 'e']
+        assert f.with_dependents(['c'], ['a', 'b', 'c', 'd', 'e'], maps) == ['c'], 'nothing reads c'
+        assert f.with_dependents(['pallet'], ['a', 'b'], maps) == ['pallet'], 'a released map outside the order is kept as named'
+    finally:
+        f.fill_sources = real
+
+
 def test_every_area_a_scenery_row_names_is_a_map_the_importer_makes():
     """Setup passes the areas of the rows it makes as FR3D_LETSGO_FIELD_MAPS; a row naming something else would stop an update."""
     try:
@@ -100,5 +120,7 @@ if __name__ == '__main__':
     test_clear_maps_removes_the_named_maps_and_leaves_every_other_file()
     test_a_file_the_entry_names_goes_with_its_map_even_if_the_rules_do_not_write_it_any_more()
     test_a_name_that_is_no_map_of_the_importer_stops_the_run()
+    test_a_manifest_after_some_maps_keeps_the_others_entries_in_their_order()
+    test_the_maps_that_read_a_named_map_are_made_again_with_it()
     test_every_area_a_scenery_row_names_is_a_map_the_importer_makes()
     print('ok')

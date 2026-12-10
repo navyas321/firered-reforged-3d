@@ -1185,7 +1185,6 @@ const STAGES: [(&str, &str); 9] = [
     ("import_letsgo_items.py", "item pictures"),
 ];
 
-/// The scripts alone, in that order (recipes.json names each group's).
 /// The command that runs the importer's scripts over the unpacked game.
 fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, field_maps: Option<&str>) -> std::process::Command {
     let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
@@ -1212,6 +1211,7 @@ fn letsgo_plan(groups: &[crate::notes::Recipe]) -> (Vec<&'static str>, Option<St
     (scripts, Some(maps.join(",")))
 }
 
+/// The scripts alone, in that order (recipes.json names each group's).
 pub const LETSGO_SCRIPTS: [&str; 9] = [STAGES[0].0, STAGES[1].0, STAGES[2].0, STAGES[3].0, STAGES[4].0, STAGES[5].0, STAGES[6].0, STAGES[7].0, STAGES[8].0];
 const POKEMON_STAGE: &str = "Pokémon";
 const FIELD_STAGE: &str = "scenery";

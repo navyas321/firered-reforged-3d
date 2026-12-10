@@ -3248,7 +3248,7 @@ NO_LETSGO_ROW = {
 def field_order(wanted=None):
     """The maps this importer makes, and the order: the unreleased rows, then the harbours, then the Sevii maps made by rule. `wanted` is
     FR3D_LETSGO_FIELD_MAPS, for developers trying a change on a few maps (a census of a few maps): it names the maps to make and cuts the Sevii
-    list too. Unset or empty, nothing is cut and the order is the whole run's, which is all Setup ever asks for (Setup sets no such variable)."""
+    list too. Unset or empty, nothing is cut and the order is the whole run's, which is what a whole import asks for (Setup passes the variable only for an update of named areas, and removes it from every other run)."""
     only = [m for m, v in MAPS.items() if not v.get('released')]
     sevii = sevii_made(world())
     if wanted:
@@ -3259,6 +3259,29 @@ def field_order(wanted=None):
         only = [m for m in only if m in names]
         sevii = [m for m in sevii if m in names]
     return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
+
+
+def neighbours_of(mid, maps):
+    """The maps `mid` reads files of (R1): those it is connected to and those it takes fills from; the ones before it in the table are read."""
+    return {c['map'] for c in maps[mid]['connections']} | set(fill_sources(mid, maps))
+
+
+def with_dependents(names, order, maps):
+    """`names` and every map of `order` (the whole run's order) that reads a file of one of them, again for each map added: a map is made
+    against the files of the maps before it, so one made again changes what the maps after it were made against. Returns the maps in `order`'s
+    order, then any name `order` does not hold."""
+    chosen = set(names)
+    for mid in order:
+        if mid not in chosen and neighbours_of(mid, maps) & chosen:
+            chosen.add(mid)
+    return [m for m in order if m in chosen] + [m for m in names if m not in order]
+
+
+def keep_entries(base, made):
+    """A manifest that holds `base`'s entries in its order with `made`'s put over them (new ones last): the manifest after a run that made some maps."""
+    out = dict(base)
+    out.update(made)
+    return out
 
 
 def map_files(out, mid):
@@ -3317,10 +3340,19 @@ def main(romfs, out, work, only=None, log=print):
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
+        named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
+        if named:
+            # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
+            # import makes them against its new files.
+            field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
+            wider = with_dependents(named, field_order(None)[1], world())      # the released maps' files are frozen: none is made again for a neighbour
+            if wider != named:
+                print(f'field: also made again, for they read {", ".join(named)}: {", ".join(m for m in wider if m not in named)}', flush=True)
+            named = wider
+            os.environ['FR3D_LETSGO_FIELD_MAPS'] = ','.join(named)
         only, order = field_order(os.environ.get('FR3D_LETSGO_FIELD_MAPS'))
         # SETUP-BY-AREA: an update whose rows name some maps makes those maps over what the game has (Setup copies it into `out`); every
         # other map keeps its files. A named map that is released is made by the released importer, which makes every released map.
-        named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
         released_named = [m for m in named if MAPS.get(m, {}).get('released')]
         if named:
             for f in clear_maps(out, named):
@@ -3329,7 +3361,11 @@ def main(romfs, out, work, only=None, log=print):
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
             if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+                path_ = os.path.join(out, 'scenery.json')
+                held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
                 subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+                if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
+                    json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
             # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
             # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
             for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
@@ -3371,7 +3407,7 @@ def main(romfs, out, work, only=None, log=print):
         maps_ = world()
         # R1: what a part reads of another is the height file and the kept file of each map one of its maps is levelled to or
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
-        field_parts.run_parts(parts, {m: {c['map'] for c in maps_[m]['connections']} | set(fill_sources(m, maps_)) for m in order}, out, work, launch,
+        field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
         return
     maps = world()
