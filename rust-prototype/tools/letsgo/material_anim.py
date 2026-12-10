@@ -238,27 +238,36 @@ def write_piece_sidecar(glb_path, sources, log=print, label=''):
 # every other file (a suffix such as _l _r _s, door clips _start _loop _end wait, pokeNN, a door's open and close) is an EVENT clip played when
 # something happens, which this row does not build.
 def pack_files(romfs, model_names, log=print):
-    """Sorts the files of model/anm: returns (ambient, event, bone_only) lists of file stems. `model_names` is the set of the pack's model names
-    (the first bone of each buildmodel.gfpak model). Ambient = stem is a model name. A file that holds no material table (a bone clip) is counted
-    as bone-only whichever class it is in."""
+    """Sorts the files of model/anm: returns (ambient, event, bone_only, still) lists of file stems. `model_names` is the set of the pack's model
+    names (the first bone of each buildmodel.gfpak model). Ambient = stem is a model name, else event. `bone_only` = the file holds no material
+    table at all (a bone or visibility clip); `still` = it holds a material table in which nothing moves. A file that cannot be read or decoded
+    is named in the log and put in no list (counted as `not decoded`); an unreadable file stops with a named error."""
     base = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
-    ambient, event, bone_only, broken = [], [], [], []
+    ambient, event, bone_only, still, broken = [], [], [], [], []
     for n in sorted(os.listdir(base)):
         if not n.endswith('.gfbanm'):
             continue
         stem = n[:-len('.gfbanm')]
         try:
-            moves = bool(decode(open(os.path.join(base, n), 'rb').read())['materials'])
+            with open(os.path.join(base, n), 'rb') as f:
+                data = f.read()
+        except OSError as x:
+            raise MaterialAnimError('shared pack: %s cannot be read: %s' % (n, x))
+        try:
+            moves = bool(decode(data)['materials'])
+            has_table = True
         except NoMaterialTable:
-            moves = False
+            moves, has_table = False, False
         except MaterialAnimError as x:
             log(f'animation: shared pack: {n}: not decoded, counted as neither moving nor a bone clip: {x}')
             broken.append(stem)
-            (ambient if stem in model_names else event).append(stem)
             continue
-        if not moves:
+        if not has_table:
             bone_only.append(stem)
+        elif not moves:
+            still.append(stem)
         (ambient if stem in model_names else event).append(stem)
-    log(f'animation: shared pack: {len(ambient) + len(event)} file(s): {len(ambient)} ambient (named as their model), {len(event)} event clip(s) not played, '
-        f'{len(bone_only)} move no material (bone clips, counted not built), {len(broken)} not decoded (named above)')
-    return ambient, event, bone_only
+    log(f'animation: shared pack: {len(ambient) + len(event)} file(s) decoded: {len(ambient)} ambient (named as their model), {len(event)} event clip(s) not played, '
+        f'{len(bone_only)} with no material table (bone clips, counted not built), {len(still)} with a material table in which nothing moves, '
+        f'{len(broken)} not decoded (named above)')
+    return ambient, event, bone_only, still

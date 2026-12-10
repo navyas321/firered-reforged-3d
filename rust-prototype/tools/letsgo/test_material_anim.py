@@ -264,11 +264,13 @@ def test_in_the_shared_pack_only_a_file_named_as_its_model_is_ambient_and_events
         os.makedirs(base)
         open(os.path.join(base, 'warp01.gfbanm'), 'wb').write(clip([('warp01_01_add', [track('Tex01_Translate_V', 3, [0.0, 1.0], [0, 99])], [])]))
         open(os.path.join(base, 'pc_machine_l.gfbanm'), 'wb').write(clip([('machine02_com_pc', SCROLL, [])]))
-        open(os.path.join(base, 'town001_door01.gfbanm'), 'wb').write(clip([]))
+        open(os.path.join(base, 'town001_door01.gfbanm'), 'wb').write(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))    # no material table: a bone clip
+        open(os.path.join(base, 'lamp.gfbanm'), 'wb').write(clip([]))    # a material table in which nothing moves
         open(os.path.join(base, 'town001_door01.gfbanmcfg'), 'wb').write(b'x')
-        ambient, event, bone_only = ma.pack_files(t, {'warp01', 'pc_machine', 'town001_door01'}, log.append)
-    assert (ambient, event, bone_only) == (['town001_door01', 'warp01'], ['pc_machine_l'], ['town001_door01'])
-    assert any('1 event clip(s) not played' in x and '1 move no material' in x and '0 not decoded' in x for x in log)
+        ambient, event, bone_only, still = ma.pack_files(t, {'warp01', 'pc_machine', 'town001_door01', 'lamp'}, log.append)
+    assert (ambient, event, bone_only, still) == (['lamp', 'town001_door01', 'warp01'], ['pc_machine_l'], ['town001_door01'], ['lamp'])
+    assert any('1 event clip(s) not played' in x and '1 with no material table' in x and '1 with a material table in which nothing moves' in x
+               and '0 not decoded' in x for x in log)
 
 
 def test_a_pack_file_with_a_broken_material_table_is_named_not_counted_as_a_bone_clip():
@@ -277,9 +279,17 @@ def test_a_pack_file_with_a_broken_material_table_is_named_not_counted_as_a_bone
         base = os.path.join(t, 'bin', 'field', 'model', 'anm')
         os.makedirs(base)
         open(os.path.join(base, 'warp01.gfbanm'), 'wb').write(clip([('warp01_01_add', [track('Tex01_Translate_U', 2, [0.0, 1.0])], [])]))
-        ambient, event, bone_only = ma.pack_files(t, {'warp01'}, log.append)
-    assert (ambient, event, bone_only) == (['warp01'], [], [])
+        ambient, event, bone_only, still = ma.pack_files(t, {'warp01'}, log.append)
+    assert (ambient, event, bone_only, still) == ([], [], [], [])
     assert any('warp01.gfbanm: not decoded' in x for x in log) and any('1 not decoded' in x for x in log)
+
+
+def test_an_unreadable_pack_file_stops_with_its_name():
+    with tempfile.TemporaryDirectory() as t:
+        base = os.path.join(t, 'bin', 'field', 'model', 'anm')
+        os.makedirs(os.path.join(base, 'dirlike.gfbanm'))    # opening a directory as a file fails
+        with pytest.raises(ma.MaterialAnimError, match='dirlike.gfbanm cannot be read'):
+            ma.pack_files(t, set(), lambda x: None)
 
 
 def test_the_importer_finds_a_models_own_file_and_a_kit_models_file_only_in_the_pack_by_its_name():
