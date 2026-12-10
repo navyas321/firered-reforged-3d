@@ -1806,9 +1806,9 @@ def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w,
         # the model's ground is cut along the opening's own shape moved by the ladder's move (exact geometry, gf2glb.cut_outside_squares), the
         # samples whose middle lies in that moved shape are hole samples, and the old place is floor again like any other hole (plan_walk).
         # ONE rule, one fact: the opening a ladder is in is the one run of hole samples that holds a sample in its cell or the eight round it
-        # (area_rules.opening_samples). Two such runs: the ladder is not pairable with an opening, and it is said here.
+        # (area_rules.opening_samples). Two such runs: the ladder's opening is not one fact, and the import stops here by name.
         if len(area_rules.opening_candidates(lads[i]['centre'], sruns, mres_)) > 1:
-            log(f'{mid}: G4 ladder {list(cell)} touches more than one opening of the model: not pairable, no opening moves with it')
+            raise ValueError(f'{mid}: G4 ladder {list(cell)} touches more than one opening of the model: its opening is not one fact')
         run = area_rules.opening_samples(lads[i]['centre'], sruns, mres_)
         left = area_rules.left_its_opening(run, cell, mres_)
         had_opening.append((i, cell, run is not None))

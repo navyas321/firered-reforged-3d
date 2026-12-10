@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import area_rules as a  # noqa: E402
 import gf2glb  # noqa: E402
+import import_letsgo_field as importer  # noqa: E402
 
 TRI = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]
 
@@ -196,7 +197,6 @@ def _made_cave(feet):
 
 
 def test_the_importers_own_path_moves_a_ladder_with_its_opening_in_a_made_cave():
-    importer = pytest.importorskip('import_letsgo_field')
     md, lads = _made_cave([(1.0, 1.0)])
     warps = [((6, 5), 'made_cave_b1f')]
     moves, none = a.ladder_moves(lads, warps)
@@ -214,14 +214,20 @@ def test_the_importers_own_path_moves_a_ladder_with_its_opening_in_a_made_cave()
 
 
 def test_two_ladders_in_one_opening_stop_the_import_by_name_in_a_made_cave():
-    importer = pytest.importorskip('import_letsgo_field')
     md, lads = _made_cave([(1.0, 1.0), (1.0, 1.25)])
     warps = [((6, 5), 'made_cave_b1f'), ((8, 8), 'made_cave_b2f')]
     moves, _ = a.ladder_moves(lads, warps)
     sruns = a.hole_sample_runs(md['holes'], md['res'])
-    try:
+    with pytest.raises(ValueError, match='both stand in one opening'):
         importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': False})
-    except ValueError as e:
-        assert 'both stand in one opening' in str(e)
-    else:
-        raise AssertionError('two ladders in one opening moved')
+
+
+def test_a_ladder_touching_two_openings_stops_the_import_by_name_in_a_made_cave():
+    md, lads = _made_cave([(1.0, 1.0)])
+    md['holes'][5][5] = True   # a second, separate run of hole samples in the eight cells round the ladder's cell
+    warps = [((6, 5), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps)
+    sruns = a.hole_sample_runs(md['holes'], md['res'])
+    assert len(sruns) == 2
+    with pytest.raises(ValueError, match='more than one opening'):
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': False})
