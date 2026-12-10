@@ -217,6 +217,13 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     if let Some(k) = rooms().corrections.iter().find(|k| k.map == map.source && k.at == c).and_then(|k| k.kind.clone()) {
         return CellKind::Kind(k);
     }
+    // FireRed's behaviour names a counter, whatever its metatile looks like: MB_COUNTER (metatile_behaviors.h:91, 0x80) is the cell one talks
+    // across (field_control_avatar.c:432-446 GetInteractedObjectEventScript: on MetatileBehavior_IsCounter, metatile_behavior.c:390-396, it
+    // takes the person one cell beyond). The Saffron gates' long side counters are
+    // metatile 28d of generic_building_2, which the kind table, by its picture, calls a gatehouse wall.
+    if map.behavior(c) == crate::MB_COUNTER {
+        return CellKind::Kind("counter".to_string());
+    }
     let key = metatile(map, c);
     match kinds().by_metatile.get(&key) {
         Some(k) => CellKind::Kind(k.clone()),
@@ -603,6 +610,9 @@ pub struct Plan {
     pub marked: Vec<Cell>,
     /// RC-27: the cells of a pool (Misty's gym): water below the walkways, no floor on them.
     pub water: Vec<Cell>,
+    /// Invisible walls (Koga's maze in the Fuchsia Gym): cells FireRed blocks and draws as floor. The room draws its floor there and
+    /// nothing on it: no piece, no wall; the map's own collision blocks the step (rooms-fuchsia-gym-invisible-walls).
+    pub unseen: Vec<Cell>,
     /// Fixture cells whose metatile has no row in the kind table (FA-5).
     pub missing: Vec<(Cell, u16)>,
     /// Cells of a kind not named yet (FA-11).
@@ -1143,6 +1153,8 @@ pub fn plan(map: &Map) -> Plan {
     let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea" | "pier"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
+    // (Taken before broken_wall and ship_doors below change the floor: neither map has an invisible wall.)
+    out.unseen = out.floor.iter().copied().filter(|&c| name(c) == Some("invisible wall")).collect();
     // 0.17.2 (C5): a way through set in a doorway's frame (the gates of Routes 2 and 22: the frame is three cells wide, its two side cells
     // wall, the way through a notch one cell wide) is a door one cell wide, with its mat on the floor row inside it, one cell wide: as wide
     // as the notch the room draws, never under the wall, never off the door.
@@ -2104,7 +2116,8 @@ mod tests {
                         || p.openings.contains(&c)
                         || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
-                        || (m.terrain_walkable(c) && p.floor.contains(&c));
+                        || (m.terrain_walkable(c) && p.floor.contains(&c))
+                        || p.unseen.contains(&c);
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2609,9 +2622,9 @@ mod tests {
                         assert!(free, "{} {:?}: open but not floor", m.source, c);
                     } else {
                         // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
-                        // a floor cell it draws open is the fault.
+                        // a floor cell it draws open is the fault. An invisible wall (Plan::unseen, Koga's maze) is FireRed's blocked cell drawn as floor, on purpose.
                         let floor_free = p.floor.contains(&c) && on <= 0.5;
-                        assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)), "{} {:?}: blocked but drawn as open floor", m.source, c);
+                        assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)) || p.unseen.contains(&c), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
             }
@@ -2619,7 +2632,7 @@ mod tests {
     }
 
     /// Test 3: every blocked cell of a built room is at least half covered by a piece, a wall or a part of the
-    /// room (the way-out openings, a stairwell).
+    /// room (the way-out openings, a stairwell), but FireRed's own invisible walls (Plan::unseen: Koga's maze, blocked and drawn as floor).
     #[test]
     fn every_blocked_cell_is_at_least_half_covered() {
         let w = world();
@@ -2633,7 +2646,7 @@ mod tests {
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
                         + p.walls.iter().map(|b| b.rect.covers(c)).sum::<f32>()
-                        + if p.openings.contains(&c) || p.water.contains(&c) { 1. } else { 0. };
+                        + if p.openings.contains(&c) || p.water.contains(&c) || p.unseen.contains(&c) { 1. } else { 0. };
                     assert!(covered >= 0.5 - 1e-4, "{} {:?} ({:?}) covered {covered}", m.source, c, cell_kind(m, c));
                 }
             }
@@ -3098,7 +3111,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
@@ -3186,6 +3199,57 @@ mod tests {
             assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
         }
         assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
+    }
+
+    /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
+    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
+    /// wall, or another kind in the Trainer Tower's lobby) are these 83, exactly; and the Saffron gates have no corrections row naming a kind.
+    #[test]
+    fn mb_counter_names_a_counter() {
+        let expected: &[(&str, &[(i32, i32)])] = &[
+            ("CeladonCity_DepartmentStore_1F", &[(3, 8), (9, 8), (3, 9), (9, 9), (3, 10)]),
+            ("CeladonCity_DepartmentStore_2F", &[(2, 7)]),
+            ("CeladonCity_DepartmentStore_3F", &[(8, 8), (12, 8), (8, 9), (12, 9), (8, 10)]),
+            ("CeladonCity_DepartmentStore_4F", &[(7, 12), (7, 13)]),
+            ("Route11_EastEntrance_1F", &[(7, 10)]),
+            ("Route12_NorthEntrance_1F", &[(2, 2), (8, 2), (2, 3), (8, 3), (2, 4), (8, 4), (2, 5), (8, 5), (2, 6), (8, 6), (2, 7), (2, 8), (2, 9), (2, 10)]),
+            ("Route15_WestEntrance_1F", &[(7, 10)]),
+            ("Route16_NorthEntrance_1F", &[(7, 16)]),
+            ("Route18_EastEntrance_1F", &[(7, 10)]),
+            ("Route5_SouthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
+            ("Route6_NorthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
+            ("TrainerTower_Lobby", &[(8, 5), (10, 5), (8, 6), (10, 6), (8, 7), (10, 7), (8, 8), (10, 8)]),
+            ("UndergroundPath_EastEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_NorthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_SouthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+            ("UndergroundPath_WestEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
+        ];
+        let w = world();
+        let mut not_table: Vec<(&str, Vec<(i32, i32)>)> = Vec::new();
+        for m in w.maps.iter().filter(|m| m.indoor) {
+            let mut cells = Vec::new();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if m.behavior(c) != crate::MB_COUNTER || rooms().corrections.iter().any(|k| k.map == m.source && k.at == c && k.kind.is_some()) {
+                        continue;
+                    }
+                    assert_eq!(cell_kind(m, c), CellKind::Kind("counter".to_string()), "{} {c:?}: MB_COUNTER", m.source);
+                    if kinds().by_metatile.get(&metatile(m, c)).map(String::as_str) != Some("counter") {
+                        cells.push((x, z));
+                    }
+                }
+            }
+            if !cells.is_empty() {
+                not_table.push((m.source.as_str(), cells));
+            }
+        }
+        not_table.sort();
+        let expected: Vec<(&str, Vec<(i32, i32)>)> = expected.iter().map(|(m, c)| (*m, c.to_vec())).collect();
+        assert_eq!(not_table, expected, "the MB_COUNTER cells the kind table does not call counter");
+        for gate in ["Route5_SouthEntrance", "Route6_NorthEntrance"] {
+            assert!(!rooms().corrections.iter().any(|k| k.map == gate && k.kind.is_some()), "{gate}: no hand row names a kind");
+        }
     }
 
     #[test]
@@ -3920,6 +3984,28 @@ mod tests {
             let p = plan(m);
             let q = p.pieces.iter().find(|q| q.kind == kind && q.cells == want).unwrap_or_else(|| panic!("{source}: no {kind} on {want:?}"));
             assert_eq!(q.stairs.unwrap().1, side, "{source} {kind} {want:?}");
+        }
+    }
+
+    /// rooms-fuchsia-gym-invisible-walls: Koga's maze (FuchsiaCity_Gym, metatiles 282 and 28a, the kind "invisible wall") blocks every step
+    /// onto it and the room draws nothing there but its floor, as FireRed draws it: the plan's unseen cells are exactly the maze's 54, each
+    /// blocked, each floor, under no piece and no wall box.
+    #[test]
+    fn the_fuchsia_gym_s_maze_blocks_and_draws_nothing_but_floor() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "FuchsiaCity_Gym").unwrap();
+        assert!(built(m), "the Fuchsia Gym is built");
+        let p = plan(m);
+        let maze: Vec<Cell> = (0..m.height() as i32).flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z))).filter(|&c| matches!(metatile(m, c).1, 0x282 | 0x28a)).collect();
+        assert_eq!(maze.len(), 54);
+        let mut unseen = p.unseen.clone();
+        unseen.sort_by_key(|c| (c.1, c.0));
+        assert_eq!(unseen, maze);
+        for &c in &maze {
+            assert!(!m.terrain_walkable(c), "{c:?} blocks the step");
+            assert!(p.floor.contains(&c), "{c:?}: the floor is drawn");
+            assert!(!p.pieces.iter().any(|q| q.cells.contains(&c)), "{c:?}: no piece stands there");
+            assert!(!p.walls.iter().any(|b| b.rect.covers(c) > 0.), "{c:?}: no wall stands there");
         }
     }
 
