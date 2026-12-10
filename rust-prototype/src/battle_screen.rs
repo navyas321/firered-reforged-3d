@@ -2376,7 +2376,7 @@ pub(super) fn chooser_hint(
 ) {
     let open = screen.active && screen.integrated && director.choosing();
     let want = if open {
-        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad))).or_else(|| screen.bag.as_ref().map(|_| bag_help(pad.shows_pad(), &pad)))
+        screen.team.as_ref().map(|team| chooser_help(team, pad.shows_pad(), &pad)).or_else(|| screen.use_next.as_ref().filter(|u| u.answer.is_none()).map(|_| next_help(pad.shows_pad(), &pad))).or_else(|| screen.bag.as_ref().filter(|_| screen.item_move.is_none()).map(|_| bag_help(pad.shows_pad(), &pad)))
     } else {
         None
     };
