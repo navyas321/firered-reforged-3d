@@ -809,8 +809,17 @@ def cut_outside_squares(xz, squares):
     return [[tuple(float(w) for w in ws) for ws in poly] for poly in pieces], True
 
 
+def band_positions(pos, polys, material_names, band, band_ground):
+    """D-1016 (b): a vertex used only by faces of materials `band_ground(name)` accepts moves up by band(x, z); a vertex any other material's face
+    uses stays."""
+    ground_v, other_v = set(), set()
+    for poly in polys:
+        (ground_v if band_ground(material_names[poly['material']] or '') else other_v).update(poly['faces'])
+    return [(x, y + band(x, z), z) if v in ground_v and v not in other_v else (x, y, z) for v, (x, y, z) in enumerate(pos)]
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, band=None, band_ground=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -825,6 +834,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
+    band, band_ground: with both (D-1016, SW-15), a vertex used only by faces of materials `band_ground(name)` accepts (ground, paving, grass, soil
+    pieces) moves further up by band(x, z) (model units: x, z the vertex's own, model units): the blend the height map gets over the last tiles of
+    a map's edge (import_letsgo_field.blend_at), so a piece meets the neighbour at the edge by the same offset as the ground the game draws.
     bend(x, z, y, is_floor_vertex) -> y, floor_face(material, normal y): with thing_lift and is_ground, the parts made only of ground
     materials (a cave's floor and walls) are bent vertex by vertex (model units), never dropped and never moved whole (MC-10).
     collapsed(material, normal y, a, b, c) (bent corners, model units): True for a wall triangle the bend laid flat on the floor, which is
@@ -928,6 +940,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
             pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, y + dy[owner[v]], z) for v, (x, y, z) in enumerate(pos)]
+        if band is not None and band_ground is not None:
+            pos = band_positions(pos, mesh['polys'], [mt['name'] for mt in m['materials']], band, band_ground)
         nrm = []
         for v in cols.get(1, [(0, 1, 0)] * n):
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
