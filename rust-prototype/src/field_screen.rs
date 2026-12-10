@@ -3386,12 +3386,12 @@ pub(super) fn sweet_tint_plain(
 /// Returns whether it started something that ends the frame: a script, a dialogue, a battle, or an error (the block's early returns).
 #[allow(clippy::too_many_arguments)]
 fn step_events(
-    field: &mut ResMut<Field>,
-    simulation: &mut ResMut<Simulation>,
-    session: &mut ResMut<Session>,
+    mut field: &mut ResMut<Field>,
+    mut simulation: &mut ResMut<Simulation>,
+    mut session: &mut ResMut<Session>,
     prefs: &Preferences,
     replay: &Replay,
-    battle: &mut ResMut<super::battle_screen::Screen>,
+    mut battle: &mut ResMut<super::battle_screen::Screen>,
     roamers: &super::roaming::Roamers,
     sound: &mut ResMut<super::sound_device::SoundPlayer>,
     started: bool,
