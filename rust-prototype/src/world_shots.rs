@@ -143,6 +143,16 @@ fn waiting_for(w: &ShotWait) -> Vec<String> {
     v
 }
 
+/// The log line for a change in what a shot waits for, once per change (never once per frame), and none when it waits for nothing; `last` takes the new set.
+fn waiting_line(shot: &str, last: &mut Vec<String>, now: Vec<String>) -> Option<String> {
+    if now == *last {
+        return None;
+    }
+    let line = (!now.is_empty()).then(|| format!("world shots: {shot}: waiting for {}", now.join("; ")));
+    *last = now;
+    line
+}
+
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
 pub(super) const PROBE: Color = Color::srgb(1., 0., 1.);
 
@@ -400,11 +410,9 @@ pub(super) fn drive(
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
     let fade_pending = shot.through && !(fade.count > w.fades && fade.alpha() == 0. && fade.lifted());
-    let drawn = loaded.is(&s.game.map) && !fade_pending;
     // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
     // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
     let people_pending = people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s);
-    let ready = drawn && !view.cut && people_pending == 0 && w.since >= w.wait;
     let file = dir.join(format!("{}.png", shot.name));
     let waiting = waiting_for(&ShotWait {
         map: &s.game.map,
@@ -419,13 +427,12 @@ pub(super) fn drive(
         taken: w.taken,
         saved: super::flat_check::captured(&file),
     });
-    if waiting != w.last_waiting {
-        if !waiting.is_empty() {
-            eprintln!("world shots: {}: waiting for {}", shot.name, waiting.join("; "));
-        }
-        w.last_waiting = waiting;
+    // The picture is asked for exactly when nothing is waited for: `ready` is built from the same reading that is logged.
+    let ready = !w.taken && waiting.is_empty();
+    if let Some(line) = waiting_line(&shot.name, &mut w.last_waiting, waiting) {
+        eprintln!("{line}");
     }
-    if !w.taken && ready {
+    if ready {
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
@@ -445,6 +452,19 @@ mod tests {
 
     fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
         ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
+    #[test]
+    fn a_wait_is_logged_once_per_change() {
+        let mut last = Vec::new();
+        let cut = vec!["the camera cut is not taken".to_string()];
+        let first = waiting_line("g", &mut last, cut.clone());
+        assert_eq!(first.as_deref(), Some("world shots: g: waiting for the camera cut is not taken"));
+        assert_eq!(waiting_line("g", &mut last, cut.clone()), None, "the same wait on the next frame is not said again");
+        assert_eq!(waiting_line("g", &mut last, Vec::new()), None, "nothing waited for says nothing");
+        assert_eq!(last, Vec::<String>::new());
+        assert!(waiting_line("g", &mut last, cut).is_some(), "a wait that comes back is said again");
     }
 
     /// A placed shot names every signal its picture waits on, and nothing once it may be asked for (the capture of 12-10 stood on route15
