@@ -1,0 +1,10 @@
+{
+  "group": "firered_music",
+  "folder": "assets/music",
+  "from": "FireRed",
+  "stages": [
+    "import_music.py",
+    "import_sound.py"
+  ],
+  "recipe": 14
+}

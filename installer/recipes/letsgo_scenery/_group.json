@@ -1,0 +1,12 @@
+{
+  "group": "letsgo_scenery",
+  "folder": "assets/letsgo",
+  "from": "Let's Go",
+  "stages": [
+    "import_letsgo_field.py",
+    "import_letsgo_kit.py",
+    "import_letsgo_battle.py",
+    "import_letsgo_spawns.py"
+  ],
+  "recipe": 46
+}

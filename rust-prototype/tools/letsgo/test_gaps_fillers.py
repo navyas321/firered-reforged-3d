@@ -1,6 +1,6 @@
 """D-716: the gaps report's fillers (tools/world_gaps_report.py `fillers`, the mirror of world_fill.rs `fillers`) give each blocked
-cell nothing covers its kind, in the game's order, on FireRed's real world.json (data/world.json as tools/make_data.ps1 makes it,
-or FIRERED_WORLD_JSON; skipped without it on a builder's PC, a failure in CI).
+cell nothing covers its kind, in the game's order, on FireRed's real world.json (as tools/make_data.ps1 makes it: the folder FR3D_GAME_DATA names,
+else data/; skipped without it on a builder's PC, a failure in CI).
 usage: python test_gaps_fillers.py   (or pytest)
 """
 import os

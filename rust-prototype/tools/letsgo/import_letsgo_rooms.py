@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bntx  # noqa: E402
 import gf2glb  # noqa: E402
 import gfbmdl  # noqa: E402
+import game_data  # noqa: E402
 import piece_tops  # noqa: E402
 import room_cover  # noqa: E402
 import scene_fit  # noqa: E402
@@ -2025,7 +2026,7 @@ class RoomRun:
         # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
         self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
         self.table = load_json(os.path.join(proto, "room-kinds.json"))
-        self.world = {m["source"]: m for m in load_json(os.path.join(proto, "data", "world.json"))["maps"]}
+        self.world = {m["source"]: m for m in load_json(game_data.data_file("world.json", proto))["maps"]}
         self.work = work
         self.dest = os.path.join(out, "rooms")
         os.makedirs(self.dest, exist_ok=True)
