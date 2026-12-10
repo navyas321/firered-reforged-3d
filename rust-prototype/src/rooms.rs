@@ -2928,33 +2928,36 @@ mod tests {
         }
     }
 
-    /// `look-cinnabar-gym-black-gap-under-left-l`: the Cinnabar Gym's long ledge (the one-cell wall column x=21, y 5 to 23, but for its north stub and its low ledge cells, which `drawn_walls` keeps whole) is drawn as one
-    /// centred partition, so the cell's rest needs floor: every cell of that column is in `partition_floor`, and no cell that is open floor,
-    /// a wall drawn whole or a wall with room on one side only is.
+    /// `look-cinnabar-gym-black-gap-under-left-l`: a wall one cell thick with floor on both sides is drawn as ONE partition across the middle of its
+    /// cell (the Cinnabar Gym's long ledge, x=21, when the room is built: rooms.json at 07a1444, the tree batch-1's pictures were made on, builds the
+    /// Gym; the repo's own rooms.json keeps its stand-in), so the rest of the cell needs floor. The premise is made here, not read from a room that may
+    /// be a stand-in: a built room's map (so `thin_walls` is on) with a plan of one wall column of whole cells with floor west and east.
     #[test]
     fn a_wall_drawn_as_one_partition_has_floor_under_the_rest_of_its_cell() {
         let w = world();
-        let m = w.maps.iter().find(|m| m.source == "CinnabarIsland_Gym").unwrap();
-        let p = plan(m);
-        let under = partition_floor(m, &p);
-        // The ledge column: a whole wall cell of x=21 with floor on its west and east (the two runs the ledge parts) and wall on its north
-        // and south (`drawn_walls` centres one partition only there, and only for a whole wall that is not a low ledge: the column's north
-        // stub at (21,5) has floor to its north and is drawn as three edge partitions, a low ledge cell is kept whole).
-        let wall = |c: Cell| p.walls.iter().any(|b| b.rect == Rect::of_cell(c) && b.height != LEDGE);
-        let between: Vec<Cell> = (0..m.height() as i32)
-            .map(|z| Cell(21, z))
-            .filter(|c| wall(*c) && wall(Cell(c.0, c.1 - 1)) && wall(Cell(c.0, c.1 + 1)) && p.floor.contains(&Cell(c.0 - 1, c.1)) && p.floor.contains(&Cell(c.0 + 1, c.1)))
-            .collect();
-        assert!(!between.is_empty(), "the ledge has cells between two runs of floor");
-        for c in &between {
-            let here: Vec<(WallBox, bool)> = drawn_walls(m, &p).into_iter().filter(|d| d.rect.lo[0] >= c.0 as f32 - 0.51 && d.rect.hi[0] <= c.0 as f32 + 0.51 && d.rect.lo[1] >= c.1 as f32 - 0.51 && d.rect.hi[1] <= c.1 as f32 + 0.51).map(|d| (d.clone(), d.height == LEDGE)).collect();
-            let pieces: Vec<(String, Class)> = p.pieces.iter().filter(|q| q.cells.contains(c) || q.rect.covers(*c) > 0.5).map(|q| (q.kind.clone(), q.class)).collect();
-            assert!(under.contains(c), "{c:?}: the ledge's cell has floor under its partition; drawn there {here:?}; pieces {pieces:?}");
+        let m = *built_maps(&w).iter().find(|m| m.width() >= 8 && m.height() >= 9).expect("a built room with room for the column");
+        assert!(thin_walls(m), "the premise: the room's walls are drawn as partitions");
+        let wall = |c: Cell| WallBox { rect: Rect::of_cell(c), height: WALL_HIGH };
+        let column: Vec<Cell> = (2..=7).map(|z| Cell(4, z)).collect();
+        let mut p = Plan::default();
+        p.walls = column.iter().copied().map(wall).collect();
+        for z in 2..=7 {
+            p.floor.push(Cell(3, z));
+            p.floor.push(Cell(5, z));
         }
-        for c in &under {
-            assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(*c)), "{c:?}: only a wall cell");
-            assert!(!p.floor.contains(c), "{c:?}: not already floor");
-        }
+        // The column's two ends have room to their north (z=1) or south (z=8): drawn as edge partitions, never as one across the cell.
+        let drawn = drawn_walls(m, &p);
+        let across = |c: Cell| {
+            let inside: Vec<&WallBox> = drawn.iter().filter(|d| d.rect.lo[0] >= c.0 as f32 - 0.51 && d.rect.hi[0] <= c.0 as f32 + 0.51 && d.rect.lo[1] >= c.1 as f32 - 0.51 && d.rect.hi[1] <= c.1 as f32 + 0.51).collect();
+            matches!(inside.as_slice(), [one] if (one.rect.size()[0] - PARTITION).abs() < 0.01 && (one.rect.size()[1] - 1.).abs() < 0.01)
+        };
+        let want: Vec<Cell> = column.iter().copied().filter(|c| across(*c)).collect();
+        assert_eq!(want, (3..=6).map(|z| Cell(4, z)).collect::<Vec<_>>(), "the cells drawn as one partition across the cell: the column but for its two ends");
+        assert_eq!(partition_floor(m, &p), want, "exactly those cells get floor under the rest of the cell");
+        // A cell that is already floor or not a wall is never returned: floor does not double up.
+        p.floor.push(Cell(4, 3));
+        p.walls.retain(|b| b.rect != Rect::of_cell(Cell(4, 3)));
+        assert!(!partition_floor(m, &p).contains(&Cell(4, 3)), "a floor cell is not a wall cell");
     }
 
     /// RC-27: Misty's pool is water, not floor: the water cells of Cerulean's gym (one may surf on them, as FireRed's) are in the
