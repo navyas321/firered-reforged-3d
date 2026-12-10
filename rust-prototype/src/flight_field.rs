@@ -162,6 +162,8 @@ pub(super) struct Cloud;
 const BAND: f32 = 22.;
 /// The grid the bank is laid on: one puff in every `SPACING` cells each way, in each of three layers.
 const SPACING: f32 = 8.;
+/// How far, as a fraction of the band, the drawn number moves a puff up or down from its layer (+-0.15 of the band): the layers stay three layers, not a smear.
+const RISE_JITTER: f32 = 0.3;
 /// What the puffs are made of: the horizontal radius in cells (the ellipsoid is `FLAT` as high as it is wide: a half, which keeps every size and bound an exact number), from the middle of the
 /// footprint outwards: large, medium, small.
 const SIZES: [f32; 3] = [6., 4., 2.5];
@@ -227,7 +229,7 @@ pub(super) fn bank(id: &str, w: f32, h: f32) -> Vec<Puff> {
                 let edge = ((x - w / 2.).abs() / (w / 2.)).max((z - h / 2.).abs() / (h / 2.));
                 let r = size_at(edge).min(w / 2.).min(h / 2.);
                 let ry = r * FLAT;
-                let rise = ((layer as f32 / 2.) + (uy - 0.5) * 0.3).clamp(0., 1.);
+                let rise = ((layer as f32 / 2.) + (uy - 0.5) * RISE_JITTER).clamp(0., 1.);
                 out.push(Puff {
                     centre: Vec3::new(x.clamp(r, w - r), ry + rise * (BAND - 2. * ry), z.clamp(r, h - r)),
                     radii: Vec3::new(r, ry, r),
