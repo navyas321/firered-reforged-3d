@@ -610,12 +610,13 @@ impl Controller {
             .collect();
         candidates.extend(crate::bed_cells(&game.map));
         // Everything `Game::interact_at` answers at is a candidate here too: people, signs, hidden items, and the cells
-        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript): a PC.
+        // whose own tile answers A (field_control_avatar.c GetInteractedMetatileScript, metatile_scripts.rs): a PC, a bookshelf, a television.
+        let by_people_and_events = candidates.clone();
         let here = cell(self.position);
         for dy in -2..=2 {
             for dx in -2..=2 {
                 let q = Cell(here.0 + dx, here.1 + dy);
-                if m.behavior(q) == crate::MB_PC {
+                if crate::metatile_scripts::script(m.behavior(q), NORTH).is_some() {
                     candidates.push(q);
                 }
             }
@@ -638,6 +639,16 @@ impl Controller {
             if delta[0] * forward[0] + delta[1] * forward[1] < 0.45 {
                 continue;
             }
+            // A cell that only its tile answers is answered by the tile's behaviour and the way he faces it, toward it (a PC always; the others with the
+            // story's scripts on: GetInteractedMetatileScript, metatile_scripts.rs); a tile that does not answer for him is not a target.
+            let toward = facing(delta);
+            let tile = !by_people_and_events.contains(&q);
+            if tile {
+                let b = m.behavior(q);
+                if !(b == crate::MB_PC || (game.field_scripts && crate::metatile_scripts::script(b, toward).is_some())) {
+                    continue;
+                }
+            }
             let mut visible = true;
             let mut across_counter = false;
             for i in 1..=20 {
@@ -658,6 +669,9 @@ impl Controller {
                 }
             }
             if visible && (dist <= 1.3 || across_counter) {
+                if tile {
+                    game.facing = toward;
+                }
                 game.interact_at(world, q);
                 return;
             }
