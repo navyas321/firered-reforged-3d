@@ -423,9 +423,10 @@ mod tests {
         assert!(found.iter().any(|f| f.4.is_ok()), "no beat's script was found: the person lookup reads nothing");
         let now = serde_json::to_string_pretty(&result).unwrap();
         let path = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("story-order-result.json");
-        let committed = std::fs::read_to_string(&path).unwrap_or_default().replace("
-", "
-");
+        let committed = match std::fs::read_to_string(&path) {
+            Ok(text) => text.replace("\r\n", "\n"),
+            Err(e) => panic!("story-order-result.json cannot be read ({e}). Create it with exactly this:\n{now}"),
+        };
         assert!(
             committed.trim_end() == now.trim_end(),
             "story-order-result.json is not what FireRed's scripts give now (a beat is newly not checked, out of order, or needs something else). Replace the file with exactly this:
