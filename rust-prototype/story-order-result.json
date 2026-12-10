@@ -9,9 +9,9 @@
   {
     "beat": "Oak's POKéDEX",
     "map": "lab",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "ProfOak",
-    "why": "set by this beat's own script"
+    "why": "set by this beat's own script; set by this beat's own script, on a branch not proven taken; the other branches: a setter that is no beat's script; no script sets it; a setter that is no beat's script"
   },
   {
     "beat": "DAISY's TOWN MAP",
@@ -44,9 +44,9 @@
   {
     "beat": "BILL asks for help and steps into the machine",
     "map": "route25_sea_cottage",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Bill",
-    "why": "a branch that does something needs no state"
+    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: only the beat \"The cell separator runs\" sets it; a result whose command is not read"
   },
   {
     "beat": "The cell separator runs",
@@ -58,16 +58,16 @@
   {
     "beat": "BILL's S.S. TICKET",
     "map": "route25_sea_cottage",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Bill",
-    "why": "set by the beat \"The cell separator runs\""
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read"
   },
   {
     "beat": "BILL's LINKING CORD",
     "map": "route25_sea_cottage",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Bill",
-    "why": "set by the beat \"The cell separator runs\""
+    "why": "set by the beat \"The cell separator runs\"; a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read"
   },
   {
     "beat": "The Rocket behind the robbed house and TM28",
@@ -331,16 +331,16 @@
   {
     "beat": "The two ELECTRODE",
     "map": "power_plant",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Electrode1",
-    "why": "a branch that does something needs no state"
+    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read; a result whose command is not read"
   },
   {
     "beat": "The two ELECTRODE",
     "map": "power_plant",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Electrode2",
-    "why": "a branch that does something needs no state"
+    "why": "a branch that does something needs no state, on a branch not proven taken; the other branches: a result whose command is not read; a result whose command is not read"
   },
   {
     "beat": "ZAPDOS at level 50",
@@ -499,9 +499,9 @@
   {
     "beat": "OAK's lab after the credits: the POKeDEX upgraded",
     "map": "lab",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "ProfOak",
-    "why": "set by the beat \"Oak's POKéDEX\""
+    "why": "set by the beat \"Oak's POKéDEX\"; set by the beat \"Oak's POKéDEX\", on a branch not proven taken; the other branches: a setter that is no beat's script; no script sets it; a setter that is no beat's script"
   },
   {
     "beat": "The ferry from Vermilion City to One Island after the League",
@@ -527,9 +527,9 @@
   {
     "beat": "The RAINBOW PASS from CELIO",
     "map": "one_island_center",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Celio",
-    "why": "set by the beat \"The Ruby Path's RUBY\""
+    "why": "set by the beat \"The Ruby Path's RUBY\", on a branch not proven taken; the other branches: a setter that is no beat's script; a special's result (specialvar)"
   },
   {
     "beat": "The ferry from One Island to Four Island",
@@ -583,9 +583,9 @@
   {
     "beat": "The Water Labyrinth's EGG",
     "map": "water_labyrinth",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "EggGentleman",
-    "why": "set by this beat's own script"
+    "why": "set by this beat's own script, on a branch not proven taken; the other branches: a special's result (specialvar)"
   },
   {
     "beat": "The ferry from Five Island to Seven Island",
@@ -604,9 +604,9 @@
   {
     "beat": "The SAPPHIRE handed to CELIO",
     "map": "one_island_center",
-    "result": "in order",
+    "result": "in order on a branch not proven taken",
     "who": "Celio",
-    "why": "set by the beat \"The Ruby Path's RUBY\""
+    "why": "set by the beat \"The Ruby Path's RUBY\", on a branch not proven taken; the other branches: a setter that is no beat's script; a special's result (specialvar)"
   },
   {
     "beat": "The ferry from One Island to Vermilion City after CELIO",
