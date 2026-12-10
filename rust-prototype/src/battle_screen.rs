@@ -3815,6 +3815,31 @@ mod tests {
         assert_eq!(s.state.party[1].pp, [7, 14, 15, 0]);
     }
 
+    /// Owner/play-test 12-10: a move button showed "PP 40/20" (GROWTH: FireRed 40, Modern 20). The three tables a move's PP is read from (the
+    /// game's `core::Data`, the battle screen's `battle::Data`, the engine's own `BattleData`) must give every move the same number under each
+    /// rule set, so a PP written from one and shown from another cannot differ.
+    #[test]
+    fn every_move_has_the_same_pp_in_the_games_three_tables_under_each_rules_set() {
+        let mut s = session(None);
+        let mut differ = Vec::new();
+        for modern in [false, true] {
+            s.data.use_modern_numbers(modern);
+            let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().unwrap() } else { firered_native_prototype::battle::Data::source() };
+            firered_native_prototype::engine::set_modern(modern);
+            let engine = firered_native_prototype::engine::active().expect("the engine's data");
+            for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE") {
+                let Some(core) = s.data.moves.get(id).map(|m| m.pp) else { continue };
+                let screen = screen_data.move_data(name).map(|m| m.pp);
+                let eng = firered_native_prototype::engine::move_of(engine, name).ok().map(|m| m.pp);
+                if screen.is_some_and(|p| p != core) || eng.is_some_and(|p| p != core) {
+                    differ.push(format!("{name} modern {modern}: game {core}, screen {screen:?}, engine {eng:?}"));
+                }
+            }
+        }
+        s.data.use_modern_numbers(false);
+        assert!(differ.is_empty(), "{} moves differ: {differ:#?}", differ.len());
+    }
+
     /// E-2 (D-308 point 2): with MODERN BATTLES on, a battle is Modern's whole: its data's numbers and types, every
     /// rule switch, and the team's stats from Modern's base stats; off again, all FireRed's, the HP keeping the damage.
     #[test]
