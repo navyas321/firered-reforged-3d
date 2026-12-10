@@ -742,7 +742,7 @@ impl Field {
     pub(super) fn item_pc_active(&self) -> bool {
         self.item_pc.is_some()
     }
-    /// What the item storage says is printed at once (`item_pc::Phase::prints_at_once`, with the item_pc.c lines): the quantity question and every list's
+    /// What the item storage says is printed at once (`item_pc::Phase::prints_at_once`, with the item_pc.c lines): the quantity question, the "Withdrew X" and "no more room" lines and every list's
     /// line but the top menu's "What would you like to do?", which is typed at TEXT SPEED.
     pub(super) fn item_pc_at_once(&self) -> bool {
         self.item_pc.as_ref().is_some_and(|f| f.phase.prints_at_once())
