@@ -1190,14 +1190,20 @@ pub(super) fn side_view(subject: Body, toward: Vec3, others: &[Body], cards: Opt
     best.0
 }
 
-/// RED's height on the stage, metres (his head is 1.15 above his feet, presentation.rs).
-const RED_HEIGHT: f32 = 1.2;
+/// How far above his feet RED's head stands on the stage, metres (presentation.rs).
+const RED_HEAD: f32 = 1.15;
+/// RED's height for the shots: the one rule every person's is (`trainer_height`, his head and the top of it), so the main view, the arc's
+/// people and the tests measure the same RED. `fits` measures a subject's width by `half_width(height)`, wider than his body's PERSON_RADIUS:
+/// the main view keeps a little more than his body whole.
+fn red_height() -> f32 {
+    trainer_height(Some(RED_HEAD))
+}
 
 /// What the main view must keep whole: every Pokemon on the stage, and RED standing behind his own (D-1051: RED is in view for the whole of every
 /// battle, wild or trainer's, as in Let's Go).
 pub(super) fn main_subjects(layout: Layout) -> Vec<(Vec3, f32)> {
     let mut subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
-    subjects.push((layout.person(0), RED_HEIGHT));
+    subjects.push((layout.person(0), red_height()));
     subjects
 }
 
@@ -1438,7 +1444,8 @@ fn least_clear(home: Vec3, aim: Vec3, from: f32, subjects: &[(Vec3, f32)], red: 
 /// The table of the arc (BC-3, BC-4) for the battlers `subjects` (feet, height) and the standing `people` (RED first, then the foe's): at
 /// every sample the wide view is backed away until every battler stands whole inside the safe zone (and, in a double, below the cards);
 /// the arc ends before the first sample at which a person or another battler stands between the eye and a battler's body, or the foe's
-/// person has his head under a card.
+/// person has his head under a card. D-1051: it starts where RED (the first of `people`) is whole in the picture and clear of the battlers
+/// (`red_clear`), turned along the arc first and backed away as little as he needs; every place of it keeps him so.
 pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body], cards: Option<&CardColumns>) -> ArcTable {
     let range = arc_range(layout);
     let aim = layout.aim();
@@ -1494,8 +1501,13 @@ pub(super) fn arc_table(layout: Layout, subjects: &[(Vec3, f32)], people: &[Body
                     None => (m.0, m.2),
                 })
                 .collect();
-            let n0 = backed.iter().enumerate().position(|(n, m)| m.0 && n as f32 * battle_camera::ARC_STEP <= room).unwrap_or(0);
-            (n0, backed[n0..].to_vec())
+            // With no such place the arc starts at home (BC-30: home is the wide view whatever the arc's rules say; a place past home must be good
+            // and within the room, and none is): `backed[0]` is home backed away as RED needs, and its `good` flag is what `far_end` below reads, so
+            // an arc that is not good at home is empty and the eye stands at home.
+            match backed.iter().enumerate().position(|(n, m)| m.0 && n as f32 * battle_camera::ARC_STEP <= room) {
+                Some(n0) => (n0, backed[n0..].to_vec()),
+                None => (0, backed),
+            }
         }
     };
     let near = near_n as f32 * battle_camera::ARC_STEP;
@@ -2682,13 +2694,14 @@ mod tests {
     fn red_stays_whole_in_the_main_view_of_a_single_and_a_double_battle() {
         for layout in [Layout::SINGLE, Layout { double: true, pair: false, frame: Frame::STAGE }, Layout { double: true, pair: true, frame: Frame::STAGE }] {
             let subjects = main_subjects(layout);
-            assert_eq!(subjects.last().copied(), Some((layout.person(0), RED_HEIGHT)), "RED is a subject of the main view");
+            assert_eq!(subjects.last().copied(), Some((layout.person(0), red_height())), "RED is a subject of the main view");
             let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
             let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
             let (feet, height) = *subjects.last().unwrap();
             let (top, bottom) = screen_span(eye, look, feet, height).expect("RED is in front of the camera");
             let (x0, x1) = screen_across(eye, look, feet, height).expect("RED is in front of the camera");
-            assert!(top >= SAFE_TOP && bottom <= safe_bottom(), "{layout:?}: RED spans {top:.3}..{bottom:.3} of the screen's height");
+            let line = cards.as_ref().map_or(SAFE_TOP, |c| c.top_for(x0, x1));
+            assert!(top >= line && bottom <= safe_bottom(), "{layout:?}: RED spans {top:.3}..{bottom:.3} of the screen's height, the cards' line {line:.3}");
             assert!(x0 >= 0. && x1 <= 1., "{layout:?}: RED spans {x0:.3}..{x1:.3} across the screen");
         }
     }
@@ -2790,7 +2803,7 @@ mod tests {
         for (name, layout, heights, people_n) in cases {
             let cards = layout.double.then_some(cards);
             let subjects: Vec<(Vec3, f32)> = heights.iter().enumerate().map(|(b, h)| (layout.battler(b), *h)).collect();
-            let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [1.7, 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
+            let people: Vec<Body> = (0..people_n).map(|i| Body::new(layout.person(i), [red_height(), 1.7, 1.9][i], Some(PERSON_RADIUS))).collect();
             let red = &people[0];
             let table = arc_table(layout, &subjects, &people, cards.as_ref());
             let what = format!("{name} {heights:?} people {people_n}: near {} far {} dist {:?}", table.near, table.far, table.dist);
