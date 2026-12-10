@@ -915,20 +915,21 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
 # when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
 function Get-PreflightBuilds {
-    $assetsDir = Get-AssetsDir
     # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
     $buildExe = ''; $why = ''
     try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
-    $own = [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = $assetsDir; who = 'the build'; why = $why }
-    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @($own) }
-    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; $own.who = "the round's build"; return @($own) }
+    # The assets folder is asked for only where a game is played on this build (Get-AssetsDir stops by name without -Assets): a command that
+    # plays no game (a cargo-test or foot-slide check, a round with -NoLegs or no -Exe) never reads assets and is not refused for lacking them.
+    $make = { param([string]$who) [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = (Get-AssetsDir); who = $who; why = $why } }
+    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @(& $make 'the build') }
+    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; return @(& $make "the round's build") }
     if ($Check -or $Prove) {
         $route = @(Get-Route)
         $f = $null
         $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
         $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
-        if ($Prove -and $f -and -not $checks.Count) { $own.who = "the proof of $Id"; return @($own) }
-        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @($own) }
+        if ($Prove -and $f -and -not $checks.Count) { return @(& $make "the proof of $Id") }
+        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @(& $make 'the build') }
     }
     return @()
 }
@@ -1030,7 +1031,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $timeout = if ($rec.PSObject.Properties['replay_timeout_seconds'] -and $rec.replay_timeout_seconds) { [int]$rec.replay_timeout_seconds } else { 0 }
             $jobs += (New-Job @{ kind = 'prove'; leg = $rec.leg; record = $rec.id; name = "prove-$($rec.id)"; run_id = "prove-$($rec.id)"; start_state = $start; after = $after
                 end = $rr.end; start_made = [bool]$rec.start_made; next_beat = "$($rec.next_beat)"; probe_seconds = $timeout; wait_file = $w.FullName
-                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { $script:AssetsDir }) })
+                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { Get-AssetsDir }) })
         }
     }
     # 2. A probe: a game stopped on purpose, one place.
@@ -1542,9 +1543,11 @@ function Invoke-Round {
     $route = Get-Route
     Invoke-Init
     $script:ProbeRound = [bool]$Probe
-    $script:AssetsDir = Get-AssetsDir
     $script:RoundExe = $null
     try { $script:RoundExe = Get-ExePath } catch { }
+    # Legs are played only with an exe and without -NoLegs: a round that plays none (only waiting proofs, which name their own folder or are given
+    # one below) never reads the round's assets and is not refused for lacking them.
+    $script:AssetsDir = if ($NoLegs -or -not $script:RoundExe) { "$Assets" } else { Get-AssetsDir }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
@@ -1790,8 +1793,8 @@ function Invoke-Close {
 # A check's record: the check is played again on the given build; no fault of that signature = fixed.
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
-    $script:AssetsDir = Get-AssetsDir
     $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+    $script:AssetsDir = if ($isTest) { "$Assets" } else { Get-AssetsDir }   # a cargo-test or foot-slide check reads no assets
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
     $ranOn = ''
@@ -2656,8 +2659,8 @@ function Invoke-Check {
     Invoke-Init
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
-    $script:AssetsDir = Get-AssetsDir
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # The assets folder is asked for only by a check that plays the game (below): a cargo-test or foot-slide check reads none.
+    $build = [pscustomobject]@{ exe = ''; assets = ''; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }
@@ -2678,6 +2681,8 @@ function Invoke-Check {
             }
         } else {
             $build.exe = (Get-ExePath)
+            $script:AssetsDir = Get-AssetsDir
+            $build.assets = $script:AssetsDir
             $build.commit = Get-BuildStamp $build.exe
         }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }
