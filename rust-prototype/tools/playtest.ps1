@@ -38,7 +38,7 @@
 #                                verdict is tools\stutter_paired.py's (the after at or below the base), not the smoke's own rule.
 #   -Skip -Leg K08 [-Id BUG-x] -Exe <exe>   makes the state after the leg (piece 4's --make-state) from its start state
 #                                and the route's makes row, and gives it to the legs that start from it (start_made)
-#   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (the four seeds)
+#   -Seed -Leg K13 -State <file> [-After beat] [-Made]   registers a start state for a leg (a seed made elsewhere)
 #   -Seeds [-Only K13,S01]   makes the route file's seeds over a new game (the state-maker) and sets each as its leg's start
 #   -AddRead -File <json>        files faults known from reading (source "read"): a list of {kind, signature, leg, beat,
 #                                map, text, picture}; a later hit merges into them
@@ -108,7 +108,15 @@ $Folders = @('open', 'taken', 'fixed', 'closed')
 $LegSeconds = 840
 $RunTimeout = 1140
 $MaxLegRuns = 12
-$DefaultAssets = Join-Path $FB 'tail-wt\rust-prototype\output-smoke'
+# No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): the old default, tail-wt's output-smoke, has building boxes without a roof height,
+# so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
+function Get-AssetsDir {
+    if (-not $Assets) {
+        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the v0.19.4 install copy, FB\pt1\install-copy-0.19.4\FireRed Reforged 3D, read only, or the import output of the PR that ships new importer data). ' +
+            'There is no default: the old one, tail-wt\rust-prototype\output-smoke, has no roof heights and the game panics at models.rs:1968 on an outdoor map.')
+    }
+    $Assets
+}
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
@@ -316,6 +324,27 @@ function Invoke-Init {
             Set-Prop $row 'start_leg' "$($r.start)"; Set-Prop $row 'after' "$($r.after)"; Set-Prop $row 'end' "$($r.end)"
         }
         $t.rows = $rows
+        # A reached leg whose proofs in the route have changed since its run is not reached any more (tests/readme_facts.rs counts it
+        # stale): it goes back to not-run, keeping its start state, so the next -Round plays it again against the proofs as they are now.
+        foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
+            $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
+            if ($now.Count -ne 1) { throw "init: leg $($r.id) is reached in the table but the route holds it $($now.Count) times (it must be once)" }
+            try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
+            catch {
+                # Its proofs cannot be compared, so it is not known to be reached against the route as it is now: played again, the reason its note.
+                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared; played again"
+                Say "init: leg $($r.id): $why"
+                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'note' $why
+                continue
+            }
+            $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }
+            $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
+            if ($was -ne $is) {
+                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
+                Set-Prop $r 'note' "stale: its proofs changed after its run at $($r.commit); played again"
+                Say "init: leg $($r.id) was reached at $($r.commit) with other proofs than the route's now: back to not-run"
+            }
+        }
         Update-Starts $t
     }
     $t = Read-Table
@@ -690,25 +719,41 @@ function Get-SpikeList($Dir, $Progress) {
     }
     return $list
 }
+# The three shapes of a game log line that name a file or model the game could not find. Get-MissingAssets files ONE `missing-asset` record per
+# path from them (a run goes on, as the runner has always done); Get-ShaderErrors leaves exactly these lines to that record and still stops a run
+# on every OTHER shader or asset error (a file that is there but fails to load or parse, a shader that does not compile).
+$MissingAssetPatterns = @('Path not found:\s*(.+?)\s*$', '(?i)(missing model|model not found|failed to load model)[:\s]+(\S+)', '(?i)\bno model for\s+(\S+)')
+function Test-MissingAssetLine([string]$l) { foreach ($p in $MissingAssetPatterns) { if ($l -match $p) { return $true } }; return $false }
 function Get-MissingAssets([string]$Dir) {
     $p = Join-Path $Dir 'story-smoke-errors.log'
     if (-not (Test-Path -LiteralPath $p)) { return @() }
     $paths = @{}
     foreach ($line in [IO.File]::ReadLines($p)) {
         $l = Get-Plain $line
-        if ($l -match 'Path not found:\s*(.+?)\s*$') {
+        if ($l -match $MissingAssetPatterns[0]) {
             $raw = $Matches[1]
             $rel = $raw
             $i = $raw.ToLowerInvariant().LastIndexOf('\assets\')
             if ($i -ge 0) { $rel = $raw.Substring($i + 8) } else { $j = $raw.ToLowerInvariant().LastIndexOf('/assets/'); if ($j -ge 0) { $rel = $raw.Substring($j + 8) } }
             $paths[($rel -replace '\\', '/')] = $l
-        } elseif ($l -match '(?i)(missing model|model not found|failed to load model)[:\s]+(\S+)') {
+        } elseif ($l -match $MissingAssetPatterns[1]) {
             $paths[('model ' + ($Matches[2] -replace '\\', '/'))] = $l
-        } elseif ($l -match '(?i)\bno model for\s+(\S+)') {
+        } elseif ($l -match $MissingAssetPatterns[2]) {
             $paths[('model ' + ($Matches[1] -replace '\\', '/'))] = $l
         }
     }
     return @($paths.Keys | Sort-Object | ForEach-Object { [pscustomobject]@{ path = $_; line = $paths[$_] } })
+}
+# The lead's levels a run's walker reported in its Train act: story_smoke.rs notes "training on <map>: the lead is level N" in the run's error stream
+# (story-smoke-errors.log) once when the act's first step runs (the level the round began with) and again each time the level rises. In order.
+function Get-TrainLevels([string]$Dir) {
+    $p = Join-Path $Dir 'story-smoke-errors.log'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    $lv = @()
+    foreach ($line in [IO.File]::ReadLines($p)) {
+        if ((Get-Plain $line) -match 'training on \S+: the lead is level (\d+)\s*$') { $lv += [int]$Matches[1] }
+    }
+    return $lv
 }
 function Get-LogTail($Dir, $Result) {
     if ($Result -and $Result.PSObject.Properties['log'] -and @($Result.log).Count) { return @(@($Result.log) | Select-Object -Last 40) }
@@ -726,6 +771,29 @@ function Get-ErrorLogs($Dir) {
 function Get-DeviceLost($Dir) {
     return @(Get-ErrorLogs $Dir | ForEach-Object { Select-String -LiteralPath $_ -Pattern '^\[gpu\] device lost at ' } | ForEach-Object { Get-Oneline $_.Line 200 })
 }
+# The lines in which the game's shader or asset loading failed, from the run's error logs: Bevy's composer says `error: ...` with the shader file and
+# line under it (v0.19.2: `redefinition of srgb_decode`, shaders/letsgo_field.wgsl:201:4, and no Let's Go model was drawn while the leg "played"), an ERROR
+# line of the render, shader or asset code, a shader or pipeline that failed to compile or build. A run whose game log holds one is not a played leg.
+function Get-ShaderErrors($Dir) {
+    $hits = @()
+    foreach ($f in @(Get-ErrorLogs $Dir)) {
+        $lines = @([IO.File]::ReadAllLines($f))
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $l = Get-Plain $lines[$i]
+            if (Test-MissingAssetLine $l) { continue }
+            $ahead = (@($lines[$i..([Math]::Min($i + 3, $lines.Count - 1))] | ForEach-Object { Get-Plain $_ }) -join ' ')
+            if (($l -match '^error:' -and $ahead -match '\.wgsl:\d+:\d+') -or $l -match '(?i)\bERROR\b.*\b(shader|wgsl|naga|pipeline|bevy_render|bevy_shader|bevy_asset)\b' -or $l -match '(?i)(failed to compile|could not compile|shader.*(failed|invalid)|failed to (create|build) .*pipeline)') {
+                $hits += (Get-Oneline $l 200)
+            }
+        }
+    }
+    return @($hits | Select-Object -Unique)
+}
+function New-ShaderFault($Dir, $Hits, [string]$Map, $Cell, [string]$Beat, [string]$Label, [string]$Act) {
+    return [pscustomobject]@{ kind = 'shader-error'; text = "the game's log holds a shader or asset error ($(@($Hits).Count) lines): $($Hits[0])"; map = $Map; cell = $Cell
+        label = $Label; beat = $Beat; act = $Act; picture = ''; state_at = ''; file = $null; line = $null
+        path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = 'shader-error'; log_tail = @($Hits | Select-Object -First 40) }
+}
 # The game's graphics memory lines (gpu_watch.rs memory_line: its own use, its budget, the game instances running), once a minute and at a
 # loss, from the run's error logs: the numbers a device-lost record carries.
 function Get-MemoryLines($Dir) {
@@ -742,7 +810,7 @@ function New-LostFault($Dir, $Lost, [string]$Map, $Cell, [string]$Beat, [string]
 # What one run said, read from its folder alone.
 function Get-RunOutcome($Job) {
     $dir = $Job.dir
-    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beats = @(); ending = $null; extras = @(); leg_cut = $false
+    $o = [ordered]@{ job = $Job; env_fault = $null; result = $null; reached = @(); beat_maps = @{}; beats = @(); ending = $null; extras = @(); leg_cut = $false
                      reached_end = $false; end_state = $null; resume_state = $null; progress = $null; assets = @(); commit = $Job.commit }
     $run = Read-Json (Join-Path $dir 'playtest-run.json')
     if ($null -eq $run) { $o.env_fault = 'the child of this game left no playtest-run.json'; return [pscustomobject]$o }
@@ -758,6 +826,9 @@ function Get-RunOutcome($Job) {
     if ($res) {
         $o.beats = @($res.beats)
         $o.reached = @(@($res.reached) | ForEach-Object { "$($_.beat)" })
+        # The map each beat's picture was taken on: the run's own result lists it with the beat (reached: beat, frame, map). The still of a beat is
+        # listed with that map, not with the map the leg stood on when the round ended.
+        foreach ($rb in @($res.reached)) { if ($rb.beat -and $rb.map) { $o.beat_maps["$($rb.beat)"] = "$($rb.map)" } }
         $o.leg_cut = [bool]$res.leg
         if ($res.commit) { $o.commit = "$($res.commit)" }
     }
@@ -777,6 +848,17 @@ function Get-RunOutcome($Job) {
         $o.ending.log_tail = @($o.ending.log_tail) + @($o.extras | ForEach-Object { "spike: $($_.text)" }) + @($o.assets | ForEach-Object { "missing asset: $($_.line)" })
         $o.extras = @()
         $o.assets = @()
+        return [pscustomobject]$o
+    }
+    # A shader or asset error in the game's own log (v0.19.2: a shader that did not compile drew no Let's Go model, and the legs still reached their beats):
+    # the run is the game's fault with the error lines as its evidence, never a played leg. Its frame spikes and missing assets are no faults of their own here.
+    $broken = @(Get-ShaderErrors $dir)
+    if ($broken.Count) {
+        $o.ending = New-ShaderFault $dir $broken "$(Pick $prog @('map') '')" (Pick $prog @('cell')) "$(Pick $prog @('beat') $beatNow)" "$(Pick $prog @('script_label', 'label') '')" "$(Get-ActWord $prog)"
+        $o.ending.log_tail = @($o.ending.log_tail) + @($o.assets | ForEach-Object { "missing asset: $($_.line)" })
+        $o.extras = @()
+        $o.assets = @()
+        $o.reached_end = $false
         return [pscustomobject]$o
     }
     if (-not $res -and -not $ending.Count -and $msg -match $outside) { $o.env_fault = $msg; return [pscustomobject]$o }
@@ -907,20 +989,21 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
 # when the round picks it (Invoke-Round), so a proof's bad build refuses that proof and not the round's legs.
 function Get-PreflightBuilds {
-    $assetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     # (Not $exe: PowerShell's names are not case-sensitive, and a local $exe would hide the -Exe parameter from Get-ExePath.)
     $buildExe = ''; $why = ''
     try { $buildExe = Get-ExePath } catch { $why = "$($_.Exception.Message)" }
-    $own = [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = $assetsDir; who = 'the build'; why = $why }
-    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @($own) }
-    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; $own.who = "the round's build"; return @($own) }
+    # The assets folder is asked for only where a game is played on this build (Get-AssetsDir stops by name without -Assets): a command that
+    # plays no game and reads no assets (a cargo-test check, a round with -NoLegs or no -Exe) is not refused for lacking them; a foot-slide check measures the made models in assets/models and names the folder.
+    $make = { param([string]$who) [pscustomobject]@{ exe = $buildExe; wt = $Wt; assets = (Get-AssetsDir); who = $who; why = $why } }
+    if ($Preflight -or $Skip -or $Seeds -or $Tour -or $Census) { return @(& $make 'the build') }
+    if ($Round) { if ($NoLegs -or -not $buildExe) { return @() }; return @(& $make "the round's build") }
     if ($Check -or $Prove) {
         $route = @(Get-Route)
         $f = $null
         $ids = if ($Check) { @($Id -split '[,;\s]+' | Where-Object { $_ }) } else { $f = Find-Record $Id; if ($f) { @("$($f.Rec.leg)") } else { @() } }
         $checks = @($route | Where-Object { $_.kind -eq 'check' -and $ids -contains $_.id })
-        if ($Prove -and $f -and -not $checks.Count) { $own.who = "the proof of $Id"; return @($own) }
-        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @($own) }
+        if ($Prove -and $f -and -not $checks.Count) { return @(& $make "the proof of $Id") }
+        if (@($checks | Where-Object { $_.written -and "$(Pick $_.raw @('kind_of_run') 'smoke')" -notin 'cargo-test', 'foot-slide' }).Count) { return @(& $make 'the build') }
     }
     return @()
 }
@@ -1022,7 +1105,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $timeout = if ($rec.PSObject.Properties['replay_timeout_seconds'] -and $rec.replay_timeout_seconds) { [int]$rec.replay_timeout_seconds } else { 0 }
             $jobs += (New-Job @{ kind = 'prove'; leg = $rec.leg; record = $rec.id; name = "prove-$($rec.id)"; run_id = "prove-$($rec.id)"; start_state = $start; after = $after
                 end = $rr.end; start_made = [bool]$rec.start_made; next_beat = "$($rec.next_beat)"; probe_seconds = $timeout; wait_file = $w.FullName
-                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { $script:AssetsDir }) })
+                reached_before = @($wf.reached_seen); pr = "$($wf.pr)"; wt = "$($wf.wt)"; exe = "$($wf.exe)"; assets = $(if ($wf.assets) { "$($wf.assets)" } else { Get-AssetsDir }) })
         }
     }
     # 2. A probe: a game stopped on purpose, one place.
@@ -1193,15 +1276,22 @@ function Save-RunMedia($Oc, [string]$RecId) {
     $beats = @($Oc.beats)
     $map = ''
     if ($Oc.ending -and $Oc.ending.map) { $map = "$($Oc.ending.map)" } elseif ($Oc.progress) { $map = "$(Pick $Oc.progress @('map') '')" }
+    $beatMaps = if ($Oc.PSObject.Properties['beat_maps']) { $Oc.beat_maps } else { @{} }
     $rows = @()
     foreach ($f in $files) {
         $beat = ''
-        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') { $ix = [int]$Matches[1] - 1; if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" } }
+        $at = $map   # the map the picture was taken on: the ending's for the stopped picture and the rest; a beat picture's own below
+        if ($f.Name -match '^story-(\d+)\.(png|jpg)$') {
+            $ix = [int]$Matches[1] - 1
+            if ($ix -ge 0 -and $ix -lt $beats.Count) { $beat = "$($beats[$ix])" }
+            # A beat picture is taken when the beat is reached: the map of that moment is the one the result lists for the beat (none listed: none said).
+            $at = if ($beat -and $beatMaps.ContainsKey($beat)) { "$($beatMaps[$beat])" } else { '' }
+        }
         elseif ($Oc.ending) { $beat = "$($Oc.ending.beat)" }
         $name = "$rid`__$($job.run_id)`__$($f.Name)"
         $to = Join-Path $dest $name
         if (-not (Test-Path -LiteralPath $to)) { Copy-Item -LiteralPath $f.FullName -Destination $to }
-        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $map; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
+        $rows += [ordered]@{ leg = "$($job.leg)"; beat = $beat; map = $at; run = "$($job.run_id)"; record = $RecId; path = $to; at = (Get-NowIso) }
     }
     $m = New-Object System.Threading.Mutex($false, 'Local\fr3d-playtest-media')
     $got = $false
@@ -1434,9 +1524,15 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
         Set-Prop $Row 'resume_progress' $endProg
         $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
+        # A round inside the walker's Train act (its act text is Train(...)) moves by level: the lead's level at the round's end above the one it began
+        # with is progress (the walker trains in grass and adds no beat); a Train round that gained none is the bug, and its record says so.
+        $inTrain = ("$(Get-ActWord $Oc.progress)" -match '^Train\(')
+        $trainLevels = @(Get-TrainLevels $Job.dir)
+        if ($inTrain -and $trainLevels.Count -and $trainLevels[-1] -gt $trainLevels[0]) { $moved = $true }
         if (-not $Oc.reached.Count -and $Job.kind -eq 'leg' -and -not $moved) {
             # A run of the whole clock that added no beat: the chain driver's STUCK. Filed as the design's beat-timeout.
-            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg"; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
+            $timeoutText = if ($inTrain) { "a Train round of $LegSeconds s from ""$($Job.after)"" gained no level (the lead stayed at level $(if ($trainLevels.Count) { $trainLevels[-1] } else { 'unknown: the walker reported none' }))" } else { "a run of $LegSeconds s from ""$($Job.after)"" added no beat of the leg" }
+            $f = [pscustomobject]@{ kind = 'beat-timeout'; text = $timeoutText; map = "$(Pick $Oc.progress @('map') '')"; cell = Pick $Oc.progress @('cell')
                 label = "$(Pick $Oc.progress @('script_label', 'label') '')"; beat = "$(if (@($Oc.beats).Count) { $Oc.beats[0] } else { '' })"; act = (Get-ActWord $Oc.progress); picture = ''; state_at = $copy; file = $null; line = $null
                 path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @(Get-LogTail $Job.dir $Oc.result) }
             $r = Add-Fault $f @{ leg = $Job.leg; commit = $Oc.commit; run_dir = $Job.dir; state_before = $Job.start_state; after = $Job.after; start_made = $Job.start_made; next_beat = '' }
@@ -1534,9 +1630,11 @@ function Invoke-Round {
     $route = Get-Route
     Invoke-Init
     $script:ProbeRound = [bool]$Probe
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
     $script:RoundExe = $null
     try { $script:RoundExe = Get-ExePath } catch { }
+    # Legs are played only with an exe and without -NoLegs: a round that plays none (only waiting proofs, which name their own folder or are given
+    # one below) never reads the round's assets and is not refused for lacking them.
+    $script:AssetsDir = if ($NoLegs -or -not $script:RoundExe) { "$Assets" } else { Get-AssetsDir }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
@@ -1782,8 +1880,9 @@ function Invoke-Close {
 # A check's record: the check is played again on the given build; no fault of that signature = fixed.
 function Invoke-ProveCheck($Found, $Rr) {
     $rec = $Found.Rec
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+    $isTest = ("$(Pick $Rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
+    # A cargo-test check reads no assets; a foot-slide check plays no game but measures the made models in assets/models, so it names the folder too.
+    $script:AssetsDir = if ($isTest -and "$(Pick $Rr.raw @('kind_of_run') 'smoke')" -ne 'foot-slide') { "$Assets" } else { Get-AssetsDir }
     $buildExe = if ($isTest) { '' } else { (Get-ExePath) }
     # No game: the commit it ran on is the worktree's own, clean (as -Check does); a dirty worktree decides nothing.
     $ranOn = ''
@@ -1918,10 +2017,16 @@ function Invoke-Publish {
         $state = switch ("$($r.state)") { 'reached' { 'reached' } 'bug' { 'bug' } 'owes' { 'owes' } default { 'not-run' } }
         $o = [ordered]@{ id = "$($r.id)"; kind = "$($r.kind)"; state = $state }
         $commit = "$($r.commit)"
+        # A check that runs no game (the whole test set, `no-exe`, kind check) names no build: its result (reached, what it owes, the bug it found) is
+        # published with the day it ran and no commit; there is no executable it was run on to name.
+        $noBuild = ($state -ne 'not-run' -and $r.kind -eq 'check' -and $commit -eq 'no-exe')
         if ($state -eq 'not-run') {
             # A row with no result carries no run facts.
             $o['commit'] = $null
             $o['date'] = $null
+        } elseif ($noBuild) {
+            $o['commit'] = $null
+            $o['date'] = Get-PublicDate $r.at
         } else {
             if ($commit -notmatch '^[0-9a-f]{40}$') { throw "-Publish: row $($r.id) is $state and names no commit ($commit)" }
             if ($r.kind -eq 'leg') { $o['made_start'] = [bool]($r.start_made -or ($state -eq 'reached' -and $r.end_made)) }
@@ -1986,7 +2091,8 @@ function Invoke-Seed {
     }
     Say "seed $Leg : $dest after ""$afterBeat"" ($(if ($isMade) { 'made' } else { 'real' }))"
 }
-# Makes the route file's seeds (K13, S01, P01, P09: the legs a made state starts) over a new game and puts each in its leg's start.
+# Makes the route file's seeds (one for every leg from K03 on) over a new game and puts each in its leg's start. A leg that is reached, or
+# whose start is a real one (the end state of the leg before it, start_made false), keeps it: a made start never replaces a real one.
 function Invoke-SeedsCommand {
     $route = Get-Route
     Invoke-Init
@@ -1994,7 +2100,7 @@ function Invoke-SeedsCommand {
     $ids = @(); if ($json.PSObject.Properties['seeds']) { $ids = @($json.seeds | ForEach-Object { "$($_.id)" }) }
     if ($Only) { $ids = @($ids | Where-Object { $Only -contains $_ }) }
     if (-not $ids.Count) { Say 'seeds: the route file has no seeds'; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     New-Item -ItemType Directory -Force -Path $StatesDir | Out-Null
@@ -2003,6 +2109,11 @@ function Invoke-SeedsCommand {
         foreach ($sid in $ids) {
             $rr = $route | Where-Object { $_.id -eq $sid } | Select-Object -First 1
             if (-not $rr) { Say "seed ${sid}: no leg of that id in the route; not made"; continue }
+            $row = @((Read-Table).rows | Where-Object { $_.id -eq $sid })
+            if ($row.Count -and ($row[0].state -eq 'reached' -or ($row[0].start_state -and -not $row[0].start_made))) {
+                Say "seed ${sid}: not made, the leg keeps its $(if ($row[0].state -eq 'reached') { 'reached state' } else { 'real start ' + $row[0].start_state })"
+                continue
+            }
             $out = Join-Path $StatesDir "seed-$sid.json"
             $why = Invoke-StateMaker '' $sid $out "seed-$sid" $build
             if ($why) { Say "seed ${sid}: $why"; continue }
@@ -2115,7 +2226,7 @@ function Get-TourPlanDir([string]$Stamp) { Join-Path (Join-Path $PT 'tour') (Get
 # The tour: make the plan (or read the one that is there), then make the batches that have no result, each in its own process.
 function Invoke-TourCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $planDir = Get-TourPlanDir $stamp
@@ -2216,7 +2327,7 @@ function Invoke-TourBatchChild {
     if (-not $b) { throw "tour: no batch $BatchNo in $PlanDir\plan.json" }
     # Two -Tour starts at once: a batch that already has its result is not made again.
     if (-not @(Get-MissingTourBatches $PlanDir $plan | Where-Object { [int]$_.n -eq $BatchNo }).Count) { Say "tour $($b.name): it has a result already; nothing to do"; return }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $rs = Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1'
@@ -2288,7 +2399,7 @@ function Invoke-TourBatchChild {
 # two seas, F walkable with the game's fall-back ground.
 function Invoke-CensusCommand {
     Invoke-Init
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $exe = Get-ExePath
     $stamp = Get-BuildStamp $exe
     $buildDir = Join-Path $RunsDir $stamp.Substring(0, [Math]::Min(12, $stamp.Length))
@@ -2405,7 +2516,7 @@ function Invoke-WarpCensus($Exe, $Stamp, $BuildDir) {
 function Invoke-SkipCommand {
     if (-not $Leg) { throw '-Skip needs -Leg' }
     $route = Get-Route
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
+    $script:AssetsDir = Get-AssetsDir
     $buildExe = Get-ExePath
     $build = [pscustomobject]@{ exe = $buildExe; assets = $script:AssetsDir; commit = (Get-BuildStamp $buildExe); runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     $hold = Enter-PcLock -Slot heavy -Job "playtest skip $Leg"
@@ -2569,6 +2680,37 @@ function Invoke-OneCheck($Rr, $Build) {
         $okFs = ($over.Count -eq 0)
         return @{ verdict = $(if ($okFs) { "${cid}: reached (no played clip over $bound cm)" } else { "${cid}: BUG $($ids.Count) clip(s) over $bound cm: $($ids -join ', ')" }); record = ($ids -join ','); passed = $okFs; env_fault = $false }
     }
+    if ($kindOfRun -eq 'script-run') {
+        # A script of the repo's own (the check's `script`, with `script_args`) runs into this check's own folder (-Out): exit 0 and the
+        # `makes` file it writes last mean reached; exit 3 is no result; any other exit is one record. Used by C08 (named headless tests)
+        # and C11 (one real Setup run). The script runs in its own powershell.exe -File, which gives each parameter one value: a list is
+        # one comma-joined value (C08's -Tests).
+        $scriptRel = "$(Pick $raw @('script') '')"
+        $makesRel = "$(Pick $raw @('makes') '')"
+        # A script-run check names both: without them the joined path would be the folder itself, which is there, and exit 0 would pass.
+        if (-not $scriptRel -or -not $makesRel) { throw "${cid}: a script-run check needs both script and makes in the route (script '$scriptRel', makes '$makesRel')" }
+        $script = Join-Path $Wt $scriptRel
+        $makes = Join-Path $dir $makesRel
+        if (-not (Test-Path -LiteralPath $script)) { return @{ verdict = "${cid}: NOT A RESULT, the script $script is not in the tree"; record = ''; passed = $false; env_fault = $true } }
+        $extra = @(Pick $raw @('script_args') @())
+        $hold = Enter-PcLock -Slot heavy -Job "playtest $cid script"
+        $logFile = Join-Path $dir 'script.log'
+        try {
+            $ea = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            $null = & powershell.exe -NoProfile -File $script -Out $dir @extra *> $logFile
+            $code = $LASTEXITCODE
+            $ErrorActionPreference = $ea
+        } finally { Exit-PcLock $hold }
+        $text = if (Test-Path -LiteralPath $logFile) { Get-Content -LiteralPath $logFile -Raw } else { '' }
+        if ($code -eq 3) { return @{ verdict = "${cid}: NOT A RESULT, $(Get-Oneline $text 200)"; record = ''; passed = $false; env_fault = $true } }
+        $okRun = ($code -eq 0 -and (Test-Path -LiteralPath $makes))
+        if ($okRun) { return @{ verdict = "${cid}: reached ($(Split-Path $script -Leaf) passed)"; record = ''; passed = $true; env_fault = $false } }
+        $f = New-CheckFault $cid $title $dir "$(Split-Path $script -Leaf) failed (exit $code): $(Get-Oneline $text 300)" $null @() 'script'
+        $f.signature = "check|$cid|script"
+        $f.log_tail = @($text -split "`n" | Select-Object -Last 40 | ForEach-Object { Get-Plain $_ })
+        $id = (Add-Fault $f $ctx).id
+        return @{ verdict = "${cid}: BUG $id"; record = "$id"; passed = $false; env_fault = $false }
+    }
     $mode = "$(Pick $raw @('mode') '')"
     $argList = @(Pick $raw @('arguments') @("--$mode"))
     $saved = @{}
@@ -2583,12 +2725,6 @@ function Invoke-OneCheck($Rr, $Build) {
     # Nothing an earlier run of this check left is read as this run's: its logs go aside first (a run refused before the game starts writes none).
     Move-OldRunLogs $dir @("$mode.log", "$mode-errors.log")
     $assetsForRun = "$($Build.assets)"
-    # A check that is about an install's own files (C18: the owner's bicycle) runs only on the assets it is given (-Assets, an install copy
-    # made from a published Setup), never on the builders' import the runner takes by default.
-    if ([bool](Pick $raw @('needs_assets') $false) -and -not $Assets) {
-        foreach ($k in $saved.Keys) { if ($null -eq $saved[$k]) { Remove-Item -Path ("Env:" + $k) -ErrorAction SilentlyContinue } else { Set-Item -Path ("Env:" + $k) -Value $saved[$k] } }
-        return @{ verdict = "${cid}: NOT A RESULT, this check runs only on an install copy: give -Assets <the copy's folder holding assets>"; record = ''; passed = $false; env_fault = $true }
-    }
     # A paired check (D-824, C13): the build players have (-BaseCi, its worktree -BaseWt) walks the same smoke first, on the same assets,
     # with its own data and its own run-smoke (its shaders); the verdict is the pair's (tools\stutter_paired.py), not the smoke's own rule.
     $paired = [bool](Pick $raw @('paired') $false)
@@ -2654,8 +2790,8 @@ function Invoke-Check {
     Invoke-Init
     $ids = @($Id -split '[,;\s]+' | Where-Object { $_ })
     if (-not $ids.Count) { throw '-Check needs -Id C02 (or C02,C13)' }
-    $script:AssetsDir = if ($Assets) { $Assets } else { $DefaultAssets }
-    $build = [pscustomobject]@{ exe = ''; assets = $script:AssetsDir; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
+    # The assets folder is asked for only by a check that plays the game (below): a cargo-test check reads none (a foot-slide check measures the made models in assets/models: it names the folder).
+    $build = [pscustomobject]@{ exe = ''; assets = ''; commit = ''; runsmoke = (Join-Path $Wt 'rust-prototype\tools\run-smoke.ps1') }
     foreach ($cid in $ids) {
         $rr = $route | Where-Object { $_.id -eq $cid -and $_.kind -eq 'check' } | Select-Object -First 1
         if (-not $rr) { Say "$cid is not a check of the route"; continue }
@@ -2665,7 +2801,7 @@ function Invoke-Check {
             Say "${cid}: not written, it owes: $owed"
             continue
         }
-        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide')
+        $isTest = ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -in 'cargo-test', 'foot-slide', 'script-run')
         if ($isTest) {
             # No game: the commit it ran on is the worktree's own, clean. A dirty worktree is not a result and the row keeps what it had.
             $build.exe = ''
@@ -2674,8 +2810,11 @@ function Invoke-Check {
                 Say "${cid}: NOT A RESULT, $($_.Exception.Message)"
                 continue
             }
+            if ("$(Pick $rr.raw @('kind_of_run') 'smoke')" -eq 'foot-slide') { $script:AssetsDir = Get-AssetsDir; $build.assets = $script:AssetsDir }   # it measures the made models in assets/models
         } else {
             $build.exe = (Get-ExePath)
+            $script:AssetsDir = Get-AssetsDir
+            $build.assets = $script:AssetsDir
             $build.commit = Get-BuildStamp $build.exe
         }
         Use-Table { param($t); $r = Get-Row $t $cid; if ($r) { Set-Prop $r 'state' 'running'; Set-Prop $r 'owner_pid' $PID } }

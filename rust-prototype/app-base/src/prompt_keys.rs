@@ -4,6 +4,6 @@
 //! it out rather than teach it for two things.
 
 /// OK (A) on the keyboard.
-pub(super) const OK: &str = "Space / Enter";
+pub const OK: &str = "Space / Enter";
 /// BACK (B) on the keyboard.
-pub(super) const BACK: &str = "Esc / Shift";
+pub const BACK: &str = "Esc / Shift";

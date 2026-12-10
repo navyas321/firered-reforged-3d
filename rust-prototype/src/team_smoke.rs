@@ -2680,12 +2680,15 @@ pub(super) fn drive(
                 // the ground, and "Gotcha!".
                 use super::battle_director::Ball;
                 let last = director.player.shown.last().cloned().unwrap_or_default();
+                // (The close shot's still waits for the ball's Fall clip to end: the clip starts the ball high above the ground, far above the
+                // shot, and drops it into frame; at its first frame the shot shows bare ground. The frame the first shake begins, the director's
+                // Rock(0) clip after the Fall beat ends, is the ball settled in view.)
                 let stills: [(u32, &str, bool); 6] = [
                     (1, "a-appeared", last.starts_with("Wild ") && director.player.fx.is_none()),
                     (2, "b-menu", fight.demo.as_ref().is_some_and(|d| d.highlight) && fight.bag.is_none() && last.starts_with("What will the")),
                     (4, "c-bag", fight.bag.as_ref().is_some_and(|b| b.pocket == 2 && b.cursors[2] == 0) && fight.demo.is_some()),
                     (8, "d-throw", matches!(director.player.ball, Some(Ball::Flying(k)) if k > 0.4)),
-                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_)))),
+                    (16, "e-close-shot", director.player.view == Some(super::battle_director::View::Ball) && matches!(director.player.ball, Some(Ball::Resting(_))) && matches!(director.player.ball_clip, Some((super::battle_director::BallClip::Rock(0), _)))),
                     (32, "f-gotcha", last.starts_with("Gotcha!")),
                 ];
                 for (bit, name, now) in stills {
@@ -2712,6 +2715,9 @@ pub(super) fn drive(
             let has = |t: &str| lines.iter().any(|l| l.contains(t));
             sm.check("the lesson is a battle: WEEDLE appears, the old man chooses and uses a POKe BALL, it is caught", sm.lesson_battle && has("Wild WEEDLE appeared!") && has("What will the") && has("The old man used") && has("BALL") && has("Gotcha!"), format!("{lines:?}"));
             sm.check("no Pokemon of the player's was sent out in it", !lines.iter().any(|l| l.starts_with("Go! ")), format!("{lines:?}"));
+            let bits = [(1u32, "a-appeared"), (2, "b-menu"), (4, "c-bag"), (8, "d-throw"), (16, "e-close-shot"), (32, "f-gotcha")];
+            let missing: Vec<&str> = bits.iter().filter(|(bit, _)| sm.lesson_stills & bit == 0).map(|(_, n)| *n).collect();
+            sm.check("every still of the lesson was taken", missing.is_empty(), format!("not taken: {missing:?}"));
             sm.check("the battle is over and the lesson is gone from the screen", !fight.active && fight.demo.is_none(), format!("active {}", fight.active));
             // The state the script itself sets: the scene variable (VAR_MAP_SCENE_VIRIDIAN_CITY_OLD_MAN = 2) and the TEACHY TV.
             let persistence::Session { data, state, .. } = &mut *session;
