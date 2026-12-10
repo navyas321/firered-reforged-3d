@@ -2676,7 +2676,7 @@ fn hud(
             // DEPOSIT headers) are printed at once (speed 0), and the amount is in a window of its own, so an arrow that changes it is not a new
             // message either: the printer is given the question alone and the amount is drawn after it. The top menu's own line is typed at TEXT SPEED.
             let (keyed, question, amount) = item_pc_keyed(pages, *i, &body[..said], field.item_pc_amount().as_deref());
-            let mut printed = printer.print(&keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
+            let mut printed = printer.print_message(field.messages, &keyed, *i, &question, dt, if field.item_pc_at_once() { firered_native_prototype::talk::INSTANT_SETTING } else { speed }, new_press, held);
             printed.push_str(&amount);
             with_printed_page(printed, &body, said, box_of_a_line)
         }
@@ -3340,5 +3340,30 @@ mod item_pc_question_tests {
             let printed = printer.print(&pages, 0, &question, FRAME_SECS, INSTANT_SETTING, false, false);
             assert_eq!((printed, amount), (game_question(), amount_text(n)), "amount {n}");
         }
+    }
+}
+
+/// TEXT SPEED: the same pages shown twice in a row are two messages when the field counted two (a repeated message, the same item PC line
+/// twice): the second is printed again from its first letter, not passed on as the first's finished page.
+#[cfg(test)]
+mod message_identity_tests {
+    use firered_native_prototype::talk::{FRAME_SECS, MID_SETTING};
+
+    #[test]
+    fn the_same_pages_under_a_new_message_count_are_printed_again() {
+        let pages = vec!["Hello there, this is a long enough line to print.".to_string()];
+        let mut fresh = crate::field_hud::BoxPrinter::default();
+        fresh.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        let first_frame = fresh.progress().0;
+        let mut printer = crate::field_hud::BoxPrinter::default();
+        for _ in 0..30 {
+            printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        }
+        let before = printer.progress().0;
+        assert!(before > first_frame, "the first message has printed on past its first frame: {before} letters");
+        printer.print_message(1, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert!(printer.progress().0 >= before, "the same message count goes on");
+        printer.print_message(2, &pages, 0, &pages[0], FRAME_SECS, MID_SETTING, false, false);
+        assert_eq!(printer.progress().0, first_frame, "a new message count starts again from the first letter: exactly what a fresh printer shows after one frame");
     }
 }

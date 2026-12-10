@@ -309,6 +309,11 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
+    /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
+    pub(super) messages: u64,
+    /// The item PC's last show was its quantity question (an arrow on it is the same message).
+    item_pc_was_asking: bool,
     /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
@@ -545,6 +550,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            messages: 0,
+            item_pc_was_asking: false,
             easy_chat: None,
             braille_cursor: None,
             braille_reading: None,
@@ -732,6 +739,7 @@ impl Field {
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
         self.item_pc = None;
+        self.item_pc_was_asking = false;
         self.easy_chat = None;
         self.braille_cursor = None;
         self.braille_reading = None;
@@ -3043,7 +3051,14 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
     use firered_native_prototype::item_pc::{Out, SHOWN};
     let Some(flow) = field.item_pc.as_ref() else { return };
     let name = field.name.clone();
-    match flow.out(&session.data, &session.state) {
+    let out = flow.out(&session.data, &session.state);
+    // Each new thing the PC says is a message; an arrow on the quantity question only changes the amount.
+    let asking = matches!(out, Out::Ask { .. });
+    if !(asking && field.item_pc_was_asking) {
+        field.messages += 1;
+    }
+    field.item_pc_was_asking = asking;
+    match out {
         Out::List(l) => {
             let first_line = l.lines.get(l.start.min(l.lines.len().saturating_sub(1))).cloned().unwrap_or_default();
             // The menus stand at the top left as the PC's list does; an item list to its right (item_pc.c's window).
@@ -4791,6 +4806,7 @@ pub(super) fn update(
                         field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
+                        field.messages += 1;
                     }
                     // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame with the text in the braille font (the cells as
                     // braille patterns); the script waits for its button by itself.
@@ -7497,6 +7513,61 @@ mod map_load_tests {
 #[cfg(test)]
 mod sighting_turn_tests {
     use super::*;
+
+    /// TEXT SPEED message identity, through the field's own `item_pc_show`: each new thing the item PC says is one more message (the box's
+    /// printer starts again), the quantity question is one message however often an arrow changes the amount (item_pc.c 973 redraws the amount
+    /// alone), and the line after it is another.
+    #[test]
+    fn the_item_pc_counts_each_thing_it_says_as_a_message_and_an_arrow_as_none() {
+        use firered_native_prototype::core::{Play, Slot, PC_ITEMS_COUNT};
+        use firered_native_prototype::item_pc::{Flow, Phase, Press};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        let potion = session.data.ids["ITEM_POTION"];
+        session.state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        {
+            let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+            assert!(bag.add(&session.data, events, potion, 5));
+        }
+        field.item_pc = Some(Flow::new(true));
+        let count = |field: &Field| field.messages;
+        let start = count(&field);
+        item_pc_show(&mut field, &mut simulation, &session);
+        assert_eq!(count(&field), start + 1, "the top menu is a message");
+        // ITEM STORAGE, DEPOSIT ITEM, the POTION: the quantity is asked.
+        for row in [0, 1, 0] {
+            let flow = field.item_pc.as_mut().unwrap();
+            flow.answer(row, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert!(matches!(field.item_pc.as_ref().unwrap().phase, Phase::Ask { n: 1, .. }), "{:?}", field.item_pc.as_ref().unwrap().phase);
+        let asked = count(&field);
+        assert_eq!(asked, start + 4, "each of the four things said so far is one message, the question the fourth");
+        for press in [Press::Up, Press::Up] {
+            field.item_pc.as_mut().unwrap().ask_press(press, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert_eq!(field.item_pc.as_ref().unwrap().phase.amount(), Some(3), "the arrows changed the amount");
+        assert_eq!(count(&field), asked, "an arrow is no new message");
+    }
 
     /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
     /// rules included (the owner: Modern's turn is the one to keep everywhere).
