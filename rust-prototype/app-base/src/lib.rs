@@ -19,6 +19,7 @@ pub mod motion_probe;
 pub mod name_entry;
 pub mod prompt_keys;
 pub mod story_smoke_boulders;
+pub mod trade_cable;
 pub mod welcome;
 use bevy::prelude::*;
 use firered_native_prototype::{Cell, Game, Input, World};

@@ -49,7 +49,7 @@ mod letsgo_material;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
-mod trade_cable;
+use fr3d_app_base::trade_cable;
 mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
