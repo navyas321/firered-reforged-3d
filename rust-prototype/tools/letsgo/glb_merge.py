@@ -1,7 +1,7 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
 merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
-about its origin by the point's scale); meshes, materials and pictures are written once (pictures shared by their bytes), and
+about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
 
@@ -217,8 +217,9 @@ def merge(sources, path):
             k = pt[3] if len(pt) > 3 else 1.0
             kids = [copy(r) for r in roots if r in keep]
             node = dict(name='fill', translation=[x, y, z], children=kids)
-            if k != 1.0:
-                node['scale'] = [k, k, k]
+            scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
+            if scale != [1.0, 1.0, 1.0]:
+                node['scale'] = scale
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
     out.save(path)

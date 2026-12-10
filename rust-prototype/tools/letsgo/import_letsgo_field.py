@@ -45,7 +45,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
+import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, mips  # noqa: E402
 import stand_in  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
@@ -1306,7 +1306,42 @@ class Models:
         self.field = os.path.join(romfs, 'bin', 'archive', 'field')
         self.work = work
         self.cache = {}
+        self.romfs = romfs
+        self._doors = None
+        self._door_models = {}
+        self._zones = None
         self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
+
+    def door_zone(self, model_name):
+        """The placement zone of an area model (door_panels.zone_models: the zone row that names the model's collision file), read once; None
+        when no zone row names it (road012_2_00, road012_3_00): such a model has no door, and the import log names it."""
+        if self._zones is None:
+            self._zones = door_panels.zone_models(self.romfs)
+        zone = self._zones.get(model_name)
+        if zone is None:
+            print(f"door panels: the area model {model_name} is named by no zone row of placement.gfpak: it has no door", flush=True)
+        return zone
+
+    def door_instances(self, zone):
+        """The door instances Let's Go's placement file sets in a zone (door_panels.instances), read once."""
+        if self._doors is None:
+            self._doors = door_panels.instances(self.romfs)
+        if zone not in self._doors:
+            raise door_panels.DoorPanelError('the zone %s of an area model is in no row of placement.gfpak' % zone)
+        return self._doors[zone]
+
+    def door_instances_of_model(self, model_name):
+        """The door instances of an area model's zone; none for a model no zone row names."""
+        zone = self.door_zone(model_name)
+        return [] if zone is None else self.door_instances(zone)
+
+    def door_model(self, mid, name):
+        """A door model as a file of this map's own in the work folder (a map is made in a process of its own: no file is shared): the glb and
+        where the model's middle stands from its origin."""
+        if (mid, name) not in self._door_models:
+            texdir = os.path.join(self.work, 'tex', 'doors')
+            self._door_models[(mid, name)] = door_panels.export_models(self.romfs, texdir, self.work, [name], prefix=mid + '_')[name]
+        return self._door_models[(mid, name)]
 
     @step_clock.startup('texture export')
     def texdir(self, area):
@@ -1989,6 +2024,119 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
     return report
 
 
+def door_panel_entry(mid, jobs, models, out, log):
+    """find-building-doors-black-holes: the door panels of a map's drawn buildings, as ONE scene of the map (a closed door, laid still on its
+    doorway: the kit's own doors are still too). Let's Go sets each door from its placement file (door_panels): a door belongs to the doorway
+    frame of the building's model whose box holds it, one to one, and stands at its own point in the model's units. THE ONE rule for every
+    map: the maps made here and the released ones (`add_door_panels`) both come through this function.
+    `jobs`: (rec, door, groot, dy, why): the building's model, its drawn door, the transform the building's vertices got on the map (`groot`
+    = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy) or why it is not drawn (`why`).
+    Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
+    the buildings left without a panel)."""
+    by_rec = {}
+    drawn_at = set()
+    for job in jobs:
+        key = (door_key(job[0], job[1]), tuple(job[2]))
+        if key in drawn_at:      # one panel per drawn door: a door given twice at one place would stand doubled
+            raise door_panels.DoorPanelError(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
+        drawn_at.add(key)
+        by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
+    sources = {}
+    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[])
+    for rec, items in by_rec.values():
+        insts = models.door_instances_of_model(rec['name'])
+        centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
+        frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
+        pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre)
+        rep['frames_without'] += [[rec['name'], [round(c, 2) for c in rec['doors'][i]['centre']]] for i in without_instance]
+        rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame]
+        by_frame = dict(pairs)
+        for _, d, groot, dy, why in items:
+            # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
+            fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
+            if fi is None:
+                raise door_panels.DoorPanelError('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
+            if why:
+                rep['not_drawn'].append([rec['name'], list(d['centre']), why])
+                continue
+            if fi not in by_frame:
+                continue
+            inst = insts[by_frame[fi]]
+            door_panels.check_rotation(inst)
+            sk = groot[2]
+            sources.setdefault(models.door_model(mid, inst['model'])['file'], []).append(
+                (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale'])))
+            rep['paired'] += 1
+    path = os.path.join(out, '%s_doors.glb' % mid)
+    log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
+        f"{len(rep['instances_without'])} door instance(s) with no frame, {len(rep['not_drawn'])} not drawn")
+    if not sources:
+        if os.path.exists(path):
+            os.remove(path)
+        return None, rep
+    glb_merge.merge(sorted(sources.items()), path)
+    return dict(path='letsgo/%s' % os.path.basename(path), source="placement.gfpak door instances on the buildings' doorways (find-building-doors-black-holes)",
+                sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
+
+
+def shared_panel_job(meet_jobs, own, keep, mid, entry):
+    """The panel job of an entry whose own door `own` (model record, door) is on a building already placed for another entry: that building's
+    placement (the entry's own door on it). The building was put in `placed_buildings` and `meet_jobs` by the same two statements, so it always has
+    one; if it has none the import stops, naming the entry: a door with no panel is never left silently."""
+    host = next((j for j in meet_jobs if j[1] is own[0] and keep & set(j[0]['keep'])), None)
+    if host is None:
+        raise door_panels.DoorPanelError('%s: the door %s of %s (entry %s) is on a building already placed, but that building has no placement' % (mid, own[1]['node'], own[0]['name'], list(entry['at'])))
+    return (host[0], own[0], entry, own[1])
+
+
+def panel_jobs(placed):
+    """door_panel_entry's jobs for the buildings of a map made here: `placed` = (pl, rec, entry, door) of each building drawn (and, for a
+    building drawn once for several entries, the entry's own door on it)."""
+    jobs = []
+    for pl, rec, e, d in placed:
+        k = pl['scale']
+        sk = SCALE * k
+        ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
+        why = 'its building is scaled along one axis' if (pl.get('axis') or (1.0, 1.0)) != (1.0, 1.0) else None
+        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why))
+    return jobs
+
+
+# The released importer's own numbers (tools/letsgo_released: PALLET, and each map's model in area02): the root every released map is made at.
+RELEASED_ROOT = (-8.86, 0.09, 0.01)
+RELEASED_MODEL = {'pallet': 'town001_00', 'route1': 'road001_00'}
+
+
+def add_door_panels(out, mid, models, root, area, name, log=print):
+    """The doors of a map the released importer made (tools/letsgo_released: Pallet Town and Route 1, kept byte for byte): its buildings were
+    moved by the fit (scenery.json fit.doors: the entry tile, the side it opens to and the move in cells of the building whose door
+    opens there) and are not lifted (no FireRed ground): a door's frame is the model's own whose face, moved, lies on the entry's face, and its
+    transform is the model's root plus that move. The scene is written by door_panel_entry, as for every map. A map whose ground is lifted
+    (Route 1) with a door instance stops, naming it."""
+    mpath = os.path.join(out, 'scenery.json')
+    manifest = json.load(open(mpath, encoding='utf-8'))
+    entry = manifest[mid]
+    if any(e.get('doors') for e in entry['scenes']):
+        raise door_panels.DoorPanelError(f"{mid}: the manifest already holds a door scene for this map (the released importer starts its manifest empty "
+                                         "on every run, so a second door scene means this step ran twice and would double the panels)")
+    rec = models.get(area, name, (root[0], root[1], SCALE))
+    jobs = []
+    for fd in entry['fit']['doors']:
+        want = world_fit.tile_face(fd['tile'], fd['opening'])
+        match = [d for d in rec['doors'] if d['opening'] == fd['opening']
+                 and [round(w - a, 3) for a, w in zip(world_fit.door_face(d), want)] == fd['move']]
+        if len(match) != 1:
+            raise door_panels.DoorPanelError('%s: the door at %s opening %s is on %d doorway frame(s) of %s' % (mid, fd['tile'], fd['opening'], len(match), name))
+        jobs.append((rec, match[0], (rec['root'][0] + fd['move'][0], rec['root'][1] + fd['move'][1], SCALE), 0.0, None))
+    if entry.get('ground') and models.door_instances_of_model(name):
+        raise door_panels.DoorPanelError('%s: its ground is lifted and its zone holds doors: their height is not the model\'s' % mid)
+    scene, rep = door_panel_entry(mid, jobs, models, out, log)
+    if scene:
+        entry['scenes'].append(scene)
+    entry['fit']['door_panels'] = rep
+    json.dump(manifest, open(mpath, 'w'), indent=1)
+
+
 def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, listed):
     """MC-3 and G4 (D-890): each ladder of `lads` is moved onto its warp cell (`moves`); a ladder that was set in an opening of the model's ground takes the
     opening with it (the one rule: area_rules.opening_samples), the old place is floor again; every ladder that was in an opening is in one after, or is
@@ -2329,6 +2477,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     footprints = dict(buildings=[], clusters=[], hidden=[])
     area_rules.STRICT_PLACED = map_generation(mid) >= 4
@@ -2343,6 +2492,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             theirs = building_of(models, *own)
             if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
                 log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                shared_panel_jobs.append(shared_panel_job(meet_jobs, own, theirs, mid, e))
                 report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
                                                 shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
                 continue
@@ -2966,6 +3116,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     elif os.path.exists(fills_path):
         os.remove(fills_path)
     clock.mark('fill_meshes')
+    # find-building-doors-black-holes: the doors' panels, one more scene of the map.
+    panel_scene, report['door_panels'] = door_panel_entry(mid, panel_jobs(meet_jobs + shared_panel_jobs), models, out, log)
+    if panel_scene:
+        entries_out.append(panel_scene)
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
     # off it); a cell whose fill was dropped, or that has none, keeps its cover and the game's own filler stands on it.
     for f in heights['fill']:
@@ -3661,6 +3815,8 @@ def hand_over_doors(romfs, work, log=print):
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
+    # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
+    door_panels.export_textures(romfs, os.path.join(work, 'tex', 'doors'))
     if only is None:
         # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
         # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
@@ -3711,6 +3867,10 @@ def main(romfs, out, work, only=None, log=print):
             # the released importer wrote.
             for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
                 add_roof_heights(out, mid)
+            # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
+            released_models = Models(romfs, work)
+            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                add_door_panels(out, mid, released_models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], log=lambda *a: print(*a, flush=True))
             # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
             # entries kept the released bytes' hashes).
             for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
