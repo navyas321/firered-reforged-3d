@@ -25,6 +25,7 @@ pub(super) struct Replay {
     talk_stage: u8,
     wait: u32,
     frames: u32,
+    clock: super::smoke_clock::Frames,
     moves: usize,
     dialogues: usize,
     free_mode: bool,
@@ -61,6 +62,7 @@ impl Replay {
             talk_stage: 0,
             wait: 0,
             frames: 0,
+            clock: Default::default(),
             moves: 0,
             dialogues: 0,
             free_mode,
@@ -139,12 +141,21 @@ pub(super) fn replay(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mut exit: MessageWriter<AppExit>,
     fade: Res<super::fade::Fade>,
+    server: Option<Res<AssetServer>>,
+    residency: Option<Res<super::models::SceneResidency>>,
+    roots: Query<&SceneRoot>,
+    people: Query<&super::models::Character>,
 ) {
     if !r.enabled {
         return;
     }
-    r.frames += 1;
     keys.reset_all();
+    // The frame bounds below count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
+    let loading = super::smoke_clock::pending(server.as_deref(), residency.as_deref(), &roots, &people);
+    if r.closing.is_none() && !r.clock.counts(loading, "scene files and people") {
+        return;
+    }
+    r.frames = r.clock.counted;
     // After a timeout: the result is written; close once the picture of the screen is saved.
     if let Some(left) = r.closing {
         if left == 0 {

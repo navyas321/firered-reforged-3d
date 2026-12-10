@@ -50,7 +50,7 @@ def constants():
     out = [v['itemId'] for k, v in sorted(items.items(), key=lambda kv: int(kv[0])) if v['itemId'] != 'ITEM_NONE']
     declared = re.compile(r'^pub const [A-Z0-9_]+: &str = "(ITEM_[A-Z0-9_]+)";', re.M)
     added = declared.findall(open(os.path.join(ROOT, 'src', 'mega.rs'), encoding='utf-8').read())
-    forms = json.load(open(os.path.join(ROOT, 'data', 'modern.json'), encoding='utf-8'))['mega_forms']
+    forms = json.load(open(game_data.data_file('modern.json', ROOT), encoding='utf-8'))['mega_forms']
     added += sorted({f['stone'] for f in forms.values()})
     added += declared.findall(open(os.path.join(ROOT, 'src', 'added_items.rs'), encoding='utf-8').read())
     for c in added:

@@ -5,6 +5,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'letsgo'))
+import game_data  # noqa: E402
 import import_modern as im
 
 MOVES = """export const Moves = {
@@ -280,7 +282,7 @@ def test_firered_s_fairy_moves_are_fairy_under_modern():
     assert out['MOVE_CURSE']['accuracy'] is None
     assert im.untyped(out) == ([] if fairy != -1 else ['MOVE_CHARM'])
     # The whole generated table, when there is one: all thirteen FAIRY rows are named (three FireRed, ten added).
-    table = pathlib.Path(__file__).resolve().parent.parent / 'data' / 'modern.json'
+    table = pathlib.Path(game_data.data_file('modern.json', pathlib.Path(__file__).resolve().parent.parent))
     if table.exists() and 'Fairy' not in im.TYPES:
         import json
         t = json.loads(table.read_text(encoding='utf-8'))
