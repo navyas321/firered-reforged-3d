@@ -247,12 +247,17 @@ pub fn player_icon(world: &World, map_id: &str, position: (i32, i32), escape: Op
         _ => (here.region_section.clone(), position.0, position.1, here.width(), here.height()),
     };
     let [bx, by, bw, bh] = *town.boxes.get(&section).ok_or_else(|| format!("section {section} has no box in sMapSectionDimensions"))?;
-    // The C divides by width / box width with unsigned integers: a zero divisor is 1, and a position past the box is kept at its last cell.
-    let scale = |pos: i32, size: usize, cells: i32| -> i32 {
-        let divisor = (size as i32 / cells).max(1);
-        (pos / divisor).min(cells - 1)
-    };
-    Ok((section, (bx + scale(x, width, bw), by + scale(y, height, bh))))
+    if bw <= 0 || bh <= 0 {
+        return Err(format!("section {section} has a box of {bw} by {bh} cells in sMapSectionDimensions (the decomp would divide by zero)"));
+    }
+    Ok((section, (bx + scale_into_box(x, width, bw), by + scale_into_box(y, height, bh))))
+}
+
+/// region_map.c 3157-3170 for one axis: `pos` and `size` are the map's (u16 and the layout's), `cells` the box's. The C divides `size / cells`
+/// (a zero quotient becomes 1), divides the position by it and keeps it inside the box. The position is a u16 there: a negative one wraps.
+fn scale_into_box(pos: i32, size: usize, cells: i32) -> i32 {
+    let divisor = (size as i32 / cells).max(1);
+    (i32::from(pos as u16) / divisor).min(cells - 1)
 }
 
 /// A on `section` of the FLY map: the heal location's cell where the player lands, or why not. Nothing about the party or the
@@ -688,6 +693,51 @@ mod tests {
         assert_eq!(seen, vec![SWITCH_CELL, CANCEL_CELL, SWITCH_CELL, CANCEL_CELL], "no icon on a page the player is not on");
     }
 
+    /// Every map type takes its icon from the map the C names: an underground or unknown map and any indoor room from the escape warp, a secret base
+    /// and a MAPSEC_SPECIAL_AREA room from the dynamic warp, each placed in the box of that map's town; and each is a named error without its warp.
+    #[test]
+    fn each_map_type_places_the_icon_from_the_warp_the_c_reads() {
+        let (world, t) = real();
+        let (pallet, other) = (("pallet".to_string(), Cell(6, 8)), ("viridian".to_string(), Cell(1, 1)));
+        let want_pallet = ("MAPSEC_PALLET_TOWN".to_string(), (4, 11));
+        let mut seen = std::collections::BTreeSet::new();
+        for m in &world.maps {
+            let ty = m.map_type.as_str();
+            let special = m.region_section == "MAPSEC_SPECIAL_AREA";
+            let by_dynamic = ty == "MAP_TYPE_SECRET_BASE" || (ty == "MAP_TYPE_INDOOR" && special);
+            let by_escape = matches!(ty, "MAP_TYPE_UNDERGROUND" | "MAP_TYPE_UNKNOWN") || (ty == "MAP_TYPE_INDOOR" && !special);
+            if !by_dynamic && !by_escape {
+                continue;
+            }
+            seen.insert((ty.to_string(), special));
+            let (used, unused, name) = if by_dynamic { (Some(&pallet), Some(&other), "dynamic") } else { (Some(&pallet), Some(&other), "escape") };
+            let (escape, dynamic) = if by_dynamic { (unused, used) } else { (used, unused) };
+            let got = player_icon(&world, &m.id, (0, 0), escape, dynamic).unwrap_or_else(|e| panic!("{}: {e}", m.id));
+            // The section is the room's own indoors (unless special), else the warp map's; the position is the warp's (6, 8) on Pallet Town's layout.
+            let section = if ty == "MAP_TYPE_INDOOR" && !special { m.region_section.clone() } else { want_pallet.0.clone() };
+            let [bx, by, bw, bh] = t.boxes[&section];
+            let pallet_map = world.maps.iter().find(|p| p.id == "pallet").unwrap();
+            let cell = (bx + scale_into_box(6, pallet_map.width(), bw), by + scale_into_box(8, pallet_map.height(), bh));
+            assert_eq!(got, (section, cell), "{} ({ty}): the {name} warp's position in the right box", m.id);
+            let missing = if by_dynamic { player_icon(&world, &m.id, (0, 0), escape, None) } else { player_icon(&world, &m.id, (0, 0), None, dynamic) };
+            assert!(missing.unwrap_err().contains(if by_dynamic { "dynamic warp" } else { "escape warp" }), "{}", m.id);
+        }
+        assert!(seen.iter().any(|(t, s)| t == "MAP_TYPE_INDOOR" && !s) && seen.iter().any(|(t, _)| t == "MAP_TYPE_UNDERGROUND"), "{seen:?}");
+    }
+
+    /// The scaling of one axis (region_map.c 3157-3170): the position divided by size / box cells (a zero quotient is 1), kept inside the box; a
+    /// negative position is a u16 there and lands on the last cell.
+    #[test]
+    fn a_position_scales_into_its_box_as_the_c_does() {
+        assert_eq!(scale_into_box(10, 20, 4), 2, "20 / 4 = 5 per cell: 10 is cell 2");
+        assert_eq!(scale_into_box(19, 20, 4), 3);
+        assert_eq!(scale_into_box(29, 20, 4), 3, "past the map: the box's last cell");
+        assert_eq!(scale_into_box(2, 3, 4), 2, "3 / 4 = 0 is 1: one map cell per box cell");
+        assert_eq!(scale_into_box(9, 3, 4), 3);
+        assert_eq!(scale_into_box(-1, 20, 4), 3, "a u16 wraps to 65535");
+        assert_eq!(scale_into_box(6, 12, 1), 0, "a one-cell box");
+    }
+
     /// GetPlayerPositionOnRegionMap on the real data: Pallet Town's box is one cell at (4, 11), so the icon is there from anywhere in the town; a
     /// room (an indoor map) takes its position from the escape warp's map; with no escape warp it is a named error.
     #[test]
@@ -708,7 +758,7 @@ mod tests {
         let all = |_: u16| true;
         for ty in [MapType::Wall, MapType::Fly] {
             assert!(!t.has_switch(ty, all), "{ty:?}");
-            let mut n = Nav::open(&t, "MAPSEC_PALLET_TOWN", ty);
+            let mut n = open_at_first_cell(&t, "MAPSEC_PALLET_TOWN", ty);
             let seen: Vec<(i32, i32)> = (0..4).map(|_| { n.snap(&t, all); n.cursor }).collect();
             assert_eq!(seen, vec![CANCEL_CELL, (4, 11), CANCEL_CELL, (4, 11)], "{ty:?}: START");
             n.cursor = SWITCH_CELL;
