@@ -1023,6 +1023,26 @@ pub(super) fn arrived_with_chain(
     }
 }
 
+/// A picture `images` is to build a chain for: an 8-bit colour picture of one level and one layer, its pixels in memory, at least 4 by 4.
+fn to_mip(image: &Image) -> bool {
+    let fmt = image.texture_descriptor.format;
+    let ok_fmt = matches!(fmt, TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm);
+    let size = image.texture_descriptor.size;
+    let usage_ok = !image.texture_descriptor.usage.contains(bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT);
+    ok_fmt && usage_ok && image.texture_descriptor.mip_level_count == 1 && size.depth_or_array_layers == 1 && image.data.is_some() && size.width >= 4 && size.height >= 4
+}
+
+/// A picture taken out of the main world is gone with what was done, and what waits, for it: a chain being built from the old pixels
+/// is let go (its task is dropped), so a fresh copy of the same id (its file read again, maybe with its chain) is never given them.
+fn forget_removed(id: AssetId<Image>, lg_images: &mut LgImages, queued: &mut std::collections::VecDeque<AssetId<Image>>, jobs: &mut Vec<MipJob>) {
+    lg_images.done.remove(&id);
+    lg_images.clamped.remove(&id);
+    lg_images.gpu.remove(&id);
+    lg_images.from_file.remove(&id);
+    queued.retain(|q| *q != id);
+    jobs.retain(|j| j.id != id);
+}
+
 /// Mipmaps + 8x anisotropic filtering for every loaded RGBA8 texture that comes without its chain (one the game loads by its own path);
 /// clamp for light ramps. Alpha-tested foliage keeps its coverage in the smaller mips.
 pub(super) fn images(
@@ -1071,10 +1091,7 @@ pub(super) fn images(
                 if images.get(*id).is_some_and(|i| i.texture_descriptor.mip_level_count > 1) {
                     continue;
                 }
-                lg_images.done.remove(id);
-                lg_images.clamped.remove(id);
-                lg_images.gpu.remove(id);
-                lg_images.from_file.remove(id);
+                forget_removed(*id, &mut lg_images, &mut queued, &mut jobs);
             }
             _ => {}
         }
@@ -1085,12 +1102,7 @@ pub(super) fn images(
             continue;
         }
         let Some(image) = images.get(id) else { continue };
-        let fmt = image.texture_descriptor.format;
-        let ok_fmt = matches!(fmt, TextureFormat::Rgba8UnormSrgb | TextureFormat::Rgba8Unorm);
-        let size = image.texture_descriptor.size;
-        let usage_ok = !image.texture_descriptor.usage.contains(bevy::render::render_resource::TextureUsages::RENDER_ATTACHMENT);
-        if !ok_fmt || !usage_ok || image.texture_descriptor.mip_level_count != 1 || size.depth_or_array_layers != 1
-            || image.data.is_none() || size.width < 4 || size.height < 4 {
+        if !to_mip(image) {
             continue;
         }
         queued.push_back(id);
@@ -1103,6 +1115,10 @@ pub(super) fn images(
         let Some(id) = queued.remove(first) else { break };
         let clamp = lg_images.clamp.contains(&id);
         let Some(image) = images.get_mut_untracked(id) else { continue };
+        // Not what it was when it was queued (taken out and read again, now with its chain): not this entry's to mip.
+        if !to_mip(image) {
+            continue;
+        }
         let (w, h) = (image.texture_descriptor.size.width as usize, image.texture_descriptor.size.height as usize);
         let Some(data) = image.data.take() else { continue };
         let task = bevy::tasks::AsyncComputeTaskPool::get().spawn(async move { build_mips(data, w, h) });
@@ -1898,6 +1914,33 @@ mod chain_tests {
         app.update();
         assert_eq!(app.world().resource::<MipWork>().0, 0, "no picture waits for a chain");
         std::fs::remove_dir_all(&dir).expect("the test removes its own folder");
+    }
+
+    /// A picture waiting in the queue when its `Removed` arrives, whose fresh copy comes with its chain, is not mipped: the queue and the
+    /// builders forget the id, and what is started from a stale entry is checked against the picture that is there now.
+    #[test]
+    fn a_queued_picture_taken_out_and_read_again_with_its_chain_is_not_mipped_twice() {
+        let id: AssetId<Image> = AssetId::Uuid { uuid: bevy::asset::uuid::Uuid::from_u128(0x867) };
+        let other: AssetId<Image> = AssetId::Uuid { uuid: bevy::asset::uuid::Uuid::from_u128(0x868) };
+        let mut lg = LgImages::default();
+        let mut queued: std::collections::VecDeque<AssetId<Image>> = [other, id].into();
+        let mut jobs: Vec<MipJob> = Vec::new();
+        lg.done.insert(id);
+        lg.from_file.insert(id);
+        forget_removed(id, &mut lg, &mut queued, &mut jobs);
+        assert_eq!(queued.iter().copied().collect::<Vec<_>>(), vec![other], "the removed picture no longer waits");
+        assert!(!lg.done.contains(&id) && !lg.from_file.contains(&id));
+        // The fresh copy with its chain (what a file written with #793's recipe gives), under the same id, is not a picture to mip.
+        let mut fresh = Image::new_fill(
+            bevy::render::render_resource::Extent3d { width: 8, height: 8, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            &[1, 2, 3, 255],
+            TextureFormat::Rgba8UnormSrgb,
+            RenderAssetUsages::default(),
+        );
+        assert!(to_mip(&fresh), "a one-level picture is to be mipped");
+        fresh.texture_descriptor.mip_level_count = 4;
+        assert!(!to_mip(&fresh), "a picture that has its chain is not");
     }
 
     /// Row find-old-glb-reread-stays-in-main-world: a .glb written before its pictures carried their chains, whose pictures were mipped by
