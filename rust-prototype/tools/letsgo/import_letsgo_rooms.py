@@ -1999,7 +1999,9 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     low = {}
     if ground and walk:
         parts = scene_fit.ground_parts(dst)
-        held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground, turn)}
+        # The ground the file holds NOW: the parts the pieces were cut from are left out above, so a cell only such a part covered has none and is filled.
+        ground_now, _ = scene_fit.ground_cells(dst)
+        held = {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(ground_now, turn)}
         runs = scene_fit.fill_parts(parts, walk, held & walk, turn, (round(at[0]), round(at[2])))
         filled = scene_ground.fill(dst, parts, runs, turn, (round(at[0]), round(at[2]))) if runs else []
         for c, part, under in filled:
