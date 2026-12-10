@@ -55,7 +55,8 @@ def decide(names, readme_same):
     game = package or readme or any(n not in own for n in code)
     # The test that compiles every shader of the game (cargo feature shader-check) runs for a change to a shader or a Cargo file of the game, or to
     # the test itself; a release build runs it whatever changed (build.yml).
-    shaders = any(re.match(r'rust-prototype/(shaders/|Cargo\.(toml|lock)$|src/shader_compile\.rs$)', n) or n.endswith('.wgsl') for n in names)
+    # (The game's own passes keep their WGSL in a const of their source file: battle_start, darkness, mosaic, versus_backdrop, weather_screen.)
+    shaders = any(re.match(r'rust-prototype/(shaders/|Cargo\.(toml|lock)$|src/(shader_compile|battle_start|darkness|mosaic|versus_backdrop|weather_screen)\.rs$)', n) or n.endswith('.wgsl') for n in names)
     return {'build': build, 'game': game, 'setup': setup, 'package': package, 'tools': tools, 'shaders': shaders}
 
 
@@ -76,6 +77,7 @@ CASES = [
     (['rust-prototype/tools/letsgo/rooms.py'], True, (1, 1, 1, 1, 0, 0)),
     (['rust-prototype/rooms.json'], True, (1, 1, 1, 1, 0, 0)),
     (['rust-prototype/shaders/a.wgsl'], True, (1, 1, 1, 1, 0, 1)),
+    (['rust-prototype/src/darkness.rs'], True, (1, 1, 0, 0, 0, 1)),        # a pass whose WGSL is a const in its source file
     (['rust-prototype/tools/pc-lock.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the smoke runner or the machine lock
     (['rust-prototype/tools/playtest.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the play test runner
     (['rust-prototype/tools/tour-plan.ps1'], True, (1, 1, 1, 1, 1, 0)),  # the tour's plan, its own test
