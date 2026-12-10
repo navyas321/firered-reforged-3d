@@ -1236,6 +1236,12 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
     return (tidy(mdl.triangles(bones, gone)) if TIDY[0] else mdl.triangles(bones, gone)), e, q, drop
 
 
+def flight_up(mdl, bone):
+    """D-1023: True for a stairsup flight under a room's own stair set (mdl.flights holds stairsup and stairsdown flights): only a flight
+    going up rises 1.8 cells to its landing and skips the height ask; a flight going down keeps it."""
+    return bone in mdl.flights and "stairsup" in tokens(mdl.name(bone))
+
+
 def way_up_whole(mdl, bone, kind, sq, side, group, reach=True):
     """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
     its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
@@ -2571,7 +2577,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 continue
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):   # a flight of the room's own stair set rises 1.8 cells to its landing by Let's Go's own design, not the 2.52 of STAIRS_REACH: it skips the height ask only (reach=False), never the half-cover ask
-                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len), reach=bone not in mdl.flights)
+                                way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len), reach=not flight_up(mdl, bone))
                             if info["class"] == "wall":
                                 # RC-11b: a thing hung on a wall keeps one scale within a quarter of its own size: a window
                                 # much wider than its cells (the Route 22 gate's, 6.3 wide for two cells) is passed over.

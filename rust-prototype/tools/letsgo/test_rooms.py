@@ -840,6 +840,16 @@ class Rules(unittest.TestCase):
         self.assertEqual([mdl.name(o) for _, o, _ in found], ["kaidan_set_2", "stairsup_1", "stairsdown_1"])
         self.assertEqual({mdl.name(o) for o in mdl.flights}, {"stairsup_1", "stairsdown_1"})
 
+    def test_only_a_stairsup_flight_skips_the_height_ask(self):
+        # D-1023: mdl.flights holds stairsup_N and stairsdown_N flights; flight_up is true for the stairsup one only, so a stairsdown flight
+        # and a whole stair set keep the height ask.
+        R = self.R
+        names = {0: "kaidan_set_2", 1: "stairsup_1", 2: "stairsdown_1"}
+        mdl = R.Model.__new__(R.Model)
+        mdl.flights = {1, 2}
+        mdl.name = lambda b: names[b]
+        self.assertEqual([R.flight_up(mdl, b) for b in (0, 1, 2)], [False, True, False])
+
     def test_a_flight_of_the_rooms_own_set_skips_the_height_ask_and_never_the_cover_ask(self):
         # D-1023: way_up_whole(reach=False) is for a single flight of the room's own stair set (1.8 cells high, not STAIRS_REACH): the
         # height ask is dropped, the half-cover ask stays. made, turned and raster_cover are the stand-ins for one part of a given height
