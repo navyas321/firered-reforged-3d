@@ -7311,8 +7311,8 @@ mod text_tests {
 /// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
 /// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
 /// places them again.
-/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes
-/// (`Game::warps`), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
+/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes (`Simulation::place`
+/// raises `Game::warps` for a placement on the map he is on; a different map is a load by its change), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
 /// scripts run on entering, the player is held until they are over) and lets him go afterwards.
 pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
     simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
