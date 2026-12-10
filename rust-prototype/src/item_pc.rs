@@ -74,7 +74,8 @@ impl Phase {
     }
 }
 
-/// The quantity box's amount as the text box shows it after the question (gText_TimesStrVar1).
+/// The quantity box's amount as the text box shows it after the question (gText_TimesStrVar1). Two digits here: the game prints three (item_pc.c 961,
+/// 972; item_menu.c 1316, 1979), not ported yet (filed as a find).
 pub fn amount_text(n: u16) -> String {
     format!("  \u{d7}{n:02}")
 }
@@ -291,7 +292,7 @@ mod tests {
         flow.answer(row, data, state);
     }
 
-    /// The quantity question is printed at once (item_pc.c 960) and its amount is apart (964, 973): the phases that print at once, and what each
+    /// The quantity question is printed at once (item_pc.c 960; the deposit's is item_menu.c 1314) and its amount is apart (item_pc.c 964, 973; item_menu.c 1318): the phases that print at once, and what each
     /// shows of the amount.
     #[test]
     fn the_quantity_question_is_printed_at_once_and_its_amount_is_apart() {

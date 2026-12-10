@@ -3229,7 +3229,7 @@ mod with_printed_page_tests {
 }
 
 /// TEXT SPEED on the item PC's quantity box (item_pc.c 960-964 prints the question at once and the amount in a window of its own, and 973 the amount
-/// again at each arrow): the question is shown whole at every amount, the amount apart.
+/// again at each arrow; the deposit's are item_menu.c 1314 and 1318): the question is shown whole at every amount, the amount apart.
 #[cfg(test)]
 mod item_pc_question_tests {
     use super::item_pc_keyed;

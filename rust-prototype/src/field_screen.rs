@@ -742,12 +742,12 @@ impl Field {
     pub(super) fn item_pc_active(&self) -> bool {
         self.item_pc.is_some()
     }
-    /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
     /// What the item storage says is printed at once (`item_pc::Phase::prints_at_once`, with the item_pc.c lines): the quantity question and every list's
     /// line but the top menu's "What would you like to do?", which is typed at TEXT SPEED.
     pub(super) fn item_pc_at_once(&self) -> bool {
         self.item_pc.as_ref().is_some_and(|f| f.phase.prints_at_once())
     }
+    /// The item storage asks a quantity: the arrows' repeat is the game's list repeat (menu_repeat.rs), as FireRed's JOY_REPT.
     pub(super) fn item_pc_asking(&self) -> bool {
         self.item_pc.as_ref().is_some_and(|f| f.phase.amount().is_some())
     }
