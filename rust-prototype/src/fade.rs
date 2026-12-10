@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn the_darkness_waits_for_the_scenes_placed_and_on_the_gpu() {
         use crate::gpu_uploads::GpuUploads;
-        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, unprepared: 0, held_back: 0 };
+        let at = |extracts, busy| GpuUploads { render_side: true, extracts, busy, ..Default::default() };
         let mut placed = None;
         assert!(!placed_and_up(2, &mut placed, &at(10, false)) && placed.is_none(), "two scenes not placed");
         assert!(!placed_and_up(0, &mut placed, &at(11, false)) && placed == Some(11), "all placed this frame: not on the GPU yet");

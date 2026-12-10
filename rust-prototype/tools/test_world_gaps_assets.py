@@ -24,13 +24,15 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, 'letsgo'))
+import game_data  # noqa: E402
 import world_gaps_report as r  # noqa: E402
 
 
 def report(assets):
     out = os.path.join(assets, '..', 'world-gaps-test.json')
     md = os.path.join(assets, '..', 'world-gaps-test.md')
-    r.main(['--world', os.path.join(ROOT, 'data', 'world.json'), '--assets', assets, '--out', md, '--json', out])
+    r.main(['--world', game_data.data_file('world.json', ROOT), '--assets', assets, '--out', md, '--json', out])
     return json.load(open(out, encoding='utf-8'))
 
 
@@ -86,7 +88,7 @@ def check(rep, known, scenery, assets):
     for i, e in scenery.items():
         h = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))
         m = rep['maps'][i]
-        world = json.load(open(os.path.join(ROOT, 'data', 'world.json'), encoding='utf-8'))
+        world = json.load(open(game_data.data_file('world.json', ROOT), encoding='utf-8'))
         fm = next(x for x in world['maps'] if x['id'] == i)
         sys.path.insert(0, os.path.join(HERE, 'letsgo'))
         import world_fit
@@ -107,7 +109,7 @@ def check(rep, known, scenery, assets):
 
 def main(argv):
     assets = os.path.abspath(argv[1] if len(argv) > 1 else os.path.join(ROOT, 'output', 'assets'))
-    if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(os.path.join(ROOT, 'data', 'world.json')):
+    if not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(game_data.data_file('world.json', ROOT)):
         print('skipped: no imported world here (needs your own game files)')
         return 0
     sys.path.insert(0, os.path.join(HERE, 'letsgo'))

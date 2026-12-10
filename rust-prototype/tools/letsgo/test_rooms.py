@@ -84,6 +84,18 @@ class KindTable(unittest.TestCase):
                 else:
                     self.assertTrue(rooms[m].get("status") and not rooms[m].get("released"), (t["id"], m, "a stand-in room with a status"))
 
+    def test_a_cell_named_by_a_corrections_row_has_that_kind_for_a_hand_pick(self):
+        """0.20.0 rooms-kanto-rest: a hand-picked piece (a corrections row with `piece`) belongs to the kind of the cell it names, and a cell whose kind a
+        corrections row names (the gates' long counters, a metatile the kind table leaves unclear) has that kind, as `kinds_of` reads it."""
+        import import_letsgo_rooms as R  # needs the importer's own packages
+        fr = dict(tiles=["..", ".."], cells=[0, 0, 0, 0], tilesets=["a", "b"])
+        table = dict(rows=[dict(tileset="a", ids=["000"], kind="floor")])
+        fixed = [dict(map="M", at=[1, 0], kind="counter")]
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0)), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "M"), "counter")
+        self.assertEqual(R.fr_kind_at(fr, table, (0, 0), fixed, "M"), "floor")
+        self.assertEqual(R.fr_kind_at(fr, table, (1, 0), fixed, "N"), "floor")
+
     def test_a_scene_room_is_one_whole_model_with_no_pieces(self):
         """0.18.0: a row flagged `scene` is drawn as one whole Let's Go scene (the S.S. Anne's deck): the importer's entry names the
         glb, its place and turn and holds no pieces; the glb's extent is read from its positions."""
@@ -676,6 +688,30 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
+        # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
+        # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
+        # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
+        R = self.R
+
+        def tri(x0, x1):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 2.), (x0, 1., 2.)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * 2   # four triangles: one piece
+
+        def model(parts):
+            mdl = R.Model.__new__(R.Model)
+            mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+            mdl.m = {"materials": [{"name": "counter"}], "bones": [{"name": "counter02"}]}
+            mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+            return mdl
+        mdl = model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400))
+        twins = mdl.twins(0)
+        self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
+        self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400)).twins(0), [], "a tube on the mirror plane")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
@@ -759,6 +795,59 @@ class CounterCorner(unittest.TestCase):
         laid, entry = self.room(folder, u, unbound=True)
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
+
+class DrawnFirst(unittest.TestCase):
+    def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
+        """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is
+        a pinned (shipped) room."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        pinned = set(load("room-plans-released.json")["rooms"])
+        try:
+            import import_letsgo_rooms as R  # needs the importer's own packages
+        except ImportError as e:
+            self.skipTest(str(e))
+        self.assertEqual(len(R.DRAWN_FIRST), 6)
+        # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
+        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
+        if os.path.exists(recipes):
+            import re
+            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
+        for name in R.DRAWN_FIRST:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, pinned, name)
+
+
+class RoomWater(unittest.TestCase):
+    """stills10-cerulean-gym-no-pool: the room's own water is the largest part named water whose triangles are of a water material (Misty's pool:
+    t004gym01_00's water_01 of water_com); a part named water of another material, or none, gives none."""
+
+    class Stub:
+        """A model as the importer reads one: bones, materials (a water one has FieldWaterShader01 and its own maps, as t004gym01_00's water_com)."""
+        def __init__(self, bones, mats, tris):
+            water = {"shader": "FieldWaterShader01", "maps": [("WaterNetTex02", 0), ("NormalMap", 1), ("WaterNetTex01", 2)]}
+            self.m = {"bones": [{"name": b} for b in bones], "textures": ["sea04_com", "sea01_com_n", "sea02_com"],
+                      "materials": [{"name": n, **(water if n == "water_com" else {"shader": "x", "maps": []})} for n in mats]}
+            self._tris = tris
+
+        def surface(self, word):
+            return next((i for i, b in enumerate(self.m["bones"]) if word in b["name"]), None)
+
+        def triangles(self, bones):
+            return [(mi, (0, 1, 2), {}, None) for b, mi in self._tris if b in bones]
+
+    def test_the_water_part_of_a_water_material_is_the_rooms_water(self):
+        import tempfile
+        import import_letsgo_rooms as r
+        with tempfile.TemporaryDirectory() as tex:
+            for n in ("sea04_com", "sea02_com"):
+                open(os.path.join(tex, n + ".png"), "wb").close()
+            pool = self.Stub(["gym_floor", "water_01"], ["floor01_01_t004gym", "water_com"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(pool, tex)[0], "sea02_com", "the water shader's first slot (WaterNetTex01), not the first map listed")
+            dry = self.Stub(["gym_floor", "water_bottle"], ["floor01_01_t004gym", "bottle01"], [(0, 0), (1, 1)])
+            self.assertEqual(r.water_texture(dry, tex), (None, None), "a part named water of no water material is no water")
+            none = self.Stub(["gym_floor"], ["floor01_01_t004gym"], [(0, 0)])
+            self.assertEqual(r.water_texture(none, tex), (None, None))
 
 
 if __name__ == "__main__":

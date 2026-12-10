@@ -360,6 +360,12 @@ struct Cues {
     sent_over: bool,
 }
 
+/// The scene's clock stands still while this is set. A team-smoke run sets it while it waits for the game to settle after a key or for a
+/// still to be taken (team_smoke::hold_scene), so each still is of the moment its time names, however long the PC takes to draw it. Never
+/// set in play.
+#[derive(Resource, Default)]
+pub(super) struct ClockHeld(pub bool);
+
 #[derive(Resource, Default)]
 pub(super) struct Evolution {
     /// Team slots to look at, in team order, after the battle that levelled them.
@@ -461,7 +467,7 @@ pub(super) fn update(
     mut battle: ResMut<super::battle_screen::Screen>,
     director: Res<super::battle_director::Director>,
     keys: Res<ButtonInput<KeyCode>>,
-    time: Res<Time<Real>>,
+    (time, held): (Res<Time<Real>>, Res<ClockHeld>),
     mut hand: ResMut<super::hand_back::HandBack>,
     mut sound: ResMut<SoundPlayer>,
 ) {
@@ -511,7 +517,7 @@ pub(super) fn update(
         evo.cues = Cues { started: true, ..default() };
         evo.stop_armed = false;
     }
-    let dt = time.delta_secs();
+    let dt = if held.0 { 0. } else { time.delta_secs() };
     const STOP_KEYS: [KeyCode; 3] = [KeyCode::ShiftLeft, KeyCode::Backspace, KeyCode::Escape];
     let new_stop_press = STOP_KEYS.iter().any(|k| keys.just_pressed(*k));
     let scene_secs = match evo.run.as_ref().map(|r| r.phase) {
@@ -885,7 +891,7 @@ pub(super) fn stage(
     evo: Res<Evolution>,
     session: Res<Session>,
     catalog: Option<Res<Catalog>>,
-    time: Res<Time<Real>>,
+    (time, held): (Res<Time<Real>>, Res<ClockHeld>),
     server: Res<AssetServer>,
     (mut images, mut meshes, mut mats, mut field_mats): (ResMut<Assets<Image>>, ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>, ResMut<Assets<FieldMaterial>>),
     (children, mut transforms, mesh_mats): (Query<&Children>, Query<&mut Transform>, Query<&MeshMaterial3d<FieldMaterial>>),
@@ -901,7 +907,7 @@ pub(super) fn stage(
         }
         return;
     };
-    let dt = time.delta_secs();
+    let dt = if held.0 { 0. } else { time.delta_secs() };
     if st.parts.is_none() {
         let from = sent(run, &session).map_or(run.into, |m| m.species);
         // FV-7, FV-10: the form is drawn: an evolved Pokémon keeps it where the next kind has it; a trade's is the one that comes.

@@ -116,6 +116,82 @@ impl Floor {
         }
         None
     }
+    /// One boulder alone, pushed to `target`: the player (at `p` on level `e`) walks and pushes, every other boulder (`boulders` but index `i`) is a
+    /// wall that stays where it is. A breadth-first search over the boulder's cell and the region the player can reach, so it is small whatever the
+    /// number of boulders. Returns the pushes made and where the player stands after the last one (the cell the boulder left, and his level).
+    fn push_one(&self, boulders: &[Cell], i: usize, p: Cell, e: u8, target: Cell) -> Option<(usize, Cell, u8)> {
+        let m = self.map();
+        let others: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        let mut seen: HashSet<(Cell, (Cell, u8))> = HashSet::new();
+        let mut queue: VecDeque<(Cell, Cell, u8, usize)> = VecDeque::new();
+        queue.push_back((boulders[i], p, e, 0));
+        let mut expanded = 0usize;
+        while let Some((b, p, e, n)) = queue.pop_front() {
+            let mut all = others.clone();
+            all.push(b);
+            let reach = self.reach(&all, p, e);
+            let region = *reach.iter().min_by_key(|(c, e)| (c.0, c.1, *e)).unwrap();
+            if !seen.insert((b, region)) {
+                continue;
+            }
+            if b == target {
+                return Some((n, p, e));
+            }
+            expanded += 1;
+            assert!(expanded < 400_000, "the search is too large for {}", self.id);
+            for d in DIRS {
+                let from = b.offset(Cell(-d.0, -d.1));
+                let to = b.offset(d);
+                let Some(&(_, se)) = reach.iter().find(|(c, _)| *c == from) else { continue };
+                if others.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || !m.in_bounds(to) {
+                    continue;
+                }
+                if collision(&self.world, &self.id, b, se, d) != Collision::None {
+                    continue;
+                }
+                // He stands where the boulder was.
+                queue.push_back((to, b, e_or(se, m.elevation(b)), n + 1));
+            }
+        }
+        None
+    }
+    /// Every boulder onto its own floor switch (MB_STRENGTH_BUTTON), by this rule: the boulders are pushed one at a time, each to a switch, the others
+    /// being walls, and a boulder that rests on a switch is not moved again. Which boulder goes to which switch, and in what order, is found by trying
+    /// them depth first (at most 7! orders for seven), taking back a choice after which no later boulder can be pushed to a free switch. Returns, in the
+    /// order they are done, (boulder index in the map's object table order, its switch, the pushes it took); None when no order does it.
+    pub fn plug_switches_one_at_a_time(&self, from: Cell) -> Option<Vec<(usize, Cell, usize)>> {
+        let (boulders, p, e) = self.start(from);
+        let mut switches = buttons(self.map());
+        switches.sort_by_key(|c| (c.0, c.1));
+        if switches.len() != boulders.len() {
+            return None;
+        }
+        self.plug_rest(&boulders, p, e, &mut vec![false; boulders.len()], &switches, &mut Vec::new())
+    }
+    fn plug_rest(&self, boulders: &[Cell], p: Cell, e: u8, placed: &mut Vec<bool>, free: &[Cell], done: &mut Vec<(usize, Cell, usize)>) -> Option<Vec<(usize, Cell, usize)>> {
+        if free.is_empty() {
+            return Some(done.clone());
+        }
+        for i in 0..boulders.len() {
+            if placed[i] {
+                continue;
+            }
+            for (k, &target) in free.iter().enumerate() {
+                let Some((n, stand, se)) = self.push_one(boulders, i, p, e, target) else { continue };
+                let mut next = boulders.to_vec();
+                next[i] = target;
+                let rest: Vec<Cell> = free.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, c)| *c).collect();
+                placed[i] = true;
+                done.push((i, target, n));
+                if let Some(plan) = self.plug_rest(&next, stand, se, placed, &rest, done) {
+                    return Some(plan);
+                }
+                done.pop();
+                placed[i] = false;
+            }
+        }
+        None
+    }
     pub fn solve(&self, from: Cell, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<usize> {
         let (boulders, p, e) = self.start(from);
         let mut seen: HashSet<Stand> = HashSet::new();

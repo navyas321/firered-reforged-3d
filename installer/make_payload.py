@@ -24,6 +24,8 @@ import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PROTO = ROOT / 'rust-prototype'
+sys.path.insert(0, str(PROTO / 'tools' / 'letsgo'))
+import game_data  # noqa: E402
 INST = ROOT / 'installer'
 CACHE = INST / '.cache'
 STAGE = CACHE / 'stage'
@@ -173,7 +175,18 @@ def letsgo_files():
     return sorted(files)
 
 
-TOP_IMPORTERS = ('import_battle_art.py', 'import_music.py', 'import_sound.py')   # the importers that sit beside tools/letsgo
+def firered_stages():
+    """The FireRed import's scripts, read from Setup's own list (installer/src/install.rs FIRERED_STAGES), so a script Setup runs is
+    always packed. 0.19.2 packed a hand-kept list of three and Setup failed on import_item_icons.py for every player."""
+    text = (ROOT / 'installer' / 'src' / 'install.rs').read_text(encoding='utf-8')
+    m = re.search(r'FIRERED_STAGES: \[&str; \d+\] = \[([^\]]*)\]', text)
+    names = re.findall(r'"([^"]+\.py)"', m.group(1)) if m else []
+    if not names:
+        raise SystemExit('make_payload: no FIRERED_STAGES in installer/src/install.rs')
+    return tuple(names)
+
+
+TOP_IMPORTERS = firered_stages()   # the importers that sit beside tools/letsgo
 
 
 # The room importer's tables, which lie in rust-prototype itself. room-plans-released.json (the released rooms as they
@@ -222,9 +235,9 @@ def stage_import_tools():
         shutil.copy2(PROTO / name, repo / 'rust-prototype' / name)
     data = repo / 'rust-prototype' / 'data'
     data.mkdir(parents=True)
-    shutil.copy2(PROTO / 'data' / 'world.json', data / 'world.json')
+    shutil.copy2(game_data.data_file('world.json', PROTO), data / 'world.json')
     # The Let's Go Pokemon importer takes its kinds, Pokedex numbers and sizes from core.json.
-    shutil.copy2(PROTO / 'data' / 'core.json', data / 'core.json')
+    shutil.copy2(game_data.data_file('core.json', PROTO), data / 'core.json')
     # The project's own symbol tables (BL-2990), made from pret's public symbol map by tools/make_symbols.py.
     symbols = data / 'symbols'
     symbols.mkdir(parents=True)

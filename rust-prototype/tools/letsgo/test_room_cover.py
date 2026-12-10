@@ -13,7 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import room_cover  # noqa: E402
+import game_data, room_cover  # noqa: E402
 
 # (room, cell) -> why it stays as it is. Empty: every bare blocking cell of a built room is covered.
 KNOWN = {}
@@ -41,7 +41,7 @@ class NoInvisibleWalls(unittest.TestCase):
         rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
         plans = load("room-plans.json")["rooms"]
         kinds = load("room-kinds.json")["kinds"]
-        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         checked = 0
         for name, entry in sorted(rooms.items()):
             if "pieces" not in entry or name not in plans or name not in world:
@@ -65,7 +65,7 @@ class NoInvisibleWalls(unittest.TestCase):
         folder = import_folder()
         rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
         plans = load("room-plans.json")["rooms"]
-        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         for name, entry in sorted(rooms.items()):
             if "pieces" not in entry or name not in plans or name not in world:
                 continue
@@ -89,7 +89,7 @@ class NoInvisibleWalls(unittest.TestCase):
         geometry stands over only part of it. With a stand-in counter piece (a box 1 m wide, 5 m deep, 0.7 high, laid over the group as
         the import lays it) the cells it does not stand over are bare, and the import covers each of them."""
         plans = load("room-plans.json")["rooms"]
-        world = {m["source"]: m for m in json.load(open(os.path.join(PROTO, "data", "world.json"), encoding="utf-8"))["maps"]}
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         kinds = load("room-kinds.json")["kinds"]
         name = "PewterCity_Museum_1F"
         box = lambda x0, x1, z0, z1, h: [((x0, 0.0, z0), (x1, 0.0, z0), (x1, h, z1)), ((x0, 0.0, z0), (x1, h, z1), (x0, h, z1))]

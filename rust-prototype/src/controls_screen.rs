@@ -82,7 +82,8 @@ fn shape(root: &mut ChildSpawnerCommands, kit: &Kit, (x, y, w, h): (f32, f32, f3
         BorderRadius::all(px(radius)),
     ));
     if let Some((text, ink)) = label {
-        e.with_child(kit.text(t::BODY_SMALL, text, ink));
+        // A label never wraps: a name wider than its shape is a fault the layout test catches, not a second line ("D-" over "pad").
+        e.with_child((kit.text(t::BODY_SMALL, text, ink), bevy::text::TextLayout::new_with_linebreak(bevy::text::LineBreak::NoWrap)));
     }
 }
 
@@ -134,10 +135,16 @@ const PAD_SHAPES: [(Gb, (f32, f32, f32, f32), f32); 13] = [
     (Gb::West, (216., 82., 32., 32.), 16.),
     (Gb::East, (280., 82., 32., 32.), 16.),
     (Gb::South, (248., 114., 32., 32.), 16.),
-    (Gb::Start, (196., 72., 30., 14.), 7.),
+    (Gb::Start, (184., 72., 30., 14.), 7.),
     (Gb::Select, (112., 72., 30., 14.), 7.),
-    (Gb::DPadUp, (116., 112., 30., 24.), 6.),
+    (Gb::DPadUp, (116., 126., 58., 24.), 6.),
 ];
+
+/// The two arms of the D-pad's cross, relative to the controller's body (the left stick stands above it and does not touch it).
+const CROSS: [(f32, f32, f32, f32); 2] = [(56., 130., 52., 16.), (74., 112., 16., 52.)];
+
+/// The controller's body, absolute in the drawing's 420 x 240 box.
+const BODY_AT: (f32, f32, f32, f32) = (40., 36., 340., 170.);
 
 /// The roles of `lit` whose binding has this key; with no key (the mouse) the roles that have none.
 fn key_lit(lit: &[Role], keys: &[KeyCode]) -> bool {
@@ -153,7 +160,8 @@ fn button_lit(lit: &[Role], button: Gb) -> bool {
 pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, lit: &[Role]) {
     let colour = |l: bool| if l { LIT } else { KEY };
     let ink = |l: bool| if l { LIT_INK } else { t::INK_SOFT };
-    root.spawn(Node { width: px(420.), height: px(240.), ..default() }).with_children(|b| match d {
+    // The drawing is 420 x 240 whatever the window: it never shrinks (a narrow window wraps the panels under it, it does not squeeze it).
+    root.spawn(Node { width: px(420.), height: px(240.), flex_shrink: 0., ..default() }).with_children(|b| match d {
         Device::Keyboard => {
             for (keys, at) in CAPS.iter() {
                 let l = key_lit(lit, keys);
@@ -162,13 +170,14 @@ pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, 
             }
         }
         Device::Xbox | Device::PlayStation => {
-            let o = 40.;
-            shape(b, kit, (o, 36., 340., 170.), 76., BODY, None);
+            let o = BODY_AT.0;
+            shape(b, kit, BODY_AT, 76., BODY, None);
             // The D-pad and the left stick are the walking's; the right stick is the camera's.
             let walk = lit.iter().filter_map(|r| bindings::of(*r)).any(|x| x.pad == Way::Dpad);
             let look = lit.iter().filter_map(|r| bindings::of(*r)).any(|x| x.pad == Way::LookStick);
-            shape(b, kit, (o + 56., 120., 52., 16.), 4., colour(walk), None);
-            shape(b, kit, (o + 74., 102., 16., 52.), 4., colour(walk), None);
+            for (x, y, w, h) in CROSS {
+                shape(b, kit, (o + x, y, w, h), 4., colour(walk), None);
+            }
             for (button, (x, y, w, h), radius) in PAD_SHAPES {
                 let l = button_lit(lit, button) || (button == Gb::LeftThumb && walk) || (button == Gb::RightThumb && look);
                 let name = pad_name(d, button);
@@ -200,7 +209,7 @@ pub(super) fn page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pa
     });
     root.spawn(Node { position_type: PositionType::Absolute, left: px(0.), right: px(0.), top: px(52.), bottom: px(0.), padding: UiRect::all(px(28.)), column_gap: px(28.), align_items: AlignItems::Center, justify_content: JustifyContent::Center, flex_wrap: FlexWrap::Wrap, row_gap: px(20.), ..default() })
         .with_children(|body| {
-            parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(10.), align_items: AlignItems::Center, ..default() }, |pn| {
+            parts::panel(body, Node { padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(10.), align_items: AlignItems::Center, flex_shrink: 0., ..default() }, |pn| {
                 controller(pn, kit, d, &guide::lit(n));
                 pn.spawn(kit.text(t::BODY_SMALL, match d { Device::Keyboard => "Keyboard and mouse", Device::Xbox => "Xbox controller", Device::PlayStation => "PlayStation controller" }, t::INK_SOFT));
             });
@@ -271,6 +280,56 @@ mod tests {
         }
         for button in &named {
             assert!(PAD_SHAPES.iter().any(|(b, _, _)| b == button), "{button:?} is bound but not drawn");
+        }
+    }
+
+    /// The controller's drawing keeps its parts apart and every label inside its shape on one line (the owner's photo, 12-09: "D-pad" wrapped
+    /// to "D-" over "pad", over a grey chip, and the left stick sat on the cross): no two parts overlap, each button stands on the body, and
+    /// each label, measured with the embedded font, is narrower than its shape. The drawing is a fixed 420 x 240 box, so the same holds at
+    /// 1280 x 720 and at a handheld's 1280 x 800 or 1920 x 1080: the window never changes it.
+    #[test]
+    fn the_controller_drawing_keeps_its_parts_apart_and_its_labels_on_one_line() {
+        let o = BODY_AT.0;
+        let mut parts: Vec<(String, (f32, f32, f32, f32))> = Vec::new();
+        for (button, (x, y, w, h), _) in PAD_SHAPES {
+            parts.push((format!("{button:?}"), (o + x, y, w, h)));
+        }
+        for (i, (x, y, w, h)) in CROSS.iter().enumerate() {
+            parts.push((format!("cross arm {i}"), (o + x, *y, *w, *h)));
+        }
+        // The two arms of the cross are one part.
+        let apart = |a: &(f32, f32, f32, f32), b: &(f32, f32, f32, f32)| a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1;
+        for i in 0..parts.len() {
+            for j in i + 1..parts.len() {
+                if parts[i].0.starts_with("cross") && parts[j].0.starts_with("cross") {
+                    continue;
+                }
+                assert!(apart(&parts[i].1, &parts[j].1), "{} {:?} overlaps {} {:?}", parts[i].0, parts[i].1, parts[j].0, parts[j].1);
+            }
+        }
+        // Every part but the four triggers (they stand over the body's top edge, as on the device) is on the body.
+        for (name, r) in &parts {
+            if name.contains("Trigger") {
+                continue;
+            }
+            assert!(r.0 >= BODY_AT.0 && r.0 + r.2 <= BODY_AT.0 + BODY_AT.2 && r.1 >= BODY_AT.1 && r.1 + r.3 <= BODY_AT.1 + BODY_AT.3, "{name} {r:?} is off the body {BODY_AT:?}");
+            assert!(r.0 + r.2 <= 420. && r.1 + r.3 <= 240., "{name} is outside the 420 x 240 drawing");
+        }
+        let measure = |text: &str| -> f32 {
+            let face = ttf_parser::Face::parse(t::POPPINS_MEDIUM, 0).unwrap();
+            let units = f32::from(face.units_per_em());
+            text.chars().map(|c| f32::from(face.glyph_index(c).and_then(|g| face.glyph_hor_advance(g)).unwrap_or(0))).sum::<f32>() * t::BODY_SMALL.size / units
+        };
+        for d in [Device::Xbox, Device::PlayStation] {
+            for (button, (_, _, w, _), radius) in PAD_SHAPES {
+                if matches!(button, Gb::Start | Gb::Select) {
+                    continue;
+                }
+                let name = pad_name(d, button);
+                let shown: String = if d == Device::PlayStation && radius == 16. { name.chars().take(3).collect() } else { name.to_string() };
+                let width = measure(&shown);
+                assert!(width <= w, "{d:?} {button:?}: \"{shown}\" is {width:.0}px, its shape {w}px");
+            }
         }
     }
 
