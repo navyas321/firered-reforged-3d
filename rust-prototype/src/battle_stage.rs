@@ -1036,6 +1036,10 @@ fn screen_across_reach(eye: Vec3, look: Vec3, feet: Vec3, height: f32, reach: f3
 /// below the stack of cards it stands under?
 fn fits(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> bool {
     subjects.iter().all(|(feet, h)| {
+        // ... and between the screen's left and right edges (a subject off to a side is not in view).
+        if !screen_across(eye, look, *feet, *h).is_some_and(|(x0, x1)| x0 >= 0. && x1 <= 1.) {
+            return false;
+        }
         let top_line = match (cards, screen_across(eye, look, *feet, *h)) {
             (Some(cards), Some((x0, x1))) => cards.top_for(x0, x1),
             _ => SAFE_TOP,
@@ -1186,6 +1190,17 @@ pub(super) fn side_view(subject: Body, toward: Vec3, others: &[Body], cards: Opt
     best.0
 }
 
+/// RED's height on the stage, metres (his head is 1.15 above his feet, presentation.rs).
+const RED_HEIGHT: f32 = 1.2;
+
+/// What the main view must keep whole: every Pokemon on the stage, and RED standing behind his own (D-1051: RED is in view for the whole of every
+/// battle, wild or trainer's, as in Let's Go).
+pub(super) fn main_subjects(layout: Layout) -> Vec<(Vec3, f32)> {
+    let mut subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
+    subjects.push((layout.person(0), RED_HEIGHT));
+    subjects
+}
+
 /// The main view with every Pokemon on the stage whole above the text box: the given view backed away along its own
 /// line (and tilted) until all of them fit.
 pub(super) fn main_view(eye: Vec3, look: Vec3, subjects: &[(Vec3, f32)], cards: Option<&CardColumns>) -> (Vec3, Vec3) {
@@ -1325,7 +1340,7 @@ pub(super) fn trainer_shot(view: super::battle_director::View, heights: [f32; 3]
             Shot { eye, look, fov: default_fov }
         }
         View::Main | View::Side(_) | View::Ball | View::Front(_) => {
-            let subjects: Vec<(Vec3, f32)> = (0..layout.count()).map(|b| (layout.battler(b), 0.7)).collect();
+            let subjects = main_subjects(layout);
             let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
             let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
             Shot { eye, look, fov: default_fov }
@@ -2646,6 +2661,24 @@ mod tests {
                     assert!(y >= SAFE_TOP + CATCH_MARGIN - 1e-3, "{w}x{h}: a point at {y:.3} under the cards ({SAFE_TOP})");
                 }
             }
+        }
+    }
+
+    /// D-1051: RED is in view for the whole of every battle, a wild one and a trainer's alike (both lay the same single stage; the stage places RED for
+    /// both, models.rs own_trainer): the main view, as the camera works it out (`main_subjects`), keeps him whole, between the screen's edges and
+    /// between the cards' line and the text box, with the Pokemon, at the window's default size.
+    #[test]
+    fn red_stays_whole_in_the_main_view_of_a_single_and_a_double_battle() {
+        for layout in [Layout::SINGLE, Layout { double: true, pair: false, frame: Frame::STAGE }, Layout { double: true, pair: true, frame: Frame::STAGE }] {
+            let subjects = main_subjects(layout);
+            assert_eq!(subjects.last().copied(), Some((layout.person(0), RED_HEIGHT)), "RED is a subject of the main view");
+            let cards = layout.double.then(|| card_columns_for(window_size().0, window_size().1));
+            let (eye, look) = main_view(layout.eye(), layout.aim(), &subjects, cards.as_ref());
+            let (feet, height) = *subjects.last().unwrap();
+            let (top, bottom) = screen_span(eye, look, feet, height).expect("RED is in front of the camera");
+            let (x0, x1) = screen_across(eye, look, feet, height).expect("RED is in front of the camera");
+            assert!(top >= SAFE_TOP && bottom <= safe_bottom(), "{layout:?}: RED spans {top:.3}..{bottom:.3} of the screen's height");
+            assert!(x0 >= 0. && x1 <= 1., "{layout:?}: RED spans {x0:.3}..{x1:.3} across the screen");
         }
     }
 
