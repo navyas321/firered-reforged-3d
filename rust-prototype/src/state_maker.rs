@@ -301,7 +301,7 @@ fn fast_plan(spec: &str, has_state_in: bool) -> Result<FastPlan, String> {
         .map(|row| row.item.clone())
         .collect();
     Ok(FastPlan {
-        lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: None },
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: fast.friendship },
         members,
         bag: fast.bag.clone(),
         text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
@@ -575,7 +575,7 @@ impl Maker<'_> {
         let gives = {
             let data = &self.session.data;
             let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
-            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: None }, plan.lead.teach.len())];
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: plan.lead.friendship }, plan.lead.teach.len())];
             let coming = plan.coming.iter().map(|name| data.ids.get(name).copied().ok_or_else(|| format!("{name} is no item of the game"))).collect::<Result<Vec<_>, _>>()?;
             let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
             while let Some(mv) = data.tm_hm_move(item) {
@@ -1052,6 +1052,23 @@ mod tests {
         let k12 = open(&k12);
         able(&k12, "ITEM_HM03", "MOVE_SURF");
         able(&k12, "ITEM_HM04", "MOVE_STRENGTH");
+    }
+
+    /// The fast lead's friendship is the route's (255): FiveIsland_WaterLabyrinth scripts.inc 12-13 give the EGG only when GetLeadMonFriendship
+    /// is 6, which field_specials.c 163-167 returns for a lead at 255 (MAX_FRIENDSHIP). MEWTWO's own base is 0: on 98d44e0538 P06.2 (BUG-980871cb)
+    /// the man said "I see, I see" and gave nothing, and the leg stood. The members keep their kinds' base.
+    #[test]
+    fn the_fast_lead_is_as_friendly_as_the_water_labyrinth_s_egg_asks() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-friendship");
+        let out = dir.join("P06.json");
+        make("new", &route_spec("P06"), &out, None, None, Some("fast"), &world, &intro).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let session = Session::open(out, true, &mut game, &world);
+        assert!(session.error.is_empty(), "{}", session.error);
+        assert_eq!(session.data.species_id_name(session.state.party[0].species), "MEWTWO");
+        assert_eq!(session.state.party[0].friendship, 255, "the lead");
+        assert!(session.state.party.iter().skip(1).all(|m| m.friendship < 255), "the members keep their base");
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own

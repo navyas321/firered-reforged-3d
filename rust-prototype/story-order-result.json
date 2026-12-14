@@ -581,6 +581,13 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The Rocket Warehouse of Five Island",
+    "map": "five_isle_meadow",
+    "result": "in order",
+    "who": "WarehouseDoor",
+    "why": "set by the beat \"The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)\""
+  },
+  {
     "beat": "The Warehouse's Rockets beaten and the SAPPHIRE recovered",
     "map": "rocket_warehouse",
     "result": "no gated branch",
