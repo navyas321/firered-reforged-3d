@@ -2010,7 +2010,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         after, _ = scene_fit.ground_cells(dst)
         without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
         # Rule 4: what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell, part by part, with its cells.
-        low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y if floor_y is not None else lo[1], world_fit.HIGH, world_fit.CLEARANCE)
+        low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y, world_fit.HIGH, world_fit.CLEARANCE)
         for part, (cs, bottom, top) in sorted(low.items()):
             log(f"rooms: {room['map']}: UNDER CLEARANCE: {part} stands lower than {world_fit.CLEARANCE} cells over {len(cs)} walkable cells {cs[:12]}, "
                 f"from {bottom} to {top} cells over the floor there")
