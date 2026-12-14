@@ -15,7 +15,7 @@
     "stuck": {"entry": "story-runs-stop-at-places"},
     "missing-asset": {"entry": "pictures-without-models"},
     "check-failed": {"not_a_fault": "an old-build play-test check that failed without the game dying (scenery not loaded, a result that did not pass, a timing check); the row rerun-stale-checks-pass-2 runs them again"},
-    "world-look": {"entry": "doors-without-markers"},
+    "world-look": {"not_a_fault": "a warp marker missing on a Cerulean house, found by an old-build run; the census of warps with nothing drawn is empty since #1044 (tools/warp_gaps_known.json), so a new gap fails that census instead"},
     "warp-unwalkable": {"entry": "dropped-warps"}
   },
   "rows": [
