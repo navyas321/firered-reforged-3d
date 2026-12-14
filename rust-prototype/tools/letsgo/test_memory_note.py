@@ -193,6 +193,64 @@ def test_run_together_says_the_note_once_before_the_field_stage_and_goes_on():
         par.free_memory = free
 
 
+def test_a_heavy_stage_alone_takes_the_others_share_too():
+    # speed review 12-14 (owner's OK): an update that remakes only named rooms ran them one at a time under the rooms' 0.3 share.
+    all_ = load('import_all')
+    field, rooms, kit = 'import_letsgo_field.py', 'import_letsgo_rooms.py', 'import_letsgo_kit.py'
+    assert all_.share_of(rooms, [rooms]) == all_.ALONE_SHARE == 0.6, 'the rooms alone: twice their 0.3'
+    assert all_.share_of(field, [field, kit]) == 0.65, 'the scenery alone keeps its own larger share; the kit is no heavy stage'
+    assert all_.share_of(rooms, [field, rooms]) == 0.3 and all_.share_of(field, [field, rooms]) == 0.65, 'both: the split as before'
+    assert all_.share_of(kit, [field, kit]) == 0.25
+    assert all_.figure_file(rooms, ['romfs', os.path.join('assets', 'letsgo')]) == os.path.join('assets', 'letsgo', '.import-memory-import_letsgo_rooms.txt')
+    assert all_.figure_file('import_letsgo_trainers.py', ['romfs']) is None, 'a stage that takes no folder keeps no figure'
+    given = {}
+
+    def runner(script, *args, started=None, env=None):
+        given[script] = env
+    free = par.free_memory
+    par.free_memory = lambda: 20 * GB
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            all_.run_together([rooms], {rooms: ['romfs', 'out']}, runner, os.path.join(HERE, 'no-such-mark'))
+    finally:
+        par.free_memory = free
+    assert given[rooms]['FR3D_IMPORT_MEMORY'] == str(int(20 * GB * 0.6))
+    assert given[rooms][par.FIGURE_FILE_ENV] == os.path.join('out', '.import-memory-import_letsgo_rooms.txt')
+
+
+def test_a_kept_figure_lets_the_second_unit_start_before_this_run_measures_one():
+    import tempfile
+    folder = tempfile.mkdtemp()
+    path = os.path.join(folder, '.import-memory-import_letsgo_field.txt')
+    old = {k: os.environ.pop(k, None) for k in ('FR3D_IMPORT_MEMORY', par.FIGURE_FILE_ENV)}
+    try:
+        running = [Held(1 * GB, 1 * GB)]
+        assert not par.MemoryGate().may_start(1, running, free=64 * GB), 'no kept figure: the first unit runs alone, as before'
+        os.environ[par.FIGURE_FILE_ENV] = path
+        gate = par.MemoryGate()
+        assert gate.kept == 0 and not gate.may_start(1, running, free=64 * GB), 'no file yet: as before'
+        gate.measure(3 * GB)
+        assert par.read_figure(path) == 3 * GB, 'the most a unit held is kept for the next run'
+        gate.measure(2 * GB)
+        assert par.read_figure(path) == 3 * GB, 'only ever the largest'
+        nxt = par.MemoryGate()
+        assert nxt.kept == 3 * GB
+        assert nxt.may_start(1, running, free=64 * GB), 'the kept figure stands in until this run measures a unit'
+        assert not nxt.may_start(1, running, free=(3 * GB - 1 * GB) + 3 * GB - 1), 'the kept figure is checked against the free commit'
+        nxt.measure(1 * GB)
+        # once measured, this run's own figure decides (1 GB here, not the kept 3 GB)
+        assert nxt.may_start(1, [Held(1 * GB, 1 * GB)], free=1 * GB), 'this run measured 1 GB a unit: 1 GB free lets one more start'
+        assert par.read_figure(path) == 3 * GB, 'a smaller run keeps the larger figure'
+        with open(path, 'w') as f:
+            f.write('not a number')
+        assert par.MemoryGate().kept == 0, 'an unreadable file is no figure'
+    finally:
+        for k, v in old.items():
+            os.environ.pop(k, None)
+            if v is not None:
+                os.environ[k] = v
+
+
 if __name__ == '__main__':
     for name, fn in sorted(globals().items()):
         if name.startswith('test_') and callable(fn):
