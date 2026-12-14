@@ -4057,6 +4057,38 @@ mod tests {
         assert!(wells > 0, "a built room has a stairwell");
     }
 
+    /// BUG-7f8e15da (0.20.2: up the stairs from the S.S. Anne 1F corridor, the 2F corridor at (2, 2) showed a bare floor and no stairs): the room
+    /// looks each piece up by the kind the game's plan names it, and the import makes it under the kind room-plans.json names it (D-965: a stairs
+    /// the table calls plain "stairs" is "stairs up" or "stairs down" by its warps). The plan said "stairs", the import "stairs down": the piece
+    /// was never found, and its well was closed with floor. In every built room, a look holding one piece for each kind of room-plans.json misses
+    /// none, and the 2F corridor's way down to 1F at (3..4, 2..3) is drawn with its well open.
+    #[test]
+    fn a_room_finds_each_stairs_piece_under_the_kind_the_import_makes_it() {
+        use super::{RoomArt, RoomLook, RoomPiece};
+        use bevy::prelude::*;
+        use firered_native_prototype::{Cell, rooms};
+        use std::collections::HashMap;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let plans: serde_json::Value = serde_json::from_str(include_str!("../room-plans.json")).expect("room-plans.json");
+        let piece = || RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None };
+        let mut art = RoomArt::default();
+        let mut stairs_rooms = 0;
+        for map in world.maps.iter().filter(|m| rooms::built(m)) {
+            let Some(laid) = plans["rooms"][map.source.as_str()].as_array() else { continue };
+            let pieces: HashMap<String, RoomPiece> = laid.iter().map(|p| (p["kind"].as_str().unwrap().to_string(), piece())).collect();
+            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() });
+            assert_eq!(art.missing(map), Vec::<String>::new(), "{}: the room misses a piece the import makes", map.source);
+            stairs_rooms += usize::from(rooms::plan(map).pieces.iter().any(|p| p.stairs.is_some()));
+        }
+        assert!(stairs_rooms > 20, "the built rooms with a way between floors: {stairs_rooms}");
+        let map = world.maps.iter().find(|m| m.source == "SSAnne_2F_Corridor").expect("the S.S. Anne 2F corridor");
+        let (_, plan) = art.look(map).expect("the 2F corridor is built");
+        let well = [Cell(3, 2), Cell(4, 2), Cell(3, 3), Cell(4, 3)];
+        let down = plan.pieces.iter().find(|p| p.cells == well).expect("a piece on FireRed's stairs at (3..4, 2..3)");
+        assert_eq!((down.kind.as_str(), down.stairs), ("stairs down", Some((false, rooms::Side::West))), "the way down to 1F, stepped on from the warp at (2, 2)");
+        assert!(well.iter().all(|c| !plan.floor.contains(c)), "its well is open: the piece is drawn, no floor over it");
+    }
+
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
     /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
     /// FAILED (`watch_loads`), the block is drawn and nothing waits.

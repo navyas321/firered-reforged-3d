@@ -59,7 +59,9 @@ PIECE = {
     "drinks fridge": ["vendingmachine", "icebox"], "bed": ["bed", "pokebed"], "chair": ["chair", "sofa"],
     "dresser": ["shelf", "box"], "game console": ["switch"], "lab machine": ["machine", "machinery"],
     "space shuttle": ["spaceshuttle", "shuttle"], "fridge": ["icebox"], "sofa": ["sofa"], "bin": ["dustbox", "trash"],
-    "lamp": ["lamp"], "vending machine": ["vendingmachine"], "telephone": ["telephone", "phone"],
+    # A telephone is what Let's Go calls an "extension" (bm_extension01 in the Celadon Condominiums, bm_extension01_grp on each Silph Co. floor,
+    # the Rocket Hideout's bm_extension01_01_02): no Let's Go part is named telephone or phone.
+    "lamp": ["lamp"], "vending machine": ["vendingmachine"], "telephone": ["telephone", "phone", "extension"],
     "boxes": ["box", "container"], "crates": ["box", "container"], "barrel": ["container"],
     "food": ["plate", "dish", "fruitbasket", "teaset", "cup"], "diary": ["book"], "sign": ["board"],
     "planter": ["plant", "flower"], "binoculars": ["binoculars"], "gravestone": ["tomb"],

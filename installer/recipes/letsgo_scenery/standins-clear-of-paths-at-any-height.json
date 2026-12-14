@@ -1,0 +1,32 @@
+{
+  "id": "standins-clear-of-paths-at-any-height",
+  "areas": [
+    "cape_brink",
+    "celadon",
+    "cinnabar_island",
+    "five_island",
+    "four_island",
+    "fuchsia",
+    "one_island",
+    "route12",
+    "route16",
+    "route5",
+    "route6",
+    "route7",
+    "route8",
+    "safari_zone_east",
+    "safari_zone_north",
+    "saffron",
+    "seven_island",
+    "seven_island_trainer_tower",
+    "six_island",
+    "tanoby_ruins",
+    "three_island",
+    "two_island",
+    "vermilion",
+    "water_path"
+  ],
+  "changes": "A stand-in building puts nothing over a cell one walks on at any height (its roofs, decks and high walls too, not only its walls up to head height), but for eaves above head height over the cells in front of its door and the ones one steps out onto, and nothing over another building; its door opens to the side one comes out of the way in on. A door that Let's Go's own building stops short of gets a stand-in at it (Route 12's south gate door). Where no stand-in fits that way, a way in keeps the building it had, unless that building's walls stood round the cells one steps out onto (Celadon Mansion's back door, Route 16's lower east door, the Safari Zone centre's way out). Stand-ins that stood over paths are smaller or another building",
+  "gains": "stand-ins clear of the paths",
+  "at": "0.20.4"
+}

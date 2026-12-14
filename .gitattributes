@@ -1,2 +1,4 @@
 # Setup's recipe table is one file per row (D-937); the joined table is made by the build, in no commit (D-1039): LF line ends.
 installer/recipes/** text eol=lf
+# Python files are stored with LF, as every one in the index is: a branch committed with CRLF made whole-file merge conflicts (gf2glb.py, 12-14).
+*.py text eol=lf

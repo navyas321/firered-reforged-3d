@@ -1,6 +1,19 @@
 //! Native simulation derived from pinned pret/pokefirered; no renderer or guest runtime.
 use serde::{Deserialize, Serialize};
 
+/// Every line the simulation prints goes through the game's log writer (`log_out`): in the game it is written off the frame, so no system
+/// waits for the disk; in every other program and test it is written at once, as std's `eprintln!` does. Stands in for std's in every
+/// module of this package (declared before them).
+macro_rules! eprintln {
+    () => {
+        $crate::log_out::line(::std::string::String::new())
+    };
+    ($($t:tt)*) => {
+        $crate::log_out::line(::std::format!($($t)*))
+    };
+}
+pub mod log_out;
+
 /// T3: a file of the imported game data, from the ONE data set the build was made with (`FR3D_GAME_DATA`, see build.rs; the tree's own `data`
 /// folder when it was not set). The tests read the imported data through this and nowhere else, so what they read is what the build compiled in.
 pub fn game_data(name: &str) -> std::path::PathBuf {
@@ -2423,7 +2436,7 @@ mod tests {
                 || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
                 || p.marked.contains(&c);
             assert!(!drawn, "{id} {c:?}: nothing of the room's plan marks it");
-            assert_eq!(rooms::warps_without_marker(&w, m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
+            assert_eq!(rooms::warps_without_marker(m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
         }
         // The Game Corner's way out keeps FireRed's mat: its two warp cells are one exit mat reaching south, and the built room's mat is
         // FireRed's own three cells over the exit opening.

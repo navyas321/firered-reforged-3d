@@ -870,29 +870,82 @@ def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     return sorted(worst.items(), key=lambda kv: -kv[1])
 
 
-def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0):
+def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, closed=(), tall=False, taken=(), apron=()):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
-    about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
-    samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
-    free = set(free)
-    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
-    return cells, dy
+    about it, standing on `ground`. SF-4d: and each cell of `closed` (the cells one comes out of the entry onto) that its standing
+    triangles close round (`walled_in`): a house's walls stand round the cell, not on it, and it has no floor. SF-4e (a stand-in):
+    `tall` counts its roofs, eaves and decks at any height too (`_placed_samples`), except over the cells of `apron` (its own way out
+    and the cells in front of its door), where only what stands at walking height counts, as SF-4a's measure has it; and the cells of
+    `taken` (another building placed on the map stands there) count as cells one walks on. Returns (cells, dy: the height to add after
+    scaling)."""
+    if tall:
+        samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True)
+    else:
+        samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+        over = samples
+    free, taken, apron = set(free), set(taken), set(apron)
+    half = world_fit.SUB ** 2 / 2
+    cells = {c for c in set(samples) | set(over) if c not in free and (walkable(fm, *c) or c in taken)
+             and len((samples if c in apron else over).get(c, ())) >= half}
+    if closed:
+        cells |= {c for c in walled_in(samples, closed) if c not in free and walkable(fm, *c)}
+    return sorted(cells), dy
 
 
-def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0):
+def walled_in(samples, cells=None):
+    """SF-4d: the cells a placed building's standing samples (`_placed_samples`: {cell: {(sample x, sample z)}}) close round: from outside
+    the box of every sample, a walk from sample to sample (four ways) that never crosses a standing sample; a cell half or more of whose
+    samples it cannot reach is inside the building, under its walls or between them (BUG-487cc81a: the cell one stepped out of Celadon
+    Mansion's back door onto stood inside a stand-in house's four walls, with no wall or floor on it, and SF-4a counted it free). An opening
+    in the walls at the ground (an arch, a gate's passage) lets the walk in. `cells`: only these are looked at (None: every cell of the box)."""
+    sub = world_fit.SUB
+    wall = set().union(*samples.values()) if samples else set()
+    if not wall:
+        return set()
+    x0, x1 = min(s[0] for s in wall) - 1, max(s[0] for s in wall) + 1
+    z0, z1 = min(s[1] for s in wall) - 1, max(s[1] for s in wall) + 1
+    if cells is not None:
+        cells = {tuple(c) for c in cells if x0 <= c[0] * sub + sub - 1 and c[0] * sub <= x1 and z0 <= c[1] * sub + sub - 1 and c[1] * sub <= z1}
+        if not cells:
+            return set()
+    seen = {(x0, z0)}
+    todo = [(x0, z0)]
+    while todo:
+        a, b = todo.pop()
+        for n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+            if x0 <= n[0] <= x1 and z0 <= n[1] <= z1 and n not in seen and n not in wall:
+                seen.add(n)
+                todo.append(n)
+    look = cells if cells is not None else {(sx // sub, sz // sub) for sx in range(x0, x1 + 1) for sz in range(z0, z1 + 1)}
+    out = set()
+    for cx, cz in look:
+        shut = sum(1 for sx in range(cx * sub, cx * sub + sub) for sz in range(cz * sub, cz * sub + sub)
+                   if x0 <= sx <= x1 and z0 <= sz <= z1 and (sx, sz) not in seen)
+        if shut >= sub * sub / 2:
+            out.add((cx, cz))
+    return out
+
+
+def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0, tall=False):
     """Every cell, one walks on or not, that a building placed as `placed_cells` places it covers half or more of with its standing
-    triangles: its footprint on FireRed's grid, by the same measure (field-footprints.json)."""
-    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+    triangles: its footprint on FireRed's grid, by the same measure (field-footprints.json). `tall`: by every triangle standing above
+    a quarter tile, at any height (`_placed_samples`)."""
+    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall)
     return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
 
 
-def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz):
-    """The standing samples of a placed building by cell, and its dy (`placed_cells`)."""
+def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False):
+    """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
+    triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
+    and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
+    walks on and the Pokemon Center's front, and the walls between HIGH and HEAD saw none of it). Without `tall`, SF-4a's measure: what
+    stands at walking height (between HIGH and HEAD; with STRICT_PLACED, the whole of a triangle not wholly above head height). `both`:
+    the two measures in one pass, (walking height, tall, dy)."""
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     dy = sill_dy(parts, src_face, dst_face, k, ground, low)
-    samples = {}
+    samples, over = {}, {}
     for p in parts:
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
@@ -900,13 +953,20 @@ def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz):
             t = [(dst_face[0] + k * kx * (v[0] - src_face[0]), k * v[1] + dy, dst_face[1] + k * kz * (v[2] - src_face[1])) for v in tri]
             cx, cz = sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3
             g = ground(cx, cz)
-            for sx, sz in world_fit.low_samples(t, g):
-                samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-            if STRICT_PLACED and max(v[1] for v in t) - g > world_fit.HIGH and min(v[1] for v in t) - g <= world_fit.OVERHEAD:
-                # maps batch 1: a roof or a porch the report counts (a whole triangle standing above a quarter tile, not wholly above head height)
-                for sx, sz in world_fit.tri_samples(t):
+            top, bottom = max(v[1] for v in t) - g, min(v[1] for v in t) - g
+            if not tall or both:
+                for sx, sz in world_fit.low_samples(t, g):
                     samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
-    return samples, dy
+                if STRICT_PLACED and top > world_fit.HIGH and bottom <= world_fit.OVERHEAD:
+                    # maps batch 1: a roof or a porch the report counts (a whole triangle standing above a quarter tile, not wholly above head height)
+                    for sx, sz in world_fit.tri_samples(t):
+                        samples.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+            if (tall or both) and top > world_fit.HIGH:
+                for sx, sz in world_fit.tri_samples(t):
+                    over.setdefault((sx // world_fit.SUB, sz // world_fit.SUB), set()).add((sx, sz))
+    if both:
+        return samples, over, dy
+    return (over if tall else samples), dy
 
 
 PIN_SCALES = (0.95, 0.9, 0.85)      # D-595: a door-placed building is scaled down along ONE axis about its door face, by at most 15%

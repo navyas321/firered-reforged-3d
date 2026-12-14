@@ -2,8 +2,12 @@ name: Build
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone and wraps it in the setup program (installer/).
 # No ROM, BIOS or Let's Go files are used or published.
-# - A tag v<VERSION>: build, then publish the GitHub release for that tag with the Setup file attached.
-# - Run by hand (Actions, "Build", Run workflow): the same build, Setup uploaded as an artifact, no release.
+# - Run by hand on the branch release/<VERSION>: the release candidate. The Setup is stamped with the release version itself and
+#   uploaded as an artifact (kept 30 days); nothing is published. This is the Setup that gets tested.
+# - A tag v<VERSION>: publish the GitHub release for that tag with the candidate's own Setup file, the bytes that were tested.
+#   The game is not built again (owner 12-14): .github/release/find-tested-setup.ps1 finds the newest successful candidate run
+#   whose commit has the tag commit's source tree. Only when there is none does the tag run build, and its summary says so.
+# - Run by hand on any other branch: the same build, stamped <VERSION>-dev.<run>, Setup uploaded as an artifact, no release.
 # No tests run here.
 
 on:
@@ -25,6 +29,8 @@ jobs:
     permissions:
       # gh release create (a tag run only).
       contents: write
+      # A tag run reads the candidate runs and downloads the tested Setup (find-tested-setup.ps1).
+      actions: read
     defaults:
       run:
         shell: pwsh
@@ -52,20 +58,45 @@ jobs:
             if ($crate -ne $version) { throw "$toml says version $crate but VERSION is $version; bump them together." }
           }
           $release = $false
+          $candidate = $false
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
             $release = $true
+          } elseif ($env:GITHUB_REF_NAME -eq "release/$version") {
+            # The release candidate: stamped with the release version, so the tag can publish these very bytes.
+            $candidate = $true
           } else {
             $version = "$version-dev.$env:GITHUB_RUN_NUMBER"
           }
           "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
+          "candidate=$("$candidate".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
-          "Building $version"
+          "Building $version$(if ($candidate) { ' (release candidate)' })"
+
+      - name: The tested Setup of this source tree (a tag only)
+        id: tested
+        if: ${{ steps.version.outputs.release == 'true' }}
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content VERSION).Trim()
+          $found = ./.github/release/find-tested-setup.ps1 -Repo $env:GITHUB_REPOSITORY -Sha $env:GITHUB_SHA -Version $version -Out dist
+          $found
+          $found | Where-Object { $_ -match '^(run|head)=' } >> $env:GITHUB_OUTPUT
+          $run = ($found | Where-Object { $_ -match '^run=' }) -replace '^run=', ''
+          if ($run) {
+            "Publishing the Setup of release candidate run $run (same source tree): no build here." >> $env:GITHUB_STEP_SUMMARY
+          } else {
+            "No successful release candidate run (release/$version) has this source tree: building here." >> $env:GITHUB_STEP_SUMMARY
+          }
 
       - name: Python packages for the importers
+        if: ${{ steps.tested.outputs.run == '' }}
         run: python -m pip install --disable-pip-version-check pillow
 
       - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
+        if: ${{ steps.tested.outputs.run == '' }}
         run: |
           C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
           if ($LASTEXITCODE) { throw 'pacman install failed' }
@@ -76,6 +107,7 @@ jobs:
           if (Compare-Object $want $have) { throw "MinGW runtime changed: now '$($have -join ', ')'. Test it, then update installer/mingw-runtime.txt." }
 
       - name: Rust toolchain (stable GNU, project-local)
+        if: ${{ steps.tested.outputs.run == '' }}
         id: rust
         run: |
           ./tools/setup.ps1
@@ -88,6 +120,7 @@ jobs:
       # CHECK: a cache saved by a tag run is readable only by that same tag; a run by hand on main saves an
       # entry every later tag can read (and nothing else refreshes main's entry once keep-cache.yml is gone).
       - name: Cache compiled Rust builds
+        if: ${{ steps.tested.outputs.run == '' }}
         uses: actions/cache@v6
         with:
           path: |
@@ -101,9 +134,11 @@ jobs:
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
       - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        if: ${{ steps.tested.outputs.run == '' }}
         run: ./tools/make_data.ps1 -InPlace
 
       - name: Build the setup program
+        if: ${{ steps.tested.outputs.run == '' }}
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
@@ -113,9 +148,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
       - name: Build the game (release profile, no tests)
+        if: ${{ steps.tested.outputs.run == '' }}
         run: ./tools/build.ps1 -Release -CI -NoTests
 
       - name: Package the setup exe (game + import tools)
+        if: ${{ steps.tested.outputs.run == '' }}
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
@@ -136,7 +173,7 @@ jobs:
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}
-          retention-days: ${{ steps.version.outputs.release == 'true' && 30 || 3 }}
+          retention-days: ${{ (steps.version.outputs.release == 'true' || steps.version.outputs.candidate == 'true') && 30 || 3 }}
           if-no-files-found: error
 
       - name: Publish the release (a tag only)
