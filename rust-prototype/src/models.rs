@@ -4051,7 +4051,7 @@ mod tests {
                 };
                 art.rooms.insert(
                     map.source.clone(),
-                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() },
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), pillars: Vec::new() },
                 );
                 art.look(map).expect("a look").1
             };
