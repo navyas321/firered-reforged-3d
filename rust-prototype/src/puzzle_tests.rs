@@ -300,7 +300,9 @@ mod boulder_tests {
     }
 
     /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley through the real path: for each exit of the floor the solver's pushes are made by the
-    /// player through `Game::tick` with STRENGTH on, and then he walks to the exit's cell by his own keys.
+    /// player through `Game::tick` with STRENGTH on, and then he walks out through that exit by his own keys. An exit is a warp: the step onto it
+    /// takes him through (a ladder's cell is the cell one arrives on from it, and nobody stands on it by walking), so the walk ends where that warp
+    /// leads, on the map it names; only a walk that leaves this floor by that warp ends there.
     #[test]
     fn every_exit_of_the_boulder_floors_is_walked_to_after_the_pushes_through_the_game() {
         let world = world();
@@ -314,9 +316,11 @@ mod boulder_tests {
                 for (at, d) in &plan {
                     real.push(*at, *d);
                 }
-                let keys = real.walk(&|g| g.map == floor && g.position == to).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way to the exit at {target:?}", plan.len()));
+                // Where the exit's warp puts him (Game::arrive: its cell on the map it names, a door's a cell off it).
+                let (beyond, lands) = (w.map.as_str(), entrance(&world, &w.map, w.to));
+                let keys = real.walk(&|g| g.map == beyond && g.position == lands).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way out through the exit at {target:?}", plan.len()));
                 real.press_keys(&keys);
-                assert_eq!((real.game.map.as_str(), real.game.position), (floor, to), "{floor}: he walked to the exit at {target:?} (the cell {to:?})");
+                assert_eq!((real.game.map.as_str(), real.game.position), (beyond, lands), "{floor}: he walked out through the exit at {target:?} (the cell {to:?}) to {beyond} {lands:?}");
             }
         }
     }

@@ -356,9 +356,10 @@ impl Real {
     /// The keys that walk him from where he stands to a cell `done` accepts (or off the floor through a warp), by a breadth-first search over the
     /// game's own states (each key a real `tick`); None when there is no way.
     pub fn walk(&self, done: &dyn Fn(&Game) -> bool) -> Option<Vec<Cell>> {
-        let mut seen: HashSet<(Cell, u8)> = HashSet::new();
+        // A state is the map too: a warp's arrival on another map is not a cell of this floor.
+        let mut seen: HashSet<(String, Cell, u8)> = HashSet::new();
         let mut queue: VecDeque<(Game, Vec<Cell>)> = VecDeque::new();
-        seen.insert((self.game.position, self.game.elevation));
+        seen.insert((self.game.map.clone(), self.game.position, self.game.elevation));
         queue.push_back((self.game.clone(), Vec::new()));
         while let Some((g, keys)) = queue.pop_front() {
             if done(&g) {
@@ -373,7 +374,7 @@ impl Real {
                 if n.pending_push.take().is_some() || (n.position == g.position && n.map == g.map) {
                     continue;
                 }
-                if seen.insert((n.position, n.elevation)) || n.map != self.id {
+                if seen.insert((n.map.clone(), n.position, n.elevation)) {
                     let mut k = keys.clone();
                     k.push(d);
                     queue.push_back((n, k));
