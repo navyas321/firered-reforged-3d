@@ -724,14 +724,16 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
     (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
 }
 
-/// Every cell of a room a player leaves it by: its warps (the lane's own excepted) and its lift's doors, FireRed's dynamic warps
-/// (`Map::dynamic_warps`, the cells `SetDynamicWarp` sends on: a lift has no warp of its own).
+/// Every cell of a room a player leaves it by: its warps that fire (D-1106, `Map::fires`; the lane's own excepted) and its lift's doors,
+/// FireRed's dynamic warps (`Map::dynamic_warps`, the cells `SetDynamicWarp` sends on: a lift has no warp of its own). A warp event that
+/// does not fire (where the Mansion's holes land, the Game Corner's (11, 13), Lance's room's way in, the Hall of Fame's) is only where a
+/// warp arrives: FireRed draws plain floor there, and it is no way out, so nothing marks it.
 pub fn ways_out(map: &Map) -> Vec<Cell> {
-    map.warps.iter().filter(|w| w.source_index != LANE).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
+    map.warps.iter().filter(|w| w.source_index != LANE && map.fires(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
 }
 
-/// D-563: the warps of a room that show no FireRed marker (a mat, a door or an opening, the cell beside stairs or a way between floors, or
-/// a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
+/// D-563: the ways out of a room (`ways_out`: its warps that fire, D-1106) that show no FireRed marker (a mat, a door or an opening, the cell
+/// beside stairs or a way between floors, or a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
 /// The census test and the playtest's map tour share this one rule (the owner, 2026-12-07: "the warp point missing door ... make sure the
 /// playtest catches it"). The robbed Cerulean house's back wall is a hole by design (`is_broken_wall_warp`) and is not one.
 pub fn warps_without_marker(w: &crate::World, m: &Map) -> Option<Vec<Cell>> {
@@ -1267,9 +1269,9 @@ pub fn plan(map: &Map) -> Plan {
     // (the ship's warps nothing reaches: they get no mat below)
     let dead_warps = if map.source.starts_with("SSAnne_") { ship_doors(map, &mut out) } else { Vec::new() };
     out.dead_warps = dead_warps.clone();
-    // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
-    // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
-    // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
+    // D-563: a way out (`ways_out`: a warp that fires, D-1106) nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s
+    // halls, a Hideout lift) gets the marker FireRed shows there: the cell itself is a mat when it is floor; when it stands in the wall band
+    // it is a door of that row with its mat on the floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
     let steps = stair_steps(map, &out);
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
@@ -4051,8 +4053,8 @@ mod tests {
         assert!(count(&bad) > 0, "the same room with no door, mat, opening, mark or stairs drawn: the census must find its warps bare ({})", count(&bad));
     }
 
-    /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
-    /// beside its stairs), or on a cell the room marks. A census over every room, built or not (D-624), and over the indoor side of every
+    /// D-563: every way out of a room (`ways_out`: a warp that fires, D-1106) shows its FireRed marker: it lies on a mat, in a door or an
+    /// opening, on a way between floors (the cell beside its stairs), or on a cell the room marks. A census over every room, built or not (D-624), and over the indoor side of every
     /// outdoor door; each list is printed whole and must be empty.
     #[test]
     fn every_warp_of_a_room_shows_its_marker() {

@@ -307,9 +307,10 @@ pub enum Marker {
     Pad,
 }
 
-/// The marker of every way through on an indoor map, one per warp; none outdoors (doors there are drawn
-/// on the buildings). A plain tile beside an exit mat (the second half of a wide mat) takes its side. A map FireRed marks indoor keeps its
-/// markers when the game draws it outdoors (the S.S. ANNE's dock: no building has a door there).
+/// The marker of every way through on an indoor map, one per warp that fires (D-1106, `Map::fires`); none outdoors (doors there are drawn
+/// on the buildings). A warp event that does not fire is drawn as plain floor in FireRed (where a hole lands, the Game Corner's (11, 13),
+/// Lance's room's way in, the Hall of Fame's) and has none. A plain tile beside an exit mat (the second half of a wide mat) takes its side.
+/// A map FireRed marks indoor keeps its markers when the game draws it outdoors (the S.S. ANNE's dock: no building has a door there).
 pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     if !map.indoor && map.map_type != "MAP_TYPE_INDOOR" {
         return Vec::new();
@@ -326,6 +327,7 @@ pub fn markers(map: &Map) -> Vec<(Cell, Marker)> {
     };
     map.warps
         .iter()
+        .filter(|w| map.fires(w))
         .map(|w| {
             // BL-3256: a cell added beside a stairs' warp is the same way through, marked as its neighbour is.
             let lane = if w.source_index == LANE { map.warps.iter().filter(|v| v.source_index != LANE && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1).find_map(|v| own(behavior(v.at))) } else { None };
@@ -2321,15 +2323,17 @@ mod tests {
 "));
     }
 
-    /// BL-3015: every way through inside a building has a marker of its kind; none outdoors.
+    /// BL-3015, D-1106: every way through inside a building has a marker of its kind: one per warp that fires (`Map::fires`), in the map's
+    /// order; a warp event that does not fire has none (a_warp_event_that_does_not_fire_has_no_marker). None outdoors.
     #[test]
     fn every_indoor_way_through_has_a_marker() {
         let w = world();
         let mut ways = 0;
         for m in w.maps.iter().filter(|m| m.indoor) {
             let marks = markers(m);
-            assert_eq!(marks.len(), m.warps.len(), "{}", m.id);
-            for (warp, (at, _)) in m.warps.iter().zip(&marks) {
+            let firing: Vec<&Warp> = m.warps.iter().filter(|x| m.fires(x)).collect();
+            assert_eq!(marks.len(), firing.len(), "{}", m.id);
+            for (warp, (at, _)) in firing.iter().zip(&marks) {
                 assert_eq!(warp.at, *at, "{}", m.id);
             }
             ways += marks.len();
@@ -2347,8 +2351,8 @@ mod tests {
         assert!(markers(w.map("pallet")).is_empty(), "outdoors: doors are on the buildings");
     }
 
-    /// BL-3056 (V-2a): every way out of every room has exactly one doormat: each warp cell is under one mat,
-    /// a wide exit is one mat reaching the wall, and stairs get their own.
+    /// BL-3056 (V-2a), D-1106: every way out of every room has exactly one doormat: the cell of each warp that fires (`Map::fires`) is under
+    /// one mat and a warp event that does not fire under none; a wide exit is one mat reaching the wall, and stairs get their own.
     #[test]
     fn every_way_out_has_exactly_one_mat() {
         let w = world();
@@ -2357,10 +2361,10 @@ mod tests {
             let mats = mats(m);
             for warp in &m.warps {
                 let under = mats.iter().filter(|mat| mat.cells.contains(&warp.at)).count();
-                assert_eq!(under, 1, "{} {:?}: under {under} mats", m.id, warp.at);
+                assert_eq!(under, usize::from(m.fires(warp)), "{} {:?}: under {under} mats", m.id, warp.at);
             }
             let cells: usize = mats.iter().map(|mat| mat.cells.len()).sum();
-            assert_eq!(cells, m.warps.len(), "{}: a cell twice", m.id);
+            assert_eq!(cells, m.warps.iter().filter(|x| m.fires(x)).count(), "{}: a cell twice", m.id);
             ways += mats.len();
             wide += mats.iter().filter(|mat| mat.cells.len() > 1).count();
         }
@@ -2372,6 +2376,66 @@ mod tests {
         let stairs = home.iter().find(|mat| mat.cells.contains(&Cell(10, 2))).unwrap();
         assert_eq!((stairs.cells.len(), stairs.out), (1, None), "the stairs: a mat of their own");
         assert!(mats(w.map("pallet")).is_empty());
+    }
+
+    /// D-1106: a FireRed warp event that does not fire on arrival (`Map::fires`) is drawn as plain floor in FireRed, and the game draws no
+    /// marker on it. Indoors there are six: the Pokemon Mansion's (19, 22) and (20, 22) on 1F and (27, 17) on 2F, where its holes land
+    /// (METATILE_PokemonMansion_Floor 0x284, MB_CAVE, as the floor round them); the Game Corner's (11, 13), beside FireRed's mat (0x291, the
+    /// floor beside it, MB_NORMAL; the mat is 0x2D0..0x2D2 on (8..10, 13)); Lance's room's way in from Agatha's, (23, 13) (0x310, its floor);
+    /// the Hall of Fame's, (5, 12) (0x2B0, its floor, MB_ICE). None of them has a pad or a mat (`markers`, `mats`), nothing of a built room's
+    /// plan (a door, a mat, an opening: `rooms::plan`), and none is a way out (`rooms::ways_out`). The other 15 are in caves (Seafoam, the
+    /// Dotted Hole, Victory Road), which draw no markers. The ways through beside them keep theirs: the Game Corner's exit mat.
+    #[test]
+    fn a_warp_event_that_does_not_fire_has_no_marker() {
+        let w = world();
+        let six = [
+            ("celadon_game_corner", Cell(11, 13)),
+            ("hall_of_fame", Cell(5, 12)),
+            ("league_lance", Cell(23, 13)),
+            ("pokemon_mansion_1f", Cell(19, 22)),
+            ("pokemon_mansion_1f", Cell(20, 22)),
+            ("pokemon_mansion_2f", Cell(27, 17)),
+        ];
+        let (mut indoor, mut caves) = (Vec::new(), 0);
+        for m in &w.maps {
+            for x in m.warps.iter().filter(|x| !m.fires(x)) {
+                if m.indoor || m.map_type == "MAP_TYPE_INDOOR" {
+                    indoor.push((m.id.as_str(), x.at));
+                } else {
+                    caves += 1;
+                    assert!(markers(m).is_empty() && mats(m).is_empty(), "{} {:?}: a cave draws no markers", m.id, x.at);
+                }
+            }
+        }
+        indoor.sort_by_key(|(id, c)| (id.to_string(), c.0, c.1));
+        assert_eq!(indoor, six, "the indoor warp events that do not fire");
+        assert_eq!(caves, 15, "the cave cells where a hole lands");
+        for (id, c) in six {
+            let m = w.map(id);
+            assert!(m.indoor && m.warps.iter().any(|x| x.at == c), "{id} {c:?}: an indoor warp event");
+            assert!(!markers(m).iter().any(|(at, _)| *at == c), "{id} {c:?}: no pad or mat");
+            assert!(!mats(m).iter().any(|mat| mat.cells.contains(&c)), "{id} {c:?}: under no mat");
+            assert!(!rooms::ways_out(m).contains(&c), "{id} {c:?}: no way out");
+            let p = rooms::plan(m);
+            let drawn = p.door_mats.iter().flatten().any(|d| *d == c)
+                || p.door_cells.contains(&c)
+                || p.openings.contains(&c)
+                || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
+                || p.marked.contains(&c);
+            assert!(!drawn, "{id} {c:?}: nothing of the room's plan marks it");
+            assert_eq!(rooms::warps_without_marker(&w, m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
+        }
+        // The Game Corner's way out keeps FireRed's mat: its two warp cells are one exit mat reaching south, and the built room's mat is
+        // FireRed's own three cells over the exit opening.
+        let gc = w.map("celadon_game_corner");
+        let exit = mats(gc).into_iter().find(|mat| mat.cells.contains(&Cell(9, 13))).expect("the Game Corner's exit mat");
+        assert_eq!((exit.cells, exit.out), (vec![Cell(9, 13), Cell(10, 13)], Some(Cell(0, 1))), "the Game Corner: one mat across its exit, reaching south");
+        let p = rooms::plan(gc);
+        assert!(
+            p.door_mats.iter().any(|d| d.len() == 3 && [8, 9, 10].iter().all(|x| d.contains(&Cell(*x, 13)))),
+            "the built Game Corner: FireRed's mat on (8..10, 13): {:?}",
+            p.door_mats
+        );
     }
     // BL-2861 T6 (D-41): services go by what the person is, and the person behind a counter is talked
     // to across it, with the story scripts off.
