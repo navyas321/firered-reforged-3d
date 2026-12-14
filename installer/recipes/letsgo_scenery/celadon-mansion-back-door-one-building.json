@@ -3,7 +3,7 @@
   "areas": [
     "celadon"
   ],
-  "changes": "Celadon Mansion's back door has no stand-in house round it any more. Its two blocked warps are drawn by the mansion's own building; the back door one goes in by, which the mansion's building stops a cell short of, gets no stand-in either, as no stand-in whose door opens north fits behind it clear of the path. A Bill's house over the path north of the mansion, with the cell one steps out onto inside its walls, and two rows of houses with a Poke Mart stood there before",
+  "changes": "Celadon Mansion's back door has no stand-in house round it any more. Its two blocked warps are drawn by the mansion's own building; the back door one goes in by, which the mansion's building stops a cell short of, gets no stand-in either: no stand-in whose door opens north fits behind it clear of the path, and the one that stood there before, a Bill's house with the cell one steps out onto inside its walls, is not kept. That house and two rows of houses with a Poke Mart stood there before",
   "gains": "an open path out of Celadon Mansion's back door, no house round RED",
   "at": "0.20.3"
 }

@@ -245,14 +245,14 @@ def test_placed_cells_count_the_way_out_a_building_closes_round_only_when_asked(
     assert cells == [(3, 2)]
 
 
-def place(cands, pinned):
+def place(cands, pinned, base=False):
     fm, entry = back_door_map()
     strict = area_rules.STRICT_PLACED
     area_rules.STRICT_PLACED = False
     imp.reset_map_state()
     lines = []
     try:
-        return imp.place_building(Models(), cands, entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned), lines
+        return imp.place_building(Models(), cands, entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned, base=base), lines
     finally:
         area_rules.STRICT_PLACED = strict
         imp.reset_map_state()
@@ -273,22 +273,31 @@ def flat(x0, x1, z0, z1, y):
     return [('bm_comroof01', ((x0, y, z0), (x1, y, z0), (x1, y, z1))), ('bm_comroof01', ((x0, y, z0), (x1, y, z1), (x0, y, z1)))]
 
 
-def test_a_stand_in_puts_nothing_over_a_cell_one_walks_on_at_any_height():
-    # SF-4e (the Safari Zone's gatehouse stand-in: only roof and deck, 1.5 to 4.7 up, over six rows one walks on): a canopy 2 up over the
-    # way out (3, 2) is no wall between a quarter tile and head height, but it is over a cell one walks on
+def test_a_stand_in_puts_nothing_over_a_cell_one_walks_on_at_any_height_but_over_its_own_way_out():
+    # SF-4e (the Safari Zone's gatehouse stand-in: only roof and deck, 1.5 to 4.7 up, over six rows one walks on): a canopy 2 up over three
+    # cells of the path north of the way in, (3, 0) to (3, 2), is no wall between a quarter tile and head height, but it is over cells
+    # one walks on; above head height it may overhang the stand-in's own way out, (3, 2), and the cells in front of its door (round 4)
     fm, entry = back_door_map()
     rec, door = house('c', 'up')
-    rec['aparts'][0]['tris'] = rec['aparts'][0]['tris'] + flat(2.6, 3.4, -1.4, 0.6, 2.0)
+    rec['aparts'][0]['tris'] = rec['aparts'][0]['tris'] + flat(2.3, 3.7, -3.4, 0.6, 2.0)
     src, dst = world_fit.door_face(door), world_fit.entry_face(entry, 'up')
     parts, g = rec['aparts'], (lambda x, z: 0.0)
     assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'])[0] == []
-    assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'], tall=True)[0] == [(3, 2)]
+    assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'], tall=True)[0] == [(3, 0), (3, 1), (3, 2)]
+    assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'], tall=True, apron={(3, 2)})[0] == [(3, 0), (3, 1)]
+    assert imp.door_front_cells(door, src, dst, 1.0) == {(3, 3)} and imp.exit_cells(fm, entry) == [(3, 2)]
     for pinned in (False, True):
         # never placed, and never D-617's building kept at its best: no candidate fits, no stand-in
         chosen, lines = place([(rec, door)], pinned)
         assert chosen is None, (pinned, lines)
         chosen, _ = place([(rec, door), house('b', 'up')], pinned)
         assert chosen is not None and chosen['rec']['name'] == 'b'
+    # the canopy over the way out alone: placed
+    eave, edoor = house('e', 'up')
+    eave['aparts'][0]['tris'] = eave['aparts'][0]['tris'] + flat(2.6, 3.4, -1.4, 0.6, 2.0)
+    for pinned in (False, True):
+        chosen, lines = place([(eave, edoor)], pinned)
+        assert chosen is not None and chosen['rec']['name'] == 'e' and chosen['cells'] == [], (pinned, lines)
     # another building's cells count as cells one walks on: a roofed house over (3, 5) where a building already stands
     roofed, rdoor = house('r', 'up')
     roofed['aparts'][0]['tris'] = roofed['aparts'][0]['tris'] + flat(1.6, 4.4, 0.6, 3.5, 1.2)
@@ -303,6 +312,33 @@ def test_a_stand_in_s_door_opens_to_the_way_out():
     # south would stand over the way out; a candidate that does is not tried
     chosen, lines = place([house('a', 'down')], False)
     assert chosen is None and any('opening away from its way out (up)' in ln for ln in lines), lines
+
+
+def test_the_bound_s_rule_is_next_0_17_0_s():
+    # round 4 of #1093: where SF-4e places nothing, the way in keeps what next/0.17.0 gave it: `base` judges as next/0.17.0 did, the house
+    # that stands round the way out placed (BUG-487cc81a's own case), which SF-4d and SF-4e place nowhere; import_map never restores such
+    # a stand-in (SF-4d beats the bound: placed_cells with the way out `closed` finds it, as here)
+    for pinned in (False, True):
+        chosen, _ = place([house('a', 'down')], pinned, base=True)
+        assert chosen is not None and chosen['rec']['name'] == 'a', pinned
+        assert place([house('a', 'down')], pinned)[0] is None
+        fm, entry = back_door_map()
+        parts, src, dst = chosen['rec']['aparts'], chosen['src'], chosen['dst']
+        assert area_rules.placed_cells(parts, src, dst, chosen['scale'], lambda x, z: 0.0, fm, entry['cells'], closed=imp.exit_cells(fm, entry))[0] == [(3, 2)]
+
+
+def test_the_entry_s_own_building_at_its_best_fit_keeps_no_wall_on_its_way_out():
+    # round 4 of #1093 (Route 6's and Route 23's gates): the entry's own building, kept at its best fit only because nothing fits clean, is
+    # not kept when that fit has walls on a cell of its way out; by next/0.17.0's rule it is
+    fm, entry = back_door_map()
+    over = walls(1.6, 4.4, -0.4, 2.5) + flat(1.6, 4.4, -0.4, 2.5, 1.0)      # a low block over the way out (3, 2) and the path, its door the warp's face
+    part = dict(key=(1, 0), kind='building', tris=over, bbox=(1.6, 4.4, -0.4, 2.5))
+    door = dict(opening='down', bbox=(2.6, 3.4, 2.3, 2.5), centre=(3.0, 2.4), node='door_o', parts=[(1, 0)], kind='house')
+    rec = dict(doors=[door], name='o', aparts=[part])
+    for base, kept in ((False, False), (True, True)):
+        chosen, lines = place([(rec, door, 'own')], True, base=base)
+        assert (chosen is not None) == kept, (base, chosen and chosen['cells'], lines)
+        assert not kept or (3, 2) in chosen['cells']
 
 
 def test_the_entry_s_own_building_is_judged_as_before():
@@ -329,7 +365,8 @@ def test_a_made_celadon_has_one_building_for_the_mansion_and_nothing_round_its_b
         b = by_tile[at]
         assert b.get('shared') and b.get('host') == [30.0, 11.0] and (b['model'], b['door']) == (by_tile[(30.0, 11.0)]['model'], by_tile[(30.0, 11.0)]['door']), b
     # SF-4f: the back door one goes in by, (30, 4), is not drawn by the mansion, whose back stops short of (30, 5); no stand-in opening north
-    # fits behind it (SF-4e), so none stands there
+    # fits behind it (SF-4e), and next/0.17.0's there, Bill's house, stands round the cell one steps out onto (SF-4d beats the bound), so none
+    # stands there
     assert (30.0, 4.0) not in by_tile and [30.0, 4.0] in fit.get('no_building', [])
     assert not [b for b in fit['standins'] if tuple(b['tile']) in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0))]
     # the boxes the camera reads: none holds a cell of the path behind the mansion (x 27..41, rows 2 and 3)
