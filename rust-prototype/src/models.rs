@@ -2109,6 +2109,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             let scene = entry["scenes"].as_array().into_iter().flatten().filter(|e| e["path"].as_str().is_some()).position(|e| e["doors"].as_bool() == Some(true));
             let parsed: Result<Vec<DoorRecord>, _> = records.iter().cloned().map(serde_json::from_value).collect();
             match (scene, parsed) {
+                (Some(_), Ok(records)) if records.iter().any(|r| r.cells.is_empty()) => {
+                    panic!("Let's Go scenery manifest: a door record of {map} has no cells")
+                }
                 (Some(scene), Ok(records)) => {
                     out.door_panels.insert(map.clone(), DoorPanels { scene, records });
                 }
@@ -4422,6 +4425,20 @@ mod tests {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
         }
         let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [{"cells": [[3, 4]]}]}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+    /// A door record with no cell would never open: the game stops naming the map.
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: a door record of a has no cells")]
+    fn a_door_record_with_no_cell_stops_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-nocells-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        for f in ["a_0.glb", "a_doors.glb"] {
+            std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
+        }
+        let record = serde_json::json!({"cells": [], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [record]}}}});
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         super::scenery_from(&dir.join("letsgo/scenery.json"));
     }

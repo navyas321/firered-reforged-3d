@@ -537,7 +537,7 @@ def real_half_cell_entries():
 
 def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
     """#964 stopped the import at each of these ('the entry at [8.5, 5.0] ... is not a whole cell'): the mean of a gate's two cells is a half cell.
-    The 17 entries on 9 outdoor maps (the maps the Let's Go field import draws) now give each job both cells, as the world data has them."""
+    The 17 entries on 11 outdoor maps (the maps the Let's Go field import draws) now give each job both cells, as the world data has them."""
     want = [
         ('route22', 'route22_gate_north', [(8, 5), (9, 5)]),
         ('route2', 'route2_gate_north', [(5, 13), (6, 13)]), ('route2', 'route2_gate_south', [(5, 51), (6, 51)]),
@@ -550,7 +550,7 @@ def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_wit
         ('green_path', 'pattern_bush', [(63, 10), (64, 10)]), ('green_path', 'pattern_bush', [(45, 10), (46, 10)]),
     ]
     got = real_half_cell_entries()
-    assert sorted(got) == sorted(want), 'the 17 entries on 9 maps'
+    assert sorted(got) == sorted(want), 'the 17 entries on 11 maps'
     assert len({m for m, _, _ in got}) == 11
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
