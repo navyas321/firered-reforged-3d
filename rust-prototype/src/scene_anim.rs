@@ -117,6 +117,9 @@ pub fn parse(text: &str) -> Result<SceneAnimData, String> {
 pub(super) struct SceneAnimRoot {
     pub data: Arc<SceneAnimData>,
     pub bound: Option<Bound>,
+    /// The clip's frame 0 as a time of the game's clock, when every instance of the same clip must read one clock (the pieces of a built room:
+    /// their drawings share material instances); None: the clip starts when the instance is ready (the deck's one scene).
+    pub clock_start: Option<f64>,
 }
 
 /// What `ready` bound: the time the instance became ready (the clip's frame 0) and every mesh entity of the instance whose glTF material the
@@ -157,7 +160,8 @@ pub(super) fn ready(
     let mut r = roots.get_mut(root).unwrap_or_else(|_| panic!("scene animation: SceneInstanceReady on {root:?}, which has no SceneAnimRoot"));
     let meshes = children.iter_descendants(root).filter_map(|e| names.get(e).ok().map(|n| (e, n.0.as_str())));
     let targets = bind(&r.data, meshes).unwrap_or_else(|e| panic!("scene animation {root:?}: {e}"));
-    r.bound = Some(Bound { start: time.elapsed_secs_f64(), targets });
+    let start = r.clock_start.unwrap_or_else(|| time.elapsed_secs_f64());
+    r.bound = Some(Bound { start, targets });
 }
 
 /// Where one bound mesh stands: its field material is there, the loader (`letsgo_material::swap`) has not finished it yet, or it finished
@@ -321,7 +325,7 @@ mod tests {
         }
         let mesh = mesh.id();
         let d = parse(r#"{"frames":4,"fps":4,"materials":{"sea":{"tex01_V":{"kind":3,"keys":[[0,-3.0],[3,0.0]]}}}}"#).unwrap();
-        world.spawn(SceneAnimRoot { data: Arc::new(d), bound: Some(Bound { start: 0., targets: vec![(mesh, "sea".to_string())] }) });
+        world.spawn(SceneAnimRoot { data: Arc::new(d), clock_start: None, bound: Some(Bound { start: 0., targets: vec![(mesh, "sea".to_string())] }) });
         (world, mesh, handle)
     }
 
@@ -371,7 +375,7 @@ mod tests {
         made.spawn(GltfMaterialName("wave_com".into()));
         made.spawn(GltfMaterialName("wave_com".into()));
         let scene = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(made));
-        let root = app.world_mut().spawn((SceneRoot(scene), SceneAnimRoot { data: Arc::new(data()), bound: None })).observe(ready).id();
+        let root = app.world_mut().spawn((SceneRoot(scene), SceneAnimRoot { data: Arc::new(data()), clock_start: None, bound: None })).observe(ready).id();
         assert!(app.world().get::<SceneAnimRoot>(root).unwrap().bound.is_none(), "nothing is bound before the instance is ready");
         app.update();
         app.update();
