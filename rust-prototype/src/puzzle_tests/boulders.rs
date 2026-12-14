@@ -89,7 +89,7 @@ impl Floor {
             }
             for d in DIRS {
                 let q = p.offset(d);
-                if boulders.contains(&q) || collision(&self.world, &self.id, p, e, d) != Collision::None {
+                if boulders.contains(&q) || collision(&self.world, &self.id, p, crate::step_elevation(&self.world, &self.id, p, e), d) != Collision::None {
                     continue;
                 }
                 let qe = m.elevation(q);
@@ -154,13 +154,17 @@ impl Floor {
     /// Breadth-first search over the pushes from the player's start; `goal` is asked of every position reached (the boulders left and the cells the
     /// player can walk to). Returns the number of pushes of the first position that satisfies it.
     pub fn solve_from_any_way_in(&self, world: &World, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<usize> {
+        self.plan_from_any_way_in(world, goal).map(|(_, plan)| plan.len())
+    }
+    /// `solve_from_any_way_in`, with the way in that was used and the pushes made, each (the boulder's cell, the way it is pushed).
+    pub fn plan_from_any_way_in(&self, world: &World, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<(Cell, Vec<(Cell, Cell)>)> {
         // Every warp of the floor is a way in (the floors above and below, and the outdoors, each lead to it).
         let mut seen = HashSet::new();
         for w in &self.map().warps {
             let from = entrance(world, &self.id, w.at);
             if seen.insert(from) {
-                if let Some(n) = self.solve(from, goal) {
-                    return Some(n);
+                if let Some(plan) = self.plan(from, goal) {
+                    return Some((from, plan));
                 }
             }
         }
@@ -169,9 +173,12 @@ impl Floor {
     /// One boulder alone, pushed to `target`: the player (at `p` on level `e`) walks and pushes, every other boulder (`boulders` but index `i`) is a
     /// wall that stays where it is. A breadth-first search over the boulder's cell and the region the player can reach, so it is small whatever the
     /// number of boulders. Returns the pushes made and where the player stands after the last one (the cell the boulder left, and his level).
-    fn push_one(&self, boulders: &[Cell], i: usize, p: Cell, e: u8, target: Cell) -> Option<(usize, Cell, u8)> {
+    /// `fixed` are more walls that stay where they are (the rocks, trees and items he has not cleared). The boulder is never pushed onto a hole
+    /// (MB_FALL_WARP): it would fall through (HandleBoulderFallThroughHole).
+    fn push_one(&self, boulders: &[Cell], fixed: &[Cell], i: usize, p: Cell, e: u8, target: Cell) -> Option<(usize, Cell, u8)> {
         let m = self.map();
-        let others: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        let mut others: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        others.extend_from_slice(fixed);
         let mut seen: HashSet<(Cell, (Cell, u8))> = HashSet::new();
         let mut queue: VecDeque<(Cell, Cell, u8, usize)> = VecDeque::new();
         queue.push_back((boulders[i], p, e, 0));
@@ -193,7 +200,7 @@ impl Floor {
                 let from = b.offset(Cell(-d.0, -d.1));
                 let to = b.offset(d);
                 let Some(&(_, se)) = reach.iter().find(|(c, _)| *c == from) else { continue };
-                if others.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || !m.in_bounds(to) {
+                if others.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || m.behavior(to) == MB_FALL_WARP || !m.in_bounds(to) {
                     continue;
                 }
                 if collision(&self.world, &self.id, b, se, d) != Collision::None {
@@ -204,6 +211,16 @@ impl Floor {
             }
         }
         None
+    }
+    /// Whether one boulder alone can be pushed onto `target` by the player who comes in at `from` (`push_one`: every other boulder a wall that stays
+    /// where it is). The rocks, trees and items he can clear before the first push are gone (`reach_clearing`), and the rest stay where they stand.
+    /// Such a plan is a plan of the floor's own rules, so a switch this reaches can be pressed; the search is small whatever the number of boulders.
+    pub fn one_boulder_reaches(&self, from: Cell, target: Cell) -> bool {
+        let (boulders, p, e) = self.start(from);
+        let mut cleared = Vec::new();
+        self.reach_clearing(&boulders, &mut cleared, p, e);
+        let standing: Vec<Cell> = self.breakable.iter().map(|b| b.0).filter(|c| !cleared.contains(c)).collect();
+        (0..boulders.len()).any(|i| self.push_one(&boulders, &standing, i, p, e, target).is_some())
     }
     /// Every boulder onto its own floor switch (MB_STRENGTH_BUTTON), by this rule: the boulders are pushed one at a time, each to a switch, the others
     /// being walls, and a boulder that rests on a switch is not moved again. Which boulder goes to which switch, and in what order, is found by trying
@@ -228,7 +245,7 @@ impl Floor {
                 continue;
             }
             for (k, &target) in free.iter().enumerate() {
-                let Some((n, stand, se)) = self.push_one(boulders, i, p, e, target) else { continue };
+                let Some((n, stand, se)) = self.push_one(boulders, &[], i, p, e, target) else { continue };
                 let mut next = boulders.to_vec();
                 next[i] = target;
                 let rest: Vec<Cell> = free.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, c)| *c).collect();
@@ -244,12 +261,16 @@ impl Floor {
         None
     }
     pub fn solve(&self, from: Cell, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<usize> {
+        self.plan(from, goal).map(|p| p.len())
+    }
+    /// `solve`, returning the pushes of the first position that satisfies `goal`, each (the boulder's cell before it, the way it is pushed).
+    pub fn plan(&self, from: Cell, goal: &dyn Fn(&Floor, &[Cell], &HashSet<(Cell, u8)>) -> bool) -> Option<Vec<(Cell, Cell)>> {
         let (boulders, p, e) = self.start(from);
         let mut seen: HashSet<Stand> = HashSet::new();
-        let mut queue: VecDeque<(Vec<Cell>, Vec<Cell>, Cell, u8, usize)> = VecDeque::new();
-        queue.push_back((boulders, Vec::new(), p, e, 0));
+        let mut queue: VecDeque<(Vec<Cell>, Vec<Cell>, Cell, u8, Vec<(Cell, Cell)>)> = VecDeque::new();
+        queue.push_back((boulders, Vec::new(), p, e, Vec::new()));
         let mut expanded = 0usize;
-        while let Some((boulders, mut cleared, p, e, n)) = queue.pop_front() {
+        while let Some((boulders, mut cleared, p, e, made)) = queue.pop_front() {
             let reach = self.reach_clearing(&boulders, &mut cleared, p, e);
             let mut sorted = boulders.clone();
             sorted.sort_by_key(|c| (c.0, c.1));
@@ -258,7 +279,7 @@ impl Floor {
                 continue;
             }
             if goal(self, &boulders, &reach) {
-                return Some(n);
+                return Some(made);
             }
             expanded += 1;
             assert!(expanded < 400_000, "the search is too large for {}", self.id);
@@ -272,10 +293,162 @@ impl Floor {
                 }
                 // He stands where the boulder was.
                 let _ = stand;
-                queue.push_back((next, cleared.clone(), boulders[i], e_or(se, self.map().elevation(boulders[i])), n + 1));
+                let mut then = made.clone();
+                then.push((boulders[i], d));
+                queue.push_back((next, cleared.clone(), boulders[i], e_or(se, self.map().elevation(boulders[i])), then));
             }
         }
         None
+    }
+}
+
+/// The floor as the game plays it: the people of the floor are the field's own (`Actors`, loaded from the importer's real `Data`, with the floor's boulders
+/// among them); the player is `Game`, with STRENGTH on. A key into a boulder begins the push (`Game::push_boulder`), the field's `Actors::push_boulder`
+/// walks the boulder its stride, `boulders_through_holes` and `advance_falls` take one that rests on a hole, and `Actors::sync` is what the world's
+/// people (the player's collision) are made from, as the field does each frame.
+pub struct Real {
+    pub world: World,
+    pub game: Game,
+    pub actors: crate::actors::Actors,
+    state: crate::core::State,
+    scripts: crate::field::Data,
+    id: String,
+}
+
+fn press(g: &mut Game, w: &World, d: Cell) {
+    g.tick(w, Input { direction: Some(d), run: false, interact: false });
+    settle(g, w);
+}
+
+fn settle(g: &mut Game, w: &World) {
+    for _ in 0..200 {
+        if !g.busy() {
+            return;
+        }
+        g.tick(w, Input::default());
+    }
+    panic!("the player is still busy after 200 frames");
+}
+
+impl Real {
+    pub fn new(floor: &Floor, world: &World, from: Cell) -> Self {
+        use crate::actors::{Actors, Data};
+        let (data, scripts, core) = (Data::source(), crate::field::Data::source(), crate::core::Data::source());
+        let state = crate::core::State::new(&core, 5, 6);
+        let mut w = world.clone();
+        // The map's people as the field loads them, then the floor's own boulders in place of the map's: the rocks, trees and item balls are the player's to
+        // clear with his moves and the scripts (ROCK SMASH, CUT, the pick-up), which are not ticks: the plan clears each as soon as he can reach it, so here they
+        // are out of the way from the start, and the walks and pushes are the game's.
+        let mut actors = Actors::default();
+        actors.load(&data, &floor.id, &state, &[]).unwrap_or_else(|e| panic!("{}: the floor's people do not load: {e}", floor.id));
+        let template = data.maps[&floor.id].objects.iter().find(|o| crate::mew_truck::is_pushable_script(&o.script)).cloned().unwrap_or_else(|| panic!("{}: the floor has no boulder", floor.id));
+        let gone: Vec<Cell> = floor.breakable.iter().map(|b| b.0).collect();
+        actors.actors.retain(|a| !crate::mew_truck::is_pushable_script(&a.object.script) && !gone.contains(&a.at));
+        let first = actors.actors.iter().map(|a| a.object.local_id).max().unwrap_or(0) + 1;
+        for (i, (c, e)) in floor.boulders.iter().enumerate() {
+            let mut object = template.clone();
+            object.at = *c;
+            object.elevation = *e;
+            object.local_id = first + i as u16;
+            actors.push_actor(object, true, true);
+        }
+        actors.sync(&mut w, &state);
+        let mut game = Game::new(&w, &floor.id);
+        game.position = from;
+        game.elevation = floor.start(from).2;
+        game.strength = true;
+        Real { world: w, game, actors, state, scripts, id: floor.id.clone() }
+    }
+    /// One key press as the player makes it: a press that only turns him is pressed again.
+    fn step(g: &mut Game, w: &World, d: Cell) {
+        let (before, facing) = (g.position, g.facing);
+        press(g, w, d);
+        if g.position == before && facing != d && g.pending_push.is_none() {
+            press(g, w, d);
+        }
+    }
+    /// The keys that walk him from where he stands to a cell `done` accepts (or off the floor through a warp), by a breadth-first search over the
+    /// game's own states (each key a real `tick`); None when there is no way.
+    pub fn walk(&self, done: &dyn Fn(&Game) -> bool) -> Option<Vec<Cell>> {
+        // A state is the map too: a warp's arrival on another map is not a cell of this floor.
+        let mut seen: HashSet<(String, Cell, u8)> = HashSet::new();
+        let mut queue: VecDeque<(Game, Vec<Cell>)> = VecDeque::new();
+        seen.insert((self.game.map.clone(), self.game.position, self.game.elevation));
+        queue.push_back((self.game.clone(), Vec::new()));
+        while let Some((g, keys)) = queue.pop_front() {
+            if done(&g) {
+                return Some(keys);
+            }
+            if g.map != self.id {
+                continue;
+            }
+            for d in DIRS {
+                let mut n = g.clone();
+                Self::step(&mut n, &self.world, d);
+                if n.pending_push.take().is_some() || (n.position == g.position && n.map == g.map) {
+                    continue;
+                }
+                if seen.insert((n.map.clone(), n.position, n.elevation)) {
+                    let mut k = keys.clone();
+                    k.push(d);
+                    queue.push_back((n, k));
+                }
+            }
+        }
+        None
+    }
+    pub fn press_keys(&mut self, keys: &[Cell]) {
+        for d in keys {
+            Self::step(&mut self.game, &self.world, *d);
+            self.game.pending_push = None;
+        }
+    }
+    /// Walks to the cell behind the boulder at `at` and pushes it the way `d`: the key into the boulder begins the push (`Game::push_boulder`), the field's
+    /// `Actors::push_boulder` walks the boulder its stride (`PUSH_FRAMES`, each frame the game's and the field's tick), one at rest on a hole falls through
+    /// (`boulders_through_holes`, `advance_falls`), and the world's people are made again from the field's (`Actors::sync`). Returns the cell of the boulder
+    /// that went down a hole, if one did. Panics with the reason when he cannot push, or when the field has no boulder at rest where he pushes.
+    pub fn push(&mut self, at: Cell, d: Cell) -> Option<Cell> {
+        let stand = at.offset(Cell(-d.0, -d.1));
+        let keys = self.walk(&|g| g.map == self.id && g.position == stand).unwrap_or_else(|| panic!("{}: no way to {stand:?} to push the boulder at {at:?} {d:?}, from {:?}", self.id, self.game.position));
+        self.press_keys(&keys);
+        // The key into the boulder begins the push in the tick it is pressed; when the game only turns him on the spot first (`turn_ticks`, he is busy
+        // and no push is begun), the turn is waited out and the key is pressed again.
+        let key = Input { direction: Some(d), run: false, interact: false };
+        self.game.tick(&self.world, key);
+        if self.game.pending_push.is_none() && self.game.busy() {
+            settle(&mut self.game, &self.world);
+            self.game.tick(&self.world, key);
+        }
+        let (cell, way) = self.game.pending_push.take().unwrap_or_else(|| panic!("{}: the key {d:?} at {stand:?} did not begin a push of the boulder at {at:?}", self.id));
+        assert_eq!((cell, way), (at, d), "{}: the push begun is not the one planned", self.id);
+        assert!(self.actors.push_boulder(cell, way), "{}: the field has no boulder at rest on {cell:?} to push {way:?}", self.id);
+        let before: Vec<u16> = self.boulder_ids();
+        for _ in 0..crate::strength::PUSH_FRAMES + 2 {
+            self.game.tick(&self.world, Input::default());
+            self.actors.tick(&self.scripts, &mut self.game, &crate::actors::Around { world: &self.world, frozen: false, selected: 0 }).unwrap_or_else(|e| panic!("{}: the field's people stopped: {e}", self.id));
+        }
+        self.actors.boulders_through_holes(&self.world);
+        for _ in 0..crate::actors::BOULDER_FALL_FRAMES {
+            self.actors.advance_falls();
+        }
+        self.actors.sync(&mut self.world, &self.state);
+        settle(&mut self.game, &self.world);
+        let after = self.boulder_ids();
+        let gone: Vec<u16> = before.iter().copied().filter(|id| !after.contains(id)).collect();
+        assert!(gone.len() <= 1, "{}: one push takes at most one boulder down", self.id);
+        gone.first().map(|id| self.actors.actors.iter().find(|a| a.object.local_id == *id).expect("the fallen boulder is still among the field's people").at)
+    }
+    fn boulder_ids(&self) -> Vec<u16> {
+        self.actors.actors.iter().filter(|a| a.present && crate::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.object.local_id).collect()
+    }
+    /// The cells the boulders stand on, sorted.
+    pub fn boulder_cells(&self) -> Vec<Cell> {
+        let mut cells: Vec<Cell> = self.actors.actors.iter().filter(|a| a.present && crate::mew_truck::is_pushable_script(&a.object.script)).map(|a| a.at).collect();
+        cells.sort_by_key(|c| (c.1, c.0));
+        cells
+    }
+    pub fn boulders(&self) -> usize {
+        self.boulder_ids().len()
     }
 }
 
