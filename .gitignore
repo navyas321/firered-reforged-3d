@@ -75,3 +75,5 @@ docs/RUST-CODEX-STATUS.md
 docs/RUST-GEMINI-STATUS.md
 docs/RUST-COLLABORATION.md
 docs/RUST-PORT-HANDOFF.md
+# Setup's joined recipe table: made by the build from installer/recipes (D-1039), never committed.
+installer/recipes.json

@@ -10,7 +10,7 @@ use super::*;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
-use bevy::render::render_resource::{AsBindGroup, ShaderType, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, DepthBiasState, ShaderType, TextureFormat};
 use bevy::shader::ShaderRef;
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +51,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 const F_SCENT_OBJECT: u32 = 4194304;
 /// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
 const F_LEAVES: u32 = 8388608;
+/// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
+const F_DECAL: u32 = 16777216;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -249,6 +251,7 @@ impl LgExt {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(LgKey)]
 pub(super) struct LgExt {
     #[uniform(100)]
     p: LgParams,
@@ -277,9 +280,49 @@ pub(super) struct LgExt {
     fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
+/// What a field material's pipeline depends on beyond its shader: whether it is an overlay decal (`is_overlay_decal`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LgKey {
+    decal: bool,
+}
+
+impl From<&LgExt> for LgKey {
+    fn from(e: &LgExt) -> Self {
+        LgKey { decal: e.p.flags & F_DECAL != 0 }
+    }
+}
+
+/// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
+/// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
+/// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
+/// depth. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
+/// test against that surface then flickered. Water (BlendMode 5 too) is no decal: it is a surface of its own.
+fn is_overlay_decal(kind: u32, blend5: bool, blended: bool) -> bool {
+    blend5 && blended && matches!(kind, 0 | KIND_BLEND2)
+}
+
+/// The depth bias an overlay decal's pipeline carries (a polygon offset, as the GPU's own coplanar-decal feature: `constant` in the depth
+/// format's smallest steps, `slope_scale` times the surface's depth slope): it is pulled toward the camera so it passes the depth test over
+/// the coplanar surface everywhere, and it still writes no depth.
+const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if key.bind_group_data.decal {
+            if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                depth.bias = DECAL_BIAS;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -751,6 +794,9 @@ pub(super) fn swap(
         // every pass (forward shader, shadows, depth prepass) cuts the same pixels.
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
             std.alpha_mode = AlphaMode::Mask(discard);
+        }
+        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
+            flags |= F_DECAL;
         }
         let handle = field.add(FieldMaterial {
             base: std,
@@ -1779,6 +1825,32 @@ pub(super) fn clear_near_eye(
         }
     }
 }
+#[cfg(test)]
+mod decal_tests {
+    use super::*;
+
+    /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
+    /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
+    #[test]
+    fn a_blend_mode_5_blended_card_is_the_decal_and_nothing_else() {
+        assert!(is_overlay_decal(KIND_BLEND2, true, true));
+        assert!(is_overlay_decal(0, true, true));
+        assert!(!is_overlay_decal(0, true, false), "a cut-out card is no overlay");
+        assert!(!is_overlay_decal(KIND_BLEND2, false, true), "no BlendMode 5");
+        for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
+            assert!(!is_overlay_decal(kind, true, true), "kind {kind} is not an overlay decal");
+        }
+    }
+
+    /// The pipeline key reads the decal bit the material was given.
+    #[test]
+    fn the_pipeline_key_follows_the_decal_bit() {
+        let ext = |flags: u32| LgExt { p: LgParams { flags, ..Default::default() }, ..Default::default() };
+        assert!(LgKey::from(&ext(F_DECAL | F_BLEND5)).decal);
+        assert!(!LgKey::from(&ext(F_BLEND5)).decal);
+    }
+}
+
 #[cfg(test)]
 mod chain_tests {
     use super::*;

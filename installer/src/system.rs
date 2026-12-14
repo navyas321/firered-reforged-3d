@@ -114,12 +114,17 @@ pub fn shortcut_points_into(lnk: &Path, dir: &Path) -> bool {
 
 /// Every shortcut setup may create, so uninstall removes exactly these.
 pub fn shortcut_paths() -> Vec<PathBuf> {
+    shortcut_paths_in(start_menu_dir().as_deref(), desktop_dir().as_deref())
+}
+
+/// The same places under the given Start menu and Desktop folders.
+pub fn shortcut_paths_in(start: Option<&Path>, desk: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(start) = start_menu_dir() {
+    if let Some(start) = start {
         out.push(start.join(format!("{APP_NAME}.lnk")));
         out.push(start.join(format!("{APP_NAME} Setup.lnk")));
     }
-    if let Some(desk) = desktop_dir() {
+    if let Some(desk) = desk {
         out.push(desk.join(format!("{APP_NAME}.lnk")));
     }
     out

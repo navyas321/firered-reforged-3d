@@ -164,6 +164,7 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
         mp.setattr(f, 'world', lambda: {m: dict(connections=[]) for m in 'abcde'})
         mp.setattr(f, 'fill_sources', lambda m, maps: set())
         mp.setattr(f, 'write_walls', lambda *a, **k: None)
+        mp.setattr(f, 'water_pass', lambda *a, **k: None)   # the wet rules read the run's scenery.json, which this stand-in run does not make
         mp.setattr(f.mips, 'rehash_manifest', lambda *a, **k: [])
         mp.setattr(f.field_parts, 'partition', lambda order, v1, size=1: [[m] for m in order])
         mp.setattr(f.par, 'workers', lambda n: 4)

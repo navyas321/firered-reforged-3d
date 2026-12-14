@@ -6,15 +6,19 @@ import gf2glb
 import scene_pieces as P
 
 
-def scene_with_parts(parts):
-    """A made scene (glb): one node a part, each a box `(width, depth)` cells wide at the given centre, under a root node."""
+def scene_with_parts(parts, uv=False):
+    """A made scene (glb): one node a part, each a box `(width, depth)` cells wide at the given centre, under a root node. `uv`: each part also carries
+    picture coordinates (one per cell), which the deck rule's fill needs."""
     g = gf2glb.GLB()
     g.j["materials"].append(dict(name="m"))
     g.j["nodes"].append(dict(name="letsgo_root", children=list(range(1, len(parts) + 1))))
     for i, (name, (cx, cz), (w, d)) in enumerate(parts):
         pos = [((cx - w / 2) * 100.0, 0.0, (cz - d / 2) * 100.0), ((cx - w / 2) * 100.0, 80.0, (cz + d / 2) * 100.0),
                ((cx + w / 2) * 100.0, 80.0, (cz + d / 2) * 100.0), ((cx + w / 2) * 100.0, 0.0, (cz - d / 2) * 100.0)]
-        g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)),
+        attributes = dict(POSITION=g.acc(pos, "VEC3", minmax=True))
+        if uv:
+            attributes["TEXCOORD_0"] = g.acc([(p[0] / 100.0, p[2] / 100.0) for p in pos], "VEC2")
+        g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=attributes,
                                                                indices=g.acc([0, 1, 2, 0, 2, 3], "SCALAR", 5125, 34963), material=0)]))
         g.j["nodes"].append(dict(name=name, mesh=i))
     g.j["scenes"][0]["nodes"] = [0]
@@ -190,7 +194,9 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
         plan = [{"kind": "table", "cells": [[12, 7], [13, 7]], "size": [2.0, 1.0]}, {"kind": "crates", "cells": [[14, 5]], "size": [1.0, 1.0]}]
         room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 90, "scene_at": [0, 0, 0]}
-        fr = {"tiles": ["...."], "cells": [0, 0, 0, 0]}
+        # No walkable cell: this test is about the pieces, and the deck rule's rule 1 (ground under every walkable cell) stops a scene with no ground part
+        # over a walkable cell, which this made scene does not have.
+        fr = {"tiles": ["####"], "cells": [0, 0, 0, 0]}
         lines = []
         with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
             entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
@@ -205,6 +211,27 @@ class DeckPiecesThroughTheImporter(unittest.TestCase):
         whole = os.path.join(work, "SSAnne_Deck_whole.glb")
         self.assertEqual([n for n in P.node_boxes(whole) if n != "letsgo_root"], ["table_tall", "box_a", "shipchair01"], "the whole scene as converted is kept for the cut")
         self.assertTrue(all(os.path.exists(os.path.join(dest, os.path.basename(e["path"]))) for e in entry["deck_pieces"]))
+
+    def test_a_cell_only_a_cut_out_part_covered_is_filled_with_ground_and_counted_covered(self):
+        """The deck rule's rule 1 after the pieces are cut: the crate's part (a name the loose-furniture rule does not take) was ground over its cell; once it is left out of the whole scene the cell has none,
+        so the fill lays ground there and the read-back census is 0 (the fill had used the ground from before the cut and left it open)."""
+        import shutil
+        from unittest import mock
+        import import_letsgo_rooms as R
+        made = scene_with_parts([("floor_a", (0, 0), (0.8, 0.8)), ("box_a", (1, 0), (0.8, 0.8))], uv=True)
+
+        def convert(mdl, texdir, dst, root=None, **kw):
+            shutil.copyfile(made, dst)
+        dest, work = tempfile.mkdtemp(), tempfile.mkdtemp()
+        plan = [{"kind": "crates", "cells": [[1, 0]], "size": [1.0, 1.0]}]
+        room = {"map": "SSAnne_Deck", "letsgo": "t006r03/t006r0306_00", "scene_turn": 0, "scene_at": [0, 0, 0]}
+        fr = {"tiles": [".."], "cells": [0, 0]}
+        lines = []
+        with mock.patch.object(R.gf2glb, "convert", convert), mock.patch.object(R, "textures_for", lambda *a, **k: None):
+            entry = R.scene_room("romfs", room, fr, dest, work, lines.append, plan=plan, kinds=KINDS)
+        self.assertEqual([e["part"] for e in entry["deck_pieces"]], ["box_a"])
+        self.assertEqual(entry["scene"]["filled"], [[1, 0]], "the cell of the cut-out crate part is filled")
+        self.assertEqual(entry["scene"]["without_ground"], 0, "read back from the written file: every walkable cell has ground")
 
 
 if __name__ == "__main__":
