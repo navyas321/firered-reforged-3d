@@ -344,8 +344,15 @@ function Invoke-Init {
             $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
             Set-Prop $r 'proof_unchecked' $null
             if ($was -ne $is) {
-                $change = (& git -C $Wt log -1 --format=%H -- rust-prototype/playtest-route.json | Out-String).Trim()
-                if ($change -notmatch '^[0-9a-f]{40}$') { throw "init: leg $($r.id)'s proofs changed since its run at $($r.commit), and the commit of the route file that changed them cannot be named (git log in $Wt)" }
+                # The named change: the first commit after the run (oldest first) whose route holds other proofs for this leg than the run's.
+                if ((& git -C $Wt status --porcelain -- rust-prototype/playtest-route.json | Out-String).Trim()) { throw "init: leg $($r.id)'s proofs differ from its run's, and the route file has uncommitted changes in $Wt, so the change cannot be named; commit it first" }
+                $after = @(& git -C $Wt log --reverse --format=%H "$($r.commit)..HEAD" -- rust-prototype/playtest-route.json | Where-Object { $_ })
+                $change = ''
+                foreach ($c in $after) {
+                    $at = @((Get-RouteAt "$c").legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
+                    if ($at.Count -eq 1 -and (ConvertTo-Json -Compress -Depth 6 @($at[0].proofs)) -ne $was) { $change = "$c"; break }
+                }
+                if ($change -notmatch '^[0-9a-f]{40}$') { throw "init: leg $($r.id)'s proofs differ from its run's at $($r.commit), and no commit of the route file after it (in $Wt) holds the change, so it cannot be named" }
                 Set-Prop $r 'proof_older_than' $change
                 Say "init: leg $($r.id) stays reached at $($r.commit); its proofs are older than the route change $change"
             } else { Set-Prop $r 'proof_older_than' $null }
@@ -2083,8 +2090,8 @@ function Invoke-Publish {
             $o['date'] = Get-PublicDate $r.at
             if ($null -eq $o['date']) { throw "-Publish: row $($r.id) is $state and names no day it was run" }
             if ($r.kind -eq 'leg') {
-                # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
-                # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
+                # The leg's proofs as they were run: the route at the row's commit. A leg stays reached when the route's proofs for it change after
+                # its run (D-1033); -Init then names the change in `proof_older_than`, which is published beside them.
                 $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
                 if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
                 $o['proofs'] = @($ran[0].proofs)
