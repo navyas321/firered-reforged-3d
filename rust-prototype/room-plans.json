@@ -6036,7 +6036,6 @@
     ],
     "CeruleanCity_BikeShop": [
       {
-        "against_wall": true,
         "cells": [
           [
             6,
@@ -6056,7 +6055,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -6084,7 +6082,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -6111,7 +6108,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -6131,7 +6127,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -6366,7 +6361,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6386,7 +6380,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -6406,7 +6399,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6449,7 +6441,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6486,7 +6477,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6506,7 +6496,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -6530,7 +6519,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -6553,7 +6541,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -6621,7 +6608,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6637,7 +6623,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -6713,7 +6698,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6733,7 +6717,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -6753,7 +6736,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -6796,7 +6778,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6812,7 +6793,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -6884,7 +6864,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6904,7 +6883,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -6924,7 +6902,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -6967,7 +6944,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -6983,7 +6959,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -7047,7 +7022,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -7071,7 +7045,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             6,
@@ -7087,7 +7060,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -7158,7 +7130,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -7178,7 +7149,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -7219,7 +7189,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -7243,7 +7212,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -7267,7 +7235,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -7283,7 +7250,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -7310,7 +7276,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -7369,7 +7334,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -7468,7 +7432,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -7484,7 +7447,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -7504,7 +7466,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -7520,7 +7481,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -7536,7 +7496,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -7559,7 +7518,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -7614,7 +7572,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -18536,7 +18493,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -18556,7 +18512,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -18576,7 +18531,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             6,
@@ -18773,7 +18727,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -18789,7 +18742,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             12,
@@ -18826,7 +18778,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -18842,7 +18793,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -18858,7 +18808,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -18874,7 +18823,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -19105,7 +19053,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19133,7 +19080,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -19153,7 +19099,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -19200,7 +19145,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -19251,7 +19195,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19283,7 +19226,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -19315,7 +19257,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19331,7 +19272,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             12,
@@ -19395,7 +19335,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19415,7 +19354,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -19435,7 +19373,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -19451,7 +19388,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -19633,7 +19569,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19649,7 +19584,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             12,
@@ -19667,7 +19601,6 @@
     ],
     "PewterCity_Gym": [
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -19683,7 +19616,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -19789,7 +19721,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -19805,7 +19736,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -19851,7 +19781,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -19867,7 +19796,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -19969,7 +19897,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -19989,7 +19916,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -20009,7 +19935,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -20187,7 +20112,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -20203,7 +20127,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -20275,7 +20198,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -20295,7 +20217,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -20315,7 +20236,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -20493,7 +20413,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -20509,7 +20428,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -20546,7 +20464,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -20570,7 +20487,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -20594,7 +20510,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -20610,7 +20525,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -20637,7 +20551,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -20696,7 +20609,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -20817,7 +20729,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -20833,7 +20744,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             17,
@@ -20861,7 +20771,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             24,
@@ -20889,7 +20798,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             15,
@@ -20981,7 +20889,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             27,
@@ -21047,7 +20954,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             27,
@@ -21129,7 +21035,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -21517,7 +21422,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -21533,7 +21437,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -21553,7 +21456,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -21569,7 +21471,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -21585,7 +21486,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -21608,7 +21508,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -21663,7 +21562,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -39111,7 +39009,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39131,7 +39028,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             13,
@@ -39241,7 +39137,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39261,7 +39156,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             13,
@@ -39302,7 +39196,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -39318,7 +39211,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -39366,7 +39258,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -39414,7 +39305,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             12,
@@ -39430,7 +39320,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39446,7 +39335,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -39474,7 +39362,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             14,
@@ -39498,7 +39385,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39612,7 +39498,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             14,
@@ -39628,7 +39513,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             14,
@@ -39648,7 +39532,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39664,7 +39547,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -39703,7 +39585,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             13,
@@ -39993,7 +39874,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -40013,7 +39893,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -40033,7 +39912,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -40211,7 +40089,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -40227,7 +40104,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -40727,7 +40603,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -40743,7 +40618,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -40763,7 +40637,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -40779,7 +40652,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -40795,7 +40667,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -40818,7 +40689,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -40873,7 +40743,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -66333,7 +66202,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             19,
@@ -66397,7 +66265,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -66417,7 +66284,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -66437,7 +66303,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -66615,7 +66480,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -66631,7 +66495,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -66668,7 +66531,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -66692,7 +66554,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             7,
@@ -66716,7 +66577,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -66732,7 +66592,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             3,
@@ -66759,7 +66618,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -66818,7 +66676,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             10,
@@ -66917,7 +66774,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             1,
@@ -66933,7 +66789,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             2,
@@ -66953,7 +66808,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -66969,7 +66823,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             11,
@@ -66985,7 +66838,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             4,
@@ -67008,7 +66860,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,
@@ -67063,7 +66914,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             5,
@@ -67396,7 +67246,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             8,
@@ -67435,7 +67284,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             0,
@@ -67451,7 +67299,6 @@
         ]
       },
       {
-        "against_wall": true,
         "cells": [
           [
             9,

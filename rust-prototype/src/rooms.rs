@@ -1585,8 +1585,9 @@ pub fn plans_json(world: &crate::World) -> String {
                 // RC-17: a piece the game stands with its back against the wall behind it (`lay_piece`, spawn_room: `against_wall_at`), not on
                 // its cells' centre, so the importer's cover measure (room_cover.py) places it where it is drawn and covers the cells it leaves
                 // open in front (#1109's follow-up: the Celadon Department Store 1F's telephone on its north row). spawn_room lays so only a
-                // piece of class Piece that is no way between floors; only such a piece gets the key.
-                if p.against_wall && p.class == Class::Piece && p.stairs.is_none() {
+                // piece of class Piece that is no way between floors; only such a piece gets the key. A released room keeps its plan as shipped
+                // (RC-24), so its import, measured as it shipped, is unchanged: none of its pieces gets the key.
+                if p.against_wall && p.class == Class::Piece && p.stairs.is_none() && !r.released {
                     v["against_wall"] = serde_json::Value::Bool(true);
                 }
                 v
@@ -3663,7 +3664,8 @@ mod tests {
     /// RC-17: the plan file names the pieces the game stands against the wall behind them (`against_wall`), as `plan` decides it and
     /// spawn_room lays them (`lay_piece`: a piece of class Piece that is no way between floors), so the importer's cover measure places them
     /// where they are drawn: the Celadon Department Store 1F's telephone (two by two cells, its phone on the north row) is one; no way up or
-    /// down, no piece of another class (a wall piece, a floor covering) and no free-standing piece is. No piece it names has a stairs piece of
+    /// down, no piece of another class (a wall piece, a floor covering), no free-standing piece and no piece of a released room is (a released
+    /// room keeps its plan as shipped, RC-24); every other piece the game stands at a wall is. No piece it names has a stairs piece of
     /// no way between floors (set dressing: the Pokemon Mansion 1F's six, the Celadon Hotel's) right behind it, so the importer may take every
     /// stairs kind as a stairwell (`keep_clear` keeps a piece pushed to the wall off one; only one behind it can be reached).
     #[test]
@@ -3674,6 +3676,7 @@ mod tests {
         assert_eq!(phone["against_wall"], serde_json::Value::Bool(true), "{phone}");
         assert_eq!(phone["side"], "south", "{phone}");
         let (mut named, mut ways, mut others, mut free, mut dressing, mut behind) = (0, 0, 0, 0, 0, Vec::new());
+        let (mut in_released, mut missed) = (0, 0);
         for r in &rooms().rooms {
             let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
             let laid = plan(m);
@@ -3685,6 +3688,8 @@ mod tests {
                 ways += usize::from(against && p.stairs.is_some());
                 others += usize::from(against && p.class != Class::Piece);
                 free += usize::from(against && !p.against_wall);
+                in_released += usize::from(against && r.released);
+                missed += usize::from(!against && !r.released && p.against_wall && p.class == Class::Piece && p.stairs.is_none());
                 let set_dressing = |q: &Piece| STAIRS.contains(&q.kind.as_str()) && q.stairs.is_none();
                 dressing += usize::from(set_dressing(p));
                 if against {
@@ -3697,6 +3702,8 @@ mod tests {
         }
         assert!(named > 100, "{named} pieces against a wall");
         assert_eq!((ways, others, free), (0, 0, 0), "only a piece of class Piece, no way between floors, that stands at a wall");
+        assert_eq!(in_released, 0, "a released room keeps its plan as shipped (RC-24): no piece of it gets the key");
+        assert_eq!(missed, 0, "every other piece of class Piece, no way between floors, that stands at a wall gets the key");
         assert_eq!(dressing, 7, "the stairs pieces of no way: the Pokemon Mansion 1F's six and the Celadon Hotel's");
         assert_eq!(behind, Vec::<(String, String)>::new(), "a piece at a wall with a stairs of no way behind it");
     }
