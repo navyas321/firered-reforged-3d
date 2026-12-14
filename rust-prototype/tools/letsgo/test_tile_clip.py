@@ -75,13 +75,21 @@ def test_what_lies_beyond_the_map_is_strips_that_end_on_the_cells_lines_not_one_
     # the one water cell, west and east of the map one strip per row and one each beyond its first and last rows (2 x 6), north and south one per column (2 x 4)
     assert pieces is not None and len(pieces) == 1 + 2 * 6 + 2 * 4, len(pieces)
     at = lambda wt: (sum(w * c[0] for w, c in zip(wt, corners)), sum(w * c[1] for w, c in zip(wt, corners)))
-    # no strip beyond the map has a corner on a cell line along the map's edge that is not also a corner of the strip beside it: every strip
-    # spans exactly one cell's width or height along the edge (or is a corner strip)
-    for poly in pieces[1:]:
-        xs = [at(wt)[0] for wt in poly]
-        zs = [at(wt)[1] for wt in poly]
-        along_edge = (max(xs) - min(xs) <= 1 + 1e-9) or (max(zs) - min(zs) <= 1 + 1e-9) or min(xs) < -0.5 - 1e-9 and min(zs) < -0.5 - 1e-9 or max(xs) > 3.5 + 1e-9 and max(zs) > 3.5 + 1e-9 or max(xs) > 3.5 + 1e-9 and min(zs) < -0.5 - 1e-9 or min(xs) < -0.5 - 1e-9 and max(zs) > 3.5 + 1e-9
-        assert along_edge, (xs, zs)
+    # The exact boxes of the pieces. The triangle's long side (x + z = 100) cuts the east and south strips short, so those are checked by the one
+    # range along the map's edge that is exact; the others are whole boxes.
+    boxes = []
+    for poly in pieces:
+        pts = [at(wt) for wt in poly]
+        boxes.append(tuple(round(v, 6) for v in (min(p[0] for p in pts), max(p[0] for p in pts), min(p[1] for p in pts), max(p[1] for p in pts))))
+    rows = [(-50.0, -0.5), (-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5), (3.5, 150.0)]
+    west = {(-50.0, -0.5, z0, z1) for z0, z1 in rows}
+    north = {(x0, x1, -50.0, -0.5) for x0, x1 in [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)]}
+    assert west <= set(boxes) and north <= set(boxes), 'the west strips (one per row and one beyond each end) and the north strips (one per column)'
+    assert (3.5, 150.0, -50.0, -0.5) in boxes and (0.5, 1.5, 0.5, 1.5) in boxes, 'the north-east corner strip and the water cell itself'
+    east = sorted((b[2], b[3]) for b in boxes if b[0] == 3.5 and b[2] >= -0.5 and b[3] <= 3.5 and b[3] - b[2] == 1.0)
+    south = sorted((b[0], b[1]) for b in boxes if b[2] == 3.5 and b[0] >= -0.5 and b[1] <= 3.5 and b[1] - b[0] == 1.0)
+    assert east == [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)] and south == [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)], (east, south)
+    assert len(boxes) == len(set(boxes)) == 21, 'no strip is twice, 21 pieces in all'
 
 
 def test_a_face_with_no_area_is_whole_on_the_cells_else_dropped():
@@ -141,3 +149,18 @@ def test_a_cut_face_gets_vertices_between_its_corners_and_an_uncut_face_is_left_
     pos2, nrm2, colr2, uv2, col2 = list(pos[:3]), list(nrm[:3]), list(colr[:3]), {3: [], 4: []}, []
     gf2glb.cut_face_triangles([left], (0, 1, 2), lambda ids, w: gf2glb.mix_vertex(ids, w, pos2, nrm2, colr2, uv2, col2, {1: None, 3: None, 4: None, 7: None}, 3))
     assert uv2[3] == [None] * 2 and col2 == [(1.0, 1.0, 1.0, 1.0)] * 2
+
+
+if __name__ == '__main__':
+    failed = 0
+    for name, fn in sorted(globals().items()):
+        if name.startswith('test_') and callable(fn):
+            try:
+                fn()
+                print('ok  ', name)
+            except Exception as e:  # noqa: BLE001
+                failed += 1
+                import traceback
+                traceback.print_exc()
+                print('FAIL', name, e)
+    sys.exit(1 if failed else 0)
