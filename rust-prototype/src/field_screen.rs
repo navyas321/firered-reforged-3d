@@ -12195,6 +12195,8 @@ mod flute_tests;
 #[cfg(test)]
 mod fame_tests;
 #[cfg(test)]
+mod repel_tests;
+#[cfg(test)]
 mod end_row_tests;
 #[cfg(test)]
 mod day_care_tests;
