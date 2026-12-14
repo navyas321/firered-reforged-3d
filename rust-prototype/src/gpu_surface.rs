@@ -110,3 +110,49 @@ pub fn end(why: &str) -> ! {
     eprintln!("[gpu] {why}");
     std::process::exit(crate::gpu_watch::EXIT_LOST)
 }
+
+#[cfg(test)]
+mod tests {
+    use firered_native_prototype::surface_guard::{self, Fault, Step};
+    use wgpu_hal::vulkan::{acquire_fence_wait, pending_or_acquire, AcquireFenceWait};
+    use wgpu_hal::DeviceError;
+
+    /// Raw VkResults of vkWaitForFences.
+    const SUCCESS: i32 = 0;
+    const TIMEOUT: i32 = 2;
+    const DEVICE_LOST: i32 = -4;
+    const OUT_OF_DEVICE_MEMORY: i32 = -2;
+
+    /// BUG-158b6dfa: the presentation engine held an acquired image past the frame's 1 s (the display had just come on), the wait for
+    /// its fence timed out, and wgpu-hal 26.0.6 made that DeviceError::Unexpected: the device was lost ("Unexpected error variant
+    /// (driver implementation is at fault)"). The vendored wgpu-hal (Cargo.toml's [patch.crates-io], gfx-rs/wgpu#11000) keeps the image
+    /// for the next acquire instead; real errors keep wgpu's own meaning.
+    #[test]
+    fn a_timed_out_wait_for_an_acquired_image_keeps_it_and_loses_no_device() {
+        assert_eq!(acquire_fence_wait(TIMEOUT), AcquireFenceWait::KeepForNextAcquire);
+        assert_eq!(acquire_fence_wait(SUCCESS), AcquireFenceWait::Ready);
+        assert_eq!(acquire_fence_wait(DEVICE_LOST), AcquireFenceWait::Fail(DeviceError::Lost), "a lost device stays lost");
+        assert_eq!(acquire_fence_wait(OUT_OF_DEVICE_MEMORY), AcquireFenceWait::Fail(DeviceError::OutOfMemory));
+    }
+
+    /// The next acquire takes the kept image (no second vkAcquireNextImageKHR, whose semaphore is still pending), once; the one after
+    /// acquires anew.
+    #[test]
+    fn the_next_acquire_takes_the_kept_image_once() {
+        let mut pending = Some((2, false));
+        let mut asked = 0;
+        let got: Result<_, ()> = pending_or_acquire(&mut pending, || { asked += 1; Ok((0, false)) });
+        assert_eq!((got, asked, pending), (Ok((2, false)), 0, None));
+        let got: Result<_, ()> = pending_or_acquire(&mut pending, || { asked += 1; Ok((1, true)) });
+        assert_eq!((got, asked, pending), (Ok((1, true)), 1, None));
+    }
+
+    /// The timeout reaches the game as wgpu's SurfaceError::Timeout, which Bevy 0.17's prepare_windows panics on: the guard skips the
+    /// frame and the next one acquires again (no reconfigure, no end), where the record lost the device.
+    #[test]
+    fn the_guard_skips_a_frame_on_the_timeout() {
+        let text = "Couldn't get swap chain texture, operation unrecoverable: A timeout was encountered while trying to acquire the next frame";
+        assert_eq!(surface_guard::fault_of_message(text), Fault::Timeout);
+        assert_eq!(surface_guard::after_fault(Fault::Timeout, false, 1), Step::Skip);
+    }
+}
