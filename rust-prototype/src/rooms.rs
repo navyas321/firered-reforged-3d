@@ -1570,13 +1570,21 @@ pub fn plans_json(world: &crate::World) -> String {
                     let steps = stair_steps(m, &plan).iter().filter(|(c, _)| p.cells.iter().any(|q| [Cell(0, 1), Cell(0, -1), Cell(1, 0), Cell(-1, 0)].iter().any(|d| q.offset(*d) == *c))).count();
                     size[1] += steps as f32;
                 }
-                serde_json::json!({
+                let mut v = serde_json::json!({
                     "kind": p.kind,
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
                     "side": side.name(),
                     "size": [round(size[0]), round(size[1])],
                     "group": p.group.filter(|(_, first)| *first).map(|(g, _)| { let f = frame(&g); [round(f[0]), round(f[1])] }),
-                })
+                });
+                // RC-17: a piece the game stands with its back against the wall behind it (`lay_piece`, spawn_room: `against_wall_at`), not on
+                // its cells' centre, so the importer's cover measure (room_cover.py) places it where it is drawn and covers the cells it leaves
+                // open in front (#1109's follow-up: the Celadon Department Store 1F's telephone on its north row). spawn_room lays so only a
+                // piece of class Piece that is no way between floors; only such a piece gets the key.
+                if p.against_wall && p.class == Class::Piece && p.stairs.is_none() {
+                    v["against_wall"] = serde_json::Value::Bool(true);
+                }
+                v
             })
             .collect();
         rooms_out.insert(r.map.clone(), serde_json::Value::Array(pieces));
@@ -3645,6 +3653,47 @@ mod tests {
         }
         let have = std::fs::read_to_string("room-plans.json").unwrap_or_default().replace("\r\n", "\n");
         assert!(have == made, "room-plans.json is stale: run cargo test with FR3D_WRITE_ROOM_PLANS=1");
+    }
+
+    /// RC-17: the plan file names the pieces the game stands against the wall behind them (`against_wall`), as `plan` decides it and
+    /// spawn_room lays them (`lay_piece`: a piece of class Piece that is no way between floors), so the importer's cover measure places them
+    /// where they are drawn: the Celadon Department Store 1F's telephone (two by two cells, its phone on the north row) is one; no way up or
+    /// down, no piece of another class (a wall piece, a floor covering) and no free-standing piece is. No piece it names has a stairs piece of
+    /// no way between floors (set dressing: the Pokemon Mansion 1F's six, the Celadon Hotel's) right behind it, so the importer may take every
+    /// stairs kind as a stairwell (`keep_clear` keeps a piece pushed to the wall off one; only one behind it can be reached).
+    #[test]
+    fn the_plan_file_names_the_pieces_that_stand_against_the_wall() {
+        let w = world();
+        let v: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let phone = v["rooms"]["CeladonCity_DepartmentStore_1F"].as_array().unwrap().iter().find(|p| p["kind"] == "telephone").unwrap().clone();
+        assert_eq!(phone["against_wall"], serde_json::Value::Bool(true), "{phone}");
+        assert_eq!(phone["side"], "south", "{phone}");
+        let (mut named, mut ways, mut others, mut free, mut dressing, mut behind) = (0, 0, 0, 0, 0, Vec::new());
+        for r in &rooms().rooms {
+            let Some(m) = w.maps.iter().find(|m| m.source == r.map) else { continue };
+            let laid = plan(m);
+            let written = v["rooms"][&r.map].as_array().unwrap();
+            assert_eq!(laid.pieces.len(), written.len(), "{}", r.map);
+            for (p, q) in laid.pieces.iter().zip(written) {
+                let against = q.get("against_wall").is_some();
+                named += usize::from(against);
+                ways += usize::from(against && p.stairs.is_some());
+                others += usize::from(against && p.class != Class::Piece);
+                free += usize::from(against && !p.against_wall);
+                let set_dressing = |q: &Piece| STAIRS.contains(&q.kind.as_str()) && q.stairs.is_none();
+                dressing += usize::from(set_dressing(p));
+                if against {
+                    let back = opposite(p.front).step();
+                    if laid.pieces.iter().any(|q| set_dressing(q) && p.cells.iter().any(|c| q.cells.contains(&c.offset(back)))) {
+                        behind.push((r.map.clone(), p.kind.clone()));
+                    }
+                }
+            }
+        }
+        assert!(named > 100, "{named} pieces against a wall");
+        assert_eq!((ways, others, free), (0, 0, 0), "only a piece of class Piece, no way between floors, that stands at a wall");
+        assert_eq!(dressing, 7, "the stairs pieces of no way: the Pokemon Mansion 1F's six and the Celadon Hotel's");
+        assert_eq!(behind, Vec::<(String, String)>::new(), "a piece at a wall with a stairs of no way behind it");
     }
 
     /// RC-11n: a piece with FireRed's own event faces the player who uses it.

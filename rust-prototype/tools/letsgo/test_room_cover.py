@@ -167,6 +167,33 @@ class NoInvisibleWalls(unittest.TestCase):
         self.assertTrue(all(v == ("counter", 0.0) for v in left.values()))
         self.assertEqual(kept, drawn)
 
+    def test_a_piece_against_the_wall_is_measured_where_the_game_stands_it(self):
+        """RC-17 (#1109's follow-up): the game stands a piece the plan puts at a wall (`against_wall`, rooms.rs lay_piece) with its back to
+        that wall, not on its cells' centre. A piece half as deep as its cells, measured centred, stands over half of each row and leaves none
+        bare; stood at the wall, as the game draws it, it leaves its front row open, and the import covers those cells. The Celadon Department
+        Store 1F's telephone (two by two cells, facing south from the north wall) with a stand-in piece 1.8 wide and 0.9 deep."""
+        plans = load("room-plans.json")["rooms"]
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        kinds = load("room-kinds.json")["kinds"]
+        name = "CeladonCity_DepartmentStore_1F"
+        phone = [p for p in plans[name] if p["kind"] == "telephone"]
+        self.assertEqual([(p["side"], p.get("against_wall")) for p in phone], [("south", True)], "the plan stands the telephone at the north wall")
+        box = lambda x0, x1, z0, z1, h: [((x0, 0.0, z0), (x1, 0.0, z0), (x1, h, z1)), ((x0, 0.0, z0), (x1, h, z1), (x0, h, z1))]
+        tris = box(-0.9, 0.9, -0.45, 0.45, 0.7)
+        real = room_cover.read_glb
+        room_cover.read_glb = lambda path: tris
+        try:
+            entry = {"pieces": {"telephone": {"path": "x/telephone.glb", "size": [1.8, 0.7, 0.9]}}}
+            at_wall = room_cover.bare_cells(world[name], phone, entry, kinds, "x")
+            centred = room_cover.bare_cells(world[name], [dict(phone[0], against_wall=False)], entry, kinds, "x")
+        finally:
+            room_cover.read_glb = real
+        blocked = room_cover.blocked_cells(world[name])
+        front = {tuple(c) for c in phone[0]["cells"] if c[1] == max(q[1] for q in phone[0]["cells"]) and tuple(c) in blocked}
+        self.assertEqual(centred, {}, "measured centred, the piece stands over half of every cell")
+        self.assertTrue(front)
+        self.assertEqual(set(at_wall), front, "stood at the wall, its front row is open")
+
 
 if __name__ == "__main__":
     unittest.main()
