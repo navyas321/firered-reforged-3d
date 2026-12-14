@@ -939,11 +939,35 @@ def deck_shift(fm, model_grid, mres, grid, res):
     return sum(shifts) / len(shifts) if shifts else 0.0
 
 
-def bridge_cover(fm, tris, ground, head=world_fit.HIGH):
+DECK_SHOWN = 0.5   # CE-3b: a blocked cell shows the bridge when at least this share of its samples lies under the bridge's deck
+
+
+def deck_cover(fm, decks, ground, head=world_fit.HIGH, res=world_fit.SUB):
+    """CE-3b (BUG-3f7749a1): the blocking cells a bridge's deck lies over, whatever ground lies under the deck: DECK_SHOWN or more of the cell's
+    samples (`res` to a tile) under an up-facing triangle of the deck (DECK_UP, the walking surface deck_surface reads) that is drawn there, no more
+    than `head` under the ground (`ground(x, z)`, tiles; a deck end that dives under the bank shows nothing). The rails' rule below counts a deck
+    triangle only where it rises more than `head` over the ground the map stands on under it. Let's Go draws no ground under Nugget Bridge, and
+    the height the import gives those samples (from the land beside the bridge) climbs from the river's level to the bridge's south end: from
+    row 32 south it stood within 0.04 to 0.2 of the deck. FireRed's east railing there (route24 (13, 32..39), metatiles 0x2CF/0x2EF) lies under
+    Let's Go's deck, with the bridge's rail in the cell beside it, and it counted as bare, so SF-6 stood a rock and D-260 the game's stone
+    block on each: a row of raised blocks on the deck. `decks`: the deck's triangles (tiles). Returns {(x, z)}."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    under = {}
+    for tri in decks:
+        if terrain.tri_normal_y(tri) < DECK_UP:
+            continue
+        for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
+            x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+            if y >= ground(x, z) - head:
+                under.setdefault((i // res, j // res), set()).add((i, j))
+    return {(x, z) for (x, z), s in under.items() if fm['tiles'][z][x] == 'X' and len(s) >= DECK_SHOWN * res * res}
+
+
+def bridge_cover(fm, tris, ground, head=world_fit.HIGH, decks=()):
     """CE-3: the blocking cells a bridge's parts (its rails stand on cells FireRed blocks) lie over: a rail is thin, so it shows its
     cell by standing in it, as a fence does. `tris`: the bridge's triangles (tiles); a triangle counts where it rises more than `head`
-    above the ground under it. Returns {(x, z)}."""
-    out = set()
+    above the ground under it. CE-3b: and the cells its deck lies over (`decks`: the deck's triangles, deck_cover). Returns {(x, z)}."""
+    out = deck_cover(fm, decks, ground, head) if decks else set()
     for tri in tris:
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         if max(v[1] for v in tri) - ground(cx, cz) <= head:
@@ -2946,8 +2970,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
     mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
-    # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail.
-    for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z)):
+    # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail. CE-3b: nor on a cell its deck lies over.
+    for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z),
+                             decks=[t for _, m_, t in mat_tris if scenery_kinds.is_bridge_deck(m_)]):
         heights['cover'][z][x] = 1.0
     # CM-1: a cave mouth is an opening in the rock FireRed draws round its door, not a building's body: the blocked cells under its box
     # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
