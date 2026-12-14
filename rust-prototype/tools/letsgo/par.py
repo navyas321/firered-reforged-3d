@@ -169,10 +169,35 @@ def out_of_memory(what):
     return MemoryError('%s ran out of memory%s: close other programs (a browser, a game) and run Setup again' % (what, left))
 
 
+FIGURE_FILE_ENV = 'FR3D_IMPORT_FIGURE_FILE'
+
+
+def read_figure(path):
+    """The figure a MemoryGate kept in `path` (bytes), or 0 when there is none or it cannot be read."""
+    if not path:
+        return 0
+    try:
+        with open(path, encoding='ascii') as f:
+            raw = f.read().strip()
+        return int(raw) if raw.isdigit() else 0
+    except OSError:
+        return 0
+
+
+def write_figure(path, figure):
+    """Keeps `figure` in `path` for the next run (a file of its own, replaced whole); a folder that cannot be written keeps nothing."""
+    try:
+        with open(path + '.part', 'w', encoding='ascii') as f:
+            f.write(str(int(figure)))
+        os.replace(path + '.part', path)
+    except OSError:
+        pass
+
+
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of
-    those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone. Then another
+    those and of the peaks the workers have reached so far. Until one unit has been measured, one unit runs alone, unless a figure kept from an earlier run (below) stands in. Then another
     starts only when the commit free now (free_commit), less what the running workers may still take (each up to the figure, from
     what it holds now), leaves the figure for it; and, when FR3D_IMPORT_MEMORY gives this importer a share of the PC (import_all.py
     runs stages at once), only when what the workers hold, may still take and the new one's figure stay within that share.
@@ -184,9 +209,18 @@ class MemoryGate:
         if raw and not raw.isdigit():
             raise ValueError('FR3D_IMPORT_MEMORY must be a whole number of bytes, not %r' % raw)
         self.share = int(raw) if raw else None
+        # The most a unit of this importer has held in any earlier run on this PC (import_all.py names the file, in the stage's own assets
+        # folder): until a unit of this run is measured it stands in for the measurement, so the first unit need not run alone (speed review
+        # 12-14, the owner's OK). It is a measurement, never a figure set by hand, and only ever the largest seen, so it errs high; once this
+        # run measures a unit, this run's own figure decides, as before.
+        self.kept_file = os.environ.get(FIGURE_FILE_ENV) or None
+        self.kept = read_figure(self.kept_file)
 
     def measure(self, peak):
         self.measured = max(self.measured, peak)
+        if self.kept_file and self.measured > self.kept:
+            self.kept = self.measured
+            write_figure(self.kept_file, self.kept)
 
     def may_start(self, running, workers, free=None):
         """`running`: the units of work running now; `workers`: ProcessMemory of each worker process that may hold memory now
@@ -194,10 +228,11 @@ class MemoryGate:
         may still take the whole figure. `free`: the commit free now (default free_commit())."""
         if running == 0:
             return True
-        if not self.measured:
+        start = self.measured or self.kept
+        if not start:
             return False
         held = [w.read() for w in workers]
-        figure = max([self.measured] + [peak for _, peak in held])
+        figure = max([start] + [peak for _, peak in held])
         still = sum(max(0, figure - now) for now, _ in held) + figure * max(0, running - len(held))
         if (free_commit() if free is None else free) - still < figure:
             return False

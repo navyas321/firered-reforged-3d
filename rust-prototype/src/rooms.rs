@@ -1201,7 +1201,16 @@ pub fn plan(map: &Map) -> Plan {
                 None
             };
             let against_wall = edge(Side::North) || edge(Side::West) || edge(Side::East);
-            out.pieces.push(Piece { kind: n.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs: way });
+            // D-965: a stairs the table calls plain "stairs" goes the way its FireRed stair warps go (`way`), so the plan names it "stairs up" or
+            // "stairs down": the one name the importer makes its piece under (room-plans.json, rooms.json) and the room looks it up by
+            // (models.rs RoomArt::look and missing, presentation.rs spawn_room). BUG-7f8e15da: the game's plan kept "stairs" while the import wrote
+            // "stairs down", so the S.S. Anne 2F corridor drew no stairs at (3..4, 2..3) and closed the well with floor. A stairs with no stair warp
+            // stays "stairs" (set dressing), and a room the newest release shipped keeps its pieces' kinds as shipped (RC-24).
+            let kind = match (n, way) {
+                ("stairs", Some((up, _))) if !kept => if up { "stairs up" } else { "stairs down" },
+                _ => n,
+            };
+            out.pieces.push(Piece { kind: kind.to_string(), class: info.class, cells: feet, rect, front, stand: info.stand, against_wall, group: whole.map(|g| (g, k == 0)), stairs: way });
         }
     }
     // The floor is open under a stairwell.
@@ -1534,19 +1543,11 @@ impl Side {
     }
 }
 
-/// The kind the plan names a piece by. A stairs the table calls plain "stairs" goes a way (`plan`: FireRed's own directional stair-warp behaviours
-/// leading onto it, D-965), so the plan names it "stairs up" or "stairs down": the importer takes its stairs kinds and groups from the plan and
-/// derives no direction of its own. A room the newest release shipped keeps its plan as shipped (RC-24), so its pieces keep their kind.
-fn plan_kind(p: &Piece, released: bool) -> String {
-    match (p.kind.as_str(), p.stairs) {
-        ("stairs", Some((up, _))) if !released => if up { "stairs up" } else { "stairs down" }.to_string(),
-        _ => p.kind.clone(),
-    }
-}
-
 /// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
 /// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
-/// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
+/// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test). Each piece by the kind `plan` names it
+/// (D-965: a stairs by the way its stair warps go), the kind the room looks its import up by: the importer takes its stairs kinds and groups
+/// from here and derives no direction of its own.
 pub fn plans_json(world: &crate::World) -> String {
     let mut rooms_out = serde_json::Map::new();
     for r in &rooms().rooms {
@@ -1570,7 +1571,7 @@ pub fn plans_json(world: &crate::World) -> String {
                     size[1] += steps as f32;
                 }
                 serde_json::json!({
-                    "kind": plan_kind(p, r.released),
+                    "kind": p.kind,
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
                     "side": side.name(),
                     "size": [round(size[0]), round(size[1])],
@@ -4352,9 +4353,9 @@ mod tests {
             ("PokemonMansion_2F", "stairs up", cells(&[(10, 13), (11, 13), (10, 14), (11, 14), (10, 15), (11, 15)]), Side::West),
             ("PokemonMansion_2F", "stairs up", cells(&[(35, 21), (36, 21), (35, 22), (36, 22), (35, 23), (36, 23)]), Side::West),
             ("PokemonMansion_B1F", "stairs up", cells(&[(35, 28), (36, 28), (35, 29), (36, 29), (35, 30), (36, 30)]), Side::West),
-            ("SSAnne_1F_Corridor", "stairs", cells(&[(1, 7), (1, 8), (2, 8), (1, 9), (2, 9)]), Side::East),
-            ("RocketHideout_B3F", "stairs", cells(&[(13, 17), (14, 17), (13, 18), (14, 18), (13, 19), (14, 19)]), Side::East),
-            ("PokemonTower_1F", "stairs", cells(&[(19, 8), (20, 8), (19, 9), (20, 9), (19, 10), (20, 10)]), Side::West),
+            ("SSAnne_1F_Corridor", "stairs up", cells(&[(1, 7), (1, 8), (2, 8), (1, 9), (2, 9)]), Side::East),
+            ("RocketHideout_B3F", "stairs down", cells(&[(13, 17), (14, 17), (13, 18), (14, 18), (13, 19), (14, 19)]), Side::East),
+            ("PokemonTower_1F", "stairs up", cells(&[(19, 8), (20, 8), (19, 9), (20, 9), (19, 10), (20, 10)]), Side::West),
             ("CeladonCity_Condominiums_Roof", "stairs down", cells(&[(5, 2), (6, 2), (5, 3), (6, 3)]), Side::West),
             ("CeladonCity_Condominiums_Roof", "stairs down", cells(&[(11, 2), (12, 2), (11, 3), (12, 3)]), Side::West),
         ];

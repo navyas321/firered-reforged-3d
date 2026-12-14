@@ -35,6 +35,10 @@ pub(super) struct Fast {
     /// (state_maker.rs, the_fast_lead_keeps_psychic_and_confusion_with_every_hm_it_can_carry). Each counts as one of its field moves.
     #[serde(default)]
     pub teach: Vec<String>,
+    /// The lead's friendship, 0 to 255 (none keeps its kind's base): the Water Labyrinth's man gives the EGG only for a lead at 255
+    /// (state_maker.rs, the_fast_lead_is_as_friendly_as_the_water_labyrinth_s_egg_asks).
+    #[serde(default)]
+    pub friendship: Option<u8>,
     /// The species that may join the party, in the order they are tried, when no member of it can learn a field move the story has given.
     pub members: Vec<Member>,
     /// Items the made bag holds at least this many of (MAX REPEL).
