@@ -805,8 +805,8 @@ fn spot_faces(spot: (Cell, Cell), person: Cell) -> bool {
 }
 
 /// What the walk talks to when no way leads on: one thing a frame, as a player walks to one thing at a time. A Cut tree standing on this
-/// map comes first (`tree`), then the first item ball that shuts the way (`balls`, route::blocking_items, which reaches into other
-/// maps); once the tree is cut it no longer stands and the ball's turn comes. Both walked to in one frame press two arrows and the player
+/// map comes first (`tree`), then the first item ball on the way to the act's goal (`balls`, route::blocking_items: the balls a way of the
+/// fewest of them passes, in the order it meets them, over any maps); once the tree is cut it no longer stands and the ball's turn comes. Both walked to in one frame press two arrows and the player
 /// stands still: K09 on 0.20.2 (BUG-8967bb0f) left the GAME CORNER into Celadon City, found the gym shut by the Cut trees
 /// (CeladonCity/map.json: CUT_TREE at (52, 22) and (40, 35), the gym's door at (11, 30)), walked east to the tree and north to Hideout
 /// B2F's TM12 ball in the same frames, and stood at (34, 22) until the watcher's 7200 frames ran out.
@@ -1565,10 +1565,12 @@ pub(super) fn drive(
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
                 // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
-                // An item ball in a corridor shuts the way until it is taken: a player takes it (FireRed's Hideout B2F has them in its halls).
+                // An item ball in a corridor shuts the way until it is taken: a player takes the one on his way (FireRed's Hideout B2F has
+                // the MOON STONE in the corridor its lift's door is reached by), not every ball beside his walk (BUG-8231613e).
                 // One of them a frame (way_opener): both walked to at once press two arrows and the player stands still.
                 let tree = person_now(&field, &at.map, "CutTree", at.cell).is_some();
-                let balls = if tree { Vec::new() } else { firered_native_prototype::route::blocking_items(&s.world, &at) };
+                let goal = cell.map(|(x, y)| Cell(x, y));
+                let balls = if tree { Vec::new() } else { firered_native_prototype::route::blocking_items(&s.world, &at, map, goal) };
                 if let Some((here, script)) = way_opener(&at.map, tree, &balls) {
                     if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
