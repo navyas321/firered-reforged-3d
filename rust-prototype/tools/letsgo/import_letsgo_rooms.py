@@ -787,7 +787,7 @@ class Model:
         a piece that REACHES the mirror plane x = `cut` (lo <= cut <= hi) is part of the joint, and so is a piece that shares a vertex POSITION (the exact x, y, z of a vertex, not its index
         and not a range) with a piece that reaches the plane. One step, not a closure. Route25_SeaCottage's pod part by the probe of 12-13: one piece reaches the plane (720.943..796.811,
         36 triangles), exactly one other shares a vertex position with it (the tube's left half, 645.075..720.943, 36 triangles); no body piece and no end wall does. A part with no piece
-        on the plane (Route 11's binoculars, the Saffron gates' counters) has no joint."""
+        on the plane (Route 11's binoculars) has no joint."""
         verts = lambda g: {tuple(t[2][0][v]) for t in g for v in t[1]}
         reach = [g for g, cx, lo, hi in pieces if lo <= cut <= hi]
         if not reach:
