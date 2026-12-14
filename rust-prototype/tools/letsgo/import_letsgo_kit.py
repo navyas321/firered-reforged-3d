@@ -12,8 +12,12 @@ from gf2glb import GLB, decode_vertices, tex_name, choose, tree_texture, lg_extr
 
 S = 0.01
 
-def piece_from_tris(m, texdir, tris, out, center):
-    """tris: [(material index, (a,b,c), mesh cols)] -> recentred GLB."""
+def piece_from_tris(m, texdir, tris, out, center, v_from_bottom=False):
+    """tris: [(material index, (a,b,c), mesh cols)] -> recentred GLB. `v_from_bottom`: the model's texture coordinates count V from the
+    bottom of its pictures (every model of the kit pack, buildmodel.gfpak: whole_model), so each V is written as 1 - V, glTF counting V
+    from the top (BUG-ba92c067: read as they were, the Strength boulder's coordinates fell on the plain top of its picture and it was a
+    plain grey block)."""
+    flip = (lambda t: (t[0], 1.0 - t[1])) if v_from_bottom else (lambda t: (t[0], t[1]))
     g = GLB()
     cx, y0, cz = center
     prims = {}
@@ -35,10 +39,8 @@ def piece_from_tris(m, texdir, tris, out, center):
                 p = cols[0][v]
                 pos.append(((p[0] - cx) * S, (p[1] - y0) * S, (p[2] - cz) * S))
                 nr.append(nrm[v])
-                u = cols.get(3, [(0, 0)] * (v + 1))[v]
-                uv.append((u[0], u[1]))
-                w = cols.get(4, [(0, 0)] * (v + 1))[v]
-                uv1.append((w[0], w[1]))
+                uv.append(flip(cols.get(3, [(0, 0)] * (v + 1))[v]))
+                uv1.append(flip(cols.get(4, [(0, 0)] * (v + 1))[v]))
                 k = cols.get(7, [(255, 255, 255, 255)] * (v + 1))[v]
                 vc.append(tuple(x / 255.0 for x in k))
                 idx.append(len(idx))
@@ -66,6 +68,10 @@ def norms(cols, n):
     return out
 
 def whole_model(d, texdir, out, keep_origin=False):
+    """One model of the kit pack (field/buildmodel.gfpak: the kit's grass, flowers, cut tree and Strength boulder, the door panels, the
+    things) as a piece. Every model of that pack counts V from the bottom of its pictures: each of its cut-out materials whose two readings
+    differ lands on the picture's opaque part more often read from the bottom (the encounter grass 98% against 62%, two door panels
+    100% against 0%), and the boulder's coordinates (V 0.01 to 0.69) cover its picture's carved panels only so (test_kit_v_from_bottom.py)."""
     m = gfbmdl.load(d)
     tris, ys, xs, zs = [], [], [], []
     for grp in m['groups']:
@@ -80,7 +86,7 @@ def whole_model(d, texdir, out, keep_origin=False):
                 tris.append((poly['material'], (f[t], f[t + 1], f[t + 2]), cols, nr))
         xs += [p[0] for p in cols[0]]; ys += [p[1] for p in cols[0]]; zs += [p[2] for p in cols[0]]
     # keep_origin: the model's own origin stays the piece's (a door model is set by its origin: door_panels); `centre_x`: where its middle stands from it (model units); `bounds`: its box from the origin (model units, [low, high] of x, y, z), `unit`: the file's size of a model unit
-    piece_from_tris(m, texdir, tris, out, (0, 0, 0) if keep_origin else ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2))
+    piece_from_tris(m, texdir, tris, out, (0, 0, 0) if keep_origin else ((min(xs) + max(xs)) / 2, min(ys), (min(zs) + max(zs)) / 2), v_from_bottom=True)
     if keep_origin:
         return dict(size=[round((max(xs) - min(xs)) * S, 2), round((max(ys) - min(ys)) * S, 2), round((max(zs) - min(zs)) * S, 2)], centre_x=(min(xs) + max(xs)) / 2,
                     bounds=[[min(xs), min(ys), min(zs)], [max(xs), max(ys), max(zs)]], unit=S)
