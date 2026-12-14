@@ -737,6 +737,14 @@ pub fn surfable_behavior(b: u16) -> bool {
 /// MB_FALL_WARP (metatile_behaviors.h): a hole. A player who steps on it falls to the map its warp leads to (EventScript_DoFallWarp), and a
 /// boulder pushed onto it falls through (HandleBoulderFallThroughHole).
 pub const MB_FALL_WARP: u16 = 0x66;
+/// FireRed's warp tiles (metatile_behaviors.h 72-89): MB_CAVE_DOOR 0x60 to MB_DOWN_LEFT_STAIR_WARP 0x6F, and MB_UNION_ROOM_WARP 0x71. A warp
+/// event takes the player only from one of them: the step onto it needs IsWarpMetatileBehavior (field_control_avatar.c 856-860, 901-922: a
+/// cave door, a ladder, a hole, a warp pad, a Lavaridge warp, a door, an escalator, the union room's), and TryArrowWarp (825-854) needs an
+/// arrow warp 0x62..0x65 (IsArrowWarpMetatileBehavior 944-958) or a directional stairs 0x6C..0x6F (IsDirectionalStairWarpMetatileBehavior
+/// 924-942) under the key he holds, which the game takes on the step onto it. `Map::warp_taken_at` is the rule (D-1106).
+pub fn warp_tile(behavior: u16) -> bool {
+    matches!(behavior, 0x60..=0x6F | 0x71)
+}
 /// MB_STRENGTH_BUTTON (metatile_behaviors.h 27): Victory Road's floor switch. A boulder pushed onto it runs the coord event on its cell
 /// (HandleBoulderActivateVictoryRoadSwitch).
 pub const MB_STRENGTH_BUTTON: u16 = 0x20;
@@ -972,6 +980,23 @@ impl Map {
     pub fn shipped_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.shipped_cell(p) >> 10) & 3) == 0
     }
+    /// D-1106: the warp a step onto `c` takes (`Game::arrive`). A warp event fires on arrival only on a warp tile (`warp_tile`) or on an
+    /// exit mat's side cell (BL-3282: a plain cell beside a warp tile whose warp leads to the same map, the other half of a wide mat), as the
+    /// game's own lanes do (`LANE`: doors.rs, rooms.rs). Any other FireRed warp event on a cell the map ships open is only where warps arrive
+    /// (field_control_avatar.c 860: TryStartWarpEventScript takes no warp off a tile IsWarpMetatileBehavior refuses): the cell a hole drops
+    /// the player on (Seafoam, the Dotted Hole, the Mansion, Victory Road), the Game Corner's (11, 13), Lance's room's way in and the Hall of
+    /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script opens it with setmetatile (the League's doors),
+    /// which keeps the imported behaviour here, so the tile it becomes is not known.
+    pub fn warp_taken_at(&self, c: Cell) -> Option<&Warp> {
+        self.warps.iter().find(|w| w.at == c && self.fires(w))
+    }
+    /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
+    pub fn fires(&self, w: &Warp) -> bool {
+        let mat_side = || {
+            self.warps.iter().any(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1 && warp_tile(self.behavior(v.at)))
+        };
+        w.source_index == LANE || warp_tile(self.behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
+    }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
     }
@@ -1070,8 +1095,8 @@ fn diagonal_collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) 
             return Collision::Boundary;
         };
         let m = world.map(&map);
-        // Doors, stairs and ledges retain cardinal entry semantics.
-        if m.warps.iter().any(|w| w.at == q) {
+        // Doors, stairs and ledges retain cardinal entry semantics (a warp event that does not fire, D-1106, is floor).
+        if m.warp_taken_at(q).is_some() {
             return Collision::Impassable;
         }
         let second = Cell(d.0 - first.0, d.1 - first.1);
@@ -1087,7 +1112,7 @@ fn diagonal_collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) 
             return Collision::Boundary;
         }
     }
-    if world.map(&end.0).warps.iter().any(|w| w.at == end.1) {
+    if world.map(&end.0).warp_taken_at(end.1).is_some() {
         return Collision::Impassable;
     }
     Collision::None
@@ -1590,7 +1615,8 @@ impl Game {
         let here = world.map(&self.map);
         // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
-        let ordinary = here.warps.iter().find(|w| w.at == self.position).map(|w| (w.map.clone(), w.to));
+        // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken (`Map::warp_taken_at`); where a hole drops him is not a way back.
+        let ordinary = here.warp_taken_at(self.position).map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
             // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
             // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
@@ -2016,14 +2042,16 @@ mod tests {
     /// The ways-through audit, data part (BL-2859 section 6, step W1): every one of FireRed's ways through
     /// on all 180 maps leads to a map that exists, onto a tile in it where the player can stand (after the
     /// door-threshold step `arrive` takes), and, where FireRed has a way back, it is there. A way through
-    /// indoors has its marker (the test below, BL-3015). 591 ways through today.
+    /// indoors has its marker (the test below, BL-3015). 591 ways through today. A way through is a warp that fires on arrival:
+    /// D-1106, a warp event fires only on a warp tile or on an exit mat's side cell (BL-3282, `Map::fires`); the 21 that do not
+    /// (where a hole lands, and three ways in FireRed never walks back through) are a_warp_event_fires_..._side_cell's (puzzle_tests.rs).
     #[test]
     fn every_way_through_leads_somewhere_you_can_stand() {
         let w = world();
         let ids: std::collections::HashSet<&str> = w.maps.iter().map(|m| m.id.as_str()).collect();
         let (mut ways, mut one_way, mut problems) = (0, Vec::new(), Vec::new());
         for m in &w.maps {
-            for warp in &m.warps {
+            for warp in m.warps.iter().filter(|x| m.fires(x)) {
                 ways += 1;
                 let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
                 if !ids.contains(warp.map.as_str()) {
@@ -3579,6 +3607,9 @@ mod tests {
             Collision::Impassable
         );
         w.maps[0].behaviors[i] = 0;
+        // A warp on a warp tile (a ladder): D-1106, a warp event on plain floor does not fire and is floor to a diagonal step.
+        let ladder = w.maps[0].index(Cell(11, 11));
+        w.maps[0].behaviors[ladder] = 0x61;
         w.maps[0].warps.push(Warp {
             at: Cell(11, 11),
             map: "home".into(),

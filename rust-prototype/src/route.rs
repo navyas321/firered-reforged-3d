@@ -50,7 +50,7 @@ pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
     }
     let (map, to) = world.destination(&at.map, at.cell.offset(d))?;
     let (here, there) = (surfable_behavior(world.map(&at.map).behavior(at.cell)), surfable_behavior(world.map(&map).behavior(to)));
-    if here == there || world.map(&map).warps.iter().any(|w| w.at == to) {
+    if here == there || world.map(&map).warp_taken_at(to).is_some() {
         return None;
     }
     let e = world.map(&map).elevation(to);
@@ -82,10 +82,11 @@ fn spin(world: &World, at: At, _came: Cell) -> At {
     at
 }
 
-/// Game::arrive and update_elevation: a warp tile takes the player to its warp; a door's threshold is cleared.
+/// Game::arrive and update_elevation: a warp tile takes the player to its warp; a door's threshold is cleared. A warp event fires on
+/// arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::warp_taken_at`): where a hole drops him is floor.
 fn arrive(world: &World, map: String, cell: Cell, elevation: u8) -> At {
     let (mut map, mut cell) = (map, cell);
-    if let Some(w) = world.map(&map).warps.iter().find(|w| w.at == cell) {
+    if let Some(w) = world.map(&map).warp_taken_at(cell) {
         map = w.map.clone();
         cell = w.to;
         let m = world.map(&map);
