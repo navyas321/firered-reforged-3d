@@ -7,7 +7,9 @@ its rail was taken, a counter of loose boards, a piece squeezed to a sliver) is 
 
 This module measures it from what the room import wrote (rooms.json and the piece files), by the same placement the game gives a
 piece (presentation.rs spawn_room): the piece centred on its cells' rectangle, turned to its side, its width and depth squeezed
-to the cells (height kept), a repeating kind laid as N whole pieces. The measure is the share of a cell's floor that the
+to the cells (height kept), a repeating kind laid as N whole pieces; a piece the plan stands against the wall behind it (the plan's
+`against_wall`, rooms.rs lay_piece) with its back against that wall, as the game draws it, and back on its cells' centre where that
+would cover an open cell or a stairwell (rooms.rs keep_clear). The measure is the share of a cell's floor that the
 piece's own solid parts, higher than a quarter of a metre, stand over, sampled SUB x SUB (the measure of the outdoor report,
 tools/world_gaps_report.py (a): "blocked tiles with nothing drawn").
 
@@ -107,9 +109,56 @@ def piece_rect(cells):
     return (min(xs) - 0.5 + INSET, min(zs) - 0.5 + INSET, max(xs) + 0.5 - INSET, max(zs) + 0.5 - INSET)
 
 
-def placed(entry, plan_piece, kind_class, glb_dir, cache):
+def outline(at, side, size, sx, sz):
+    """rooms.rs drawn_outline: the floor box (x0, z0, x1, z1) of a piece `size` (width, height, depth made facing south) scaled (sx, sz) on
+    its width and depth, standing at `at` facing `side`."""
+    hx, hz = (size[0] * sx, size[2] * sz) if side in ("south", "north") else (size[2] * sz, size[0] * sx)
+    return (at[0] - hx / 2, at[1] - hz / 2, at[0] + hx / 2, at[1] + hz / 2)
+
+
+def open_cover(world_map, box):
+    """rooms.rs open_cover: the cells FireRed ships open that a floor box covers more than 0.02 of."""
+    w, h = len(world_map["tiles"][0]), len(world_map["tiles"])
+    out = []
+    for z in range(math.floor(box[1] + 0.5), math.floor(box[3] + 0.5) + 1):
+        for x in range(math.floor(box[0] + 0.5), math.floor(box[2] + 0.5) + 1):
+            share = max(0.0, min(box[2], x + 0.5) - max(box[0], x - 0.5)) * max(0.0, min(box[3], z + 0.5) - max(box[1], z - 0.5))
+            if 0 <= x < w and 0 <= z < h and not (world_map["cells"][z * w + x] >> 10) & 3 and share > 0.02:
+                out.append(((x, z), share))
+    return out
+
+
+def keep_clear(world_map, plan_pieces, at, centre, side, size, sx, sz, cells):
+    """rooms.rs keep_clear (RC-27, RC-28): a piece stands on FireRed's own cells for it: where its outline at `at` (against the wall) would
+    cover a cell FireRed leaves open or a stairwell's cells, it stands on its cells' centre; where that still would, it is squeezed to its own
+    cells `cells` (the rectangle's width and depth along x and z). Returns (at, sx, sz). A stairwell is a way between floors (rooms.rs: a
+    piece with `stairs`), laid exactly on its cells: a piece of a way kind (WAYS). A stairs of no way (set dressing: the Pokemon Mansion 1F's,
+    the Celadon Hotel's) is none to the game, but no piece the plan stands at a wall has one behind it (rooms.rs
+    the_plan_file_names_the_pieces_that_stand_against_the_wall), so taking it as one changes nothing."""
+    wells = []
+    for q in plan_pieces or ():
+        if q["kind"] in WAYS:
+            xs, zs = [c[0] for c in q["cells"]], [c[1] for c in q["cells"]]
+            wells.append((min(xs) - 0.5, min(zs) - 0.5, max(xs) + 0.5, max(zs) + 0.5))
+
+    def clear(at_, sx_, sz_):
+        o = outline(at_, side, size, sx_, sz_)
+        return not open_cover(world_map, o) and not any(q[0] < o[2] - 0.02 and o[0] + 0.02 < q[2] and q[1] < o[3] - 0.02 and o[1] + 0.02 < q[3] for q in wells)
+    if clear(at, sx, sz):
+        return at, sx, sz
+    if clear(centre, sx, sz):
+        return centre, sx, sz
+    o = outline(centre, side, size, sx, sz)
+    f = min(max(cells[0], 0.1) / max(o[2] - o[0], 0.01), max(cells[1], 0.1) / max(o[3] - o[1], 0.01), 1.0)
+    return centre, sx * f, sz * f
+
+
+def placed(entry, plan_piece, kind_class, glb_dir, cache, world_map=None, plan_pieces=None, stand=False):
     """(tris, tx, tz, rot, sx, sz, tiles) for one plan piece with the art the import made for its kind: where and how the game
-    draws it. `tiles` is how many whole pieces side by side (nw, nd) for a repeating kind, else None."""
+    draws it. `tiles` is how many whole pieces side by side (nw, nd) for a repeating kind, else None. A piece the plan stands against
+    the wall (`against_wall`, rooms.rs lay_piece) stands with its back (`base_back`: what touches the floor) against the wall behind it,
+    its rows together; one piece that is not stood on (`stand`) is kept clear of open cells and stairwells (`keep_clear`, given the room's
+    `world_map` and `plan_pieces`)."""
     art = entry["pieces"].get(plan_piece["kind"])
     if not art or "path" not in art:
         return None
@@ -123,17 +172,27 @@ def placed(entry, plan_piece, kind_class, glb_dir, cache):
     w, d = x1 - x0, z1 - z0
     want_w, want_d = (w, d) if side in ("south", "north") else (d, w)
     tx, tz = (x0 + x1) / 2, (z0 + z1) / 2
+    tiles = None
     if art.get("repeat") and kind_class == "piece":
         nw, nd = max(1, round(want_w / max(size[0], 0.01))), max(1, round(want_d / max(size[2], 0.01)))
         sx, sz = min(1.0, want_w / nw / max(size[0], 0.01)), min(1.0, want_d / nd / max(size[2], 0.01))
-        return tris, tx, tz, YAW[side], sx, sz, (nw, nd, want_w, want_d, size)
-    sx, sz = min(1.0, want_w / max(size[0], 0.01)), min(1.0, want_d / max(size[2], 0.01))
-    return tris, tx, tz, YAW[side], sx, sz, None
+        tiles = (nw, nd, want_w, want_d, size)
+    else:
+        sx, sz = min(1.0, want_w / max(size[0], 0.01)), min(1.0, want_d / max(size[2], 0.01))
+    if plan_piece.get("against_wall"):
+        # rooms.rs against_wall_at: its back (what touches the floor, `base_back` in front of its box's back) against the wall behind it.
+        rows = tiles[1] if tiles else 1
+        k = (want_d - rows * size[2] * sz) / 2 + art.get("base_back", 0.0) * sz
+        at = (tx - STEP[side][0] * k, tz - STEP[side][1] * k)
+        if tiles is None and not stand and world_map is not None:
+            at, sx, sz = keep_clear(world_map, plan_pieces, at, (tx, tz), side, size, sx, sz, (w, d))
+        tx, tz = at
+    return tris, tx, tz, YAW[side], sx, sz, tiles
 
 
-def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked):
+def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_map=None, plan_pieces=None, stand=False):
     """{blocked cell of the piece: share stood over}, or None for a piece with no art of its own."""
-    p = placed(entry, plan_piece, kind_class, glb_dir, cache)
+    p = placed(entry, plan_piece, kind_class, glb_dir, cache, world_map, plan_pieces, stand)
     if p is None:
         return None
     tris, tx, tz, rot, sx, sz, tiles = p
@@ -204,7 +263,7 @@ def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
             continue
         if "joined_into" in entry["pieces"].get(p["kind"], {}):
             continue    # drawn as one piece with its partner (RC-13): the partner's footprint covers both
-        cover = piece_cover(entry, p, cls, glb_dir, cache, blocked)
+        cover = piece_cover(entry, p, cls, glb_dir, cache, blocked, world_map, plan_pieces, bool(kinds.get(p["kind"], {}).get("stand")))
         if cover is None:
             for c in p["cells"]:
                 if tuple(c) in blocked:
