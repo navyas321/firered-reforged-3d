@@ -1146,9 +1146,10 @@ assert respawns[0]['map'] is not None, 'home must exist: every unknown place fal
 # 615-620 sets the warp to it), where FLY lands the player.
 for r,h in zip(respawns,heal):
     r.update(fly_map=by_const.get(h['map'][len('MAP_'):]),fly_x=h['x'],fly_y=h['y'])
-# D-1026: a map's spawn (where a hidden run, a tour or a test puts the player; in play only Pallet Town, Route 1 and the player's home) is
+# D-1026: a map's spawn (where a hidden run, a tour, a test or `--map` puts the player; the player's real new-game start does not read it, Game::new_game sets it
+# from the intro's start cell) is
 # COMPUTED, never typed: a cell a player can stand on, and never a warp, a stairs cell, or the cell of a FireRed object. In this order:
-#   1. FireRed's own start cells: the new game's (new_game.c: SetWarpDestination to the player's room at (6,6)), then each heal location's
+#   1. FireRed's own start cells: the new game's (new_game.c WarpToPlayersRoom, read below), then each heal location's
 #      respawn spot (the whiteout spots above) and then its fly spot (heal_locations.json x, y);
 #   2. the cell a player stands on after coming in through the map's FIRST warp event (FireRed's own order, a lift's dynamic warp included)
 #      and stepping out of it: an exit mat (MB_*_ARROW_WARP) is stepped out of away from its exit side; any other warp (a door, stairs, a
@@ -1157,14 +1158,21 @@ for r,h in zip(respawns,heal):
 #   3. a map with no warp event (a route): the first connection's border, the cell of the overlap with the neighbour nearest its middle
 #      that FireRed's collision lets one stand on (land, or water on a water route), no warp, no object.
 # A map for which none exists stops the import by name; there is no fallback.
+# metatile_behaviors.h:84-87: MB_UP_RIGHT_STAIR_WARP 0x6C, MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_RIGHT_STAIR_WARP 0x6E, MB_DOWN_LEFT_STAIR_WARP 0x6F.
 STAIRS_BEHAVIORS={0x6C,0x6D,0x6E,0x6F}
+# metatile_behaviors.h:74-77: MB_EAST_ARROW_WARP 0x62, MB_WEST_ARROW_WARP 0x63, MB_NORTH_ARROW_WARP 0x64, MB_SOUTH_ARROW_WARP 0x65: the side one leaves by.
 ARROW_EXIT={0x62:(1,0),0x63:(-1,0),0x64:(0,-1),0x65:(0,1)}
-# A stairs warp (field_control_avatar.c IsDirectionalStairWarpMetatileBehavior) is walked onto from one side only: 0x6C/0x6E from the west, 0x6D/0x6F
+# The search order below (south, north, west, east; of a connection's border, the cell nearest the overlap's middle) is this project's own choice, not FireRed's:
+# FireRed has no rule for a tool's start cell, so the importer fixes one and it is not claimed as ported.
+# A stairs warp (field_control_avatar.c:924-942 IsDirectionalStairWarpMetatileBehavior: walking west onto 0x6D/0x6F, east onto 0x6C/0x6E) is walked onto from one side only: 0x6C/0x6E from the west, 0x6D/0x6F
 # from the east; a player stepping out of it goes away from the stairs, and never stands in the warp's own column: the cells the game gives the
 # stairs' warp (LANE, rooms.rs: the flight's cells moved one step towards the entry) lie in that column, beside the warp.
 STAIRS_AWAY={0x6C:(-1,0),0x6E:(-1,0),0x6D:(1,0),0x6F:(1,0)}
-NEW_GAME_START={'PalletTown_PlayersHouse_2F':(6,6)}
-explicit_start={}
+# The new game's start cell, read from new_game.c WarpToPlayersRoom (lines 82-86), as import_intro.py reads it.
+new_game_start=re.search(r'static void WarpToPlayersRoom\(void\)\s*\{\s*SetWarpDestination\(MAP_GROUP\(MAP_(\w+)\), MAP_NUM\(MAP_\1\), -1, (\d+), (\d+)\);',read('src/new_game.c').decode())
+if not new_game_start:raise ValueError('new_game.c: WarpToPlayersRoom with one SetWarpDestination not found')
+if new_game_start.group(1) not in by_const:raise ValueError('new_game.c: the start map '+new_game_start.group(1)+' is no map of the world')
+explicit_start={by_const[new_game_start.group(1)]:(int(new_game_start.group(2)),int(new_game_start.group(3)))}
 spawn_failures=[]
 for r in respawns:
     if r['map']: explicit_start.setdefault(r['map'],(r['x'],r['y']))
@@ -1180,8 +1188,8 @@ for m in maps:
         return 0<=x<W and 0<=y<H and ((m['cells'][y*W+x]>>10)&3)==0 and c not in warp_cells and m['behaviors'][y*W+x] not in STAIRS_BEHAVIORS and c not in object_cells
     def behavior_at(c):return m['behaviors'][c[1]*W+c[0]]
     start=None;why=''
-    if m.get('source') in NEW_GAME_START or m['id'] in explicit_start:
-        start=NEW_GAME_START.get(m.get('source')) or explicit_start[m['id']];why='FireRed start cell'
+    if m['id'] in explicit_start:
+        start=explicit_start[m['id']];why='FireRed start cell'
         if not stands(start):raise ValueError('spawn of '+m['id']+': the FireRed start cell '+str(start)+' is not a cell to stand on (warp, stairs, object or blocked)')
     elif original['warp_events']:
         # The first warp, in FireRed's order, that has a cell to step out onto; from it the nearest cell (south, north, west, east first) to stand
