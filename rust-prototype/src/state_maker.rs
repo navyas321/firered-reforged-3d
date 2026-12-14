@@ -631,7 +631,7 @@ impl Maker<'_> {
                 mon.set_moves(data, moves);
             }
             if let Some(friendship) = give.friendship {
-                mon.friendship = friendship;
+                mon.set_friendship(friendship);
             }
             let personality = mon.personality;
             state.give_mon(data, mon)?;

@@ -33,6 +33,7 @@ import re
 import shutil
 import struct
 import sys
+import time
 from collections.abc import Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1762,16 +1763,36 @@ def size_cost(e, quarter, want):
     return miss + abs(math.log(max(w, 0.05) / max(want[0], 0.05))) + abs(math.log(max(d, 0.05) / max(want[1], 0.05)))
 
 
+def object_of(name):
+    """The object a part belongs to, from Let's Go's own naming: its parts end '<object><NN>_<part>_<N>', after the pack's own word when the
+    model has one ('t002pc01_table01_glass_1' and 't002pc01_table01_base_1', as the Safari Zone Office's rooms.log names them, are the glass top
+    and the base of table01; so are 'table01_glass_1' and 'table01_base_1'). A name that does not end so ('plant16', 'bm_tv011') has none."""
+    words = name.lower().split("_")
+    if len(words) >= 3 and words[-1].isdigit() and words[-2].isalpha() and re.match(r"^[a-z]+[0-9]+$", words[-3]) and not words[-3].startswith("objset"):
+        return words[-3]      # (an `objset<NN>_a_01` / `objset<NN>_b_01` is the pack's SET of separate objects, the marts' shelves of room-kinds.json: no one object)
+    return None
+
+
 def support(model, bone, e):
     """The part a raised part stands on (a PC on its desk, a TV on its stand): the named part under its middle
-    whose top is just below its bottom."""
+    whose top is just below its bottom. A part of the same Let's Go object as the raised part ('table01_base_1' under
+    'table01_glass_1') is its support before any other part, whatever its word ('base' is a room surface for other parts but
+    the foot of its own object here); the tallest of the other parts only when the object has none, so a plant standing under
+    the glass top is not taken for the table's foot."""
     (x0, x1), (y0, y1), (z0, z1) = e
     if y0 < 20:
         return None
     mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
-    best = None
+    owner, objects = bone, getattr(model, "objects", {})
+    while owner in objects:
+        owner = objects[owner][0]      # a lump, a twin or a group cut from a part is of the part's object (its name there is 'part#lumps0')
+    mine = object_of(model.m["bones"][owner]["name"])
+    best, own = None, None
     for i, b in enumerate(model.m["bones"]):
-        if i == bone or HASH.match(b["name"]) or b["parent"] < 0 or tokens(b["name"]) & SURFACE:
+        if i == bone or HASH.match(b["name"]) or b["parent"] < 0:
+            continue
+        kin = mine is not None and object_of(b["name"]) == mine
+        if not kin and tokens(b["name"]) & SURFACE:
             continue
         if bone in model.under(i) or i in model.under(bone):
             continue
@@ -1780,8 +1801,13 @@ def support(model, bone, e):
             continue
         if f[0][0] <= mx <= f[0][1] and f[2][0] <= mz <= f[2][1] and abs(f[1][1] - y0) < 15 and f[1][0] < 5:
             tall = f[1][1] - f[1][0]
-            if best is None or tall > best[1]:
+            if kin:
+                if own is None or tall > own[1]:
+                    own = (i, tall)
+            elif best is None or tall > best[1]:
                 best = (i, tall)
+    if own:
+        return own[0]
     return best[0] if best else None
 
 
@@ -3054,13 +3080,36 @@ def _start_worker(romfs, out, proto, work):
 def make_one_room(run, room, lines):
     """One room, made by `make_rooms`. With FR3D_ROOMS_COLLECT=1 (a proof job's switch, never Setup's) a room's stop is caught and comes back as made["stop"],
     the line "STOP <room>: <message>", with nothing made for that room, so one run lists every room that stops; without it the stop is raised as it always was."""
+    started = time.time()
     try:
-        return make_rooms(run, [room], lines.append)
+        made = make_rooms(run, [room], lines.append)
+        # Said with the room's other lines, in the rooms' order (time_line): its seconds, the most its process has held, the pieces it made.
+        import par
+        made["seconds"], made["peak"] = time.time() - started, par.peak_memory()
+        return made
     except (SystemExit, Exception) as stop:
         if not COLLECT:
             raise
         WAY_NOTES.clear()
         return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}")
+
+
+def time_line(name, seconds, peak, pieces):
+    """The line a room says when it is made (one per room): the room, its seconds, the most its process has held (commit, bytes) and the pieces it made."""
+    return f"rooms time: {name} {seconds:.1f} s, peak {peak} bytes, {pieces} piece(s)"
+
+
+def slowest_table(rows, n=10):
+    """The table of the slowest rooms, one line each, slowest first: rows are (room, seconds, peak bytes, pieces)."""
+    ordered = sorted(rows, key=lambda r: (-r[1], r[0]))[:n]
+    return [f"rooms slowest: {k + 1:2d}. {m} {s:.1f} s, peak {p / (1 << 30):.2f} GB, {c} piece(s)" for k, (m, s, p, c) in enumerate(ordered)]
+
+
+def timing_of(made, name):
+    """(room, seconds, peak, pieces) of one room's result, or None when it was not timed (a stop, or the one-core run that makes all rooms in one call)."""
+    if "seconds" not in made or made.get("stop"):
+        return None
+    return (name, made["seconds"], made["peak"], sum(len(e.get("pieces", {})) for e in made["rooms"].values()))
 
 
 def _make_one(room):
@@ -3102,6 +3151,9 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in lines:
                 log(line)
             made["name"] = row["map"]
+            t = timing_of(made, row["map"])
+            if t:
+                log(time_line(*t))
             results.append(made)
     elif n <= 1:
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
@@ -3110,7 +3162,12 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
             for line in made["log"]:
                 log(line)
             said(row["map"])
+            t = timing_of(made, row["map"])
+            if t:
+                log(time_line(*t))
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+    for line in slowest_table([t for t in (timing_of(made, made["name"]) for made in results if "seconds" in made) if t]):
+        log(line)
     stops = [made["stop"] for made in results if made.get("stop")]
     if stops:
         for line in stops:

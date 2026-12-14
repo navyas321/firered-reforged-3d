@@ -55,21 +55,52 @@ def load_model(mdl_path):
 
 
 _OWNERS = {}
+_WHOLE = []      # [(mesh, tris, slim)] of the ONE mesh `whole_standing` last answered for (never more than one mesh's triangles at a time)
+
+
+def whole_standing(m, mesh):
+    """(tris, slim) of a mesh as the file has it: `tris` = standing_tris with nothing left out (keep every triangle, no `leave_out`), `slim` = each
+    triangle's first three fields (Let's Go material, shader, corners), what tree_crowns and scenery_kinds.standing_pieces take. The three callers
+    (crown_owners, tree_ids, convert's `tris0`) asked for the same list three times; it is made once and kept for the one mesh that was asked last
+    (cleared with the other caches, `clear_caches`), so the triangles of a map's meshes are never all held at once."""
+    if not _WHOLE or _WHOLE[0][0] is not mesh:
+        tris = standing_tris(m, mesh, lambda pi, t: True)
+        _WHOLE[:] = [(mesh, tris, [x[:3] for x in tris])]
+    return _WHOLE[0][1], _WHOLE[0][2]
+
+
+def narrowed_standing(m, mesh, gone0, leave_out=None):
+    """(tris, slim) = what `standing_tris(m, mesh, keep, leave_out)` gives with keep = "the triangle's first corner is not in `gone0`" (the parts taken away),
+    and `slim` its first three fields: made from the whole list (`whole_standing`) so a mesh's triangles are listed once. The same triangles in the same
+    order: a triangle's first corner IS `faces[t]`, and `leave_out` is asked of its polygon's material, as standing_tris asks it of each polygon."""
+    whole, slim = whole_standing(m, mesh)
+    if not gone0 and not leave_out:
+        return whole, slim
+    tris = [x for x in whole if x[2][0] not in gone0 and not (leave_out and leave_out(m['materials'][mesh['polys'][x[3][0]]['material']]))]
+    return tris, [x[:3] for x in tris]
+
+
+def clear_caches():
+    """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
+    by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
+    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS):
+        cache.clear()
+    _WHOLE.clear()
 
 
 def crown_owners(m, mesh, where=''):
     """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object."""
     if id(mesh) not in _OWNERS:
-        tris = [x[:3] for x in standing_tris(m, mesh, lambda pi, t: True)]
-        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(tris, decoded(mesh)[1], where) if tris else {})
+        slim = whole_standing(m, mesh)[1]
+        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(slim, decoded(mesh)[1], where) if slim else {})
     return _OWNERS[id(mesh)][1]
 
 
 def tree_ids(m, mesh, where=''):
     """tree_crowns.trees of a mesh: {vertex: the least vertex of its tree's trunk} for the trunk and crown vertices of a batched tree mesh,
     from the file's own triangles and places (crown_owners); {} for any other mesh."""
-    tris = [x[:3] for x in standing_tris(m, mesh, lambda pi, t: True)]
-    return tree_crowns.trees(tris, decoded(mesh)[1], crown_owners(m, mesh, where)) if tris else {}
+    slim = whole_standing(m, mesh)[1]
+    return tree_crowns.trees(slim, decoded(mesh)[1], crown_owners(m, mesh, where)) if slim else {}
 
 
 def owner_runs(owner):
@@ -988,10 +1019,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for comp in mesh_parts(mesh, len(pos)):
                     if (gi, min(comp)) in skip_parts:
                         gone0.update(comp)
-            tris0 = standing_tris(m, mesh, lambda pi, t: mesh['polys'][pi]['faces'][t] not in gone0, leave_out)
+            tris0, tris0_slim = narrowed_standing(m, mesh, gone0, leave_out)
             # The tree each crown part hangs from: decided once from the file's own places (tree_crowns), never from where it is drawn.
             owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
-            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces([x[:3] for x in tris0], lambda v: pos[v], owner))
+            feet0 = scenery_kinds.piece_feet(scenery_kinds.standing_pieces(tris0_slim, lambda v: pos[v], owner))
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
                 whole_at[key] = (cols[0][fv][0], cols[0][fv][2])
