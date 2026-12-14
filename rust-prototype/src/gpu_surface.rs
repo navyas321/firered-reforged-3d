@@ -108,7 +108,7 @@ fn guarded_prepare_windows(world: &mut World, mut missed: Local<u32>) {
 pub fn end(why: &str) -> ! {
     firered_native_prototype::crash_log::record("graphics surface", why);
     eprintln!("[gpu] {why}");
-    std::process::exit(crate::gpu_watch::EXIT_LOST)
+    firered_native_prototype::log_out::exit(crate::gpu_watch::EXIT_LOST)
 }
 
 #[cfg(test)]
