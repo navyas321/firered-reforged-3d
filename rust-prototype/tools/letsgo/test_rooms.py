@@ -836,6 +836,17 @@ class Rules(unittest.TestCase):
         with self.assertRaises(ValueError):
             R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)))
 
+    def test_look_route11_gate_2f_its_own_stairs_is_the_way_down_and_no_hand_row_forces_the_ships_flight(self):
+        """look-route11-gate-2f-stray-panel-and-bin: Route11_EastEntrance_2F's way down was a hand row (RC-28) forcing the ship's B1F flight
+        stairs01_t006r0305, which RISES 280.9 (a tall brown panel at the room's edge), because the old rule called the room's own stairs bm_stairs03 a way up
+        (its highest point is 50.0, over the old fixed 5.0). bm_stairs03 spans y -240.0 to 50.0 (measured with the importer's Model on r011g01/r011g0102_00;
+        the models are not in this test): by D-956 `flight_way` it is a way down, so the pick takes it and the hand row is gone."""
+        import import_letsgo_rooms as R
+        self.assertEqual(R.flight_way(((8398.5, 8825.0), (-240.0, 50.0), (796.8, 997.7))), "down")
+        self.assertEqual(R.flight_way(((0.0, 1.0), (0.0, 280.9), (0.0, 1.0))), "up")   # the flight the row forced
+        rows = [h for h in load("rooms.json")["corrections"] if h.get("map") == "Route11_EastEntrance_2F"]
+        self.assertEqual([h["piece"] for h in rows if "stairs" in h.get("piece", "")], [], "no hand row forces a stairs piece in Route11_EastEntrance_2F")
+
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
         # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
