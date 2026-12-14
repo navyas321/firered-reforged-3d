@@ -22,7 +22,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Game: If a story script gets stuck, the game writes a line to its log after a minute (the F8 report carries it) but does not get you out; I'm stuck (U) is the way out.
 - Field moves: The bicycle is slower than FireRed's.
 - Story: No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.
-- Maps: About 78 doors in buildings have no marker drawn on them, most of them on the S.S. ANNE (35) and in Silph Co. (11).
 - Maps: The S.S. ANNE's rooms and deck may not line up with the ship.
 - Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms. One warp on Five Island's meadow ends on a cell you cannot walk on.
 - Maps: About 500 cells on 13 maps (Saffron City most of them) block you with nothing drawn there.
