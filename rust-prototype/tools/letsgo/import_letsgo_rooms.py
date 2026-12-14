@@ -781,13 +781,32 @@ class Model:
             raise SystemExit(f"rooms: {self.m['bones'][bone]['name']} has no pieces to cut into twins")
         return (min(lo for lo, _ in spans) + max(hi for _, hi in spans)) / 2
 
+    def joint_pieces(self, bone):
+        """The pieces (by id of their triangles) that join the two twins of a part whose hand row carries a "joint": [x0, x1] (Route25_SeaCottage's pod part: the tube
+        between the pods, 645.1 to 796.8 by the probe of 12-13). A tube piece lies wholly inside the range and has width inside it; a piece that ends at x0 or begins at x1 is a pod's own end wall. The numbers are
+        CHECKED against the model: x0 must be the end (to 0.1) of a piece left of the mirror plane, x1 the start of a piece right of it, and the plane must lie between them; else the import stops by name with
+        the numbers found, so a changed model is seen, not cut wrong. A part with no "joint" has none."""
+        row = JOINTS.get((getattr(self, "key", None), self.name(bone)))
+        if row is None:
+            return set()
+        where, (x0, x1) = row
+        cut = self.twin_cut(bone)
+        pieces = self.pieces_of(bone)
+        ends = sorted({round(hi, 1) for g, cx, lo, hi in pieces if hi <= cut})
+        starts = sorted({round(lo, 1) for g, cx, lo, hi in pieces if lo >= cut})
+        if not (x0 < cut < x1) or x0 not in ends or x1 not in starts:
+            raise SystemExit(f"rooms: {where}: the hand row's joint [{x0}, {x1}] for {self.name(bone)} does not fit the model: the mirror plane is at {round(cut, 1)}, "
+                             f"the pieces left of it end at {ends}, the pieces right of it start at {starts}")
+        return {id(g) for g, cx, lo, hi in pieces if round(lo, 1) >= x0 and round(hi, 1) <= x1 and round(hi, 1) > x0 and round(lo, 1) < x1}
+
     def half(self, bone, side, cut, only=(), leave=(), via=None):
         """The triangles of the twin on `side` ("left": smaller x) of x = `cut` in the part `bone` (or in `via`, another
         part cut at the same x), keeping only the materials named in `only` or leaving those named in `leave`."""
         out = []
+        joint = self.joint_pieces(bone)
         for g, cx, lo, hi in self.pieces_of(bone if via is None else via):
-            if (cx < cut) != (side == "left") or lo <= cut <= hi:
-                continue    # (the other twin's, or a tube that crosses the plane and joins the two, left to the cable)
+            if (cx < cut) != (side == "left") or lo <= cut <= hi or id(g) in joint:
+                continue    # (the other twin's, or a tube that crosses the plane or lies in the hand row's joint and joins the two, left to the cable)
             for t in g:
                 mat = self.m["materials"][t[0]]["name"]
                 if (only and mat not in only) or mat in leave:
@@ -819,8 +838,9 @@ class Model:
             cut = self.twin_cut(bone)
             # A piece that crosses the plane is a tube that joins the twins (BILL's machine): neither twin's, as `half` leaves it out. Every
             # other piece lies wholly on one side of it.
-            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if hi < cut or lo > cut]
-            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi]
+            joint = self.joint_pieces(bone)
+            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if (hi < cut or lo > cut) and id(g) not in joint]
+            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi or id(g) in joint]
             lefts = [hi for _, _, lo, hi in twin_pieces if hi < cut]
             rights = [lo for _, _, lo, hi in twin_pieces if lo > cut]
             # ...and a tube must lie BETWEEN the twins (right of the left twin's far edge, left of the right twin's near edge): one that reaches
@@ -1236,6 +1256,7 @@ def front_of(model, e, room_box, stairs=None):
 
 
 COLLECT = os.environ.get("FR3D_ROOMS_COLLECT") == "1"   # a proof job lists every room that stops instead of ending at the first (make_one_room); Setup never sets it
+JOINTS = {}   # (model key, part name) -> (map, (x0, x1)): the hand row's "joint" for a part of two mirror twins (the Sea Cottage's pod part): the x-range of the tube that joins them
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
@@ -2349,7 +2370,10 @@ class RoomRun:
         self.proto = proto
         self.rooms_data = load_json(os.path.join(proto, "rooms.json"))
         QUARTER.clear()
+        JOINTS.clear()
         for c_ in self.rooms_data["corrections"]:
+            if "joint" in c_ and c_.get("piece"):
+                JOINTS[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = (c_["map"], tuple(c_["joint"]))
             if "quarter" in c_ and c_.get("piece"):
                 QUARTER[(c_["map"], c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
         self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]

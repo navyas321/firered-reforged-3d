@@ -1007,6 +1007,51 @@ class Rules(unittest.TestCase):
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
+    def test_the_sea_cottage_pod_part_with_its_hand_rows_joint_is_2_867_wide_again(self):
+        # Route25_SeaCottage's pod part r025r0101_ma01 (the twin probe of 12-13, ticket 20261213-223626): pod bodies end at x 645.1 (left) and start at 796.8 (right), the mirror plane is
+        # at 720.94, and the tube joining them is two 36-triangle pieces, 645.1..720.9 (ends just left of the plane) and 720.9..796.8 (reaches the plane). #922 left out only the piece that reaches
+        # the plane, so the left twin took the other half of the tube: 358.4..720.9 = 3.625 wide, not the 2.867 the release shipped. The hand row's "joint": [645.1, 796.8] names the tube.
+        R = self.R
+
+        def tri(x0, x1, n=4):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 2.), (x0, 1., 2.)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * (n // 2)
+
+        def model(parts, key="r025r01/r025r0101_00"):
+            mdl = R.Model.__new__(R.Model)
+            mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+            mdl.key = key
+            mdl.m = {"materials": [{"name": "machine"}], "bones": [{"name": "r025r0101_ma01"}]}
+            mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+            return mdl
+        pod = (tri(358.4, 625.4) + tri(627.5, 645.1, 8) + tri(645.1, 645.1, 2) + tri(645.1, 720.9, 8) + tri(720.9, 796.8, 8) + tri(796.8, 796.8, 2)
+               + tri(796.8, 814.4, 8) + tri(800.0, 1083.5) + tri(1083.5, 1083.5, 2))
+        width = lambda tris: (max(t[2][0][v][0] for t in tris for v in t[1]) - min(t[2][0][v][0] for t in tris for v in t[1])) / 100
+        R.JOINTS.clear()
+        try:
+            mdl = model(pod)
+            cut = mdl.twin_cut(0)
+            self.assertAlmostEqual(width(mdl.half(0, "left", cut)), 3.625, 3, "no joint key: today's 3.625 (the tube's left half stays in the pod)")
+            R.JOINTS[("r025r01/r025r0101_00", "r025r0101_ma01")] = ("Route25_SeaCottage", (645.1, 796.8))
+            mdl = model(pod)
+            self.assertAlmostEqual(width(mdl.half(0, "left", cut)), 2.867, 3, "with the joint the left pod is the shipped 2.867 wide")
+            self.assertAlmostEqual(width(mdl.half(0, "right", cut)), 2.867, 3, "and the right pod too")
+            self.assertEqual(len(mdl.half(0, "left", cut)), 4 + 8 + 2, "the pod's end wall at 645.1 is kept (as the shipped import kept it); only the tube's pieces go")
+            for bad, said in (((645.0, 796.8), "does not fit the model"), ((645.1, 799.0), "does not fit the model"), ((645.1, 700.0), "does not fit the model"), ((645.1, 720.9), "does not fit the model")):
+                R.JOINTS[("r025r01/r025r0101_00", "r025r0101_ma01")] = ("Route25_SeaCottage", bad)
+                with self.assertRaises(SystemExit) as stop:
+                    model(pod).half(0, "left", cut)
+                self.assertIn(said, str(stop.exception))
+                self.assertIn("Route25_SeaCottage", str(stop.exception))
+            # Route 11's binoculars part (r011g0102, plane 8201.8, pieces end 8016.5 / start 8387.1) has no tube and no key: unchanged by any of this
+            R.JOINTS.clear()
+            bino = model(tri(7955.5, 8016.5, 8) + tri(8387.1, 8448.1, 8), key="r011g01/r011g0102_00")
+            cut11 = bino.twin_cut(0)
+            self.assertAlmostEqual(width(bino.half(0, "left", cut11)), 0.61, 3)
+            self.assertAlmostEqual(width(bino.half(0, "right", cut11)), 0.61, 3)
+        finally:
+            R.JOINTS.clear()
+
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
         self.assertTrue(t["spin arrow"]["panel"].startswith("panel_"))
