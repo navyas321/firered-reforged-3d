@@ -2958,7 +2958,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 houses.setdefault(p['group'], []).append(p)
         kept = kept + [dict(kind='building', parts=ps, centre=ps[0]['centre']) for ps in houses.values()]
         things_by_model.append((md['row']['model'], kept))
-        rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
+        rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts, cave=md['cave'])))      # MC-11: a cave's rock is the whole stone
         if not md['cave'] and not md['rec'].get('lane'):        # R17: a fitted model's things stand at fitted places: another map's fill would convert them from the unfitted file. MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
             # Only the kinds a fill takes (area_rules.fill: trees, signs, fences; rocks come from the boulders): a building's or a prop's
             # parts and triangles were most of what the whole run kept (5 GB by Mt. Moon, 6 GB by Cerulean).

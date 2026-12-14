@@ -296,3 +296,73 @@ def test_cull_takes_nothing_whose_middle_stands_on_a_cell_firered_blocks():
     fm2 = made_map(['.X', '.X'])
     gone, kept, n = area_rules.cull([fence], fm2, lambda x, z: 0.0)
     assert n == 1 and gone == {fence['key']}, (gone, n)
+
+
+def _stone_parts(group=7, at=(4.0, 4.0), side=0.6):
+    """A stone drawn flat-shaded as Victory Road's rubble is: a cube of 12 triangles in three parts of two faces each, every part with corners of its
+    own (joined to the others by place only, as world_fit's parts split such a mesh)."""
+    x0, z0 = at
+    c = lambda i, j, k: (x0 + i * side, k * side, z0 + j * side)      # noqa: E731
+    faces = [  # two triangles a face; corners (i, j, k): x, z, y
+        [(c(0, 0, 1), c(1, 0, 1), c(1, 1, 1)), (c(0, 0, 1), c(1, 1, 1), c(0, 1, 1))],      # top
+        [(c(0, 0, 0), c(1, 0, 0), c(1, 0, 1)), (c(0, 0, 0), c(1, 0, 1), c(0, 0, 1))],      # front
+        [(c(0, 1, 0), c(1, 1, 0), c(1, 1, 1)), (c(0, 1, 0), c(1, 1, 1), c(0, 1, 1))],      # back
+        [(c(0, 0, 0), c(0, 1, 0), c(0, 1, 1)), (c(0, 0, 0), c(0, 1, 1), c(0, 0, 1))],      # left
+        [(c(1, 0, 0), c(1, 1, 0), c(1, 1, 1)), (c(1, 0, 0), c(1, 1, 1), c(1, 0, 1))],      # right
+        [(c(0, 0, 0), c(1, 0, 0), c(1, 1, 0)), (c(0, 0, 0), c(1, 1, 0), c(0, 1, 0))],      # bottom
+    ]
+    parts = []
+    for n, (a, b) in enumerate(((0, 1), (2, 3), (4, 5))):
+        tris = [('column01_01_r023d02', t) for t in faces[a] + faces[b]]
+        xs = [v[0] for _, t in tris for v in t]
+        zs = [v[2] for _, t in tris for v in t]
+        bbox = (min(xs), max(xs), min(zs), max(zs))
+        parts.append(dict(group=group, first=n * 8, path='column_block', tris=tris, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2),
+                          low=min(v[1] for _, t in tris for v in t), key=(group, n * 8), kind='rock'))
+    return parts
+
+
+def test_mc11_a_caves_rock_is_the_whole_stone_not_one_of_its_faces():
+    # BUG-cc0edacb: Victory Road's fills took one part of a stone, two or three of its faces, and stood it on a blocked cell: thin dark slabs tilted
+    # in the floor. A cave's rock is the stone: the parts of one mesh that meet at a corner's place.
+    parts = _stone_parts()
+    other = _stone_parts(group=8, at=(4.6, 4.0))          # another mesh touching it at a face: a stone of its own
+    faces = area_rules.boulders(parts + other)
+    assert len(faces) == 6 and all(len(p['tris']) == 4 for p in faces), 'outdoors the rule is as it was: each part'
+    rocks = area_rules.boulders(parts + other, cave=True)
+    assert [len(r['tris']) for r in rocks] == [12, 12], rocks
+    assert [[q['key'] for q in r['stone']] for r in rocks] == [[p['key'] for p in parts], [p['key'] for p in other]]
+    assert rocks[0]['bbox'] == (4.0, 4.6, 4.0, 4.6) and rocks[0]['low'] == 0.0
+    # the fill of a blocked cell takes the whole stone: every part, placed by the stone's middle
+    out = area_rules.fill(made_map(['X']), [[0.0]], [], [('own', rocks[:1])])
+    src = out[0]['source']
+    assert src['parts'] == [list(p['key']) for p in parts] and src['at'] == [4.3, 4.3] and src['low'] == 0.0, out
+
+
+def test_mc11_census_no_rock_of_victory_roads_floors_is_a_face_of_a_stone():
+    # With your own Let's Go files: the three floors' fills can take only whole stones (the smallest has 12 triangles or more); on the line before
+    # MC-11 their pools were 624 parts of 4 to 24 triangles, every one a face group of a stone.
+    romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+    if not romfs or not os.path.isdir(romfs):
+        print("skipped: FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        return
+    import tempfile
+    import gf2glb
+    import import_letsgo_field as field
+
+    class Models(field.Models):
+        def texdir(self, area):          # geometry only: no picture is exported
+            return os.path.join(self.work, 'tex', area)
+    with tempfile.TemporaryDirectory() as work:
+        models = Models(romfs, work)
+        for mid in ('victory_road_1f', 'victory_road_2f', 'victory_road_3f'):
+            row = field.plan()[mid][0]
+            assert row['cave'], mid
+            root = (row['root'][0], row['root'][1], field.SCALE)
+            rec = models.get(row['area'], row['model'], root)
+            parts = area_rules.model_parts(rec['m'], root, True, gf2glb.decode_vertices, rec['placed'])
+            rocks = area_rules.boulders(parts, cave=True)
+            assert rocks, mid
+            small = [(r['key'], len(r['tris'])) for r in rocks if len(r['tris']) < 12]
+            assert not small, (mid, small[:5])
+            models.cache.clear()
