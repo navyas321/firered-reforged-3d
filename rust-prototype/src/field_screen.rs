@@ -12012,6 +12012,87 @@ mod pc_back_out_tests {
         until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
         assert!(!app.world().resource::<Field>().pc.lit(), "the screen is dark again");
     }
+
+    /// The controller's context while the boxes are up from the PC (its script waits under them), as the game reads it.
+    fn ctx(app: &App) -> super::super::gamepad::Ctx {
+        let w = app.world();
+        super::super::gamepad::context(
+            &w.resource::<Preferences>(),
+            &w.resource::<Simulation>(),
+            &w.resource::<super::super::battle_screen::Screen>(),
+            &w.resource::<Field>(),
+            &w.resource::<Session>(),
+            &w.resource::<super::super::start_menu::StartMenu>(),
+            &w.resource::<super::super::launcher::Launcher>(),
+            &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+            false,
+        )
+    }
+
+    /// BUG-166059b4, the boxes' other ways out on a controller: at the PC a script waits under the boxes, and the BAG that GIVE opens from
+    /// them read the controller as a line of words (B was A: it gave the highlighted POTION). B in that BAG goes back to the boxes with
+    /// nothing given, and B then leaves the boxes for the PC's list.
+    #[test]
+    fn the_pads_b_leaves_gives_bag_for_the_boxes_and_then_the_boxes_at_the_pc() {
+        use super::super::bag_screen::BagScreen;
+        use super::super::boxes_screen::BoxesScreen;
+        use super::super::gamepad::Ctx;
+        let mut app = pc_app(&[]);
+        let potion = {
+            let mut s = app.world_mut().resource_mut::<Session>();
+            let Session { data, state, .. } = &mut *s;
+            let potion = data.ids["ITEM_POTION"];
+            state.party[0].held_item = 0;
+            assert!(state.bag.add(data, &mut state.events, potion, 3));
+            potion
+        };
+        app.init_resource::<super::super::ride_field::RideAsk>()
+            .init_resource::<super::super::escape_scene::EscapeScene>()
+            .init_resource::<super::super::fishing_scene::FishingScene>()
+            .init_resource::<super::super::itemfinder_scene::ItemfinderScene>()
+            .init_resource::<super::super::vs_seeker_scene::VsSeekerScene>()
+            .add_systems(Update, super::super::bag_screen::controls.after(super::super::boxes_screen::controls).before(super::super::input));
+        let boxes = |a: &App| {
+            let b = a.world().resource::<BoxesScreen>();
+            (b.open, b.bag_pick, b.actions, b.item_menu)
+        };
+        let bag = |a: &App| a.world().resource::<BagScreen>().open;
+        let given = |a: &App| {
+            let s = a.world().resource::<Session>();
+            (s.state.party[0].held_item, super::super::bag_screen::items(s, 0))
+        };
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 3);
+        until(&mut app, "the PC's list", menu_up);
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        until(&mut app, "the boxes open", |a| a.world().resource::<BoxesScreen>().open);
+        assert!(app.world().resource::<Field>().active(), "the PC's script waits under the boxes");
+        assert_eq!(ctx(&app), Ctx::Boxes, "the boxes from the PC read the controller as the boxes");
+        // A on the party's Pokemon, down twice to ITEM, A: the ITEM menu on GIVE (it holds nothing); A on GIVE opens the BAG.
+        for k in [KeyCode::Space, KeyCode::ArrowDown, KeyCode::ArrowDown, KeyCode::Space] {
+            frame(&mut app, &[k]);
+            frame(&mut app, &[]);
+        }
+        assert_eq!(boxes(&app), (true, false, Some(2), Some(0)), "the ITEM menu, on GIVE");
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        assert!(bag(&app) && boxes(&app).1 && !boxes(&app).0, "GIVE opens the BAG and the boxes step aside");
+        assert!(app.world().resource::<Field>().active(), "the PC's script still waits under the BAG");
+        assert_eq!(ctx(&app), Ctx::Boxes, "GIVE's BAG reads the controller as the boxes do, not as a line of words");
+        let before = (0, vec![(potion, 3)]);
+        assert_eq!(given(&app), before);
+        // The BAG's B goes back to the boxes; nothing is given.
+        pad(&mut app, Gb::East);
+        assert!(!bag(&app), "B closes GIVE's BAG");
+        assert_eq!(boxes(&app), (true, false, None, None), "B is back in the boxes, on their grid");
+        assert_eq!(given(&app), before, "B gave nothing");
+        // B leaves the boxes: back to the PC's list, then its B logs off.
+        pad(&mut app, Gb::East);
+        assert!(!boxes(&app).0, "B leaves the boxes");
+        until(&mut app, "the PC's list again", menu_up);
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
 }
 
 /// 0.11.3: the gym leaders of the first two badges can be fought, and every text the first maps' scripts show can be shown.
