@@ -129,9 +129,10 @@ impl Swing {
 /// A normal door `amount` open (0.0 shut, 1.0 fully open). The free edge, on the right as seen from outside, swings to the inside: the
 /// angle is +90 degrees about +y for every facing (the pivot is what differs), and the ends are exact: 0 is no turn, 1 an exact quarter.
 pub fn swing(out: (i32, i32), panel: &PanelBox, amount: f32) -> Swing {
-    let (cos, sin) = if amount <= 0.0 {
+    assert!((0.0..=1.0).contains(&amount), "door_anim::swing: the door is {amount} open, which is not between 0 (shut) and 1 (open)");
+    let (cos, sin) = if amount == 0.0 {
         (1.0, 0.0)
-    } else if amount >= 1.0 {
+    } else if amount == 1.0 {
         (0.0, 1.0)
     } else {
         let a = amount * std::f32::consts::FRAC_PI_2;
@@ -143,7 +144,8 @@ pub fn swing(out: (i32, i32), panel: &PanelBox, amount: f32) -> Swing {
 /// A sliding door `amount` open: it moves along the wall towards its left (as seen from outside) by its full width times `amount`.
 pub fn slide(out: (i32, i32), panel: &PanelBox, amount: f32) -> (f32, f32) {
     let l = left_of(out);
-    let by = panel.width(out) * amount.clamp(0.0, 1.0);
+    assert!((0.0..=1.0).contains(&amount), "door_anim::slide: the door is {amount} open, which is not between 0 (shut) and 1 (open)");
+    let by = panel.width(out) * amount;
     (l.0 as f32 * by, l.1 as f32 * by)
 }
 
@@ -513,8 +515,19 @@ mod tests {
             let p = panel_for(out);
             assert_eq!(slide(out, &p, 1.0), by, "facing {out:?}: its whole width, along the wall");
             assert_eq!(slide(out, &p, 0.5), (by.0 / 2.0, by.1 / 2.0));
-            assert_eq!(slide(out, &p, 2.0), by, "no further than open");
         }
+    }
+
+    #[test]
+    #[should_panic(expected = "door_anim::slide: the door is 2 open, which is not between 0 (shut) and 1 (open)")]
+    fn a_sliding_door_more_than_open_stops_by_name() {
+        slide((0, 1), &panel_for((0, 1)), 2.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "door_anim::swing: the door is -0.5 open, which is not between 0 (shut) and 1 (open)")]
+    fn a_swinging_door_less_than_shut_stops_by_name() {
+        swing((0, 1), &panel_for((0, 1)), -0.5);
     }
 }
 

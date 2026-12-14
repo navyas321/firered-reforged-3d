@@ -2064,7 +2064,11 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         out.scenes.insert(map.clone(), scenes);
         // The door panels' records (the importer, fit.door_panels.doors): a map with none keeps its doors as they were. The scene that holds
         // the panels is the one the manifest marks `doors`, counted as the scenes with a path are (LetsGoScene's number).
-        if let Some(records) = entry["fit"]["door_panels"]["doors"].as_array().filter(|r| !r.is_empty()) {
+        let doors = &entry["fit"]["door_panels"]["doors"];
+        if !doors.is_null() && !doors.is_array() {
+            panic!("Let's Go scenery manifest: the door records of {map} (fit.door_panels.doors) are not a list: {doors}");
+        }
+        if let Some(records) = doors.as_array().filter(|r| !r.is_empty()) {
             let scene = entry["scenes"].as_array().into_iter().flatten().filter(|e| e["path"].as_str().is_some()).position(|e| e["doors"].as_bool() == Some(true));
             let parsed: Result<Vec<DoorRecord>, _> = records.iter().cloned().map(serde_json::from_value).collect();
             match (scene, parsed) {

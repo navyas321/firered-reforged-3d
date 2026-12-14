@@ -3062,32 +3062,61 @@ mod tests {
             assert_eq!((g.map.as_str(), g.position), ("saffron", at), "out of {inside}");
         }
     }
+    /// The two kinds of door Saffron City has, from the game's own data and nothing typed: the Pokemon Center's door and a house's, each with the
+    /// sound FireRed's door table gives the metatile at its cell (the world data's `door_metatiles`, tools/import_world.py from field_door.c
+    /// sDoorGraphics; the rule of tools/letsgo/door_panels.py `door_sound`, which is what the importer's record says), the room its warp leads to
+    /// and the cell he stands on there after the walk in (the warp's own cell, one north).
+    fn saffron_doors(w: &World) -> Vec<(Cell, door_anim::DoorSound, String, Cell)> {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        let data = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "saffron").expect("world.json has Saffron City");
+        let doors: Vec<_> = [Cell(24, 38), Cell(27, 21)]
+            .into_iter()
+            .map(|door| {
+                let warp = w.map("saffron").warps.iter().find(|x| x.at == door).unwrap_or_else(|| panic!("Saffron City has no warp at {door:?}"));
+                let metatile = u64::from(w.map("saffron").cell(door) & 0x3ff);
+                let listed = |kind: &str| data["door_metatiles"][kind].as_array().unwrap_or_else(|| panic!("world.json: Saffron City has no door table ({kind})")).iter().any(|v| v.as_u64() == Some(metatile));
+                let sound = match (listed("sliding"), listed("normal")) {
+                    (true, false) => door_anim::DoorSound::Sliding,
+                    (false, true) => door_anim::DoorSound::Normal,
+                    (sliding, normal) => panic!("Saffron City {door:?}: metatile {metatile} is in the sliding list {sliding}, the normal list {normal}: not one door of the table"),
+                };
+                (door, sound, warp.map.clone(), Cell(warp.to.0, warp.to.1 - 1))
+            })
+            .collect();
+        assert_eq!(doors.iter().map(|d| (d.0, d.1, d.2.as_str(), d.3)).collect::<Vec<_>>(), [
+            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 7)),
+            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 6)),
+        ], "the world data's two doors");
+        doors
+    }
     /// Row door-opening-animation: a door opens before the step into it only where the map has a record for its cell (the importer's per-door
     /// records); a game with no records at all, or records for other maps only, takes the step-and-warp it always took (no door wait, no sequence).
     #[test]
     fn a_door_with_a_record_opens_before_the_step_and_a_map_without_records_does_not() {
         let w = world();
-        let door = Cell(24, 38);      // Saffron's Pokemon Center door: the cell north of the one the test above walks in from
-        for (records, opens) in [(vec![("saffron", door)], true), (vec![("pallet", door)], false), (vec![("saffron", Cell(25, 38))], false), (vec![], false)] {
-            let mut g = Game::new(&w, "saffron");
-            g.position = Cell(24, 39);
-            g.elevation = w.map("saffron").elevation(g.position);
-            for (map, cell) in records {
-                g.door_cells.entry(map.to_string()).or_default().push((cell, door_anim::DoorSound::Normal));
+        for (door, sound, inside, room) in saffron_doors(&w) {
+            let from = Cell(door.0, door.1 + 1);
+            for (records, opens) in [(vec![("saffron", door)], true), (vec![("pallet", door)], false), (vec![("saffron", Cell(door.0 + 1, door.1))], false), (vec![], false)] {
+                let mut g = Game::new(&w, "saffron");
+                g.position = from;
+                g.elevation = w.map("saffron").elevation(g.position);
+                for (map, cell) in records {
+                    g.door_cells.entry(map.to_string()).or_default().push((cell, sound));
+                }
+                g.facing = NORTH;
+                g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+                assert_eq!(g.door_warp.is_some(), opens, "{inside}");
+                assert_eq!(g.motion.is_some(), !opens, "{inside}: without a record the step begins at once");
+                let mut ticks = 1;
+                while g.map == "saffron" && ticks < 600 {
+                    g.tick(&w, Input::default());
+                    ticks += 1;
+                }
+                assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), (inside.as_str(), room, true, false));
+                // The plain step takes its 16 frames. A door's key frame is Task_DoorWarp's frame 0: frames 0 to 19 the door opens, 20 to 35 he walks,
+                // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames in all, the key's included.
+                assert_eq!(ticks, if opens { 58 } else { 16 }, "{inside}: the frames from the key to the arrival");
             }
-            g.facing = NORTH;
-            g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
-            assert_eq!(g.door_warp.is_some(), opens);
-            assert_eq!(g.motion.is_some(), !opens, "without a record the step begins at once");
-            let mut ticks = 1;
-            while g.map == "saffron" && ticks < 600 {
-                g.tick(&w, Input::default());
-                ticks += 1;
-            }
-            assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), ("saffron_center", Cell(7, 7), true, false));
-            // The plain step takes its 16 frames. A door's key frame is Task_DoorWarp's frame 0: frames 0 to 19 the door opens, 20 to 35 he walks,
-            // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames in all, the key's included.
-            assert_eq!(ticks, if opens { 58 } else { 16 }, "the frames from the key to the arrival");
         }
     }
     /// Row door-arrive-sounds-and-hidden-player, walking in: the door's sound plays as it opens (Task_DoorWarp case 0, PlaySE), the step into it
@@ -3095,24 +3124,24 @@ mod tests {
     #[test]
     fn walking_into_a_door_plays_its_sound_as_it_opens() {
         let w = world();
-        for (kind, sound) in [(door_anim::DoorSound::Normal, "normal"), (door_anim::DoorSound::Sliding, "sliding")] {
+        for (door, kind, inside, _) in saffron_doors(&w) {
             let mut g = Game::new(&w, "saffron");
-            g.position = Cell(24, 39);
+            g.position = Cell(door.0, door.1 + 1);
             g.elevation = w.map("saffron").elevation(g.position);
-            g.door_cells.entry("saffron".to_string()).or_default().push((Cell(24, 38), kind));
+            g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
             g.facing = NORTH;
             g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
-            assert!(g.door_warp.is_some(), "{sound}: the sequence begins");
-            assert_eq!(g.door_sounds, [kind], "{sound}: the door's sound on the key's frame (case 0 runs in the frame the task is made)");
-            assert_eq!(g.position, Cell(24, 39), "{sound}: he has not begun to walk: the door opens first");
-            assert!(g.motion.is_none(), "{sound}");
+            assert!(g.door_warp.is_some(), "{inside}: the sequence begins");
+            assert_eq!(g.door_sounds, vec![kind], "{inside}: the door's sound on the key's frame (case 0 runs in the frame the task is made)");
+            assert_eq!(g.position, Cell(door.0, door.1 + 1), "{inside}: he has not begun to walk: the door opens first");
+            assert!(g.motion.is_none(), "{inside}");
             g.door_sounds.clear();
             let mut ticks = 0;
             while g.map == "saffron" && ticks < 600 {
                 g.tick(&w, Input::default());
                 ticks += 1;
             }
-            assert!(g.door_sounds.is_empty(), "{sound}: the sound is made once");
+            assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }
     /// Row door-arrive-sounds-and-hidden-player, walking out: arriving on a door that has a record keeps him, hidden, on the door's cell; the
@@ -3122,25 +3151,25 @@ mod tests {
     #[test]
     fn arriving_through_a_door_hides_him_until_the_door_has_opened_and_walks_him_out() {
         let w = world();
-        let (door, south) = (Cell(24, 38), Cell(24, 39));
-        for kind in [door_anim::DoorSound::Normal, door_anim::DoorSound::Sliding] {
-            let mut g = Game::new(&w, "saffron_center");
-            g.position = Cell(7, 7);
-            g.elevation = w.map("saffron_center").elevation(g.position);
+        for (door, kind, inside, room) in saffron_doors(&w) {
+            let south = Cell(door.0, door.1 + 1);
+            let mut g = Game::new(&w, &inside);
+            g.position = room;
+            g.elevation = w.map(&inside).elevation(g.position);
             g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
             g.facing = SOUTH;
             let mut ticks = 0;
-            while g.map == "saffron_center" && ticks < 100 {
+            while g.map == inside && ticks < 100 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
                 ticks += 1;
             }
-            assert_eq!((g.map.as_str(), g.position, g.facing), ("saffron", door, SOUTH), "he stands on the door's cell, facing out");
-            assert!(g.door_hidden && g.door_exit.is_some() && g.screen_held, "hidden, the sequence begun, the screen dark");
+            assert_eq!((g.map.as_str(), g.position, g.facing), ("saffron", door, SOUTH), "{inside}: he stands on the door's cell, facing out");
+            assert!(g.door_hidden && g.door_exit.is_some() && g.screen_held, "{inside}: hidden, the sequence begun, the screen dark");
             // The screen is dark: nothing counts.
             for _ in 0..40 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
             }
-            assert_eq!((g.position, g.door_hidden, g.door_sounds.len(), g.motion.is_none()), (door, true, 0, true), "frames wait for the light");
+            assert_eq!((g.position, g.door_hidden, g.door_sounds.clone(), g.motion.is_none()), (door, true, Vec::new(), true), "{inside}: frames wait for the light");
             g.screen_held = false;
             for f in 0..=80u32 {
                 g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
@@ -3149,20 +3178,20 @@ mod tests {
                 // f - 58 frames (five to a step, Door::step), twenty in all, so it is shut after frame 78.
                 let open_until_59 = |f: u32| if f < 59 { 1.0 } else { (3 - ((f - 58) / 5).min(3)) as f32 / 3.0 };
                 match f {
-                    0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.len()), (true, door, Some(0.0), 0), "frame {f}"),
-                    25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "frame {f}: the door's sound"),
+                    0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.clone()), (true, door, Some(0.0), Vec::new()), "{inside}: frame {f}"),
+                    25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "{inside}: frame {f}: the door's sound"),
                     26..=44 => {
                         // The door task is made on frame 25 and runs in it: after frame f it has run f - 24 frames, five to a step (Door::step).
                         let step = ((f - 24) / 5).min(3);
-                        assert_eq!((g.door_hidden, g.position, amount), (true, door, Some(step as f32 / 3.0)), "frame {f}: the door is opening, he is not shown");
+                        assert_eq!((g.door_hidden, g.position, amount), (true, door, Some(step as f32 / 3.0)), "{inside}: frame {f}: the door is opening, he is not shown");
                     }
-                    45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "frame {f}: open, he is shown and walks"),
-                    46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "frame {f}: the step south is under way"),
-                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some(), amount), (south, true, true, Some(open_until_59(f))), "frame {f}: out, the door closing, then shut"),
-                    _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "frame {f}: the field is his"),
+                    45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "{inside}: frame {f}: open, he is shown and walks"),
+                    46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "{inside}: frame {f}: the step south is under way"),
+                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some(), amount), (south, true, true, Some(open_until_59(f))), "{inside}: frame {f}: out, the door closing, then shut"),
+                    _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "{inside}: frame {f}: the field is his"),
                 }
                 if f != 25 {
-                    assert_eq!(g.door_sounds.len(), usize::from(f > 25), "frame {f}: one sound, at the 25th");
+                    assert_eq!(g.door_sounds, if f > 25 { vec![kind] } else { Vec::new() }, "{inside}: frame {f}: one sound, at the 25th");
                 }
             }
         }
@@ -3172,20 +3201,22 @@ mod tests {
     #[test]
     fn arriving_on_a_door_with_no_record_puts_him_outside_at_once() {
         let w = world();
-        for records in [vec![], vec![("saffron", Cell(25, 38))], vec![("pallet", Cell(24, 38))]] {
-            let mut g = Game::new(&w, "saffron_center");
-            g.position = Cell(7, 7);
-            g.elevation = w.map("saffron_center").elevation(g.position);
-            for (map, cell) in records {
-                g.door_cells.entry(map.to_string()).or_default().push((cell, door_anim::DoorSound::Normal));
+        for (door, sound, inside, room) in saffron_doors(&w) {
+            for records in [vec![], vec![("saffron", Cell(door.0 + 1, door.1))], vec![("pallet", door)]] {
+                let mut g = Game::new(&w, &inside);
+                g.position = room;
+                g.elevation = w.map(&inside).elevation(g.position);
+                for (map, cell) in records {
+                    g.door_cells.entry(map.to_string()).or_default().push((cell, sound));
+                }
+                g.facing = SOUTH;
+                let mut ticks = 0;
+                while g.map == inside && ticks < 100 {
+                    g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                    ticks += 1;
+                }
+                assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.door_exit.is_none(), g.door_sounds.clone()), ("saffron", Cell(door.0, door.1 + 1), false, true, Vec::new()), "{inside}");
             }
-            g.facing = SOUTH;
-            let mut ticks = 0;
-            while g.map == "saffron_center" && ticks < 100 {
-                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
-                ticks += 1;
-            }
-            assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.door_exit.is_none(), g.door_sounds.len()), ("saffron", Cell(24, 39), false, true, 0));
         }
     }
     /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:
