@@ -73,6 +73,11 @@ pub fn set_modern(modern: bool) {
     #[cfg(not(test))]
     MODERN_ON.store(modern, std::sync::atomic::Ordering::Relaxed);
 }
+/// The Modern switch for this thread alone, over the game's one switch: for the game program's tests, which run side by side and see this
+/// library built without its own tests' `cfg(test)` (so `set_modern` there is the one switch every test shares). The game never calls it.
+pub fn set_modern_on_this_thread(modern: bool) {
+    TEST_MODERN.with(|t| t.set(Some(modern)));
+}
 #[cfg(test)]
 thread_local! {
     /// This thread's own battle data, over the loaded one (tests).
