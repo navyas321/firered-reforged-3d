@@ -785,12 +785,24 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($pfCode1 -eq 3 -and $pfOut1 -match 'GAINS-TWO' -and $pfOut1 -notmatch 'GAINS-FOUR' -and -not (Test-Path -LiteralPath $pfDir)) "a round on assets that lack a gain of the exe's own recipes stops with exit 3, names that gain (not one the worktree added after the build) and writes nothing (exit $pfCode1)"
     # The game's rule: a row the import lacks with no gains (r3) says nothing.
     '[{"group":"g1","recipe":2,"rows":[]}]' | Set-Content -Encoding ascii $pfNote
+    # The shader the game reads beside the exe is the exe's own: the file beside the exe (tools/run-shaders.ps1 rule 1) is the exe's.
+    $pfShaderDir = Join-Path $top 'shaders'
+    New-Item -ItemType Directory -Force $pfShaderDir | Out-Null
+    'struct U { a: vec4<f32> };' | Set-Content -Encoding ascii (Join-Path $pfShaderDir 'letsgo_field.wgsl')
     $pfOut2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight: ok') "-Preflight passes on a clean exe with --make-state, an import that lacks only a row with no gains, and FR3D_GAME_DATA's map data ($($pfOut2.Trim()))"
+    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight ok: .*shader of the exe''s commit') "-Preflight (one line, 'preflight ok: <what was checked>') passes on a clean exe with --make-state, an import that lacks only a row with no gains, and FR3D_GAME_DATA's map data ($($pfOut2.Trim()))"
     $env:FR3D_GAME_DATA = $pfNoData
     $pfOut3 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 3 -and $pfOut3 -match [regex]::Escape((Join-Path $pfNoData 'world.json'))) "FR3D_GAME_DATA on a folder with no world.json is a miss that names the file the runner reads"
+    Check ($LASTEXITCODE -eq 3 -and $pfOut3 -match '(?m)^FAIL: ' -and $pfOut3 -match [regex]::Escape((Join-Path $pfNoData 'world.json'))) "-Preflight says 'FAIL: <the miss>' and FR3D_GAME_DATA on a folder with no world.json is a miss that names the file the runner reads"
     $env:FR3D_GAME_DATA = $pfData
+    # A shader that is not the exe's commit's (no file beside the exe, and the tree here is no repository holding that commit): FAIL, named.
+    Move-Item -LiteralPath (Join-Path $pfShaderDir 'letsgo_field.wgsl') -Destination (Join-Path $top 'letsgo_field.wgsl.moved')
+    $pfOutSh = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutSh -match '(?m)^FAIL: ' -and $pfOutSh -match 'letsgo_field\.wgsl') "-Preflight with no shader of the exe's commit is FAIL, exit 3, naming the shader ($(("$pfOutSh" -replace '\s+', ' ').Trim()))"
+    Move-Item -LiteralPath (Join-Path $top 'letsgo_field.wgsl.moved') -Destination (Join-Path $pfShaderDir 'letsgo_field.wgsl')
+    # -Leg: a leg the route does not have is a FAIL; nothing was written by either preflight.
+    $pfOutLeg = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg NOPE -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutLeg -match '(?m)^FAIL: .*has no leg NOPE' -and -not (Test-Path -LiteralPath $pfDir)) "-Preflight -Leg of a leg the route lacks is FAIL, exit 3, and writes nothing ($(("$pfOutLeg" -replace '\s+', ' ').Trim()))"
     # A run that plays no build of its own is not stopped: a check of the made models (no exe), a round with no -Exe (waiting proofs only).
     $pfOut4 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode4 = $LASTEXITCODE

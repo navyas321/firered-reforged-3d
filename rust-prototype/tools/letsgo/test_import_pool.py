@@ -599,6 +599,20 @@ def test_what_a_kind_does_to_the_manifest_is_done_in_its_order():
     assert manifest[3] == {'key': 'ghost', 'file': 'f', 'height': 5}, 'what was done before an error stays'
 
 
+def test_preflight_names_the_first_miss_and_writes_nothing():
+    all_ = load('import_all')
+    with tempfile.TemporaryDirectory() as root:
+        assert 'does not look like' in all_.preflight(root)[0], 'a folder with no bin/archive is not a RomFS root'
+        for d in ('field', 'pokemon', 'chara', 'background'):
+            os.makedirs(os.path.join(root, 'bin', 'archive', d))
+        assert all_.preflight(root) == [], all_.preflight(root)
+        assert 'no stage named' in all_.preflight(root, 'import_nothing.py')[0], 'an --only that names no stage is a miss'
+        assert sorted(os.listdir(root)) == ['bin'], 'a preflight writes nothing'
+    ran = subprocess.run([sys.executable, os.path.join(HERE, 'import_all.py'), '--preflight', os.path.join(tempfile.gettempdir(), 'no-such-romfs-xyz')],
+                         capture_output=True, text=True)
+    assert ran.returncode == 3 and ran.stdout.startswith('FAIL: '), (ran.returncode, ran.stdout)
+
+
 if __name__ == '__main__':
     failed = 0
     for name, fn in sorted(globals().items()):

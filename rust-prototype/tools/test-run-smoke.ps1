@@ -330,6 +330,27 @@ Remove-Item $mine -Force
     Write-Output ('{0,-12} {1}' -f 'shaders', $(if ($shOk -and $shWired) { 'the exe''s own shader, or this tree''s only when it is the exe''s commit''s; else the run stops by name' } else { "WRONG: resolve=$shOk wired=$shWired same=$($got.same) different=$different unknown=$unknown" }))
     if (-not $shOk) { $wrong += 'Resolve-RunShader did not pick or refuse the shader as the rule says' }
     if (-not $shWired) { $wrong += 'run-smoke.ps1 does not resolve the shader before the machine lock and copy it beside the game' }
+    # -Preflight: the checks of the first seconds, alone. Exit 0 with 'preflight ok: ...' when the exe (a clean stamp), its shader (the file beside it), the assets folder and
+    # the game data are there; exit 3 with 'FAIL: <the first miss>' when one is not; no game started, nothing written (no runs folder).
+    $pfDir = Join-Path $top 'pf'
+    New-Item -ItemType Directory -Force (Join-Path $pfDir 'exe\shaders'), (Join-Path $pfDir 'import\assets'), (Join-Path $pfDir 'data') | Out-Null
+    $pfExe = Join-Path $pfDir 'exe\game.exe'
+    [IO.File]::WriteAllBytes($pfExe, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$commit] padding"))
+    'struct U { a: vec4<f32> };' | Set-Content -Encoding ascii (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
+    '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfDir 'data\world.json')
+    $gameDataWas = $env:FR3D_GAME_DATA
+    $env:FR3D_GAME_DATA = Join-Path $pfDir 'data'
+    $pfArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner, '-Mode', 'team-smoke', '-Arguments', '--team-smoke', '-Exe', $pfExe, '-Assets', (Join-Path $pfDir 'import'), '-Preflight')
+    $pfOk = & $shell @pfArgs 2>&1 | Out-String
+    $pfOkCode = $LASTEXITCODE
+    Remove-Item -Force (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
+    $pfNoShader = & $shell @pfArgs 2>&1 | Out-String
+    $pfNoShaderCode = $LASTEXITCODE
+    $env:FR3D_GAME_DATA = $gameDataWas
+    $pfOkRight = $pfOkCode -eq 0 -and $pfOk -match 'preflight ok: ' -and $pfNoShaderCode -eq 3 -and $pfNoShader -match '(?m)^FAIL: ' -and $pfNoShader -match 'letsgo_field' -and
+        -not (Test-Path -LiteralPath (Join-Path $runner '..\..\runs'))
+    Write-Output ('{0,-12} {1}' -f 'preflight', $(if ($pfOkRight) { '-Preflight says ok, or FAIL for the first miss, and starts nothing' } else { "WRONG: ok: $pfOkCode $pfOk; no shader: $pfNoShaderCode $pfNoShader" }))
+    if (-not $pfOkRight) { $wrong += '-Preflight did not say ok for a complete setup, or did not FAIL (exit 3) for a missing shader' }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top
