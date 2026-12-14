@@ -110,7 +110,7 @@ impl Pictures {
 /// A made-up install for the Working and Done pictures: halfway through, or finished.
 pub fn sample_job(finished: bool) -> crate::install::Job {
     use crate::install::{Part, State, Status};
-    let part = |title: &str, state| Part { title: title.into(), state, message: String::new() };
+    let part = |title: &str, state| Part { title: title.into(), state, message: String::new(), cause: String::new() };
     let mid = if finished { State::Done } else { State::Running };
     let last = if finished { State::Done } else { State::Waiting };
     let status = Status {

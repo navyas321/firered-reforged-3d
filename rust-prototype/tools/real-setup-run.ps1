@@ -6,6 +6,8 @@ param(
     [string]$Update = $env:FR3D_LETSGO_UPDATE,
     [string]$Keys = $env:FR3D_KEYS
 )
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 # Playtest check C11 (kind_of_run "script-run"): one real Setup run on this PC's own game files, into the run's own folder $Out (Setup's
 # install, its TEMP and its result all live under $Out; the owner's installed files are not read). It is installer/test-setup.ps1
 # (install, validate, import, uninstall) with TEMP moved into $Out, so the run leaves its evidence there.

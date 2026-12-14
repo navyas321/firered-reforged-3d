@@ -7,6 +7,8 @@
 # (the battle, slot 4: battle-looks-smoke) is not a field still: it comes from reused_from or from its own smoke, and says so on its sheet.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param([Parameter(Mandatory)][string]$Exe, [string]$Assets, [string]$Out)
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $Out) { $Out = Join-Path $root 'runs\readme-shots' }

@@ -125,6 +125,9 @@ pub(super) struct Give {
     pub level: u8,
     #[serde(default)]
     pub teach: Vec<String>,
+    /// Its friendship, 0 to 255 (the kind's own base when none is named): EVO_FRIENDSHIP_DAY and _NIGHT need 220.
+    #[serde(default)]
+    pub friendship: Option<u8>,
 }
 
 /// What the leg's play would have given, applied by the state-maker when a bug blocks the leg (and the proofs of the leg hold in the state it
@@ -161,6 +164,9 @@ pub(super) struct Makes {
     /// The Pokemon Center last healed at, by its map.
     #[serde(default)]
     pub healed_at: Option<String>,
+    /// The game's clock set to this hour, 0 to 23 (`state.day_time` is seconds): a state made for a time-of-day rule (ESPEON by day, UMBREON by night).
+    #[serde(default)]
+    pub hour: Option<u8>,
     /// The National POKeDEX turned on (EnableNationalPokedex: the flag, VAR_NATIONAL_DEX and the dex's own mark; state_maker.rs).
     #[serde(default)]
     pub national_dex: bool,

@@ -170,15 +170,22 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
     let flag = |name: &str| args.iter().any(|a| a == name);
     let dir = arg_value(args, "--dir").map(PathBuf::from).unwrap_or_else(system::default_install_dir);
     let result_path = arg_value(args, "--result").map(PathBuf::from).unwrap_or_else(|| std::env::temp_dir().join("fr3d-setup-result.json"));
-    let write = |ok: bool, parts: Vec<(String, String, String)>| {
+    // `causes` is each part's own `cause` (the last error line of the helper that stopped it, empty when none did), by part; a part with one gets a
+    // "cause" field in the result, so what stopped Setup is in the file and not only in the log.
+    let write_with = |ok: bool, parts: Vec<(String, String, String)>, causes: Vec<String>| {
         let esc = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ");
         let items: Vec<String> = parts
             .iter()
-            .map(|(t, st, m)| format!("{{\"part\":\"{}\",\"state\":\"{}\",\"message\":\"{}\"}}", esc(t), esc(st), esc(m)))
+            .enumerate()
+            .map(|(i, (t, st, m))| {
+                let cause = causes.get(i).filter(|c| !c.is_empty()).map_or(String::new(), |c| format!(",\"cause\":\"{}\"", esc(c)));
+                format!("{{\"part\":\"{}\",\"state\":\"{}\",\"message\":\"{}\"{cause}}}", esc(t), esc(st), esc(m))
+            })
             .collect();
         let _ = std::fs::write(&result_path, format!("{{\"ok\":{ok},\"dir\":\"{}\",\"parts\":[{}]}}\n", esc(&dir.to_string_lossy()), items.join(",")));
         i32::from(!ok)
     };
+    let write = |ok: bool, parts: Vec<(String, String, String)>| write_with(ok, parts, Vec::new());
     // --status: every imported group's state against the recipe table; changes nothing.
     if flag("--status") {
         let states = notes::status(&dir);
@@ -283,11 +290,15 @@ fn unattended(args: &[String], source: payload::Source, registry: &system::Regis
         let s = job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         s.parts.iter().map(|p| (p.title.clone(), format!("{:?}", p.state), p.message.clone())).collect()
     };
+    let causes_now = || -> Vec<String> {
+        let s = job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.parts.iter().map(|p| p.cause.clone()).collect()
+    };
     match install::watch(&job.status, STALL, STALL_SILENT, std::time::Duration::from_millis(250)) {
         None => {
             let parts = parts_now();
             let ok = parts.iter().all(|(_, state, _)| state == "Done");
-            write(ok, parts)
+            write_with(ok, parts, causes_now())
         }
         Some((doing, silent, printed_nothing)) => {
             let minutes = silent.as_secs() / 60;

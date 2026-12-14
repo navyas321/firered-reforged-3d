@@ -47,6 +47,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfpak, bntx, gf2glb, gfbmdl, terrain, world_fit, scenery_kinds, area_rules, lane_fit, wall_faces, prop_blocks, register_areas, glb_merge, door_panels, door_rule, par, field_parts, harbour_rules, wet_rules, mips, standing_glb  # noqa: E402
 import stand_in  # noqa: E402
+import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
@@ -969,6 +970,25 @@ def bridge_footprint(parts, skip=None):
     return out
 
 
+def wet_land_cells(fm):
+    """The cells whose behaviour is water of any kind (area_rules.WET_BEHAVIOURS: every surfable behaviour, shallow and underwater, currents included):
+    land by the map's letters, but the sea lies over them as it always has. A map with no `behaviors` is an error (KeyError), never "no wet cells"."""
+    w = len(fm['tiles'][0])
+    return {(i % w, i // w) for i, b in enumerate(fm['behaviors']) if b in area_rules.WET_BEHAVIOURS}
+
+
+def water_cut(tx, tz, cells, extent):
+    """gf2glb.convert's `cut` for a water surface kept by triangle for the cells near FireRed's water (vermilion-canal-over-land-row14): a water
+    face is cut at the edges of `cells` (FireRed's water cells and the cells under its bridges), so the sea lies only on them and never on the land
+    beside it (SF-9 keeps a face by the cells two beyond the water, and a big one reaches over the bank). What lies beyond the map (`extent`:
+    its width and height in cells) is the open sea and stays. Every other material is left whole. (tx, tz): the model's root, in cells."""
+    def cut(name, corners):
+        if scenery_kinds.kind(name) != 'water':
+            return None
+        return tile_clip.clip_to_cells([(x * SCALE + tx, z * SCALE + tz) for x, z in corners], cells, extent)
+    return cut
+
+
 def water_on_tiles(tri, wet):
     """SF-9 as water_on judges it, for a triangle given by its three corners (x, z) in tiles."""
     mx, mz = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
@@ -1176,7 +1196,7 @@ def reset_map_state():
     _BUILDINGS.clear()
 
 
-def reset_process_state(models, made, mid, out):
+def reset_process_state(models, made, mid, out, stopped=False):
     """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
     the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
     the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
@@ -1190,9 +1210,12 @@ def reset_process_state(models, made, mid, out):
     gf2glb._FITTED.clear()
     for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
         cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
-    # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
-    with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
-        made[mid] = json.load(f)
+    if stopped:
+        made.pop(mid, None)      # FR3D_FIELD_COLLECT=1: the map stopped before it wrote its height file; nothing of it is kept for the maps after it
+    else:
+        # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
+        with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
+            made[mid] = json.load(f)
     gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
 
 
@@ -2479,6 +2502,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         model_wet |= {(i // md['res'], j // md['res']) for j, row in enumerate(mask) for i, v in enumerate(row) if v}
     dry -= model_wet
     under_bridge = bridge_cells - model_wet
+    if under_bridge:
+        log(f'{mid}: sea kept under {len(under_bridge)} bridge cell(s) (CE-3): {json.dumps(sorted(list(c) for c in under_bridge))}')
     drawn_wet = lambda a, b, c: (water_on_tiles([a, b, c], wet)
                                  or area_rules.cell_of((a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3) in under_bridge)
     harbour_drop = harbour_rules.drop_far_land(fm, bridge_cells) if mid in HARBOUR_MAPS and not firered else None
@@ -2907,7 +2932,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop)
+                # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
+                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
@@ -4009,10 +4036,11 @@ def main(romfs, out, work, only=None, log=print):
         if count <= 1:
             done = 0
             for part in parts:
-                subprocess.run([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part, check=True,
-                               env=dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
-                                        FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                field_parts.run_part([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part,
+                                     dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
+                                          FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
                 done += len(part)
+            field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
             write_walls(out, log=log)
             water_pass(out, log=print)
             if whole:
@@ -4030,6 +4058,7 @@ def main(romfs, out, work, only=None, log=print):
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
                               say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+        field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
         water_pass(out, log=print)
         if whole:
             in_whole_order(out, whole)
@@ -4056,6 +4085,7 @@ def main(romfs, out, work, only=None, log=print):
     # FR3D_LETSGO_FIELD_TOTAL, which the whole run above sets).
     field_total = int(os.environ.get('FR3D_LETSGO_FIELD_TOTAL') or len([k for k in order if not want or k in want]))
     field_done = int(os.environ.get('FR3D_LETSGO_FIELD_BASE') or 0)
+    stopped = []      # the maps of this process that stopped (only with FR3D_FIELD_COLLECT=1, field_parts.attempt)
     for mid, rows in plan().items():
         if want and mid not in want:
             continue
@@ -4067,34 +4097,50 @@ def main(romfs, out, work, only=None, log=print):
             del made[k]
         t0 = time.time()
         # R1: levelled to the maps before it in the table, never to one after it, whatever this run makes.
-        manifest[mid] = import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order))
+        ok, entry = field_parts.attempt(mid, lambda: import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order)))
         # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
-        reset_process_state(models, made, mid, out)
+        reset_process_state(models, made, mid, out, stopped=not ok)
+        if not ok:
+            stopped.append(mid)      # FR3D_FIELD_COLLECT=1: said as "STOP <map>: ..."; the next map goes on
+            continue
+        manifest[mid] = entry
         log(f'{mid}: {time.time() - t0:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
         print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
     for mid in sevii_maps(maps):
         if want is None or mid in want:
-            manifest[mid] = make_sevii(mid, maps[mid], models, out, log)
+            ok, entry = field_parts.attempt(mid, lambda: make_sevii(mid, maps[mid], models, out, log))
+            if not ok:
+                stopped.append(mid)
+                continue
+            manifest[mid] = entry
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     # SV-B: the Sevii islands under the open sky, through the same import with their donor standing in for a model of their own.
     isles = sevii_islands(maps)
     for k, mid in enumerate(isles):
         if want is None or mid in want:
-            manifest[mid] = import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid]))
-            reset_process_state(models, made, mid, out)
+            ok, entry = field_parts.attempt(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid])))
+            reset_process_state(models, made, mid, out, stopped=not ok)
+            if not ok:
+                stopped.append(mid)
+                continue
+            manifest[mid] = entry
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     for mid in HARBOURS:
         if want is None or mid in want:
-            manifest[mid] = make_exterior(mid, models, out)
+            ok, entry = field_parts.attempt(mid, lambda: make_exterior(mid, models, out))
+            if not ok:
+                stopped.append(mid)
+                continue
+            manifest[mid] = entry
             log(f'{mid}: the harbour of {HARBOURS[mid]["like"]} drawn at its own place: pier, sea and ship')
             json.dump(manifest, open(path, 'w'), indent=1)
             print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)
     log(step_clock.startup_line())      # what this process spent on its own start-up (a call inside a step is also in that step's seconds)
-    if not os.environ.get('FR3D_LETSGO_NO_WALLS'):
+    if not os.environ.get('FR3D_LETSGO_NO_WALLS') and not stopped:
         write_walls(out, made_here(order + sevii_made(maps), want), log=log)
 
 
