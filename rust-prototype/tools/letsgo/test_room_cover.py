@@ -46,11 +46,13 @@ class NoInvisibleWalls(unittest.TestCase):
         plans = load("room-plans.json")["rooms"]
         kinds = load("room-kinds.json")["kinds"]
         world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        # A released room keeps a piece scaled below the bound (models.rs); any other room leaves it out, and its cells must be covered.
+        released = {r["map"] for r in load("rooms.json")["rooms"] if r.get("released")}
         checked = 0
         for name, entry in sorted(rooms.items()):
             if "pieces" not in entry or name not in plans or name not in world:
                 continue
-            bare = room_cover.bare_cells(world[name], plans[name], entry, kinds, folder)
+            bare = room_cover.bare_cells(world[name], plans[name], entry, kinds, folder, name in released)
             filled = {tuple(f["at"]) for f in entry.get("fill", [])}
             left = sorted(c for c in bare if c not in filled and (name, c) not in KNOWN and bare[c][0] not in room_cover.NOT_FILLED)
             for c in sorted(c for c in bare if bare[c][0] in room_cover.NOT_FILLED):
@@ -136,6 +138,34 @@ class NoInvisibleWalls(unittest.TestCase):
         self.assertTrue(all(k == "counter" for k, _ in bare.values()))
         # the cells it falls short of are those at the group's ends, away from the centre rows
         self.assertIn((15, 2), bare)
+
+    def test_a_piece_the_game_leaves_out_covers_none_of_its_cells(self):
+        """RC-19: a piece scaled below the bound (`unbound`) is left out of a room that is not released (models.rs): it stands on none of
+        its cells, so every blocking cell of it is bare and the import covers each (they show blocks, as the import's log says), where its
+        footprint used to count as drawn (the Celadon Gym's trees, Silph Co. 1F's counter: open floor that blocks). A released room keeps it."""
+        plans = load("room-plans.json")["rooms"]
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        kinds = load("room-kinds.json")["kinds"]
+        name = "PewterCity_Museum_1F"
+        box = lambda x0, x1, z0, z1, h: [((x0, 0.0, z0), (x1, 0.0, z0), (x1, h, z1)), ((x0, 0.0, z0), (x1, h, z1), (x0, h, z1))]
+        tris = box(-0.5, 0.5, -2.5, 2.5, 0.7)
+        real = room_cover.read_glb
+        room_cover.read_glb = lambda path: tris
+        try:
+            entry = {"pieces": {"counter": {"path": "x/counter.glb", "size": [2.8, 0.7, 5.0], "whole": True, "squeeze": [1.0, 1.0]}}}
+            only = [p for p in plans[name] if p["kind"] == "counter"]
+            drawn = room_cover.bare_cells(world[name], only, entry, kinds, "x")
+            entry["pieces"]["counter"]["unbound"] = 0.3
+            left = room_cover.bare_cells(world[name], only, entry, kinds, "x")
+            kept = room_cover.bare_cells(world[name], only, entry, kinds, "x", released=True)
+        finally:
+            room_cover.read_glb = real
+        blocked = room_cover.blocked_cells(world[name])
+        cells = {tuple(c) for p in only for c in p["cells"] if tuple(c) in blocked}
+        self.assertLess(len(drawn), len(cells))
+        self.assertEqual(set(left), cells)
+        self.assertTrue(all(v == ("counter", 0.0) for v in left.values()))
+        self.assertEqual(kept, drawn)
 
 
 if __name__ == "__main__":

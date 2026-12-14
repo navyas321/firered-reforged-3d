@@ -162,10 +162,12 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked):
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
 
 
-def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir):
+def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
     """The bare blocking cells of one built room: {cell: (kind, share)} for each blocking cell of a drawn piece (a piece or a way
     up) that the piece stands over by less than BARE_BELOW; and the kinds with no art at all (their cells are bare too).
-    Walls, openings and water are drawn by the room itself and are never bare; a floor covering and a cushion are walked on."""
+    Walls, openings and water are drawn by the room itself and are never bare; a floor covering and a cushion are walked on.
+    A piece scaled below the squeeze bound (RC-19, `unbound`) is left out of a room that is not `released` (models.rs): nothing of
+    it stands on its cells, so they are bare too, and the game covers them with blocks (its kind has no piece there)."""
     if "pieces" not in entry or entry.get("scene"):
         return {}   # a room drawn as one whole scene (the S.S. Anne's deck) has its own geometry and no pieces
     blocked = blocked_cells(world_map)
@@ -177,6 +179,11 @@ def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir):
         if cls not in ("piece", "structure") or p["kind"] in WAYS:
             continue    # a way up is chosen whole (the importer's way_up_whole) and listed by the audit; a way down is a shaft
         art = entry["pieces"].get(p["kind"], {})
+        if "unbound" in art and not released:
+            for c in p["cells"]:
+                if tuple(c) in blocked:
+                    bare[tuple(c)] = (p["kind"], 0.0)
+            continue
         if art.get("whole") and p.get("group"):
             # RC-11k: one piece laid over the whole group's box (the Museum's reception counter), once; every rectangle is under it.
             if p["kind"] in done:
