@@ -1495,7 +1495,7 @@ mod tests {
     fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
         use super::*;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        for (map, closed, cap) in [("viridian_forest", false, 0.85f32), ("mt_moon_1f", true, 1.0f32)] {
+        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
             assert_eq!(world.map(map).closed_over(), closed, "{map}");
             assert!(!world.map(map).indoor, "{map}: the fade acts on it");
             let game = firered_native_prototype::Game::new(&world, map);
@@ -1511,7 +1511,7 @@ mod tests {
                 free_prev: None,
                 world: world.clone(),
                 game,
-                displayed: Vec3::new(10., 0., 10.),
+                displayed: Vec3::new(at.0, 0., at.1),
                 blend: true,
                 ticks: 0,
                 accumulator: 0.,
@@ -1526,7 +1526,7 @@ mod tests {
             .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
             .init_resource::<super::FadeBuffer>()
             .add_systems(Update, super::fade);
-            app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.))));
+            app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(at.0, 3.2, at.1 + 4.))));
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
             app.update();
             let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
