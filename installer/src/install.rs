@@ -99,6 +99,9 @@ pub struct Part {
     pub state: State,
     /// Plain-language result shown under the part when it failed (or a note when it worked).
     pub message: String,
+    /// When a helper program stopped the part: its last error line, one line with no folder names (`stop_cause`); setup-result.json
+    /// carries it as the part's "cause" and the setup log as "STOPPED: ...". Empty when no helper stopped it.
+    pub cause: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -180,7 +183,7 @@ pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
         parts: plan
             .part_titles()
             .into_iter()
-            .map(|title| Part { title, state: State::Waiting, message: String::new() })
+            .map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() })
             .collect(),
         ..Default::default()
     }));
@@ -232,6 +235,8 @@ struct Ctx<'a> {
     log: Option<File>,
     /// When the work began: the log's time marks count from here.
     began: std::time::Instant,
+    /// What the last helper program that ended with a failure printed last (`Stop`); `finish_part` reads it into the failed part.
+    stop: Option<Stop>,
 }
 
 impl Ctx<'_> {
@@ -264,6 +269,17 @@ impl Ctx<'_> {
         if let Some(p) = s.parts.get_mut(index) {
             p.state = state;
             p.message = message.into();
+        }
+        drop(s);
+        (self.repaint)();
+    }
+    /// A part that a helper program stopped: the plain message for the player, and the helper's own last error line as `cause`.
+    fn part_stopped(&self, index: usize, message: &str, cause: &str) {
+        let mut s = self.st.lock().unwrap();
+        if let Some(p) = s.parts.get_mut(index) {
+            p.state = State::Failed;
+            p.message = message.into();
+            p.cause = cause.into();
         }
         drop(s);
         (self.repaint)();
@@ -301,7 +317,7 @@ impl Drop for Updating {
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now() };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -447,7 +463,9 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
         }
         Err(e) => {
             cx.log(&format!("FAILED: {e}"));
-            cx.part(index, State::Failed, &e);
+            // A helper that stopped says why in its last line: the part carries it (setup-result.json "cause"). It is read once, here.
+            let cause = cx.stop.take().and_then(|s| s.cause).unwrap_or_default();
+            cx.part_stopped(index, &e, &cause);
             false
         }
     }
@@ -681,6 +699,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
         })
     })
     .collect();
+    cx.stop = None;
     let mut polls = 0u32;
     let mut seen_work = (0u64, (0u64, 0u64));
     let status = loop {
@@ -724,7 +743,67 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     for line in &lines {
         cx.log(line);
     }
-    if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+    if status.success() {
+        return Ok(lines);
+    }
+    // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
+    // with no line in the result or the log that said why).
+    let stop = Stop { cause: stop_cause(&lines), stages: out.lock().unwrap().stages.join("\n") };
+    if let Some(cause) = &stop.cause {
+        cx.log(&format!("STOPPED: {cause}"));
+    }
+    cx.stop = Some(stop);
+    Err(format!("helper exit code {}", status.code().unwrap_or(-1)))
+}
+
+/// What a helper program that ended with a failure printed: the line that says why (`stop_cause`) and its "== <script>" stage lines.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Stop {
+    cause: Option<String>,
+    stages: String,
+}
+
+/// The line of a failed helper's output that says why it stopped: the last line that is not blank, not a stage or progress line and not the chrome
+/// of a Python traceback (its "Traceback" line, the indented `File "..."` and code lines, the "During handling" lines, and import_all.py's own
+/// `subprocess.CalledProcessError`, which only says that a stage's process ended with a code). That is the stage's own message ("rooms: <room>: ...",
+/// "<map>: ...") or the last line of its exception ("KeyError: ..."). Folder names are hidden (`hide_paths`), the line is cut at 300 characters.
+fn stop_cause(lines: &[String]) -> Option<String> {
+    let chrome = |l: &str| {
+        let t = l.trim();
+        t.is_empty()
+            || l.starts_with(' ')
+            || l.starts_with('\t')
+            || t.starts_with("Traceback (most recent call last)")
+            || t.starts_with("During handling of the above exception")
+            || t.starts_with("The above exception was the direct cause")
+            || t.starts_with("subprocess.CalledProcessError")
+            || t.starts_with("== ")
+            || t.starts_with("field: ")
+            || t.starts_with("field memory: ")
+            || (t.starts_with("pokemon ") && t.contains('/'))
+    };
+    let line = lines.iter().rev().find(|l| !chrome(l.as_str()))?;
+    let hidden = hide_paths(line.trim());
+    Some(hidden.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect())
+}
+
+/// A line with every folder or file path in it replaced by "[path]", so a player's name in a folder never goes into the result or the log:
+/// a word holding `:\` or `:/` (a drive path or a URL), starting with two backslashes, or holding `/Users/`.
+fn hide_paths(line: &str) -> String {
+    line.split(' ')
+        .map(|w| if w.contains(":\\") || w.contains(":/") || w.starts_with("\\\\") || w.contains("/Users/") { "[path]" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The player's message when the Let's Go importer stopped: the sentence it always was, and the area the stopped stage builds, in plain words
+/// ("It stopped while building the rooms."); the sentence alone when no stage began.
+fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
+    let base = "Setup couldn't build the Let's Go models from your game files.";
+    match stop.and_then(|s| letsgo_stage(&s.stages, scripts)) {
+        Some((_, area)) => format!("{base} It stopped while building the {area}."),
+        None => base.to_string(),
+    }
 }
 
 /// The helper's own progress lines (a stage starting and ending, each scenery area as it begins and as it is made, each Pokemon kind) go into the setup log as they come, with the seconds
@@ -1090,9 +1169,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 }
             }
         })
-        .map_err(|e| {
-            if e == CANCELLED { e } else { "Setup couldn't build the Let's Go models from your game files.".to_string() }
-        })?;
+        .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), &scripts) })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
         cx.mark("Let's Go: copying what was made into the game's folder");
@@ -1440,7 +1517,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -1469,7 +1546,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now() };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
@@ -1495,6 +1572,92 @@ mod tests {
             super::pokemon_added("pokemon: 149 of 151 Pokemon added (not added: mr__mime, nidoran_, éclair, ); 1 s"),
             "149 of 151 Pokémon added. Not added: Mr Mime, Nidoran, Éclair."
         );
+    }
+
+    fn lines(text: &[&str]) -> Vec<String> {
+        text.iter().map(|l| l.to_string()).collect()
+    }
+
+    /// What stopped a failed importer is its own last message, not the Python traceback chrome after it: import_all.py's stage prints its message and
+    /// ends with a code, and import_all.py then prints a traceback of its own that ends in `subprocess.CalledProcessError`. A stage's own exception
+    /// ends in its last line. Progress lines and blanks never are the cause; folder names are hidden; nothing but a line printed after the stage began.
+    #[test]
+    fn the_cause_of_a_stop_is_the_importers_last_message() {
+        let rooms = lines(&[
+            "== import_letsgo_rooms.py",
+            "rooms: Route25_SeaCottage: the piece door at [3, 4] from the scene's part Door1 has no cell",
+            "Traceback (most recent call last):",
+            "  File \"C:\\Users\\bob\\AppData\\Local\\Temp\\FireRed Reforged 3D setup\\repo\\rust-prototype\\tools\\letsgo\\import_all.py\", line 85, in run",
+            "    raise subprocess.CalledProcessError(code, [script, *args])",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py']' returned non-zero exit status 1.",
+            "",
+        ]);
+        assert_eq!(stop_cause(&rooms).as_deref(), Some("rooms: Route25_SeaCottage: the piece door at [3, 4] from the scene's part Door1 has no cell"));
+        // A stage that ends in an exception: its last line, after the progress that came before.
+        let field = lines(&[
+            "== import_letsgo_field.py",
+            "field: route2 (3 of 40)",
+            "Traceback (most recent call last):",
+            "  File \"x.py\", line 1294, in make",
+            "KeyError: 'route2_glb'",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_field.py']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(stop_cause(&field).as_deref(), Some("KeyError: 'route2_glb'"));
+        // Only progress, blanks and chrome: no cause is made up.
+        assert_eq!(stop_cause(&lines(&["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "pokemon 7/151 squirtle: done", "  ", ""])), None);
+        assert_eq!(stop_cause(&[]), None);
+        // A user's folder never reaches the line (a drive path, a share, a /Users/ path, a URL); the line is one line and at most 300 characters.
+        let paths = lines(&["rooms: C:\\Users\\bob\\Games\\game.nsp: cannot read \\\\nas\\share\\a.glb or /Users/bob/x.glb (see http://x/y)"]);
+        let cause = stop_cause(&paths).unwrap();
+        assert_eq!(cause, "rooms: [path] cannot read [path] or [path] (see [path]");
+        assert!(!cause.contains("bob"));
+        let long = lines(&[&format!("rooms: {}", "x".repeat(500))]);
+        assert_eq!(stop_cause(&long).unwrap().chars().count(), 300);
+        assert_eq!(stop_cause(&lines(&["rooms: a\tb"])).as_deref(), Some("rooms: a b"));
+    }
+
+    /// The player's message names the area the stopped stage builds, in plain words, beside the sentence it always was; with no stage begun it is that
+    /// sentence alone.
+    #[test]
+    fn the_message_of_a_stopped_import_names_the_area() {
+        let scripts = ["import_letsgo_field.py", "import_letsgo_rooms.py"];
+        let stop = |stages: &str| Stop { cause: Some("rooms: x".into()), stages: stages.into() };
+        let base = "Setup couldn't build the Let's Go models from your game files.";
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py\n== import_letsgo_field.py took 40 s\n== import_letsgo_rooms.py")), &scripts), format!("{base} It stopped while building the rooms."));
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py")), &scripts), format!("{base} It stopped while building the scenery."));
+        assert_eq!(letsgo_stop_message(Some(&stop("")), &scripts), base);
+        assert_eq!(letsgo_stop_message(None, &scripts), base);
+    }
+
+    /// Through a real helper process: it prints a stage line and its message and ends with a failure; `run_tool_with` still returns the failure, the
+    /// cause is in `cx.stop` with the stage line, and the setup log carries "STOPPED: <cause>" after the helper's own lines. A helper that ends well
+    /// leaves no stop.
+    #[test]
+    fn a_helper_that_stops_leaves_its_last_line_in_the_log_and_for_the_part() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-stop-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_rooms.py & echo rooms: Route25_SeaCottage: a piece has no cell & exit 1"]);
+        let e = run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap_err();
+        assert_eq!(e, "helper exit code 1");
+        let stop = cx.stop.clone().expect("a failed helper leaves its stop");
+        assert_eq!(stop.cause.as_deref(), Some("rooms: Route25_SeaCottage: a piece has no cell"));
+        assert!(stop.stages.contains("import_letsgo_rooms.py"));
+        let mut ok = crate::system::hidden("cmd");
+        ok.args(["/C", "echo fine"]);
+        run_tool_with(&mut ok, &mut cx, false, |_, _| {}).unwrap();
+        assert!(cx.stop.is_none(), "a helper that ends well leaves no stop");
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("STOPPED: rooms: Route25_SeaCottage: a piece has no cell"), "{log}");
     }
 
     /// SETUP-BY-AREA: an update whose rows name areas runs the field importer for exactly those maps and nothing else of the scenery.
@@ -1760,7 +1923,7 @@ mod tests {
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
@@ -1790,7 +1953,7 @@ mod tests {
         let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
         let handle = std::thread::spawn(move || {
             let repaint = || {};
-            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now() };
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
             let mut cmd = system::hidden("powershell.exe");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
             let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});
