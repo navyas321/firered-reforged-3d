@@ -208,7 +208,7 @@ pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
 /// The kind the cell's metatile NOW has in the room's kind table (a script's setmetatile changes it; `cell_kind` reads the shipped one).
 pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
     let mid = map.cell(c) & 0x3ff;
-    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
+    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_else(|| panic!("{}: no tileset for metatile {mid:#x}", map.id));
     kinds().by_metatile.get(&(ts, mid)).cloned()
 }
 

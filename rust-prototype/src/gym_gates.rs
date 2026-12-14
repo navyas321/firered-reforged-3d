@@ -37,12 +37,12 @@ mod tests {
     use super::*;
 
     /// At entry every gate is shut: the 16 gate cells of the map, exactly (each quiz's two cells in a row of the wall, BLAINE's door
-    /// frame in row 20, and the three cells of the way to BLAINE). A script that opens a gate (the cell set open, as OpenDoor1 sets (26, 9) and (27, 9)) takes its cells
+    /// frame in row 20, and the three cells of the way to BLAINE). Each quiz script (OpenDoor1 to 6, run through the field's script engine) takes its gate's cells
     /// out and no other.
     #[test]
     fn a_gate_is_drawn_while_it_is_shut_and_is_floor_once_opened() {
         let world = crate::World::load(&crate::game_data("world.json")).unwrap();
-        let mut map = world.map(MAP).clone();
+        let map = world.map(MAP).clone();
         let key = |c: &Cell| (c.1, c.0);
         let mut shut_now = shut(&map);
         shut_now.sort_by_key(key);
@@ -52,23 +52,35 @@ mod tests {
             .collect();
         expected.sort_by_key(key);
         assert_eq!(shut_now, expected, "the gates shut at entry");
-        // OpenDoor1: METATILE_CinnabarGym_Floor_WallLeftEdge 0x2CF and _WallRightEdge 0x2CE, passable.
-        map.set_metatile(Cell(26, 9), 0x2CF, false);
-        map.set_metatile(Cell(27, 9), 0x2CE, false);
-        let mut after = shut(&map);
-        after.sort_by_key(key);
-        expected.retain(|c| *c != Cell(26, 9) && *c != Cell(27, 9));
-        assert_eq!(after, expected, "the opened gate's cells are floor and every other gate stays shut");
-        // OpenDoor4 (scripts.inc:686): (11,21) becomes METATILE_CinnabarGym_Wall_RetractedBarrier 0x2D1 and is still impassable (collision 1),
-        // but 0x2D1 is no gate metatile, so no panel is drawn on it; (11,22) is Floor_ShadeFull 0x289 and (11,23) Floor 0x281. The three
-        // cells of BLAINE's door frame in row 20 are set by no script and stay shut for good.
-        map.set_metatile(Cell(11, 21), 0x2D1, true);
-        map.set_metatile(Cell(11, 22), 0x289, false);
-        map.set_metatile(Cell(11, 23), 0x281, false);
-        let mut after4 = shut(&map);
-        after4.sort_by_key(key);
-        expected.retain(|c| c.0 != 11 || c.1 < 21);
-        assert_eq!(after4, expected, "OpenDoor4 takes the way to BLAINE's three cells out; the frame in row 20 stays");
-        assert!(expected.contains(&Cell(10, 20)) && expected.contains(&Cell(11, 20)) && expected.contains(&Cell(12, 20)));
+        // Each OpenDoorN of the decomp, run through the field's own script engine on a fresh gym; every setmetatile it makes is applied to the map.
+        // The cells that leave `shut` are exactly the gate cells the script opens (scripts.inc: door 1 (26..27,9), 2 (17..18,9), 3 (17..18,16),
+        // 4 (11,21..23) (11,21 becomes the retracted barrier 0x2D1, impassable but no gate metatile, so no panel), 5 (5..6,17), 6 (5..6,9)).
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut state = crate::core::State::new(&core, 1, 2);
+        let opens: [&[(i32, i32)]; 6] = [&[(26, 9), (27, 9)], &[(17, 9), (18, 9)], &[(17, 16), (18, 16)], &[(11, 21), (11, 22), (11, 23)], &[(5, 17), (6, 17)], &[(5, 9), (6, 9)]];
+        for (n, open) in opens.iter().enumerate() {
+            let label = format!("CinnabarIsland_Gym_EventScript_OpenDoor{}", n + 1);
+            let mut gym = world.map(MAP).clone();
+            let mut vm = Vm::start(&field, &label).unwrap_or_else(|e| panic!("{label}: {e}"));
+            let mut ended = false;
+            for _ in 0..64 {
+                match vm.run(&field, &core, &mut state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                    Step::End => {
+                        ended = true;
+                        break;
+                    }
+                    Step::Budget => {}
+                    Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => gym.set_metatile(Cell(i32::from(x), i32::from(y)), metatile, impassable),
+                    Step::Host(h) => panic!("{label}: {h:?}"),
+                }
+            }
+            assert!(ended, "{label}: the script did not reach its end");
+            let mut want: Vec<Cell> = expected.iter().copied().filter(|c| !open.contains(&(c.0, c.1))).collect();
+            want.sort_by_key(key);
+            let mut got = shut(&gym);
+            got.sort_by_key(key);
+            assert_eq!(got, want, "{label}: its gate's cells leave and no other gate does (BLAINE's door frame (10..12,20) stays shut)");
+        }
     }
 }
