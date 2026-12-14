@@ -3574,7 +3574,7 @@ pub(super) fn follower_ball(
 }
 
 impl Character {
-    fn new(key: &str, role: Role) -> Self {
+    pub(super) fn new(key: &str, role: Role) -> Self {
         Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
@@ -4026,7 +4026,7 @@ mod tests {
                 let mut art = RoomArt::default();
                 let pieces: HashMap<String, RoomPiece> = if drawn {
                     down.iter()
-                        .map(|p| (p.kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
+                        .map(|p| (p.kind.clone(), RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
                         .collect()
                 } else {
                     HashMap::new()

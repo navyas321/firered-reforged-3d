@@ -427,6 +427,18 @@ pub(super) struct StorySmoke {
     /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
     /// a second, so the watcher's 7200 frames of nothing took longer than the leg's whole clock (0.18.0 play test, found by the stuck proof).
     no_way: Option<(String, Cell, u32, u32)>,
+    /// Turned back by the game (a gate's guard before the drink, the Cycling Road's gate without the bicycle on): a script ran since the last
+    /// frame the player was free (`script_ran`), where he stood then (`free_at`), and how often a step onto a cell ended where it began with
+    /// a script in between (`bounces`: map, cell, times). At TURNED_BACK times the cell is shut for the walk (route::shut) until the next beat.
+    script_ran: bool,
+    free_at: Option<At>,
+    bounces: Vec<(String, Cell, u8)>,
+    /// Weak where no way leads to the Center (the Hideout's B4F beyond the lift, K08): the map and the frame the search is made again at.
+    /// Until then the act goes on as it is; a weak player with no way back fights on (and a lost battle wakes him at the Center).
+    cut_off: Option<(String, u32)>,
+    /// A trainer battle lost in a beat that has no Train act (KOGA's, GIOVANNI's, the League's rooms): the training the lead goes back to
+    /// first, at the last training place the story named before this beat, two levels past his own; then the beat's act is played again.
+    retrain: Option<Act>,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
@@ -875,7 +887,16 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     }
 }
 
+thread_local! {
+    /// The step the last arrow pressed asks for (`arrow`), until the driver reads it on the next frame the player is free.
+    static ASKED: std::cell::Cell<Option<Cell>> = const { std::cell::Cell::new(None) };
+}
+
+/// A step onto a cell that ends where it began, with a script in between, this many times: the game turns the player back there.
+const TURNED_BACK: u8 = 2;
+
 pub(super) fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
+    ASKED.with(|a| a.set(Some(d)));
     let angle = if p.third_person { p.angle } else { 0. };
     [(KeyCode::ArrowUp, 0, -1), (KeyCode::ArrowDown, 0, 1), (KeyCode::ArrowLeft, -1, 0), (KeyCode::ArrowRight, 1, 0)]
         .into_iter()
@@ -1140,6 +1161,9 @@ pub(super) fn drive(
     }
     let seen = Seen { s: &s, session: &session, field: &field, battles_in_lab: sm.battles_in_lab, battles_on_route22: sm.battles_on_route22, said: &sm.said, fought: &sm.fought, town_map_seen: sm.tm_shot, sprint: &sm.sprint };
     let busy = welcome.open_now() || battle.active || s.game.dialogue.is_some() || field.active() || s.game.busy();
+    if s.game.dialogue.is_some() || field.active() {
+        sm.script_ran = true;
+    }
     // A menu left open is not a beat reached (CUT is known the moment it is learned, with the party card still up).
     let menus = a_menu_is_up(menu.open, bag.open, team.open, town.blocks_field());
     // A beat is reached, and pictured, once the screen is shown: after a map change's fade has lifted (a beat met on
@@ -1185,6 +1209,10 @@ pub(super) fn drive(
             }
         }
         sm.beat += 1;
+        // What a guard wanted may have been given by now: every cell the walk was turned back at is open again.
+        firered_native_prototype::route::open_all();
+        sm.bounces.clear();
+        (sm.retrain, sm.cut_off) = (None, None);
         sm.sprint.clear();
         sm.sprint_from = None;
         sm.lift_to = None;
@@ -1361,7 +1389,7 @@ pub(super) fn drive(
         return;
     }
     // The beat's acts, one after another; when all are done, the beat waits to be reached.
-    let Some(act) = beat.acts.get(sm.act).copied() else { return };
+    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
     sm.act_t += 1;
     // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's.
     if std::mem::take(&mut sm.lost) {
@@ -1372,8 +1400,44 @@ pub(super) fn drive(
             sm.note(format!("lost a trainer battle ({} in this beat): back to training, two levels past the lead's", sm.losses));
             return;
         }
+        // No Train act in this beat: the same fight at the same level is lost again, for ever. The lead trains where the story last
+        // trained before this beat, two levels past his own, and then the act is played again.
+        let all = chain();
+        let before = all.iter().position(|b| b.name == beat.name).unwrap_or(all.len());
+        let last = all[..before].iter().rev().find_map(|b| b.acts.iter().rev().find_map(|a| if let Act::Train(map, _, center) = a { Some((*map, *center)) } else { None }));
+        if let Some((map, center)) = last {
+            let lead = session.state.party.first().map_or(0, |m| m.level);
+            sm.retrain = Some(Act::Train(map, Goal::Level(lead.saturating_add(2)), center));
+            (sm.act_t, sm.goal_level, sm.no_way, sm.talk_spot) = (0, None, None, None);
+            sm.note(format!("lost a trainer battle ({} in this beat, which has no training of its own): training on {map} to level {} first", sm.losses, lead.saturating_add(2)));
+            return;
+        }
     }
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
+    // Turned back: the last free frame asked for a step, a script ran, and the player stands where he stood. A guard's "you can't pass"
+    // is that; the world's collision does not know it, so the walk would ask for the same step for ever. The second time, the cell is
+    // shut for the walk and another way is found (the Underground Path round Saffron City).
+    let asked = ASKED.with(|a| a.take());
+    let ran = std::mem::take(&mut sm.script_ran);
+    if let (Some(d), true, Some(from)) = (asked, ran, sm.free_at.clone().filter(|f| *f == at)) {
+        if let Some(to) = step(&s.world, &from, d) {
+            let times = match sm.bounces.iter_mut().find(|(m, c, _)| *m == to.map && *c == to.cell) {
+                Some(b) => {
+                    b.2 = b.2.saturating_add(1);
+                    b.2
+                }
+                None => {
+                    sm.bounces.push((to.map.clone(), to.cell, 1));
+                    1
+                }
+            };
+            if times == TURNED_BACK && firered_native_prototype::route::shut(&to.map, to.cell) {
+                sm.note(format!("turned back {times} times at {} {:?} (from {:?}): that cell is shut for the walk until the next beat", to.map, to.cell, at.cell));
+                (sm.no_way, sm.talk_spot) = (None, None);
+            }
+        }
+    }
+    sm.free_at = Some(at.clone());
     let next = |sm: &mut StorySmoke| {
         sm.act += 1;
         sm.act_t = 0;
@@ -1396,16 +1460,23 @@ pub(super) fn drive(
         sm.talk_spot = None;
     }
     if let (true, Some(center)) = (weak, sm.center) {
-        if sm.act_t % 600 == 1 {
-            sm.note(format!("weak: going to the Center at {center} ({}: {:?})", s.game.map, s.game.position));
+        let known = sm.cut_off.as_ref().is_some_and(|(m, until)| *m == at.map && sm.frames < *until);
+        if !known && s.game.map != center && route(&s.world, &at, center, None).is_none() {
+            sm.cut_off = Some((at.map.clone(), sm.frames + 3600));
+            sm.note(format!("weak, but no way leads from {} {:?} to the Center at {center}: the act goes on", at.map, at.cell));
+        } else if !known {
+            sm.cut_off = None;
+            if sm.act_t % 600 == 1 {
+                sm.note(format!("weak: going to the Center at {center} ({}: {:?})", s.game.map, s.game.position));
+            }
+            talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+            return;
         }
-        talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
-        return;
     }
     // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
     // effect wears off the game says so and the next frame uses another). Never while teaching, and never in a beat that still has a Train act
     // to play (this act or a later one): a repel lasts 250 steps and a working repel keeps away the wild battles training needs.
-    if repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
+    if sm.retrain.is_none() && repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
     match act {
@@ -1769,7 +1840,9 @@ pub(super) fn drive(
                     }
                     Err(e) => {
                         sm.note(format!("training rule could not be read: {e}"));
-                        next(sm);
+                        if sm.retrain.take().is_none() {
+                            next(sm);
+                        }
                         return;
                     }
                 },
@@ -1783,7 +1856,12 @@ pub(super) fn drive(
             }
             if goal_met(lead, level) {
                 sm.grass = None;
-                next(sm);
+                if sm.retrain.take().is_some() {
+                    // The training after a lost battle is done: the beat's own act is played again from its start.
+                    (sm.act_t, sm.goal_level, sm.talk_spot) = (0, None, None);
+                } else {
+                    next(sm);
+                }
                 return;
             }
             if needs_heal(&session) {
@@ -1800,6 +1878,10 @@ pub(super) fn drive(
                 }
                 if let Some(d) = first {
                     keys.press(arrow(d, &p));
+                } else if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
+                    // As `Go` does: a Cut tree that grew back at the map's load shuts the way to the training place, and a player cuts it again.
+                    let here = at.map.clone();
+                    talk(sm, &s, &at, &here, "CutTree", &mut keys, &p);
                 }
                 return;
             }
@@ -1852,6 +1934,11 @@ pub(super) fn drive(
                 if sm.grass.is_none() {
                     if sm.act_t % 600 == 1 {
                         sm.note(format!("no tall grass to train in on {map}"));
+                    }
+                    // Route 9's tree stands between the way in and all of its grass, and grows back at every map load (K07): a player cuts it again.
+                    if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
+                        let here = at.map.clone();
+                        talk(sm, &s, &at, &here, "CutTree", &mut keys, &p);
                     }
                     return;
                 }
@@ -2402,7 +2489,7 @@ mod tests {
     /// to the bot and left out of the release list fails here by name (Digit7 was: a key still held is never a new press, BUG-683c34d0).
     #[test]
     fn every_key_the_smoke_presses_is_released_each_frame() {
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let src = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");      // the game's program is the crate in app/: its own folder has no src
         let mut texts: Vec<(String, String)> = Vec::new();
         for e in std::fs::read_dir(&src).unwrap() {
             let name = e.unwrap().file_name().to_string_lossy().to_string();

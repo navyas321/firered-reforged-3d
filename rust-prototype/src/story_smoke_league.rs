@@ -52,7 +52,8 @@ macro_rules! beaten {
 
 pub(super) const BEATS: &[Beat] = &[
     // ---- Viridian City and the EARTHBADGE: seven badges open the Gym; GIOVANNI's KANGASKHAN Mega Evolves (the Key Stone is held).
-    sail!("Pallet Town by sea", "pallet"),
+    // The leg starts here in a process of its own (K18): the Heal names the Center a weak player goes back to, which no later act of the leg did.
+    Beat { name: "Pallet Town by sea", reached: |w| w.s.game.map == "pallet", acts: &[Act::Heal("cinnabar_center"), Act::Sail("pallet", None)] },
     into!("Viridian City", "viridian"),
     Beat {
         name: "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
@@ -60,7 +61,7 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("viridian_gym", None), Act::Heal("viridian_center"), Act::Talk("viridian_gym", "Giovanni")],
     },
     // ---- Route 22: GIOVANNI's defeat makes the rival wait at the gate (his second fight, after the first on the way to Viridian's Forest).
-    Beat { name: "Route 22's rival, the second fight", reached: |w| won(w.session, "TRAINER_RIVAL_ROUTE22_LATE_CHARMANDER"), acts: &[Act::Go("route22", Some((33, 5)))] },
+    Beat { name: "Route 22's rival, the second fight", reached: |w| won(w.session, "TRAINER_RIVAL_ROUTE22_LATE_CHARMANDER"), acts: &[Act::Heal("viridian_center"), Act::Go("route22", Some((33, 5)))] },
     // ---- Route 23: the seven guards, then Victory Road. The way crosses water: SURF.
     Beat { name: "Victory Road's 1F (the seven guards of Route 23 passed)", reached: |w| w.s.game.map == "victory_road_1f", acts: &[Act::Sail("victory_road_1f", None)] },
     Beat { name: "Victory Road's 2F (the 1F's boulder on its switch)", reached: |w| w.s.game.map == "victory_road_2f", acts: &[Act::Push("victory_road_1f"), Act::Go("victory_road_2f", None)] },
