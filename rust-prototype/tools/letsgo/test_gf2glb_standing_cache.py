@@ -73,3 +73,36 @@ def test_a_battle_arena_is_converted_without_asking_for_crown_owners():
     assert calls and all(any(k.arg == 'crowns' and getattr(k.value, 'value', None) is False for k in c.keywords) for c in calls)
     body = inspect.getsource(gf2glb.convert)
     assert 'if crowns else {}' in body, 'the owners written into the file are asked for only when `crowns` is set'
+
+
+def test_the_crown_owners_of_a_mesh_are_searched_once_and_kept(tmp_path, monkeypatch):
+    """A field import reads the same forest meshes for map after map: the owners of a mesh are kept in one folder for every process of the import
+    (FR3D_CROWN_OWNERS) under a name made of everything the search reads, and read back the same, in the same order; another vertex place is
+    another name; without the folder nothing is kept."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    assert searched
+    monkeypatch.delenv('FR3D_CROWN_OWNERS', raising=False)
+    assert gf2glb.kept_owners(slim, cols, 'w') == searched and not list(tmp_path.iterdir())
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    first = gf2glb.kept_owners(slim, cols, 'w')
+    files = list((tmp_path / 'kept').iterdir())
+    assert first == searched and list(first.items()) == list(searched.items()) and len(files) == 1
+    assert files[0].name == gf2glb.owners_name(slim, cols) + '.json'
+    # the second time nothing is searched: the search itself is taken away and the owners still come, in the same order
+    monkeypatch.setattr(tree_crowns, 'owners', lambda *a, **k: (_ for _ in ()).throw(AssertionError('searched again')))
+    again = gf2glb.kept_owners(slim, cols, 'w')
+    assert again == searched and list(again.items()) == list(searched.items())
+    # another place of one vertex is another mesh: another name, searched for itself
+    moved = dict(cols)
+    moved[0] = [tuple(c) for c in cols[0]]
+    moved[0][0] = (moved[0][0][0] + 0.25,) + tuple(moved[0][0][1:])
+    assert gf2glb.owners_name(slim, moved) != gf2glb.owners_name(slim, cols)
+    # a file cut short by a process that died is not read: the search runs (and here says so)
+    files[0].write_text('[[1, 2', encoding='ascii')
+    try:
+        gf2glb.kept_owners(slim, cols, 'w')
+        raise SystemExit('a damaged file was read')
+    except AssertionError as e:
+        assert 'searched again' in str(e)
