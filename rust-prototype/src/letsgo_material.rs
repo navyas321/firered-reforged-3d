@@ -394,6 +394,37 @@ pub(super) struct GlbTextures {
     files: HashMap<String, HeldFile>,
     /// What each file's JSON chunk says, kept for the session (held-map-set): a file held again reads nothing.
     infos: GlbInfos,
+    /// Files a scene wanted whose facts are still being read: held the frame they are known (`hold_new`), and `swap` waits for them. A
+    /// model's scene is new (`Changed<SceneRoot>`) in one frame only, and since its facts are read off the main thread (12-09) they were
+    /// not known in it the first time the model was seen: the file was never held, and `swap` asked for each texture its materials name
+    /// by label, one whole read of the file for each (4,816 of the 5,976 label reads of the play test's runs of 12-14, up to 12 a model;
+    /// `letsgo_swap`'s 4,502 ms frame, BUG-72b2df22, asked for six of Geodude's).
+    waiting: HashSet<String>,
+}
+impl GlbTextures {
+    /// Holds each file of `wanted` and each one still waiting whose facts are known (the file under `root`); a file whose facts are being
+    /// read waits for them, and one whose read failed is not held (its materials ask by label, as before). The number of files held now.
+    fn hold_new(&mut self, wanted: HashSet<String>, root: &std::path::Path) -> usize {
+        let mut all = wanted;
+        all.extend(std::mem::take(&mut self.waiting));
+        let mut held = 0;
+        for f in all {
+            if self.files.contains_key(&f) {
+                continue;
+            }
+            match self.infos.get(&f, &root.join(f.replace('\\', "/"))) {
+                Some(info) => {
+                    held += 1;
+                    self.files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
+                }
+                None if self.infos.failed.contains_key(&f) => {}
+                None => {
+                    self.waiting.insert(f);
+                }
+            }
+        }
+        held
+    }
 }
 
 /// The JSON facts of each glb file (`GlbInfo`), read off the main thread and kept for the session, by path and by the file's length and
@@ -401,11 +432,13 @@ pub(super) struct GlbTextures {
 /// holds a map's files anew, and `hold_textures` read and parsed each one's JSON chunk in `PreUpdate`: 52 to 78 ms on the main thread
 /// for 15 to 47 files (t0529-792-stutter's `[SLOW] hold_textures parts: counting` lines), and again whenever a map came back. Now the
 /// read is a task on the `IoTaskPool` started the first frame the file is wanted, and `hold_textures` takes the file in the frame
-/// after it is done; the main thread only polls it, and asks the file system for the length and time.
+/// after it is done. While it is read the main thread only polls the task: the length and time are taken by the task, before its
+/// read (12-14: asking the file system for them every frame a read was under way took up to 170 ms a frame on a busy disk, the
+/// `counting 0 new files` lines of the play test's runs).
 #[derive(Default)]
 pub(super) struct GlbInfos {
     known: HashMap<String, (GlbStamp, GlbInfo)>,
-    reading: HashMap<String, (GlbStamp, bevy::tasks::Task<Result<GlbInfo, String>>)>,
+    reading: HashMap<String, bevy::tasks::Task<(GlbStamp, Result<GlbInfo, String>)>>,
     /// Files whose read failed (named on stderr when it did): not taken, and not read again until they change or are let go
     /// (`forget_failed`: a map held anew reads its files again, as before the cache).
     failed: HashMap<String, (GlbStamp, String)>,
@@ -419,8 +452,24 @@ fn glb_stamp(path: &std::path::Path) -> GlbStamp {
 }
 impl GlbInfos {
     /// The facts of the file at `path` (kept under `key`) when they are known for the file as it is now. Else a read is started on the
-    /// `IoTaskPool`, or one under way is polled (never waited on), and None: the caller asks again next frame.
+    /// `IoTaskPool`, or one under way is polled (never waited on, and with no question to the file system), and None: the caller asks
+    /// again next frame. A file that changes is read again when it is next held.
     pub fn get(&mut self, key: &str, path: &std::path::Path) -> Option<GlbInfo> {
+        if let Some(task) = self.reading.get_mut(key) {
+            let (stamp, read) = bevy::tasks::futures::check_ready(task)?;
+            self.reading.remove(key);
+            return match read {
+                Ok(info) => {
+                    self.known.insert(key.to_string(), (stamp, info.clone()));
+                    Some(info)
+                }
+                Err(why) => {
+                    eprintln!("[glb] ERROR {key}: {why}; its textures are not taken until it changes or its map is held anew");
+                    self.failed.insert(key.to_string(), (stamp, why));
+                    None
+                }
+            };
+        }
         let now = glb_stamp(path);
         if let Some((s, info)) = self.known.get(key) {
             if *s == now {
@@ -430,29 +479,11 @@ impl GlbInfos {
         if self.failed.get(key).is_some_and(|(s, _)| *s == now) {
             return None;
         }
-        if let Some((s, task)) = self.reading.get_mut(key) {
-            if *s == now {
-                let read = bevy::tasks::futures::check_ready(task)?;
-                self.reading.remove(key);
-                return match read {
-                    Ok(info) => {
-                        self.known.insert(key.to_string(), (now, info.clone()));
-                        Some(info)
-                    }
-                    Err(why) => {
-                        eprintln!("[glb] ERROR {key}: {why}; its textures are not taken until it changes or its map is held anew");
-                        self.failed.insert(key.to_string(), (now, why));
-                        None
-                    }
-                };
-            }
-            // The file changed while it was read: read it again.
-            self.reading.remove(key);
-        }
         let p = path.to_path_buf();
         self.reads += 1;
         self.failed.remove(key);
-        self.reading.insert(key.to_string(), (now, bevy::tasks::IoTaskPool::get().spawn(async move { glb_info(&p) })));
+        // The length and time first, then the facts: a file that changes after them is read again when next held.
+        self.reading.insert(key.to_string(), bevy::tasks::IoTaskPool::get().spawn(async move { (glb_stamp(&p), glb_info(&p)) }));
         None
     }
     /// Lets the failed reads of files no scene holds be tried again when they are held anew.
@@ -518,6 +549,17 @@ impl HeldFile {
     }
 }
 
+/// Where texture `i` of a field material's file comes from (BL-3287): the held file (`HeldFile::tex`); a wait while the file's facts are
+/// read (`waiting`: it is held the frame they are known, and the file's one read gives the texture); its label only when the file is not
+/// one `hold_textures` holds (not a glb, or its facts could not be read).
+fn texture_source(file: Option<&HeldFile>, waiting: bool, i: usize) -> Tex {
+    match file {
+        Some(f) => f.tex(i),
+        None if waiting => Tex::Wait,
+        None => Tex::Ask,
+    }
+}
+
 /// A texture of `file` without a read: the handle the file's read holds, or one let go but not yet removed (asked for again
 /// it is kept). None when neither: asking for it by label would read the whole file.
 fn take_texture(server: &AssetServer, file: &str, i: usize) -> Option<Handle<Image>> {
@@ -545,19 +587,8 @@ pub(super) fn hold_textures(
     let file_of = |h: &Handle<Scene>| h.path().map(|p| p.without_label().to_string()).filter(|p| p.ends_with(".glb"));
     let wanted: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(new_roots.iter().filter_map(|r| file_of(&r.0))).collect();
     let t_count = std::time::Instant::now();
-    let mut counted = 0usize;
-    {
-        let GlbTextures { files, infos } = &mut *held;
-        for f in wanted {
-            if files.contains_key(&f) {
-                continue;
-            }
-            // Taken the frame its JSON facts are known (read off the main thread: `GlbInfos`).
-            let Some(info) = infos.get(&f, &super::models::asset_root().join(f.replace('\\', "/"))) else { continue };
-            counted += 1;
-            files.insert(f, HeldFile { tex: vec![None; info.count], named: info.named, ramps: info.ramps, ..default() });
-        }
-    }
+    // Each held the frame its JSON facts are known (read off the main thread: `GlbInfos`); a new scene's file waits for them.
+    let counted = held.hold_new(wanted, &super::models::asset_root());
     let count_ms = t_count.elapsed().as_secs_f32() * 1000.;
     let t_take = std::time::Instant::now();
     let (mut asked, mut files) = (0usize, 0usize);
@@ -565,6 +596,7 @@ pub(super) fn hold_textures(
     if *tick % 120 == 0 {
         let live: HashSet<String> = residency.handles.values().flatten().filter_map(file_of).chain(all_roots.iter().filter_map(|r| file_of(&r.0))).collect();
         held.files.retain(|f, _| live.contains(f));
+        held.waiting.retain(|f| live.contains(f));
         held.infos.forget_failed(&live);
     }
     for (f, file) in held.files.iter_mut() {
@@ -731,10 +763,13 @@ pub(super) fn swap(
         let Some(base) = standard.get(&material.0) else { continue };
         let kind = lg["kind"].as_u64().unwrap_or(0) as u32;
         let slots: Vec<i64> = lg["tex"].as_array().into_iter().flatten().map(|x| x.as_i64().unwrap_or(-1)).collect();
-        // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it.
-        let file = glb.files.get_mut(&path.to_string());
+        // Each texture from what holds it (BL-3287); one not taken yet waits, so no request reads the whole file for it, and so does every
+        // texture of a file whose facts are still being read (`texture_source`).
+        let key = path.to_string();
+        let waiting = glb.waiting.contains(&key);
+        let file = glb.files.get_mut(&key);
         let wanted: Vec<i64> = (0..6).map(|i| *slots.get(i).unwrap_or(&-1)).chain([lg["cloud"].as_i64().unwrap_or(-1)]).collect();
-        let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| file.as_ref().map_or(Tex::Ask, |f| f.tex(i as usize)))).collect();
+        let found: Vec<Option<Tex>> = wanted.iter().map(|&i| (i >= 0).then(|| texture_source(file.as_deref(), waiting, i as usize))).collect();
         if found.iter().any(|t| matches!(t, Some(Tex::Wait))) {
             if let Some(f) = file {
                 f.needed = true;
@@ -1721,7 +1756,7 @@ mod texture_count_tests {
     /// that has not ended in 10 seconds fails the test, named.
     fn read_done(infos: &super::GlbInfos, key: &str) {
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while infos.reading.get(key).is_some_and(|(_, task)| !task.is_finished()) {
+        while infos.reading.get(key).is_some_and(|task| !task.is_finished()) {
             assert!(std::time::Instant::now() < until, "the read of {key} did not end in 10 s");
             std::thread::yield_now();
         }
@@ -1777,6 +1812,55 @@ mod texture_count_tests {
         let why = super::glb_info(&bad).expect_err("a JSON chunk past the file's end");
         assert!(why.contains("its JSON chunk says 4294967295 bytes, the file has 20"), "{why}");
         let _ = std::fs::remove_file(&bad);
+    }
+    /// BUG-72b2df22 (`letsgo_swap` 4,502 ms in a Route 25 battle, asking for six of Geodude's textures by label): a model's file is wanted
+    /// in the one frame its scene is new, before its facts are read (off the main thread). It waits for them and is held the frame they
+    /// are known, though no scene asks for it again; until then `swap` waits for its textures instead of asking for each by label (one
+    /// whole read of the file each). A file whose facts cannot be read waits no more, and its textures are asked for by label, as before.
+    #[test]
+    fn a_new_scene_s_file_is_held_once_its_facts_are_read_and_swap_waits_for_it_meanwhile() {
+        use super::Tex;
+        use std::collections::HashSet;
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let dir = std::env::temp_dir().join(format!("fr3d_hold_new_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{}],"materials":[{"extras":{"lg":{"kind":8,"tex":[0,1,-1,-1,-1,-1]}}}]}  "#, &dir.join("geodude.glb"));
+        let mut held = super::GlbTextures::default();
+        let new_scene: HashSet<String> = ["geodude.glb".to_string()].into();
+        assert_eq!(held.hold_new(new_scene, &dir), 0, "its facts are not known in the frame its scene is new");
+        assert!(held.waiting.contains("geodude.glb"), "the file waits for its facts");
+        assert!(matches!(super::texture_source(held.files.get("geodude.glb"), held.waiting.contains("geodude.glb"), 1), Tex::Wait), "swap waits: no label read");
+        read_done(&held.infos, "geodude.glb");
+        // The frames after: the scene is not new any more, and nothing else wants the file.
+        assert_eq!(held.hold_new(HashSet::new(), &dir), 1, "held the frame its facts are known");
+        assert!(held.waiting.is_empty());
+        let file = held.files.get("geodude.glb").expect("the file is held");
+        assert_eq!((file.tex.len(), file.named.clone()), (3, vec![0, 1]));
+        assert!(matches!(super::texture_source(Some(file), false, 1), Tex::Wait), "its textures come from the file's one read");
+        assert_eq!(held.infos.reads, 1, "one read of its facts");
+        // A file whose facts cannot be read is not held and waits no more: its textures are asked for by label, as before.
+        std::fs::write(dir.join("broken.glb"), b"not a glb file").unwrap();
+        assert_eq!(held.hold_new(["broken.glb".to_string()].into(), &dir), 0);
+        read_done(&held.infos, "broken.glb");
+        assert_eq!(held.hold_new(HashSet::new(), &dir), 0);
+        assert!(!held.waiting.contains("broken.glb") && !held.files.contains_key("broken.glb"), "a failed file waits no more");
+        assert!(matches!(super::texture_source(None, false, 0), Tex::Ask), "a file not held: asked for by label");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    /// 12-14 (`counting 0 new files` up to 170 ms a frame): a read under way is polled without asking the file system for the file's length
+    /// and time, which the read took itself. Here the file is gone by the time the read is polled: its facts are given all the same (the
+    /// poll asked nothing), where the stamp taken each frame used to see a changed file and read it again.
+    #[test]
+    fn a_read_under_way_is_polled_without_asking_the_file_system() {
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        let path = std::env::temp_dir().join(format!("fr3d_glb_poll_test_{}.glb", std::process::id()));
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{}]}"#, &path);
+        let mut infos = super::GlbInfos::default();
+        assert_eq!(infos.get("models/a.glb", &path), None, "the first ask starts the read");
+        read_done(&infos, "models/a.glb");
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(infos.get("models/a.glb", &path).map(|i| i.count), Some(4), "the read's facts, with no question to the file system");
+        assert_eq!(infos.reads, 1);
     }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
