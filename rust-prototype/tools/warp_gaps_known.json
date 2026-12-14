@@ -1,4 +1,4 @@
 {
-  "count": 78,
-  "note": "the D-563 census of 2026-12-06 (work/warp-census); lower it as the field builder's fixes land; a higher count fails the playtest census"
+  "count": 0,
+  "note": "0 since #757: rooms.rs every_warp_of_a_room_shows_its_marker is a hard assert over every room, the unbuilt ones and the indoor side of every outdoor door (its lists must be empty); the D-563 census of 2026-12-06 had counted 78."
 }

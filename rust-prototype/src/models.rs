@@ -1155,6 +1155,8 @@ pub(super) struct RoomArt {
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
     /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
     pub rails: HashMap<String, DeckRail>,
+    /// The scene's own material animation (the deck's sea), by the map's source name: read from the sidecar the room import names in `scene.anim`.
+    pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
     /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
     pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
 }
@@ -1238,6 +1240,9 @@ pub(super) struct RoomPiece {
     /// across the piece (-1 left, +1 right, facing it).
     pub joins: Option<String>,
     pub mirror: Option<Handle<Scene>>,
+    /// The piece's own material animation (row letsgo-animations-built-rooms-and-packs): the sidecar the room import wrote for the tracks of the
+    /// materials that came from its source model (`anim.path` in rooms.json); the mirror image uses the same one. None for a piece with none.
+    pub anim: Option<std::sync::Arc<super::scene_anim::SceneAnimData>>,
     pub react: f32,
     /// RC-11k: one piece over a group's bounding box, with its squeeze (width, depth; height kept).
     pub whole: Option<(f32, f32)>,
@@ -1323,7 +1328,8 @@ impl RoomArt {
         if !map.indoor || rooms::room(map).is_none() {
             return None;
         }
-        let plan = rooms::plan(map);
+        let mut plan = rooms::plan(map);
+        plan.close_undrawn_stairwells(|kind| look.pieces.contains_key(kind));
         // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
         plan.complete().then_some((look, plan))
     }
@@ -1336,9 +1342,28 @@ fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
     };
     Some((v3("lo")?, v3("hi")?))
 }
+/// The sidecar of a cut piece (assets/<anim path>, next to rooms.json's `letsgo/rooms` folder): one that cannot be read or is off the layout is an
+/// error that names the piece (load_rooms stops with it; no piece is drawn still in its place). Tracks the game does not play are listed.
+fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Result<std::sync::Arc<super::scene_anim::SceneAnimData>, String> {
+    let Some(assets) = rooms_json.ancestors().nth(3) else {
+        return Err(format!("piece animation {kind}: {} has no assets folder above it", rooms_json.display()));
+    };
+    let file = assets.join(anim);
+    match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
+        Ok(d) => {
+            for (m, t) in &d.unplayed {
+                info!("piece animation {kind}: {m} {t} moves in the file and is not played");
+            }
+            Ok(std::sync::Arc::new(d))
+        }
+        Err(e) => Err(format!("piece animation {kind}: {}: {e}", file.display())),
+    }
+}
+
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-    let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/rooms/rooms.json");
+    let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
+    let path = assets.join("letsgo/rooms/rooms.json");
     let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
         return RoomArt::default();
     };
@@ -1354,13 +1379,23 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
-            // A scene that stands under too little of its map is not drawn: the stand-in's blocks are (rooms::scene_covers).
-            if let Some(c) = r["scene"]["covers"].as_array().filter(|c| c.len() == 2) {
-                if !firered_native_prototype::rooms::scene_covers(c[0].as_u64().unwrap_or(0), c[1].as_u64().unwrap_or(0)) {
-                    continue;
-                }
+            // A scene whose census leaves a walkable cell without ground is not drawn: the stand-in's blocks are (rooms::scene_stands).
+            let without = r["scene"]["without_ground"].as_u64();
+            if !firered_native_prototype::rooms::scene_stands(without) {
+                bevy::log::warn!("{map}: the scene is not drawn, the stand-in is: its census says walkable cells without ground = {without:?} (0 is needed)");
+                continue;
             }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let Some(anim) = r["scene"]["anim"]["path"].as_str() {
+                // The sidecar the import wrote beside the scene (assets/<anim path>), named in rooms.json: one that cannot be read or is off the
+                // layout stops the game by name (a still sea that looks like a working one is the fault this is not allowed to be).
+                let file = assets.join(anim);
+                let d = std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)).unwrap_or_else(|e| panic!("scene animation {map}: {}: {e}", file.display()));
+                for (m, t) in &d.unplayed {
+                    info!("scene animation {map}: {m} {t} moves in the file and is not played");
+                }
+                out.anims.insert(map.clone(), std::sync::Arc::new(d));
+            }
             if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
@@ -1430,7 +1465,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     return None;
                 }
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, anim: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -1438,6 +1473,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     scene: Some(scene("path")?),
                     joins: p["joins"].as_str().map(String::from),
                     mirror: scene("mirror"),
+                    anim: p["anim"]["path"].as_str().map(|f| read_piece_anim(&path, kind, f).unwrap_or_else(|why| panic!("{map}: {why}; run the import again"))),
                     react: p["react"].as_f64().unwrap_or(0.) as f32,
                     whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
@@ -3969,6 +4005,55 @@ mod tests {
         assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
     }
 
+    /// Silph Co. 2F/4F black hole: a way-down stairs piece the room does not draw (left out by RC-19) leaves no hole: its stairwell cells
+    /// get the room's floor. With the piece drawn, the well stays open. Every built room, through the real plan and `look`.
+    #[test]
+    fn a_stairwell_whose_stairs_piece_is_left_out_keeps_the_rooms_floor() {
+        use super::{RoomArt, RoomLook, RoomPiece};
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let mut wells = 0;
+        let mut seen: Vec<String> = Vec::new();
+        for map in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(map);
+            let down: Vec<&rooms::Piece> = plan.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).collect();
+            if down.is_empty() {
+                continue;
+            }
+            let look_with = |drawn: bool| {
+                let mut art = RoomArt::default();
+                let pieces: HashMap<String, RoomPiece> = if drawn {
+                    down.iter()
+                        .map(|p| (p.kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
+                        .collect()
+                } else {
+                    HashMap::new()
+                };
+                art.rooms.insert(
+                    map.source.clone(),
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() },
+                );
+                art.look(map).expect("a look").1
+            };
+            let (left_out, drawn) = (look_with(false), look_with(true));
+            for p in &down {
+                for c in &p.cells {
+                    assert!(left_out.floor.contains(c), "{} {c:?}: a way-down stairs piece left out leaves the room's floor, not a hole", map.source);
+                    assert!(!plan.floor.contains(c), "{} {c:?}: the plan itself keeps the well open for a drawn piece", map.source);
+                    assert!(!drawn.floor.contains(c), "{} {c:?}: a room that draws its stairs piece keeps the well open", map.source);
+                    wells += 1;
+                }
+            }
+            seen.push(map.source.clone());
+        }
+        for room in ["SilphCo_2F", "SilphCo_4F"] {
+            assert!(seen.iter().any(|s| s == room), "{room} is a built room with a way-down stairs piece: seen {seen:?}");
+        }
+        assert!(wells > 0, "a built room has a stairwell");
+    }
+
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
     /// read draws no block and the arrival fade holds for it (and lifts at its own longest hold); once the asset server says the load
     /// FAILED (`watch_loads`), the block is drawn and nothing waits.
@@ -5242,6 +5327,33 @@ mod foe_hiding_tests {
         }
         assert!(basin.iter().all(|&c| walkable(&world, c)));
         assert!(world.maps.iter().enumerate().all(|(i, m)| m.cells == before[i]));
+    }
+}
+
+#[cfg(test)]
+mod piece_anim_tests {
+    /// A cut piece's sidecar is read from assets/<anim path> (rooms.json lies in assets/letsgo/rooms): its moving screen track is the piece's, a
+    /// file that is off the layout or missing is an error that names the piece.
+    #[test]
+    fn a_piece_reads_its_own_sidecar_and_a_broken_or_missing_one_is_a_named_error() {
+        let dir = std::env::temp_dir().join(format!("fr3d-piece-anim-{}", std::process::id()));
+        let rooms = dir.join("assets").join("letsgo").join("rooms");
+        std::fs::create_dir_all(&rooms).unwrap();
+        std::fs::write(
+            rooms.join("viridiancity_pokemoncenter_1f_pc.anim.json"),
+            r#"{"frames":100,"fps":30,"materials":{"pc02_r025r01_anime":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(rooms.join("broken.anim.json"), "{\"frames\":0}").unwrap();
+        let json = rooms.join("rooms.json");
+        let d = super::read_piece_anim(&json, "PC", "letsgo/rooms/viridiancity_pokemoncenter_1f_pc.anim.json").expect("the piece's sidecar");
+        assert_eq!((d.frames, d.fps), (100, 30));
+        assert_eq!(d.materials["pc02_r025r01_anime"].u.as_ref().unwrap().keys, vec![(0, 0.0), (99, 3.0)]);
+        let broken = super::read_piece_anim(&json, "PC", "letsgo/rooms/broken.anim.json").unwrap_err();
+        assert!(broken.starts_with("piece animation PC: ") && broken.contains("broken.anim.json"), "{broken}");
+        let missing = super::read_piece_anim(&json, "PC", "letsgo/rooms/missing.anim.json").unwrap_err();
+        assert!(missing.starts_with("piece animation PC: ") && missing.contains("missing.anim.json"), "{missing}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

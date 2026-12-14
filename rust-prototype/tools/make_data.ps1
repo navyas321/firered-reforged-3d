@@ -7,9 +7,47 @@
 #                                     the folder "game-data" beside this tree's folder. The hash is taken over the two pinned decomp revisions
 #                                     (fetch-reference.ps1, fetch-modern.ps1) and every tracked file of this tree outside src\ and tests\: any change to a generator makes a new folder. The last output line is FR3D_GAME_DATA=<folder>.
 # The game's build (build.rs) and its tests read FR3D_GAME_DATA; unset, they read rust-prototype\data. ASCII only.
-param([switch]$InPlace, [string]$Store = '')
+#   tools\make_data.ps1 -Preflight   (with or without -InPlace/-Store) the checks of its first seconds, alone: python and Pillow run, every importer script of the steps below and the two
+#                                     fetch scripts are there, a reference checkout that is already there has no changes, the tree is in a git repository (the hash is taken over its tracked files). Fetches,
+#                                     imports and writes nothing. 'preflight ok: <what was checked>' and exit 0, or 'FAIL: <the first miss>' and exit 3.
+param([switch]$InPlace, [string]$Store = '', [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
 $proto = Split-Path $PSScriptRoot -Parent
+$steps = 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille'
+
+if ($Preflight) {
+    # Windows PowerShell 5.1 turns a native command's stderr into a thrown error under 'Stop': here a failed command is a miss to name, not a throw.
+    $ErrorActionPreference = 'Continue'
+    $miss = @()
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $miss += 'python is not on the PATH' }
+    else {
+        $null = & python -I -c 'import PIL' 2>&1
+        if ($LASTEXITCODE -ne 0) { $miss += 'python has no Pillow (import PIL fails)' }
+    }
+    foreach ($f in @($steps | ForEach-Object { "tools\import_$_.py" }) + 'tools\check_battle_source.py', 'tools\import_modern.py', 'tools\fetch-reference.ps1', 'tools\fetch-modern.ps1') {
+        if (-not (Test-Path -LiteralPath (Join-Path $proto $f) -PathType Leaf)) { $miss += "$f is not in $proto" }
+    }
+    foreach ($r in 'pokefirered', 'pokemon-showdown') {
+        $dir = Join-Path $proto "reference\$r"
+        if (Test-Path -LiteralPath $dir) {
+            $dirty = @(& git -C $dir status --porcelain 2>&1)
+            if ($LASTEXITCODE -ne 0) { $miss += "reference\$r is not a git checkout ($($dirty[0]))" }
+            elseif ($dirty.Count) { $miss += "reference\$r has $($dirty.Count) changed or untracked paths (first: $($dirty[0])): the data would not be what GitHub makes" }
+        }
+    }
+    if (-not $InPlace) {
+        $null = & git -C $proto rev-parse --show-toplevel 2>&1
+        if ($LASTEXITCODE -ne 0) { $miss += "$proto is not in a git repository (the data's hash is taken over its tracked files)" }
+    }
+    if ($miss.Count) {
+        Write-Host "FAIL: $($miss[0])"
+        $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
+        exit 3
+    }
+    Write-Host "preflight ok: python and Pillow, the $($steps.Count) importer scripts and check_battle_source.py and import_modern.py, the two fetch scripts, the reference checkouts there have no changes$(if (-not $InPlace) { ', the tree is in a git repository' })"
+    exit 0
+}
 
 # The pinned reference checkouts (pret/pokefirered, Showdown) of a tree: cloned when missing, checked out at the pins its fetch scripts name.
 function Invoke-Fetch([string]$root) {
@@ -27,7 +65,7 @@ function Invoke-Make([string]$root, [switch]$Fetched) {
             $dirty = @(git -C (Join-Path $root "reference\$r") status --porcelain)
             if ($dirty.Count) { throw "reference\$r has $($dirty.Count) changed or untracked paths (first: $($dirty[0])); the data would not be what GitHub makes" }
         }
-        foreach ($step in 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille') {
+        foreach ($step in $steps) {
             python "tools/import_$step.py"
             if ($LASTEXITCODE) { throw "import_$step failed" }
         }

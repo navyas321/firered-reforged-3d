@@ -323,9 +323,14 @@ mod tests {
         g.position = Cell(8, 16);
         keep(&mut g, &w, &d, &state, &|_| true);
         assert_eq!(g.surf, None, "on land he is not");
-        // Route 19's spawn, as the tour places him (Game::new on the map stands him at its spawn, with its elevation).
+        // A cell of Route 19's sea (the map's spawn is a computed cell, D-1026, not necessarily water), with its elevation.
         let mut g = Game::new(&w, "route19");
-        assert!(crate::surfable_behavior(w.map("route19").behavior(g.position)), "Route 19's spawn is sea");
+        let m = w.map("route19");
+        g.position = (0..m.tiles.len() as i32)
+            .flat_map(|z| (0..m.tiles[0].len() as i32).map(move |x| Cell(x, z)))
+            .find(|c| crate::surfable_behavior(m.behavior(*c)))
+            .expect("Route 19 has sea");
+        g.update_elevation(&w);
         keep(&mut g, &w, &d, &state, &|_| true);
         assert!(g.surf.is_some_and(|s| s.is_lent() && s.species == d.ids["SPECIES_LAPRAS"]), "he arrives on Route 19's sea surfing: {:?}", g.surf);
     }

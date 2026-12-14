@@ -80,8 +80,8 @@ fn legs(area: &str) -> &'static [&'static str] {
 
 /// The play test's result as published in the repo (rust-prototype/playtest-results.json, written by tools/playtest.ps1
 /// -Publish): each leg's and check's state (reached, bug, owes, not-run), by id. Its rows must be the route's legs and checks
-/// as they are now (rust-prototype/playtest-route.json), and a leg reached on proofs the route no longer asks for (proofs
-/// added or changed after the run) is "stale", not reached: the file cannot speak for a route it was not run on.
+/// as they are now (rust-prototype/playtest-route.json). A leg reached stays reached (D-1033: a leg proven once stays proven): where the route's
+/// proofs for it changed after the run, the row's own `proof_older_than` field says so, and its state is not touched.
 fn play_test() -> HashMap<String, String> {
     let read = |name: &str| -> serde_json::Value {
         let text = std::fs::read_to_string(root().join(name)).unwrap_or_else(|e| panic!("rust-prototype/{name}: {e}"));
@@ -95,13 +95,12 @@ fn play_test() -> HashMap<String, String> {
     let want: Vec<&str> = legs.iter().chain(checks).map(|r| r["id"].as_str().expect("a route row's id")).collect();
     let have: Vec<&str> = rows.iter().map(|r| r["id"].as_str().expect("a row's id")).collect();
     assert_eq!(have, want, "playtest-results.json's rows are not playtest-route.json's legs and checks (tools/playtest.ps1 -Publish)");
-    let proofs: HashMap<&str, &serde_json::Value> = legs.iter().map(|l| (l["id"].as_str().expect("a leg's id"), &l["proofs"])).collect();
     rows.iter()
         .map(|r| {
             let id = r["id"].as_str().expect("a row's id");
             let state = r["state"].as_str().expect("a row's state");
-            let stale = state == "reached" && r["kind"] == "leg" && proofs.get(id) != Some(&&r["proofs"]);
-            (id.to_string(), if stale { "stale".to_string() } else { state.to_string() })
+            // D-1033: a proof change never rewrites the result: a reached leg is reached (`proof_older_than`, where the table has it, says its proofs are older than a named change).
+            (id.to_string(), state.to_string())
         })
         .collect()
 }

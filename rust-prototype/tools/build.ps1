@@ -5,6 +5,8 @@
 # -NoTests: run no test (D-868 and the line's own pushes: the game is built, or with -TestsOnly the tests are only compiled for the build cache).
 # -NoLibTests: the library's tests (cargo test --lib) are not run: the change is only in modules that the game's own program declares (D-1060, what_changed.py `libtests`).
 param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck, [switch]$NoLibTests)
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
