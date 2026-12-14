@@ -868,7 +868,9 @@ mod tests {
             assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
         }
         assert!(!k13.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead cannot learn CUT, the table says so");
-        assert!(k13.state.bag.has(data, data.ids["ITEM_MAX_REPEL"], 99), "the bag holds MAX REPELs");
+        let repels = data.ids["ITEM_MAX_REPEL"];
+        let held: u32 = k13.state.bag.pockets[data.pocket(repels).expect("MAX REPEL has a pocket")].iter().filter(|slot| slot.item == repels).map(|slot| u32::from(slot.quantity)).sum();
+        assert_eq!(held, 99, "the bag holds exactly 99 MAX REPELs");
         assert_eq!((k13.state.rules().text_speed(), k13.state.rules().battle_scenes()), (2, 2), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
         assert_eq!(marker["team"].as_str(), Some("fast"));
@@ -895,34 +897,31 @@ mod tests {
         assert!(e.contains("`fast` only"), "{e}");
     }
 
-    /// D-1029: the route file is read: every HM item any leg gives has a species among the fast team's lead and members that the game's own TM/HM
-    /// table lets learn it, so no leg's made start stops for want of a carrier.
+    /// D-1029: the state maker is run with `--team fast` for each of the route's four seeds; each made state holds, for every HM its bag holds,
+    /// a party member that carries that move, so no leg's made start stops for
+    /// want of a carrier.
     #[test]
-    fn every_hm_the_route_gives_has_a_species_of_the_fast_team_that_can_learn_it() {
+    fn every_seed_made_with_the_fast_team_has_a_carrier_for_each_hm_its_bag_holds() {
         let (world, intro) = (world(), intro());
         let dir = folder("fast-hms");
-        let out = dir.join("k13.json");
-        make("new", &route_spec("K13"), &out, None, None, Some("fast"), &world, &intro).unwrap();
-        let mut game = Game::new(&world, "pallet");
-        let session = Session::open(out, true, &mut game, &world);
-        assert!(session.error.is_empty(), "{}", session.error);
-        let data = &session.data;
-        let route: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap()).unwrap();
-        let mut species = vec![route["fast"]["lead"].as_str().unwrap().to_string()];
-        species.extend(route["fast"]["members"].as_array().unwrap().iter().map(|m| m["species"].as_str().unwrap().to_string()));
-        let mut given = std::collections::BTreeSet::new();
-        for leg in route["legs"].as_array().unwrap() {
-            for item in leg["makes"]["items"].as_array().unwrap() {
-                let name = item["item"].as_str().unwrap();
-                if name.starts_with("ITEM_HM") {
-                    given.insert(name.to_string());
+        for seed in ["K13", "S01", "P01", "P09"] {
+            let out = dir.join(format!("{seed}.json"));
+            make("new", &route_spec(seed), &out, None, None, Some("fast"), &world, &intro).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out, true, &mut game, &world);
+            assert!(session.error.is_empty(), "{seed}: {}", session.error);
+            let data = &session.data;
+            let mut held_hms = 0;
+            let mut item = data.ids["ITEM_HM01"];
+            while let Some(mv) = data.tm_hm_move(item) {
+                if session.state.bag.has(data, item, 1) {
+                    held_hms += 1;
+                    assert!(session.state.party.iter().any(|m| m.moves.contains(&mv)), "{seed}: the bag holds the HM for move {mv} and no party member carries it");
                 }
+                item += 1;
             }
-        }
-        assert!(!given.is_empty(), "the route gives HMs");
-        for hm in &given {
-            let machine = usize::from(data.ids[hm.as_str()] - data.ids["ITEM_TM01"]);
-            assert!(species.iter().any(|s| data.can_learn_tmhm(data.ids[s.as_str()], machine)), "{hm}: no species of the fast team can learn it");
+            assert!(held_hms > 0, "{seed}: the bag holds HMs");
+            assert!(session.state.party.len() <= PARTY_SLOTS, "{seed}: {} members", session.state.party.len());
         }
     }
 

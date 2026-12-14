@@ -517,12 +517,9 @@ struct Cans {
 }
 
 #[derive(Default)]
-struct RepelUse {
-    wait: u32,
+pub(super) struct RepelUse {
     /// The bag is being worked for a REPEL (until its menus are shut again).
     going: bool,
-    /// The ITEMS pocket did not list the MAX REPEL the state holds: said once, the menus are shut and the act is not tried again.
-    lost: bool,
 }
 
 #[derive(Default)]
@@ -1385,7 +1382,7 @@ pub(super) fn drive(
     }
     // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
     // effect wears off the game says so and the next frame uses another).
-    if !matches!(act, Act::Teach) && !s.world.map(&at.map).indoor && repel(sm, &session, &menu, &bag, &team, &mut keys) {
+    if !matches!(act, Act::Teach) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
     match act {
@@ -1928,78 +1925,65 @@ fn repel_active(session: &persistence::Session) -> bool {
     session.state.events.var_get(VAR_REPEL_STEP_COUNT).unwrap_or_else(|e| panic!("VAR_REPEL_STEP_COUNT (0x4020) cannot be read: {e}")) != 0
 }
 
-/// Uses a MAX REPEL through the bag when none is active and the bag holds one (D-1029). True while it holds the frame (its keys, its waits, the menus
-/// it opened still to be shut); false when there is nothing to do.
-fn repel(
-    sm: &mut StorySmoke,
+/// Uses a MAX REPEL through the bag when none is active and the bag holds one (D-1029). True while it holds the frame (its keys, the menus it
+/// opened still to be shut); false when there is nothing to do. Each frame it reads the screens as they are and presses the one key that
+/// goes on from there (the keys are released every frame): no count of frames stands in for a screen. A screen the BAG should not be on, an
+/// item the ITEMS pocket does not list, or a USE that leaves no REPEL working stops the run with a named error.
+pub(super) fn repel(
+    state: &mut RepelUse,
     session: &persistence::Session,
     menu: &super::start_menu::StartMenu,
     bag: &super::bag_screen::BagScreen,
     team: &super::team_screen::Team,
     keys: &mut ButtonInput<KeyCode>,
 ) -> bool {
-    if sm.repel.wait > 0 {
-        sm.repel.wait -= 1;
-        return true;
-    }
     let shut = !menu.open && !bag.open && !team.open;
-    if !sm.repel.going {
-        if sm.repel.lost || repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
+    if !state.going {
+        if repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
             return false;
         }
-        sm.repel.going = true;
+        state.going = true;
     }
-    if sm.repel.lost || repel_active(session) {
+    if repel_active(session) {
         // Used: B leaves the line, the list, the pocket and the menu in turn.
         if shut {
-            sm.repel.going = false;
+            state.going = false;
             return false;
         }
         keys.press(KeyCode::Escape);
-        sm.repel.wait = 14;
         return true;
     }
     if bag.open {
+        if let super::bag_screen::Mode::Message(line) = &bag.mode {
+            panic!("using MAX REPEL: USE in the BAG said {line:?} and VAR_REPEL_STEP_COUNT is still 0");
+        }
         // The ITEMS pocket (0); the pockets turn with E.
         if bag.pocket != 0 {
             keys.press(KeyCode::KeyE);
-            sm.repel.wait = 8;
-        } else {
-            let want = session.data.ids.get("ITEM_MAX_REPEL").and_then(|id| super::bag_screen::items(session, 0).iter().position(|(item, _)| item == id));
-            match want {
-                Some(w) if bag.cursors[0] < w => {
-                    keys.press(KeyCode::ArrowDown);
-                    sm.repel.wait = 6;
-                }
-                Some(w) if bag.cursors[0] > w => {
-                    keys.press(KeyCode::ArrowUp);
-                    sm.repel.wait = 6;
-                }
-                None => {
-                    sm.repel.lost = true;
-                    sm.note("using MAX REPEL: the ITEMS pocket does not list it".to_string());
-                    keys.press(KeyCode::Escape);
-                    sm.repel.wait = 14;
-                }
-                // A on the item opens its choices, A on USE uses it.
-                Some(_) => {
-                    keys.press(KeyCode::Space);
-                    sm.repel.wait = 14;
-                }
-            }
+            return true;
+        }
+        let id = *session.data.ids.get("ITEM_MAX_REPEL").unwrap_or_else(|| panic!("using MAX REPEL: the game's data has no ITEM_MAX_REPEL"));
+        let want = super::bag_screen::items(session, 0)
+            .iter()
+            .position(|(item, _)| *item == id)
+            .unwrap_or_else(|| panic!("using MAX REPEL: the state holds one but the ITEMS pocket does not list it"));
+        match &bag.mode {
+            // A on the item opens its choices (USE first), A on USE uses it.
+            super::bag_screen::Mode::Actions(_) => keys.press(KeyCode::Space),
+            super::bag_screen::Mode::List if bag.cursors[0] < want => keys.press(KeyCode::ArrowDown),
+            super::bag_screen::Mode::List if bag.cursors[0] > want => keys.press(KeyCode::ArrowUp),
+            super::bag_screen::Mode::List => keys.press(KeyCode::Space),
+            other => panic!("using MAX REPEL: the BAG is on {other:?}, which the act never opens"),
         }
     } else if menu.open {
         let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
         if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::Bag) {
             keys.press(KeyCode::Space);
-            sm.repel.wait = 20;
         } else {
             keys.press(KeyCode::ArrowDown);
-            sm.repel.wait = 8;
         }
     } else {
         keys.press(KeyCode::Enter);
-        sm.repel.wait = 20;
     }
     true
 }
