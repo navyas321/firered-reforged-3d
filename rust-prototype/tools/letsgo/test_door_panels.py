@@ -438,6 +438,35 @@ def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
         raises(lambda: field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', door_fm(normal=[tile]), log=lambda *a: None), 'doorway frame')
 
 
+def test_a_map_with_no_panel_keeps_its_manifest_entry_byte_for_byte():
+    """A map where FireRed draws no door at any paired doorway gets no door scene and no fit.door_panels: its entry (and so the whole manifest
+    file) is what it was without the door work, so Setup's update need not remake it (door_report_kept). A map with panels gets both; a map
+    whose door step failed keeps the reason."""
+    import json
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+
+    class Models(FakeModels):
+        def get(self, area, name, root):
+            return rec
+
+    fx, fz = field.world_fit.door_face(rec['doors'][1])
+    tile = (3, 4)
+    move = [round(w - a, 3) for a, w in zip((fx, fz), field.world_fit.tile_face(tile, 'down'))]
+    with tempfile.TemporaryDirectory() as out:
+        path = os.path.join(out, 'scenery.json')
+        json.dump({'route1': dict(scenes=[dict(path='letsgo/route1_0.glb')], fit=dict(doors=[dict(tile=list(tile), opening='down', move=move)]))}, open(path, 'w'), indent=1)
+        before = open(path, 'rb').read()
+        with merging({}):
+            # the entry's cell is a cave door: an entrance FireRed draws open
+            field.add_door_panels(out, 'route1', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', door_fm(cave=[tile]), log=lambda *a: None)
+        assert open(path, 'rb').read() == before, 'no door: the manifest file is not written again'
+        assert not os.path.exists(os.path.join(out, 'route1_doors.glb'))
+    assert field.door_report_kept(None, dict(paired=0, doors=[])) is False
+    assert field.door_report_kept(dict(path='letsgo/x_doors.glb'), dict(paired=1)) is True
+    assert field.door_report_kept(None, dict(failed='DoorPanelError: why')) is True
+
+
 def test_a_map_whose_manifest_already_holds_a_door_scene_stops_the_import_by_name():
     import json
     import tempfile
@@ -497,18 +526,19 @@ if __name__ == '__main__':
 
 def test_each_panel_at_a_door_firered_animates_has_its_record_hinged_or_sliding_with_its_cell_facing_box_and_node():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
-    # Pallet's three doors on cells (3, 4), (5, 4), (7, 4): a hinged door (the general door metatile), a sliding door (the sliding single door
-    # metatile) and a door whose cell's metatile is in neither list of the door table
+    # Pallet's three doorways on cells (3, 4), (5, 4), (7, 4): a hinged door (the general door metatile), a sliding door (the sliding single door
+    # metatile) and an entrance FireRed draws open (a cave door with a metatile of the table: no door, so no panel)
     cells = [(3, 4), (5, 4), (7, 4)]
-    fm = door_fm(normal=[cells[0]], sliding=[cells[1]])
+    fm = door_fm(normal=[cells[0]], sliding=[cells[1]], cave=[cells[2]])
     log, seen = [], {}
     with merging(seen):
         import tempfile
         with tempfile.TemporaryDirectory() as out:
             jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, (cells[i],)) for i, d in enumerate(rec['doors'])]
             _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, fm)
-    assert rep['paired'] == 3 and rep['not_animated'] == [[7, 4]]
-    # door01's file holds the first two points (nodes 1 and 3 of the merged scene), door02's the third (node 5)
+    assert rep['paired'] == 2 and rep['not_animated'] == [] and rep['no_firered_door'] == [['town001_00', [[7, 4]]]]
+    # door01's file holds the two points (nodes 1 and 3 of the merged scene); door02's doorway is left open, its model is not merged in
+    assert [(f, len(points)) for f, points in seen['sources']] == [('town001_door01.glb', 2)], seen
     assert rep['doors'] == [
         dict(cells=[[3, 4]], facing=[0, 1], sliding=False, node=1, root=0, box=dict(lo=[24.88, 0.5, 25.9], hi=[25.88, 2.5, 26.0])),
         dict(cells=[[5, 4]], facing=[0, 1], sliding=True, node=3, root=1, box=dict(lo=[32.86, 0.5, 25.9], hi=[33.86, 2.5, 26.0])),
@@ -607,8 +637,10 @@ def test_a_gate_with_no_door_cell_has_no_record_and_a_sliding_and_a_normal_door_
     job = (rec, rec['doors'][0], (10.0, 20.0, 0.01), 0.5, None, ((3, 4), (4, 4)))
     with merging({}):
         with tempfile.TemporaryDirectory() as out:
-            _, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm())
-            assert rep['doors'] == [] and rep['not_animated'] == [[3, 4], [4, 4]]
+            scene, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm())
+            # no cell of the entry is a door FireRed draws: no panel at all (the doorway stays open), no record
+            assert scene is None and rep['paired'] == 0 and rep['doors'] == [] and rep['not_animated'] == []
+            assert rep['no_firered_door'] == [['town001_00', [[3, 4], [4, 4]]]]
             with pytest.raises(dp.DoorPanelError, match='town: an entry with no warp cell'):
                 dp.entry_door_sound(door_fm(), [])
             with pytest.raises(dp.DoorPanelError, match=r'town: the warp cells of one entry are a sliding and a normal door.*\[3, 4\], .normal.*\[4, 4\], .sliding'):

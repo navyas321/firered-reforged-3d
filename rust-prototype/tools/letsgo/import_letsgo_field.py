@@ -2316,11 +2316,13 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy) or why it is not drawn (`why`), and the
     entry's tiles the door opens (its `cells`, every warp cell of the entry, whole cells, none averaged or rounded). `fm` is the map's world data.
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
-    the buildings left without a panel, and `doors`: one record per panel drawn at a door FireRed animates (door_panels.door_sound: the metatile
-    at its cell is in the door table of field_door.c): its `cells` (the warp cells of its entry at which FireRed animates the door, none averaged or rounded: a gate's two cells are one record, the
-    panel one node; a cell that is no door metatile is in `not_animated`), the `facing` step out of it, its `box` (`lo`, `hi`: the panel's box on the
-    map, x, height, z in cells), `sliding` (DOOR_SOUND_SLIDING) or hinged, its `node` (the glTF node number in the scene's file that
-    holds the panel: glb_merge.merge) and its `root` (its place among the scene's top nodes, the order a loader makes them in). A door whose metatile the table does not name is listed in `not_animated`: FireRed shows it no animation.)"""
+    the buildings left without a panel, `no_firered_door`: the entries whose Let's Go door pairs but where FireRed draws no door (no cell of
+    the entry is a door FireRed animates: a cave door, an arrow warp), which get no panel, and `doors`: one record per panel, each at a door
+    FireRed animates (door_panels.door_sound: MB_WARP_DOOR and a metatile of the door table of field_door.c): its `cells` (the warp cells of its
+    entry at which FireRed animates the door, none averaged or rounded: a gate's two cells are one record, the panel one node; a cell of it that
+    is no door is in `not_animated`), the `facing` step out of it, its `box` (`lo`, `hi`: the panel's box on the map, x, height, z in cells),
+    `sliding` (DOOR_SOUND_SLIDING) or hinged, its `node` (the glTF node number in the scene's file that holds the panel: glb_merge.merge) and
+    its `root` (its place among the scene's top nodes, the order a loader makes them in).)"""
     by_rec = {}
     drawn_at = set()
     for job in jobs:
@@ -2331,7 +2333,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
     sources = {}
     records = {}      # the door record of each point of `sources`, in the same order
-    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[])
+    rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[], no_firered_door=[])
     for rec, items in by_rec.values():
         insts = models.door_instances_of_model(rec['name'])
         centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
@@ -2351,23 +2353,28 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             if fi not in by_frame:
                 continue
             inst = insts[by_frame[fi]]
+            # FireRed first: a panel only where FireRed draws a door, which is where it animates one (MB_WARP_DOOR with a metatile of its door
+            # table: door_panels.door_sound; every warp door of the world data has one). An entrance FireRed draws open (a cave door such as
+            # Cerulean's bike shop or Route 2's gates, an arrow warp such as a back door) gets no closed panel: Let's Go's doorway stays open,
+            # as FireRed's, and he never walks through a shut door.
+            sound, animated, still = door_panels.entry_door_sound(fm, cells)
+            if sound is None:
+                rep['no_firered_door'].append([rec['name'], [list(c) for c in cells]])
+                continue
+            rep['not_animated'] += [list(c) for c in still]
             door_panels.check_rotation(inst)
             sk = groot[2]
             dm = models.door_model(mid, inst['model'])
             point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale']))
             sources.setdefault(dm['file'], []).append(point)
             rep['paired'] += 1
-            sound, animated, still = door_panels.entry_door_sound(fm, cells)
-            rep['not_animated'] += [list(c) for c in still]
-            if sound is None:
-                records.setdefault(dm['file'], []).append(None)
-                continue
             lo, hi = [[round(p + sc * dm['unit'] * b, 3) for p, sc, b in zip(point[:3], point[3], bound)] for bound in dm['bounds']]
             records.setdefault(dm['file'], []).append(dict(cells=[list(c) for c in animated], facing=list(door_panels.OUT_STEP[d['opening']]), sliding=sound == 'sliding',
                                                            box=dict(lo=lo, hi=hi)))
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
-        f"{len(rep['instances_without'])} door instance(s) with no frame, {len(rep['not_drawn'])} not drawn")
+        f"{len(rep['instances_without'])} door instance(s) with no frame, {len(rep['not_drawn'])} not drawn, "
+        f"{len(rep['no_firered_door'])} left open (FireRed draws no door there)")
     if not sources:
         if os.path.exists(path):
             os.remove(path)
@@ -2376,8 +2383,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     root = 0      # the scene lists the panels' nodes in the order merge made them: a panel's place in that list is its `root`
     for (file, _), nodes in zip(sorted(sources.items()), nodes_of):
         for record, node in zip(records[file], nodes):
-            if record is not None:
-                rep['doors'].append(dict(record, node=node, root=root))
+            rep['doors'].append(dict(record, node=node, root=root))
             root += 1
     rep['doors'].sort(key=lambda r: r['cells'])
     return dict(path='letsgo/%s' % os.path.basename(path), source="placement.gfpak door instances on the buildings' doorways (find-building-doors-black-holes)",
