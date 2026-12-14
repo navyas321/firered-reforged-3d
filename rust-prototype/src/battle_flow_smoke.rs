@@ -921,7 +921,7 @@ pub(super) fn drive(
                 let _ = state.enable_national_pokedex();
                 state.day_time = if case == Case::Espeon { 12 * 3600 } else { 0 };
                 if let Ok(mut eevee) = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_EEVEE"], 20, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id) {
-                    eevee.friendship = 220;
+                    eevee.set_friendship(220);
                     if let Some(info) = data.species.get(&eevee.species) {
                         eevee.experience = data.experience[info.growth][21] - 1;
                     }

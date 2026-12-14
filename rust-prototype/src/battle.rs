@@ -7369,20 +7369,23 @@ pub(crate) mod tests {
         assert!(later.log.is_empty() && first.log.is_empty(), "a matchup says nothing of its own: {:?} {:?}", later.log, first.log);
         // Played to the end: the first battle's HP bar prompt (engine.rs healthbarupdate: FireRed's gText_InflictingDamageIsKey, written when the
         // foe's HP bar first moves in a first battle) is the engine's one OAK text; a later battle has none of it.
-        for b in [&mut later, &mut first] {
+        // The log holds one turn's lines (play starts each turn's anew): every turn's are kept here.
+        let mut logs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        for (b, all) in [&mut later, &mut first].into_iter().zip(logs.iter_mut()) {
             for _ in 0..200 {
                 if b.winner.is_some() {
                     break;
                 }
                 b.play(&data, 0).unwrap();
+                all.extend(b.log.iter().cloned());
             }
-            assert!(b.winner.is_some(), "the battle ended: {:?}", b.log);
+            assert!(b.winner.is_some(), "the battle ended: {:?}", all);
         }
         let lesson = crate::engine::string_pages("gText_InflictingDamageIsKey", "");
         assert!(!lesson.is_empty());
-        let said = |b: &Battle| b.log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
-        assert_eq!(said(&later), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", later.log);
-        assert_eq!(said(&first), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", first.log);
+        let said = |log: &[String]| log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
+        assert_eq!(said(&logs[0]), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", logs[0]);
+        assert_eq!(said(&logs[1]), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", logs[1]);
     }
 
     /// A kind of the released data by name, at a level, with these moves.
