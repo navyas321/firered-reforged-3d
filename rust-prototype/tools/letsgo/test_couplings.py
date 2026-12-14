@@ -108,7 +108,7 @@ class FakeModels:
         self.asked.append((area, name, root))
         return self.cache.setdefault((area, name, root), dict(area=area, name=name, root=root))
 
-    def aparts(self, rec):
+    def aparts(self, rec, trees=True):
         return [dict(p) for p in self.parts_of[rec['name']]]
 
 

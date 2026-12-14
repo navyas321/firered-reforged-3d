@@ -883,10 +883,15 @@ pub(super) fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
         .map_or(KeyCode::ArrowUp, |(k, _, _)| k)
 }
 
-const PRESSED: [KeyCode; 13] = [
+/// Every key the smoke presses, each released at the start of the next frame: `keys.press` of a key that is still held is not a new press (the
+/// game reads `just_pressed`), so a key missing here is pressed once and never again (Digit7, the BAG of a battle, was: K05 stood at the Cerulean
+/// rival's move menu for good, BUG-683c34d0). A test (`every_key_the_smoke_presses_is_released_each_frame`) reads the story smoke's own code.
+const PRESSED: [KeyCode; 15] = [
     KeyCode::Space, KeyCode::Enter, KeyCode::Escape, KeyCode::ArrowUp, KeyCode::ArrowDown, KeyCode::ArrowLeft, KeyCode::ArrowRight,
-    KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6,
+    KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6, KeyCode::Digit7, KeyCode::KeyE,
 ];
+/// The one key the walker holds on purpose: SHIFT is pressed with every step it takes and stays down (the player runs where the map lets him).
+const HELD: [KeyCode; 1] = [KeyCode::ShiftLeft];
 
 /// Plays the story (PreUpdate, after the controller translation, before the screens read the keys).
 #[allow(clippy::too_many_arguments)]
@@ -914,7 +919,6 @@ pub(super) fn drive(
     for k in PRESSED {
         keys.release(k);
     }
-    keys.release(KeyCode::KeyE);
     if sm.done {
         return;
     }
@@ -2393,6 +2397,42 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// Every key the story smoke can press is released each frame (`PRESSED`) or is the one it holds on purpose (`HELD`): the keys are read from the
+    /// smoke's own code, the files that drive it (story_smoke*.rs, story_buy.rs, story_heal.rs, and `smoke_key` of welcome_screen.rs), so a key added
+    /// to the bot and left out of the release list fails here by name (Digit7 was: a key still held is never a new press, BUG-683c34d0).
+    #[test]
+    fn every_key_the_smoke_presses_is_released_each_frame() {
+        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut texts: Vec<(String, String)> = Vec::new();
+        for e in std::fs::read_dir(&src).unwrap() {
+            let name = e.unwrap().file_name().to_string_lossy().to_string();
+            if name.starts_with("story_smoke") || name == "story_buy.rs" || name == "story_heal.rs" {
+                let whole = std::fs::read_to_string(src.join(&name)).unwrap().replace("\r\n", "\n");
+                let code = whole.split("\n#[cfg(test)]\nmod tests").next().unwrap().to_string();
+                texts.push((name, code));
+            }
+        }
+        let welcome = std::fs::read_to_string(src.join("welcome_screen.rs")).unwrap().replace("\r\n", "\n");
+        let from = welcome.find("fn smoke_key(").expect("welcome_screen.rs has no smoke_key");
+        let body = &welcome[from..];
+        texts.push(("welcome_screen.rs smoke_key".to_string(), body[..body.find("\n}\n").expect("smoke_key has no end")].to_string()));
+        assert!(texts.len() >= 3, "the smoke's files were not found in {}", src.display());
+        let allowed: Vec<String> = PRESSED.iter().chain(HELD.iter()).map(|k| format!("{k:?}")).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for (name, code) in &texts {
+            for part in code.split("KeyCode::").skip(1) {
+                let key: String = part.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+                if !key.is_empty() {
+                    seen.insert((key.clone(), name.clone()));
+                    assert!(allowed.contains(&key), "{name} presses KeyCode::{key}, which is not in PRESSED (released every frame) or HELD: a key still held is never a new press");
+                }
+            }
+        }
+        // The files read are the bot's: its BAG key of a battle is among the keys found.
+        assert!(seen.iter().any(|(k, n)| k == "Digit7" && n == "story_smoke.rs"), "the smoke's code no longer presses Digit7: the test reads the wrong files");
+        assert!(PRESSED.contains(&KeyCode::Digit7) && PRESSED.contains(&KeyCode::KeyE));
+    }
+
     /// D-1029: the training goal is met AT its level and above it (a given MEWTWO at 100 trains no more), not only on equality; below it the smoke trains.
     #[test]
     fn the_training_goal_is_met_at_or_above_its_level() {
