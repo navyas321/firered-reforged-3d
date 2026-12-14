@@ -3718,6 +3718,172 @@ def with_dependents(names, order, maps):
     return [m for m in order if m in chosen] + [m for m in names if m not in order]
 
 
+# R1, pinned: what the import of a map reads of a map it depends on (`neighbours_of`, made before it), all of it and nothing else. field_parts
+# seeds a part with two files of each such map; traced through import_map, its process reads of them:
+#   <map>_height.json, held in `made`, only for the maps it is CONNECTED to (edge_level, soften_edges, neighbour_ground_squares; the other
+#     maps in `made` are never looked up):
+#     'res' and the grid's shape: where every sample stands;
+#     'grid': only the samples terrain.sample takes at the shared edge: edge_level's just inside the outer side of each of the neighbour's
+#       edge cells beside it, soften_edges' at each such cell's middle. Both points lie in that edge cell, so their bilinear samples lie in
+#       the cell's own samples and one more on each side (`edge_band`; test_field_cascade.py records the reads of every connection of
+#       world.json against it);
+#     'holes': all of it (neighbour_ground_squares reads every cell of the neighbour), its absence too.
+#   <map>_kept.json, through read_kept, only for its fill_sources: the whole file, and whether there is one.
+# No other key of the height file (fill, cover, trees, ponds, buildings ...), and no scene, wall or scenery.json entry of the map, is read.
+HEIGHT_READS = ('res', 'grid', 'holes')
+
+
+def edge_band(reader, nb, conn, maps, res, shape):
+    """The samples (row, column) of `nb`'s height grid (`res` samples a cell, `shape` its rows and columns) that the import of `reader` may
+    read along its connection `conn` to it (R1, pinned above): every sample of each of `nb`'s edge cells beside `reader` and one more on each
+    side, clamped to the grid as terrain.sample clamps."""
+    rows, cols = shape
+    band = set()
+    for _, (bx, bz), _ in world_fit.shared_edge(maps[reader], maps[nb], conn):
+        for j in range(bz * res - 1, (bz + 1) * res + 1):
+            for i in range(bx * res - 1, (bx + 1) * res + 1):
+                band.add((min(max(j, 0), rows - 1), min(max(i, 0), cols - 1)))
+    return band
+
+
+def reads_of(reader, nb, maps):
+    """Which files of `nb` the import of `reader` reads (R1, pinned above): 'height' when they are connected, 'kept' when `nb` is one of its
+    fill sources."""
+    return ((('height',) if any(c['map'] == nb for c in maps[reader]['connections']) else ())
+            + (('kept',) if nb in fill_sources(reader, maps) else ()))
+
+
+def height_view(reader, nb, maps, heights):
+    """All that the import of `reader` reads of `nb`'s height file (`heights`, parsed; None when there is none): its res, its grid's shape, the
+    samples of `edge_band` along every connection between them (each with its place) and its holes."""
+    if heights is None:
+        return None
+    grid, res = heights['grid'], heights['res']
+    shape = (len(grid), len(grid[0]) if grid else 0)
+    band = set()
+    for c in maps[reader]['connections']:
+        if c['map'] == nb:
+            band |= edge_band(reader, nb, c, maps, res, shape)
+    return dict(res=res, shape=shape, grid=[(j, i, grid[j][i]) for j, i in sorted(band)], holes=heights.get('holes'))
+
+
+def read_json_or_none(path):
+    return json.load(open(path, encoding='utf-8')) if os.path.exists(path) else None
+
+
+class Cascade:
+    """An update's readers, made only when what they read changed (speed review 0.20.3, opportunity 2; the owner's OK, 12-14).
+
+    with_dependents adds every map that reads a file of a map the update makes (`readers`). Each is made only when what it reads (R1, pinned
+    above) of a map made again in this run differs from what the folder held before the run; a map that is named is always made. So:
+    `keep_before` copies the height and kept files of every map of the run (and of the released maps, when the released importer runs) as
+    the folder holds them, before anything is cleared or made; `hold` moves the readers' files out of `out`, as a run that makes them
+    clears them, so no part sees them before their turn; `keep`, asked by run_parts (or the one-process loop) when every map a reader reads
+    of is done, puts its files back (and writes its walls, as for every map a run does not make) or drops them for its part to make anew.
+    A reader made again is a map made again for its own readers, which are asked in turn.
+    The wet rules (wet_rules.apply, after every part) raise cells of a map's height file after its readers have read it: a map whose
+    entry before the run names `<map>_wet.glb` had cells raised, so the file the folder holds is not what its readers read, and they are
+    made again."""
+
+    def __init__(self, out, work, maps, named, readers, order, walls=False, log=print):
+        self.out, self.maps, self.log, self.walls = out, maps, log, walls
+        self.named, self.readers = list(named), list(readers)
+        self.before = os.path.join(work, 'cascade-before')
+        self.held = os.path.join(work, 'cascade-held')
+        self.place = {m: i for i, m in enumerate(order)}
+        self.wet = {}               # map -> its entry before the run names <map>_wet.glb
+        self.released_made = set()  # the released maps, when the released importer makes them in this run
+        self.made_again, self.kept = [], []
+
+    def reads(self, mid):
+        """The maps `mid` reads files of (with_dependents' rule: the maps of neighbours_of made before it; a released map always is)."""
+        return [n for n in sorted(neighbours_of(mid, self.maps)) if self.place.get(n, -1) < self.place[mid]]
+
+    def keep_before(self, released=()):
+        """Before anything is cleared or made: the height and kept files of the run's maps (and of `released`, the released maps when the
+        released importer runs), and which entries name a wet file."""
+        for d in (self.before, self.held):
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+        held = held_entries(self.out)
+        self.released_made = set(released)
+        for m in self.named + self.readers + sorted(self.released_made):
+            for name in (m + '_height.json', m + '_kept.json'):
+                if os.path.exists(os.path.join(self.out, name)):
+                    shutil.copy2(os.path.join(self.out, name), os.path.join(self.before, name))
+            entry = held.get(m)
+            self.wet[m] = isinstance(entry, dict) and any(os.path.basename(s.get('path', '')) == m + '_wet.glb' for s in entry.get('scenes', []))
+
+    def hold(self):
+        """The readers' files out of `out` until their turn (a run that makes them clears them first: clear_maps)."""
+        for r in self.readers:
+            os.makedirs(os.path.join(self.held, r))
+            for f in map_files(self.out, r):
+                shutil.move(os.path.join(self.out, f), os.path.join(self.held, r, f))
+
+    def differs(self, reader, nb):
+        """Whether what `reader` reads of `nb` (made again in this run, its files in `out`) differs from what the folder held before the run."""
+        for kind in reads_of(reader, nb, self.maps):
+            if kind == 'height':
+                if self.wet.get(nb):
+                    return True      # cells raised after its readers read it: what they read is not in the folder
+                old = read_json_or_none(os.path.join(self.before, nb + '_height.json'))
+                new = read_json_or_none(os.path.join(self.out, nb + '_height.json'))
+                if height_view(reader, nb, self.maps, old) != height_view(reader, nb, self.maps, new):
+                    return True
+            elif read_json_or_none(os.path.join(self.before, nb + '_kept.json')) != read_json_or_none(os.path.join(self.out, nb + '_kept.json')):
+                return True
+        return False
+
+    def keep(self, part, made):
+        """run_parts' `keep`: None when the part is made (a named map, or a reader whose reads changed), else why it is kept."""
+        if len(part) != 1 or part[0] not in self.readers:
+            return None
+        r = part[0]
+        made = set(made) | self.released_made
+        reads = [n for n in self.reads(r) if n in made or n in self.kept]
+        changed = [n for n in reads if n in made and self.differs(r, n)]
+        if changed:
+            self.made_again.append(r)
+            self.log(f'field: {r} is made again: what it reads of {", ".join(changed)} changed')
+            for f in sorted(os.listdir(os.path.join(self.held, r))):
+                self.log(f'field: {f} is made again')
+            shutil.rmtree(os.path.join(self.held, r))
+            return None
+        for f in sorted(os.listdir(os.path.join(self.held, r))):
+            shutil.move(os.path.join(self.held, r, f), os.path.join(self.out, f))
+        os.rmdir(os.path.join(self.held, r))
+        if self.walls:
+            write_walls(self.out, [r], log=self.log)      # as for every map the run does not make (its files are those of the folder)
+        self.kept.append(r)
+        return f'nothing it reads of {", ".join(reads) or "the maps made by then"} changed'
+
+    def finish(self):
+        """The count, and the copies let go. A reader neither made nor kept (never asked) would lose its files: that stops the run."""
+        left = sorted(os.listdir(self.held)) if os.path.isdir(self.held) else []
+        if left:
+            raise SystemExit(f'field: the readers {left} were neither made nor kept: their files are in {self.held}')
+        self.log(f'field cascade: {len(self.named)} map(s) named, {len(self.made_again)} made again for what they read changed, '
+                 f'{len(self.kept)} kept for nothing they read changed')
+        shutil.rmtree(self.before, ignore_errors=True)
+        shutil.rmtree(self.held, ignore_errors=True)
+
+
+def update_plan(out, named, whole, maps):
+    """An update's maps: (the maps it makes whatever they read, the readers). The first are the maps named, and every map of `whole` whose files
+    the folder `out` lacks (unmade_without_files: a whole import would have made it; with no folder before, every map); the readers are the
+    maps with_dependents adds for them (Cascade: made when what they read of them changed)."""
+    named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]
+    wider = with_dependents(named, whole, maps)      # the released maps' files are frozen: none is made again for a neighbour
+    return named, [m for m in wider if m not in named]
+
+
+def cascade_wanted():
+    """Whether an update's readers are made only when what they read changed (Cascade): with one map a part (Setup's; a part of several
+    maps, FR3D_LETSGO_FIELD_PART_SIZE, is made whole, as before)."""
+    return int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1) <= 1
+
+
 def held_entries(out):
     """The entries of the scenery.json in `out`; a manifest that is gone is no entries."""
     path = os.path.join(out, 'scenery.json')
@@ -3853,20 +4019,26 @@ def main(romfs, out, work, only=None, log=print):
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
         named = [m for m in (os.environ.get('FR3D_LETSGO_FIELD_MAPS') or '').split(',') if m]
         whole = None
+        cascade = None      # an update: the maps that read a named map, made only when what they read of it changed (Cascade)
+        say = lambda line: print(line, flush=True)      # noqa: E731
         if named:
             # A map is made against the files of the maps before it (R1): the maps that read a named map are made again with it, as a whole
-            # import makes them against its new files.
+            # import makes them against its new files, when what they read of it changed (Cascade; all of them with parts of several maps).
             field_order(','.join(named))      # a name that is no map stops the run before anything is cleared
             gone = released_without_entries(out)
             if gone:      # the released maps are made only when a row names one: a game that lacks their entries is made whole, not by area
                 raise SystemExit(f'FR3D_LETSGO_FIELD_MAPS: scenery.json holds no entry for the released maps {gone}; make the whole scenery')
             whole = field_order(None)[1]
-            # A map this run does not make but whose height file or entry the game lacks is made too (a whole import would have made it).
-            named = named + [m for m in unmade_without_files(out, whole, named) if m not in named]
-            wider = with_dependents(named, whole, world())      # the released maps' files are frozen: none is made again for a neighbour
-            if wider != named:
-                print(f'field: also made again, for they read {", ".join(named)}: {", ".join(m for m in wider if m not in named)}', flush=True)
-            named = wider
+            maps_ = world()
+            named, readers = update_plan(out, named, whole, maps_)
+            if readers and cascade_wanted():
+                say(f'field: made again only if what they read changed, for they read {", ".join(named)}: {", ".join(readers)}')
+                cascade = Cascade(out, work, maps_, named, readers, whole, log=say)
+                # before the released importer and before anything is cleared: the files the readers read, as the folder holds them
+                cascade.keep_before(released=sorted(m for m, v in MAPS.items() if v.get('released')) if any(MAPS.get(m, {}).get('released') for m in named) else ())
+            elif readers:
+                say(f'field: also made again, for they read {", ".join(named)}: {", ".join(readers)}')
+            named = with_dependents(named, whole, maps_)      # every map of the run, in with_dependents' order (the readers' turns come in it)
             os.environ['FR3D_LETSGO_FIELD_MAPS'] = ','.join(named)
         only, order = field_order(os.environ.get('FR3D_LETSGO_FIELD_MAPS'))
         # SETUP-BY-AREA: an update whose rows name some maps makes those maps over what the game has (Setup copies it into `out`); every
@@ -3899,7 +4071,8 @@ def main(romfs, out, work, only=None, log=print):
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
-            for f in clear_maps(out, [m for m in named if not MAPS.get(m, {}).get('released')]):
+            # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
+            for f in clear_maps(out, [m for m in (cascade.named if cascade else named) if not MAPS.get(m, {}).get('released')]):
                 print(f'field: {f} is made again', flush=True)
         # Each part in a process of its own: the run's memory grew with every map and went over 6 GB once Vermilion's three routes
         # were in it. R1: a map reads of the others only the files of maps before it in the table (heights, what they kept), so how
@@ -3910,18 +4083,33 @@ def main(romfs, out, work, only=None, log=print):
         hand_over_doors(romfs, work, log=log)
         if count <= 1:
             done = 0
+            made_now = set()
+            if cascade:
+                cascade.hold()
             for part in parts:
+                why = cascade.keep(part, made_now) if cascade else None      # one after another: every map before it is done
+                if why is not None:
+                    done += len(part)
+                    say(field_parts.kept_line(part, why, done, len(order)))
+                    continue
                 field_parts.run_part([sys.executable, '-I', '-u', os.path.abspath(__file__), romfs, out] + part,
                                      dict(os.environ, FR3D_LETSGO_NO_WALLS='1', FR3D_LETSGO_FIELD_BASE=str(done),
                                           FR3D_LETSGO_FIELD_TOTAL=str(len(order))))
+                made_now.update(part)
                 done += len(part)
+            if cascade:
+                cascade.finish()
             field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
-            write_walls(out, log=log)
+            write_walls(out, log=log)      # a kept reader's walls too, as every map's here
             water_pass(out, log=print)
             if whole:
                 in_whole_order(out, whole)
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
+        # The readers' files are held first, as a run that makes them clears them; a kept reader's walls are written as it is put back.
+        if cascade:
+            cascade.walls = True
+            cascade.hold()
         write_walls(out, log=log)
 
         def launch(index, part, part_out, part_work, base):
@@ -3931,8 +4119,12 @@ def main(romfs, out, work, only=None, log=print):
         maps_ = world()
         # R1: what a part reads of another is the height file and the kept file of each map one of its maps is levelled to or
         # takes fills from, all of them before it in the table (a part waits for the parts that hold them).
+        # Cascade: a reader is asked, as its turn comes, whether what it reads of the maps made by then changed.
         field_parts.run_parts(parts, {m: neighbours_of(m, maps_) for m in order}, out, work, launch,
-                              say=lambda line: print(line, flush=True), workers=count, released=[m for m, v in MAPS.items() if v.get('released')])
+                              say=say, workers=count, released=[m for m, v in MAPS.items() if v.get('released')],
+                              keep=cascade.keep if cascade else None)
+        if cascade:
+            cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
         water_pass(out, log=print)
         if whole:
