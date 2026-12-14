@@ -874,12 +874,18 @@ DECK_UP = 0.7    # CE-3: a deck's walking surface is made of the triangles that 
 
 def authored_ground(res, grid, holes, x, z):
     """The height (tiles) of the model's own ground at (x, z) (tiles), as `terrain.sample` reads it, or None where the model draws no ground there:
-    the sample nearest the point is one of `holes` (terrain.heightmap: the samples no ground triangle covers, whose heights are copies). The point
-    beyond the map's edge is read at the edge sample, as the game's own height read clamps it."""
-    gx = min(max((x + 0.5) * res - 0.5, 0), len(grid[0]) - 1)
-    gz = min(max((z + 0.5) * res - 0.5, 0), len(grid) - 1)
-    if holes[int(math.floor(gz + 0.5))][int(math.floor(gx + 0.5))]:
-        return None
+    any sample that read blends (the up to four round the point, those with a weight: ledge_rule.sample's own x0, x1, z0, z1, fx, fz) is one of
+    `holes` (terrain.heightmap: the samples no ground triangle covers, whose heights are copies). The point beyond the map's edge is read at the
+    edge sample, as the game's own height read clamps it."""
+    H, W = len(grid), len(grid[0])
+    gx = min(max((x + 0.5) * res - 0.5, 0), W - 1)
+    gz = min(max((z + 0.5) * res - 0.5, 0), H - 1)
+    x0, z0 = int(gx), int(gz)
+    x1, z1 = min(x0 + 1, W - 1), min(z0 + 1, H - 1)
+    fx, fz = gx - x0, gz - z0
+    for (i, j, weight) in ((x0, z0, (1 - fx) * (1 - fz)), (x1, z0, fx * (1 - fz)), (x0, z1, (1 - fx) * fz), (x1, z1, fx * fz)):
+        if weight > 0 and holes[j][i]:
+            return None
     return terrain.sample(res, grid, x, z)
 
 
@@ -3162,7 +3168,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`); the rest keeps its height
                     # over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
-                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0)
+                                   lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
+                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card of the thing keeps its height over the thing's lowest ground
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))

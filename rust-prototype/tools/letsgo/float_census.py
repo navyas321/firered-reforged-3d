@@ -125,7 +125,11 @@ def main(assets, listing=True):
         firered = manifest[mid].get('ground') == 'firered'
         for e in manifest[mid].get('scenes', []):
             pieces, gv, groves = read_scene(os.path.join(assets, e['path']))
-            pieces, groves = inside(pieces, hj['width'], hj['height']), inside(groves, hj['width'], hj['height'])
+            pieces, kept = inside(pieces, hj['width'], hj['height']), inside(groves, hj['width'], hj['height'])
+            if listing:
+                for kind, name, (x, y, z), m in (g for g in groves if g not in kept):
+                    print(f'{mid} cell ({round(x)}, {round(z)}) card grove, past the map\'s edge, not judged: node {name} (scene {os.path.basename(e["path"])})')
+            groves = kept
             if not pieces and not groves:
                 continue
             total += len(pieces) + len(groves)

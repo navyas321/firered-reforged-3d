@@ -85,7 +85,7 @@ def test_the_census_judges_the_grove_of_a_node_as_one_piece_on_its_lowest_vertex
     assert float_census.grove([p for p in got if not p['card']], dict(enumerate(pos)), 'node#7', m) is None
 
 
-def test_the_model_ground_under_a_point_is_none_where_the_nearest_sample_is_a_hole():
+def test_the_model_ground_under_a_point_is_none_where_a_sample_of_its_read_is_a_hole():
     import import_letsgo_field as imp
     grid = [[1.0, 1.0, 2.0, 2.0], [1.0, 1.0, 2.0, 2.0]]
     holes = [[False, False, True, False], [False, False, False, False]]
@@ -93,6 +93,8 @@ def test_the_model_ground_under_a_point_is_none_where_the_nearest_sample_is_a_ho
     assert imp.authored_ground(res, grid, holes, -0.4, -0.4) == 1.0
     assert imp.authored_ground(res, grid, holes, 0.1, -0.4) is None, 'sample 2 of row 0 is a hole'
     assert imp.authored_ground(res, grid, holes, 5.0, -0.4) == 2.0, 'past the edge: read at the edge sample, as the game clamps it'
+    # between samples 1 and 2 of row 0 the read blends the hole's copied height: no ground there either
+    assert imp.authored_ground(res, grid, holes, -0.05, -0.4) is None, 'sample 2 of row 0 has weight in the blend'
 
 
 # --- On the real models (your own Let's Go files) ---
@@ -124,17 +126,19 @@ def test_the_real_route2_cards_keep_their_authored_height_over_the_ground_exactl
     gf2glb.convert(rec['tmp'], rec['texdir'], before, root=root, lift=lambda x, z: 0.0)
     gf2glb.convert(rec['tmp'], rec['texdir'], after, root=root, lift=lambda x, z: 0.0, stand=stand, authored=authored)
     a, b = standing_glb.Glb(before), standing_glb.Glb(after)
+    positions = lambda g: {pr['attributes']['POSITION'] for mj in g.j['meshes'] for pr in mj['primitives']}
+    before_y, after_y = ({ai: [v[1] for v in g.read(ai)] for ai in positions(g)} for g in (a, b))
     seen = 0
-    for nodes, _, m in a.mesh_nodes():
-        got, _, _ = a.pieces(nodes[-1], m)
+    for nodes, _, m in b.mesh_nodes():      # the pieces are read from the made file (it keeps the crown owners; the file without `stand` does not)
+        got, _, _ = b.pieces(nodes[-1], m)
         if not any(p['card'] for p in got):
             continue
         for p in (p for p in got if p['card']):
             ai, vi = p['foot']
-            x, y0, z = a.read(ai)[vi][0], a.read(ai)[vi][1], a.read(ai)[vi][2]
+            x, z = b.read(ai)[vi][0], b.read(ai)[vi][2]
             dy = stand(f32(x), f32(z)) - authored(f32(x), f32(z))
             for (aj, vj) in p['verts']:
-                assert b.read(aj)[vj][1] == f32(a.read(aj)[vj][1] + dy), 'every vertex of a card moves by stand less the authored ground at its lowest vertex'
+                assert after_y[aj][vj] == f32(before_y[aj][vj] + dy), 'every vertex of a card moves by stand less the authored ground at its lowest vertex'
             seen += 1
     assert seen > 0, 'the model has trunkless card meshes (road002_1_00 meshes 57 and 58, road002_2_00 meshes 32 and 33)'
 
@@ -152,7 +156,7 @@ def test_the_route13_groves_float_by_the_gaps_lets_go_authored_them_and_celadons
         got[mid] = {g[1]: gap for g in float_census.above_ground(float_census.inside(groves, hj['width'], hj['height']), float_census.SceneGround(ground, grid).at)
                     for gap in [g[3]]}
         got[mid + '/groves'] = [g[1] for g in groves]
-    assert [n for n in got['celadon/groves'] if '#132 ' in n] == [n for n in got['celadon/groves'] if n.endswith('#132 [card grove, 1169 cards]')]
+    assert sum(n.endswith('#132 [card grove, 1169 cards]') for n in got['celadon/groves']) == 1, 'celadon_12 node 132 is one grove of 1169 cards'
     assert not any('#132 ' in n for n in got['celadon']), 'celadon_12 node 132: 0 floating'
     assert {n.split(' ')[0][-3:]: gap for n, gap in got['route13'].items()} == {'#45': 0.021247808283034797, '#46': 0.031689416198730225}
     assert len(got['route13/groves']) == 2

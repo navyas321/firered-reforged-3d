@@ -369,7 +369,7 @@ def test_a_convert_with_a_seam_and_a_shift_writes_the_files_owners_and_the_glb_r
     out = os.path.join(work, 'west.glb')
     # A seam through the middle of mesh 22 (each tree drawn whole by its foot's side), the first part of it moved, every foot stood at 0.
     gf2glb.convert(rec['tmp'], rec['texdir'], out, drop=lambda name, info: info[4] is not None and info[4][0] > mid,
-                   shift={(gi, 0): (3.0, 0.0)}, lift=lambda x, z: 0.0, stand=lambda x, z: 0.0)
+                   shift={(gi, 0): (3.0, 0.0)}, lift=lambda x, z: 0.0, stand=lambda x, z: 0.0, authored=lambda x, z: 0.0)
     g = standing_glb.Glb(out)
     got = {}
     for mesh_j in g.j['meshes']:

@@ -415,7 +415,12 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if drop is not None and drop(name, drop_at(name, (a, b2, c))):
                             continue
                         tris.append((name, shader, (a, b2, c)))
-                seats, exact, clash = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner), pos, comps, stand)
+                try:
+                    seats, exact, clash = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner), pos, comps, stand)
+                except scenery_kinds.CardNoGround as e:
+                    tx_, tz_, sc_ = root if root else (0.0, 0.0, 1.0)
+                    raise scenery_kinds.CardNoGround(e.x, e.z, e.why, f'; node {os.path.basename(mdl_path)} mesh {grp["mesh"]}, '
+                                                     f'cell ({round(e.x * sc_ + tx_)}, {round(e.z * sc_ + tz_)})') from None
                 scenery_kinds.refuse_clash(clash, os.path.basename(out))
                 for ci, d in seats.items():
                     dy[roots[ci]] = d
