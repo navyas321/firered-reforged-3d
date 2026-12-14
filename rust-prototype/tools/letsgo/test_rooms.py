@@ -1561,6 +1561,43 @@ def synthetic_way_down(steps=6, run=60.0, drop=30.0, x0=0.0, x1=260.0, a=40.0, b
     return tris
 
 
+def synthetic_way_up(**kw):
+    """`synthetic_way_down` mirrored in height: its treads rise from the floor toward -z, still looking up (the faces keep their order, which
+    the mirror turns: their wound normals, the ones `treads_of` reads, still point up)."""
+    out, memo = [], {}
+    for mi, f, cols, nr in synthetic_way_down(**kw):
+        if id(cols) not in memo:
+            memo[id(cols)] = {0: [(p[0], -p[1], p[2]) for p in cols[0]], 3: cols[3]}
+        out.append((mi, f, memo[id(cols)], nr))
+    return out
+
+
+def shifted(t, dx):
+    """A triangle moved `dx` along x (its own columns copied)."""
+    mi, f, cols, nr = t
+    return (mi, f, {0: [(p[0] + dx, p[1], p[2]) for p in cols[0]], 3: cols[3]}, nr)
+
+
+def extent_of(tris):
+    """((x0, x1), (y0, y1), (z0, z1)) of triangles."""
+    pts = [t[2][0][v] for t in tris for v in t[1]]
+    return tuple((min(p[k] for p in pts), max(p[k] for p in pts)) for k in range(3))
+
+
+def synthetic_frame():
+    """A flat frame standing upright (Silph Co.'s kaidan_frame): 3 m wide, 3 m high, 5 cm deep; its top the one face looking up."""
+    cols = {0: [], 3: []}
+    nr, tris = [], []
+    for ps in (((0, 0, 0), (300, 0, 0), (300, 300, 0), (0, 300, 0)), ((0, 300, 0), (300, 300, 0), (300, 300, -5), (0, 300, -5))):
+        first = len(nr)
+        for p in ps:
+            cols[0].append(tuple(float(c) for c in p))
+            cols[3].append((p[0] / 100.0, p[2] / 100.0))
+            nr.append((0.0, 0.0, 1.0))
+        tris.extend([(0, (first, first + 1, first + 2), cols, nr), (0, (first, first + 2, first + 3), cols, nr)])
+    return tris
+
+
 class StairsCutToCells(unittest.TestCase):
     """D-1023, D-1104, BUG-7f8e15da: a stairs kind of STAIRS_CUT is the room's own flight of its way on the plan's cells, never scaled: whole where
     it fits, else cut to them from its entry (the S.S. Anne 2F corridor's way down to 1F: a 2.37 x 4.31 flight on 2 x 2 cells)."""
@@ -1631,7 +1668,7 @@ class StairsCutToCells(unittest.TestCase):
 
     def test_a_flight_that_fits_its_cells_is_taken_whole(self):
         R = self.R
-        flight = synthetic_way_down(steps=3, x0=30.0, x1=230.0, rail=20.0, a=50.0, b=210.0)
+        flight = synthetic_way_down(steps=4, run=50.0, x0=30.0, x1=230.0, rail=20.0, a=50.0, b=210.0)
         m = self.fake([("stairs01_test", flight)])
         found, rec = R.cut_to_cells(m, "Fake_Corridor", "stairs down", self.laid([(3, 2), (4, 2), (3, 3), (4, 3)]), list(R.STAIR_WORDS))
         self.assertIsNone(rec)
@@ -1641,18 +1678,68 @@ class StairsCutToCells(unittest.TestCase):
 
     def test_a_room_with_no_single_flight_of_the_way_comes_back_with_its_parts(self):
         R = self.R
-        m = self.fake([("stairs01_a", synthetic_way_down()), ("stairs01_b", synthetic_way_down())])
+        m = self.fake([("stairs01_a", synthetic_way_down()), ("stairs01_b", synthetic_way_down(steps=5))])
         with self.assertRaises(SystemExit) as stop:
             R.cut_to_cells(m, "Fake_Corridor", "stairs down", self.laid([(3, 2), (4, 2), (3, 3), (4, 3)]), list(R.STAIR_WORDS))
         self.assertIn("2 flights that go down", str(stop.exception))
         self.assertIn("stairs01_a (a way down), stairs01_b (a way down)", str(stop.exception))
+        rail = self.fake([("stairs01_rail", synthetic_way_down(steps=2))])
         with self.assertRaises(SystemExit) as stop:
-            R.cut_to_cells(m, "Fake_Corridor", "stairs down", self.laid([(3, 2), (4, 2)]) + self.laid([(8, 2), (9, 2), (8, 3), (9, 3)]), list(R.STAIR_WORDS))
-        self.assertIn("cells of 2 sizes", str(stop.exception))
+            R.cut_to_cells(rail, "Fake_Corridor", "stairs down", self.laid([(3, 2), (4, 2), (3, 3), (4, 3)]), list(R.STAIR_WORDS))
+        self.assertIn("0 flights that go down", str(stop.exception))
+        self.assertIn("stairs01_rail (no flight: treads at 3 heights)", str(stop.exception), "three treads are no flight (a rail, a frame)")
+
+    def test_flights_alike_are_one_flight_made_again(self):
+        """Rocket Hideout B1F's model holds a flight for each of its two wells down, the same flight twice: one cut serves both."""
+        R = self.R
+        m = self.fake([("stairs_01_a", synthetic_way_down()), ("stairs_01_b", synthetic_way_down())])
+        found, rec = R.cut_to_cells(m, "Fake_Corridor", "stairs down", self.laid([(3, 2), (4, 2), (3, 3), (4, 3)]), list(R.STAIR_WORDS))
+        self.assertEqual(rec["flight"], "stairs_01_a")
+        self.assertEqual(found[5], 1.0)
+
+    def test_a_kind_laid_on_cells_of_two_sizes_is_cut_to_the_least_of_them(self):
+        """The S.S. Anne 2F corridor lays its way up on 2 x 2 cells and on 3 x 2: one piece serves both, so it is cut to what fits each unscaled."""
+        R = self.R
+        m = self.fake([("stairs01_test", synthetic_way_down())])
+        laid = self.laid([(3, 2), (4, 2), (5, 2), (3, 3), (4, 3), (5, 3)]) + self.laid([(8, 2), (9, 2), (8, 3), (9, 3)])
+        found, rec = R.cut_to_cells(m, "Fake_Corridor", "stairs down", laid, list(R.STAIR_WORDS))
+        self.assertEqual(R.plan_cells(laid, "stairs down"), {(3, 2), (2, 2)})
+        self.assertEqual(rec["cells"], [2, 2], "the least across (2) and along (2)")
+        tris, e, q, _ = R.made(m, [found[1]], True)
+        self.assertLessEqual((e[0][1] - e[0][0]) / R.UNIT, 2.0 + 1e-6)
+
+    def test_a_set_gives_each_flight_under_it_and_a_part_holding_two_apart_is_cut_in_two(self):
+        """D-1023: Silph Co.'s kaidan_set_N holds its way up and its way down (and a frame, a wall panel) and is no flight itself: each flight under
+        it is the room's own flight of its way. The Pokemon Tower's stair0N_00 is one mesh with the way up at one end of the room and the well
+        down at the other: each is cut out of it (`flights_apart`)."""
+        R = self.R
+        down = synthetic_way_down()
+        up = synthetic_way_up()
+        far = [shifted(t, 1500.0) for t in up]
+        self.assertEqual(len(R.flights_apart(down)), 0, "one flight is not two")
+        apart = R.flights_apart(down + far)
+        self.assertEqual(len(apart), 2)
+        ways = sorted(R.flight_way(extent_of(p)) for p in apart)
+        self.assertEqual(ways, ["down", "up"])
+        self.assertEqual(sorted(len(p) for p in apart), sorted([len(down), len(far)]), "each flight whole, nothing of the other")
+        m = object.__new__(R.Model)
+        m.key = "fake/silph"
+        parts = {1: up, 2: down, 3: synthetic_frame()}
+        m.m = {"bones": [{"name": "kaidan_set_1", "parent": -1}, {"name": "stairsup_1", "parent": 0}, {"name": "stairsdown_1", "parent": 0}, {"name": "kaidan_frame", "parent": 0}]}
+        m.objects, m.extents, m.made_cache, m.surfaces = {}, {}, {}, {}
+        m.children = {0: [1, 2, 3]}
+        m.triangles = lambda bones, drop=(), _m=m: [t for b in bones for c in ([b] if b in _m.objects else _m.under(b)) for t in (_m.objects[c][1] if c in _m.objects else parts.get(c, []))]
+        m.candidates = lambda words, stairs, *rest, _m=m: [(0, 0, _m.extent([0]))]
+        m.surface = lambda kind: None
+        R.ROOM[0] = "Fake_Silph"
+        R.TIDY[0] = False
+        flights, listed = R.own_flights(m, list(R.STAIR_WORDS))
+        self.assertEqual([(m.name(o), w) for o, w in flights], [("stairsup_1", "up"), ("stairsdown_1", "down")])
+        self.assertIn("kaidan_set_1 (a set of 2 flights", listed[0])
 
     def test_the_ss_anne_2f_corridor_cuts_its_way_down_on_its_own_cells(self):
         R = self.R
-        self.assertEqual(R.STAIRS_CUT, {"SSAnne_2F_Corridor": ("stairs down",)})
+        self.assertIn("stairs down", R.STAIRS_CUT["SSAnne_2F_Corridor"])
         laid = load("room-plans.json")["rooms"]["SSAnne_2F_Corridor"]
         down = [p for p in laid if p["kind"] == "stairs down"]
         # FireRed (data/maps/SSAnne_2F_Corridor/map.json): warp 0 at (2, 2), MB_DOWN_RIGHT_STAIR_WARP, to the 1F corridor; its flight is east of it
@@ -1693,6 +1780,93 @@ class StairsCutToCells(unittest.TestCase):
             for kind, piece in room["pieces"].items():
                 if "cut" in piece:
                     self.assertIn(kind, self.R.STAIRS_CUT.get(name, ()), f"{name} {kind}: only the listed stairs are cut")
+
+    @staticmethod
+    def named_by_way():
+        """{(room, kind)}: every stairs piece the plan names by its way (D-965) on cells the kind table calls plain stairs (rooms.json's
+        corrections included): the pieces the game draws since #1094, which it drew squeezed on their own cells."""
+        import game_data
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        table = load("room-kinds.json")
+        by = {(r["tileset"], int(i, 16)): r["kind"] for r in table["rows"] for i in r["ids"]}
+        fixed = {(c["map"], tuple(c["at"])): c["kind"] for c in load("rooms.json")["corrections"] if c.get("kind")}
+        out = set()
+        for room, laid in load("room-plans.json")["rooms"].items():
+            m = world[room]
+            w = len(m["tiles"][0])
+
+            def table_kind(x, z):
+                mid = m["cells"][z * w + x] & 0x3FF
+                return fixed.get((room, (x, z)), by.get((m["tilesets"][1 if mid >= 0x280 else 0], mid)))
+            out |= {(room, p["kind"]) for p in laid if p["kind"] in ("stairs up", "stairs down") and all(table_kind(*c) == "stairs" for c in p["cells"])}
+        return out
+
+    def test_every_stairs_piece_named_by_its_way_on_plain_stairs_cells_is_drawn_on_its_own_cells(self):
+        """D-1023, D-1104: the 40 pieces of 23 rooms (Pokemon Tower, Rocket Hideout, the S.S. Anne, Silph Co.'s even floors, the Underground Path)
+        are each on STAIRS_CUT, and nothing else is: each kind's every piece is one of them."""
+        R = self.R
+        listed = {(room, kind) for room, kinds in R.STAIRS_CUT.items() for kind in kinds}
+        found = self.named_by_way()
+        self.assertEqual(listed, found, f"listed, not found: {sorted(listed - found)}; found, not listed: {sorted(found - listed)}")
+        self.assertEqual(len({room for room, _ in found}), 23)
+
+    def test_each_listed_rooms_own_flights_are_read_from_its_parts(self):
+        """The room's own flights as `own_flights` reads them from Let's Go's models (needs FIRERED_LETSGO_ROMFS): a set (Silph Co.), flights
+        apart in one mesh (the Pokemon Tower; the S.S. Anne 1F corridor's, which RC-16 alone would leave out as its wall), flights alike (Rocket
+        Hideout B1F's two wells), and none (the Underground Path's tunnels have no stairs part)."""
+        R = self.R
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t011r04")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        rows = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        want = {
+            "SilphCo_2F": [("stairsup_1", "up"), ("stairsdown_1", "down")],
+            "SilphCo_6F": [("stairsup_6", "up"), ("stairsdown_6", "down")],
+            "PokemonTower_2F": [("stair02_00#flight0", "up"), ("stair02_00#flight1", "down")],
+            "PokemonTower_6F": [("stair06_00#flight0", "up"), ("stair06_00#flight1", "down")],
+            "SSAnne_1F_Corridor": [("stairs01_t006r0302#flight0", "up"), ("stairs01_t006r0302#flight1", "down")],
+            "RocketHideout_B1F": [("stairs_01#0", "up"), ("stairs_01#1", "down"), ("stairs_01#2", "down")],
+            "RocketHideout_B3F": [("stairs_03_01", "up"), ("stairs_03_02", "down")],
+            "UndergroundPath_NorthSouthTunnel": [],
+        }
+        for name, flights in want.items():
+            R.ROOM[0] = name
+            R.TIDY[0] = False
+            m = R.Model(romfs, rows[name]["letsgo"])
+            got, parts = R.own_flights(m, list(R.STAIR_WORDS))
+            self.assertEqual([(m.name(o), w) for o, w in got], flights, f"{name}: {parts}")
+        m = R.Model(romfs, rows["RocketHideout_B1F"]["letsgo"])
+        R.ROOM[0] = "RocketHideout_B1F"
+        downs = [o for o, w in R.own_flights(m, list(R.STAIR_WORDS))[0] if w == "down"]
+        self.assertTrue(R.alike(m, downs), "the two wells' flights are one flight made twice")
+
+    def test_the_last_import_draws_each_listed_stairs_on_its_own_cells_unscaled_or_leaves_it_floor(self):
+        """D-1023: in the last import, each listed kind's piece fits the plan's own cells of each of its pieces unscaled (the game lays a stairs
+        piece on its cells' box, squeezed to it, never stretched: presentation.rs squeeze_scale), or the kind has no piece and is listed as left
+        out with the room's stairs parts (its cells keep the room's floor)."""
+        R = self.R
+        rooms = last_import()
+        if not any(name in rooms for name in R.STAIRS_CUT):
+            self.skipTest("the last room import has none of the listed rooms")
+        plans = load("room-plans.json")["rooms"]
+        left = set()
+        for name, kinds in R.STAIRS_CUT.items():
+            if name not in rooms:
+                continue
+            for kind in kinds:
+                art = rooms[name]["pieces"].get(kind)
+                if art is None:
+                    out = rooms[name].get("left_out", {}).get(kind)
+                    self.assertIsNotNone(out, f"{name} {kind}: neither a piece nor left out")
+                    self.assertIn("D-1023", out["why"])
+                    left.add((name, kind))
+                    continue
+                for across, along in R.plan_cells(plans[name], kind):
+                    self.assertLessEqual(art["size"][0], across + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
+                    self.assertLessEqual(art["size"][2], along + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
+        if "UndergroundPath_NorthSouthTunnel" in rooms:
+            self.assertEqual({k for k in left if k[0].startswith("UndergroundPath")}, {("UndergroundPath_EastWestTunnel", "stairs up"), ("UndergroundPath_NorthSouthTunnel", "stairs up")},
+                             "the tunnels' model has no stairs part, and no other room's flight up fits 3 x 2 cells whole and reaches the floor above")
 
 
 if __name__ == "__main__":

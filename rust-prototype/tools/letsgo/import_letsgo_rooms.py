@@ -1405,9 +1405,16 @@ def way_up_whole(mdl, bone, kind, sq, side, group):
     """0.17.2: a way up (stairs, not an escalator, not a way down) is a way up when it reaches the height it leads to (STAIRS_REACH) and
     its own treads and body stand over at least half of the cells it is laid on: a part that is only a rail or a pole (the Museum's
     landing pole) is neither. (RC-19 ii keeps the full height; this only asks for what is drawn to be stairs.)"""
-    tris, e, q, _ = made(mdl, [bone], True)
+    _, e, _, _ = made(mdl, [bone], True, False)
     if e is None or e[1][1] - e[1][0] < STAIRS_REACH or not group:
         return False
+    return stands_over(mdl, bone, sq, side, group) >= 0.5
+
+
+def stands_over(mdl, bone, sq, side, group):
+    """The share of the cells of `group` a part's own treads and body stand over, laid on the group's box scaled by `sq` facing `side`
+    (`raster_cover`, the part made as `made` makes it)."""
+    tris, e, q, _ = made(mdl, [bone], True)
     centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
     tris = turned(tris, q, centre)
     pts = [t[2][0][v] for t in tris for v in t[1]]
@@ -1416,7 +1423,7 @@ def way_up_whole(mdl, bone, kind, sq, side, group):
     cx = (min(c[0] for c in group) + max(c[0] for c in group)) / 2
     cz = (min(c[1] for c in group) + max(c[1] for c in group)) / 2
     cov = raster_cover(tris, cx, cz, bx, bz, sorted(group))
-    return sum(cov.values()) / len(cov) >= 0.5
+    return sum(cov.values()) / len(cov)
 
 
 def stairs_entry(model, tris, e, way):
@@ -1646,25 +1653,152 @@ def cells_window(tris, e, entry, cells):
     return (span_run, span_across) if run == 0 else (span_across, span_run)
 
 
+FLIGHT_LEVELS = 4          # a flight of stairs has treads at four heights or more; a rail, a frame, a wall panel's top has three at most
+FLIGHT_GAP = 0.5 * UNIT    # the flights one part holds apart stand at least this far from each other on the floor (`flights_apart`)
+
+
+def tread_levels(tris):
+    """D-1023: the heights a part's treads stand at: its up-facing faces (`treads_of`), counted at a height (to 2 cm) where they cover 0.15 m2 or
+    more (a tread a metre wide and 15 cm deep; a rail's or a frame's top is narrower). Sorted, in the model's units."""
+    area = {}
+    for p, y in treads_of(tris):
+        u = [p[1][k] - p[0][k] for k in range(3)]
+        w = [p[2][k] - p[0][k] for k in range(3)]
+        a = math.sqrt((u[1] * w[2] - u[2] * w[1]) ** 2 + (u[2] * w[0] - u[0] * w[2]) ** 2 + (u[0] * w[1] - u[1] * w[0]) ** 2) / 2
+        level = round(y / 2) * 2
+        area[level] = area.get(level, 0.0) + a
+    return sorted(y for y, a in area.items() if a >= 0.15 * UNIT * UNIT)
+
+
+def is_flight(tris):
+    """D-1023: whether triangles are a flight of stairs: treads at FLIGHT_LEVELS heights or more (Silph Co.'s stair set holds a frame, a wall
+    panel and a rail beside its two flights; none of them is one)."""
+    return len(tread_levels(tris)) >= FLIGHT_LEVELS
+
+
+def flights_apart(tris):
+    """D-1023, D-1104: the flights one part holds apart on the floor (the Pokemon Tower's stair0N_00 is one mesh: the way up at one end of the
+    room, the well down at the other): its up-facing faces grouped by where they stand (faces FLIGHT_GAP or less apart on the floor are of one
+    group), a group whose treads stand at FLIGHT_LEVELS heights or more a flight; each flight is the part cut by vertical planes
+    (`clip_to_window`) to its group's floor box widened by half FLIGHT_GAP. [] when the part holds fewer than two flights."""
+    ups = []
+    for t in tris:
+        p = [t[2][0][v] for v in t[1]]
+        u = [p[1][k] - p[0][k] for k in range(3)]
+        w = [p[2][k] - p[0][k] for k in range(3)]
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        if n[1] / (math.sqrt(sum(c * c for c in n)) or 1.0) > 0.9:
+            ups.append((t, (min(q[0] for q in p), max(q[0] for q in p), min(q[2] for q in p), max(q[2] for q in p))))
+    head = list(range(len(ups)))
+
+    def top(i):
+        while head[i] != i:
+            head[i] = head[head[i]]
+            i = head[i]
+        return i
+    grid = {}
+    for i, (_, (x0, x1, z0, z1)) in enumerate(ups):
+        for gx in range(math.floor(x0 / FLIGHT_GAP), math.floor(x1 / FLIGHT_GAP) + 1):
+            for gz in range(math.floor(z0 / FLIGHT_GAP), math.floor(z1 / FLIGHT_GAP) + 1):
+                grid.setdefault((gx, gz), []).append(i)
+    for (gx, gz), here in grid.items():
+        near = {j for dx in (-1, 0, 1) for dz in (-1, 0, 1) for j in grid.get((gx + dx, gz + dz), ())}
+        for i in here:
+            a = ups[i][1]
+            for j in near:
+                b = ups[j][1]
+                if top(i) != top(j) and max(a[0] - b[1], b[0] - a[1]) <= FLIGHT_GAP and max(a[2] - b[3], b[2] - a[3]) <= FLIGHT_GAP:
+                    head[top(i)] = top(j)
+    groups = {}
+    for i in range(len(ups)):
+        groups.setdefault(top(i), []).append(i)
+    flights = [g for g in groups.values() if is_flight([ups[i][0] for i in g])]
+    if len(flights) < 2:
+        return []
+    out = []
+    for g in sorted(flights, key=lambda g: min((ups[i][1][0], ups[i][1][2]) for i in g)):
+        x0, z0 = min(ups[i][1][0] for i in g) - FLIGHT_GAP / 2, min(ups[i][1][2] for i in g) - FLIGHT_GAP / 2
+        x1, z1 = max(ups[i][1][1] for i in g) + FLIGHT_GAP / 2, max(ups[i][1][3] for i in g) + FLIGHT_GAP / 2
+        out.append(clip_to_window(tris, ((x0, x1), (z0, z1)))[0])
+    return out
+
+
+def own_flights(own, words):
+    """D-1023: the room's own flights, each with its way: [(object, way)], and the stairs parts they were read from (for a stop's message).
+    Each stairs part of the room's model (`candidates`) is a flight, or holds several: a part holding flights apart on the floor
+    (`flights_apart`: the Pokemon Tower's stair0N_00, its way up at one end of the room and its well down at the other, casing and rails with
+    each) gives each of them, cut out of it as an object of the model ('part#flightN'), and so does a part RC-16 leaves out whole as the
+    room's wall when it is the room's flights (the S.S. Anne 1F corridor's one mesh, its way up as tall as the wall); else a part with two
+    flights or more under it (Silph Co.'s kaidan_set_N: its stairsup_N and stairsdown_N, beside its frame and wall panel) gives each of them;
+    else the part is one flight, or none (a frame, a rail: treads at fewer than FLIGHT_LEVELS heights). A part's way is its whole part's
+    (D-956, `flight_way` of its extent); a flight cut out of a part has its own. Worked out once per model."""
+    if getattr(own, "own_flights_cache", None) is not None:
+        return own.own_flights_cache
+    flights, parts = [], []
+
+    def under(b):
+        out = []
+        for c in own.children.get(b, []):
+            tris, e, _, _ = made(own, [c], True)
+            out += [c] if e is not None and is_flight(tris) else under(c)
+        return out
+    for _, o, e in own.candidates(words, True):
+        tris, e_m, _, _ = made(own, [o], True)
+        walled = e_m is None   # RC-16 left all of it out as the room's wall: a part as tall as the wall may still be the room's flights
+        apart = flights_apart(own.triangles([o]) if walled else tris)
+        sub = under(o) if o not in own.objects and not walled else []
+        if apart:
+            # (the S.S. Anne 1F corridor's one mesh holds its way up and its way down, the way up as tall as the wall: they are its flights, no wall)
+            bone, _, k = own.objects[o] if o in own.objects else (o, None, None)
+            got = []
+            for i, kept in enumerate(apart):
+                obj = len(own.m["bones"]) + len(own.objects)
+                own.objects[obj] = (bone, kept, f"flight{i}" if k is None else f"{k}flight{i}")
+                got.append((obj, flight_way(own.extent([obj]))))
+            parts.append(f"{own.name(o)} (holds {len(got)} flights apart: " + ", ".join(f"{own.name(c)} a way {w}" for c, w in got) + ")")
+        elif len(sub) >= 2:
+            got = [(c, flight_way(own.extent([c]))) for c in sub]
+            parts.append(f"{own.name(o)} (a set of {len(sub)} flights: " + ", ".join(f"{own.name(c)} a way {w}" for c, w in got) + ")")
+        elif walled or not is_flight(tris):
+            why = "nothing as made: RC-16 leaves it out as the room's wall" if walled else f"no flight: treads at {len(tread_levels(tris))} heights"
+            parts.append(f"{own.name(o)} ({why})")
+            continue
+        else:
+            got = [(o, flight_way(e))]
+            parts.append(f"{own.name(o)} (a way {got[0][1]})")
+        flights += got
+    own.own_flights_cache = (flights, parts)
+    return flights, parts
+
+
+def alike(own, objs):
+    """Whether flights are one flight made again (Rocket Hideout B1F's two wells, one per way down): the same size as made, to a centimetre,
+    and the same count of triangles."""
+    shapes = set()
+    for o in objs:
+        tris, e, q, _ = made(own, [o], True)
+        shapes.add((len(tris), tuple(round(e[k][1] - e[k][0]) for k in range(3))))
+    return len(shapes) == 1
+
+
 def cut_to_cells(own, name, kind, laid, words):
-    """D-1023, D-1104: the piece of a stairs kind of STAIRS_CUT: the room's own flight of the kind's way (its one flight that goes that way: the
-    candidates of its stairs parts, `flight_way` of each) on the plan's cells (`plan_cells`), never scaled: whole where it fits them as made (its
-    entry looking south, `made`), else cut by vertical planes to them (`cells_window`, `clip_to_window`) from its entry and kept as a new object
-    of the model ('part#Ncut'), made with the flight's own quarter turns. It is checked to lie within its cells and to go the kind's way from
-    the side it is stepped on from. Stops by name when the plan lays the kind on cells of more than one size, or the room's model has no flight
-    of that way or more than one (D-1023: that row comes back with its parts). Returns the pick's `found` and the manifest's record of the cut
-    (None for a flight taken whole)."""
+    """D-1023, D-1104: the piece of a stairs kind of STAIRS_CUT: the room's own flight of the kind's way (`own_flights`: its one flight that goes
+    that way, or one of flights alike) on the plan's cells (`plan_cells`; where the plan lays the kind on cells of more than one size, the least
+    of them on each axis, which fits every one unscaled), never scaled: whole where it fits them as made (its entry looking south, `made`), else
+    cut by vertical planes to them (`cells_window`, `clip_to_window`) from its entry and kept as a new object of the model ('part#Ncut'), made
+    with the flight's own quarter turns. It is checked to lie within its cells and to go the kind's way from the side it is stepped on from.
+    Stops by name when the room's model has no flight of that way, or more than one that are not alike (D-1023: that row comes back with its
+    parts), or its cut fails a check. Returns the pick's `found` and the manifest's record of the cut (None for a flight taken whole)."""
     way = "down" if kind.endswith("down") else "up"
     sizes = plan_cells(laid, kind)
-    if len(sizes) != 1:
-        raise SystemExit(f"rooms: {name}: {kind}: the plan lays it on cells of {len(sizes)} sizes {sorted(sizes)}: one cut cannot fit them all unscaled (D-1023)")
-    cells = sizes.pop()
-    found = [(o, own.extent([o])) for _, o, _ in own.candidates(words, True)]
-    flights = [o for o, e in found if e and flight_way(e) == way]
-    if len(flights) != 1:
-        parts = ", ".join(f"{own.name(o)} (a way {flight_way(e) if e else None})" for o, e in found)
-        raise SystemExit(f"rooms: {name}: {kind}: the room's own model {own.key} has {len(flights)} flights that go {way}, not one; its stairs parts: {parts} (D-1023)")
-    flight = flights[0]
+    if not sizes:
+        raise SystemExit(f"rooms: {name}: {kind}: the plan lays no piece of it (D-1023)")
+    cells = (min(s[0] for s in sizes), min(s[1] for s in sizes))
+    flights, parts = own_flights(own, words)
+    mine = [o for o, w in flights if w == way]
+    if not mine or not alike(own, mine):
+        raise SystemExit(f"rooms: {name}: {kind}: the room's own model {own.key} has {len(mine)} flights that go {way}, not one; its stairs parts: {', '.join(parts) or 'none'} (D-1023)")
+    flight = mine[0]
     tris, e, q, _ = made(own, [flight], True)
     run = 2 if q in (0, 2) else 0
     size = ((e[2 - run][1] - e[2 - run][0]) / UNIT, (e[1][1] - e[1][0]) / UNIT, (e[run][1] - e[run][0]) / UNIT)
@@ -1692,6 +1826,61 @@ def cut_to_cells(own, name, kind, laid, words):
     how = (f"own room, D-1104: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) does not fit its {cells[0]} x {cells[1]} "
            f"cells: cut to them from its entry, unscaled: {clipped} triangles clipped on the planes, {capped} cap quads close the cut faces")
     return (own, obj, own.extent([obj]), None, None, 1.0, how), record
+
+
+def fitting_flight(kind, cells, words, places, model, side, group):
+    """D-1023 when the room's own model has no flight of the kind's way to cut: a flight of another room that fits the cells (across, along)
+    whole and unscaled, as made (its entry looking south). Places in RC-3's order after the room's own (`places`: the field kit, the same
+    kind of building, every other); in the first with one, the nearest in size (`size_cost`). It is a flight (`is_flight`) of the kind's
+    way (D-956) that stands over at least half its cells (`stands_over`); a way up also reaches the height it leads to (`way_up_whole`, the
+    0.17.2 test of a flight taken whole). Returns (model, part, place, (wide, long)) or None."""
+    way = "down" if kind.endswith("down") else "up"
+    for place, keys in places:
+        best = None
+        for key in keys:
+            try:
+                mdl = model(key)
+            except Exception:
+                continue
+            for _, bone, e in mdl.candidates(words, True):
+                if flight_way(e) != way:
+                    continue
+                tris, e_m, q, _ = made(mdl, [bone], True)
+                if e_m is None:
+                    continue
+                run = 2 if q in (0, 2) else 0
+                w, d = (e_m[2 - run][1] - e_m[2 - run][0]) / UNIT, (e_m[run][1] - e_m[run][0]) / UNIT
+                if w > cells[0] + 1e-6 or d > cells[1] + 1e-6 or not is_flight(tris):
+                    continue
+                if not (way_up_whole(mdl, bone, kind, (1.0, 1.0), side, group) if way == "up" else group and stands_over(mdl, bone, (1.0, 1.0), side, group) >= 0.5):
+                    continue
+                cost = size_cost(e_m, q, cells)
+                if best is None or cost < best[0]:
+                    best = (cost, mdl, bone, (round(w, 3), round(d, 3)))
+        if best:
+            return best[1], best[2], place, best[3]
+    return None
+
+
+def stairs_on_cells(own, name, kind, laid, words, places, model, side, group):
+    """D-1023, D-1104: a stairs kind of STAIRS_CUT is drawn on the plan's own cells, never scaled: the room's own flight of its way cut to them
+    (`cut_to_cells`); where the room has none to cut, a flight of another room that fits them whole (`fitting_flight`); where none fits, no
+    piece: its cells keep the room's floor (the game closes a way down's well with it, rooms.rs close_undrawn_stairwells) and the manifest
+    lists the kind with the room's stairs parts (`left_out`). Returns the pick's `found` (None when left out) and the manifest's record: the
+    cut's (cut_to_cells), None for a flight taken whole, or the left-out record."""
+    try:
+        return cut_to_cells(own, name, kind, laid, words)
+    except SystemExit as stop:
+        why = str(stop).replace(f"rooms: {name}: {kind}: ", "")
+    sizes = plan_cells(laid, kind)
+    cells = (min(s[0] for s in sizes), min(s[1] for s in sizes)) if sizes else (0, 0)
+    other = fitting_flight(kind, cells, words, places, model, side, group)
+    if other:
+        mdl, bone, place, (w, d) = other
+        how = f"{place}, D-1023: {why}; {mdl.name(bone)} ({w:.2f} wide, {d:.2f} long) fits its {cells[0]} x {cells[1]} cells whole, unscaled"
+        return (mdl, bone, mdl.extent([bone]), None, None, 1.0, how), None
+    _, parts = own_flights(own, words)
+    return None, {"why": f"D-1023: {why}; no flight of another room fits its {cells[0]} x {cells[1]} cells whole", "cells": [cells[0], cells[1]], "parts": parts}
 
 
 def base_texture(model, texdir, bone, level=False, sampler=None):
@@ -2933,8 +3122,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             elif kind in STAIRS_CUT.get(name, ()):
-                # D-1023, D-1104: the room's own flight of the kind's way on its cells, never scaled: whole where it fits, else cut to them.
-                found, cut = cut_to_cells(own, name, kind, laid, words)
+                # D-1023, D-1104: on its own cells, never scaled: the room's own flight of the kind's way (whole where it fits, else cut to
+                # them), else another room's flight that fits them whole (RC-3's places after the room's own), else no piece (the floor).
+                others = list(zip(("field kit", "same kind of building", "anywhere"),
+                                  [list(table["kinds"][kind].get("kit", [])),
+                                   [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
+                                   [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]))
+                found, cut = stairs_on_cells(own, name, kind, laid, words, others, model, sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
+                if found is None:
+                    entry.setdefault("left_out", {})[kind] = cut
+                    log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {cut['why']}")
+                    continue
                 if cut:
                     cuts[kind] = cut
             else:

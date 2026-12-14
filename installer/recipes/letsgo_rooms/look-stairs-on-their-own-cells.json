@@ -1,0 +1,31 @@
+{
+  "id": "look-stairs-on-their-own-cells",
+  "areas": [
+    "pokemon_tower_1f",
+    "pokemon_tower_2f",
+    "pokemon_tower_3f",
+    "pokemon_tower_4f",
+    "pokemon_tower_5f",
+    "pokemon_tower_6f",
+    "pokemon_tower_7f",
+    "rocket_hideout_b1f",
+    "rocket_hideout_b2f",
+    "rocket_hideout_b3f",
+    "rocket_hideout_b4f",
+    "ssanne_1f_corridor",
+    "ssanne_2f_corridor",
+    "ssanne_3f_corridor",
+    "ssanne_b1f_corridor",
+    "ssanne_captains_office",
+    "silph_co_2f",
+    "silph_co_4f",
+    "silph_co_6f",
+    "silph_co_8f",
+    "silph_co_10f",
+    "underground_path_east_west_tunnel",
+    "underground_path_tunnel"
+  ],
+  "changes": "Each flight of stairs on cells FireRed's tiles call plain stairs is the room's own Let's Go flight at its true step size, cut at the edges of its cells with the cut sides closed, instead of another building's flight squeezed into the cells: the Pokémon Tower's floors, the Rocket Hideout, the S.S. ANNE's corridors and Captain's office, and Silph Co.'s even floors (their own white stair sets, not the Pokémon Mansion's red staircase). The Underground Path's tunnels have no flight of their own and no other room's fits their cells, so those cells stay floor",
+  "gains": "the Pokémon Tower, the Rocket Hideout, the S.S. ANNE and Silph Co.'s even floors with their own flights of stairs at their true size",
+  "at": "0.20.3"
+}

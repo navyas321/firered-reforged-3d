@@ -74,12 +74,19 @@ class NoInvisibleWalls(unittest.TestCase):
             for p in plans[name]:
                 if p["kind"] not in ("stairs up", "stairs"):
                     continue
+                if p["kind"] in entry.get("left_out", {}):
+                    continue   # D-1023: no flight fits its cells unscaled: no piece, the cells keep the room's floor (the import lists it with its parts)
                 art = entry["pieces"].get(p["kind"], {})
                 cover = room_cover.piece_cover(entry, p, "structure", folder, cache, blocked)
                 cells = [tuple(c) for c in p["cells"] if tuple(c) in blocked]
                 share = sum(cover.values()) / len(cells) if cover and cells else 0.0
                 if name in WAYS_KNOWN:
                     print(f"known way up: {name} {p['kind']}: {WAYS_KNOWN[name]}")
+                    continue
+                if "cut" in art:
+                    # D-1104: the room's own flight cut to its cells by vertical planes, unscaled (import_letsgo_rooms.cut_to_cells): it rises as far
+                    # as its cells' share of the flight does (Silph Co.'s flights rise 1.8 m whole); it still stands over its cells.
+                    self.assertGreaterEqual(share, 0.5, f"{name} {p['kind']}: {art.get('source')} stands over {share:.2f} of its cells")
                     continue
                 self.assertGreaterEqual(art["size"][1], 0.9 * 2.8, f"{name} {p['kind']}: {art.get('source')} does not reach the height a way up leads to")
                 self.assertGreaterEqual(share, 0.5, f"{name} {p['kind']}: {art.get('source')} stands over {share:.2f} of its cells (a rail or a pole, not stairs)")
