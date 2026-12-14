@@ -1007,6 +1007,24 @@ class Rules(unittest.TestCase):
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
+    def test_a_part_of_twins_joined_by_a_tube_whose_left_half_only_shares_a_vertex_with_the_plane_piece_still_gives_its_twins(self):
+        # The pod part's shape (twin_cut 200): the tube's right piece reaches the plane, the left piece ends just left of it and only shares vertex positions with it. Before the rule the left
+        # piece counted as a twin piece (16 triangles on the left, 8 on the right: no twins); by the rule both tube pieces are the joint and the sides hold 8 and 8.
+        R = self.R
+
+        def tri(x0, x1, n=4, z=0.):
+            cols = {0: [(x0, 0., z), (x1, 0., z), (x1, 1., z + 2), (x0, 1., z + 2)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * (n // 2)
+        mdl = R.Model.__new__(R.Model)
+        mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+        # (the twins' pieces lie at z 5 and the tube at z 0, so only the tube's two pieces share vertex positions, as in the real model)
+        parts = tri(0, 100, z=5.) + tri(20, 40, z=5.) + tri(100, 199.9, 8) + tri(199.9, 300, 8) + tri(360, 380, z=5.) + tri(300, 400, z=5.)
+        mdl.m = {"materials": [{"name": "counter"}], "bones": [{"name": "counter02"}]}
+        mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+        twins = mdl.twins(0)
+        self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
+        self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
+
     def test_the_sea_cottage_pod_part_is_2_867_wide_by_the_shared_vertex_rule_with_no_hand_number(self):
         # Route25_SeaCottage's pod part r025r0101_ma01 (the twin probe of 12-13, kanto1/twinprobe22/pieces.txt): the mirror plane is at 720.943; exactly ONE piece reaches it (720.943..796.811, 36 triangles)
         # and exactly ONE other piece shares a vertex position with it (the tube's left half, 645.075..720.943, 36 triangles); no body piece and no end wall does. The joint is those two pieces by that
