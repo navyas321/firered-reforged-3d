@@ -2,7 +2,7 @@
 a wild table, a gift or fixed battle in a script, an in-game trade, a roamer, a starter, an evolution or the Day Care. Two views:
 
   firered: one FireRed cartridge and nothing else (no trade, no clock, no contests; the ALTERING CAVE's first table only);
-  modern:  FireRed's own plus what this game adds today (the LINKING CORD's trade evolutions, the PRISM SCALE, the own scenes' gifts).
+  modern:  FireRed's own plus what this game adds today (the LINKING CORD's trade evolutions, the PRISM SCALE, the own scenes' gifts, ESPEON and UMBREON by the game's clock).
 
 "Reachable" means by some playthrough (a one-time choice, as the starters, the fossils or the Dojo's fighters, counts for every
 choice). Writes tools/reach-allow.json (the lists the Rust test src/reach.rs compares the game's own data against) with --write;
@@ -24,7 +24,9 @@ import game_data  # noqa: E402
 REF = Path(os.environ.get('FIRERED_REF') or ROOT / 'reference' / 'pokefirered')
 ENCOUNTERS = Path(os.environ.get('REACH_ENCOUNTERS') or game_data.data_file('encounters.json', ROOT))
 TRADE = ('EVO_TRADE', 'EVO_TRADE_ITEM')
-NEVER_HERE = ('EVO_FRIENDSHIP_DAY', 'EVO_FRIENDSHIP_NIGHT', 'EVO_BEAUTY')
+NEVER_HERE = ('EVO_BEAUTY',)
+# FireRed has no clock (pokemon.c 5061); Modern's evolution reads the game's clock (core.rs evo_world, daynight::rules_hour), so only FireRed's view skips these.
+CLOCK_ONLY = ('EVO_FRIENDSHIP_DAY', 'EVO_FRIENDSHIP_NIGHT')
 # The three starters of OAK's lab (VAR_STARTER_MON picks one) and the roamers the SAPPHIRE's scene starts (InitRoamer picks one by the starter).
 STARTERS = ('SPECIES_BULBASAUR', 'SPECIES_CHARMANDER', 'SPECIES_SQUIRTLE')
 ROAMERS = ('SPECIES_RAIKOU', 'SPECIES_ENTEI', 'SPECIES_SUICUNE')
@@ -136,7 +138,7 @@ def reach(view, data, all_kinds, evo, eggs):
                 continue
             for method, _, target in rows:
                 # PX-3: Modern's PRISM SCALE is FEEBAS's road to MILOTIC where FireRed's (beauty) has none.
-                if (method in NEVER_HERE and not (method == 'EVO_BEAUTY' and view == 'modern')) or (method in TRADE and view != 'modern') or target in got:
+                if (method in NEVER_HERE and not (method == 'EVO_BEAUTY' and view == 'modern')) or (method in CLOCK_ONLY and view != 'modern') or (method in TRADE and view != 'modern') or target in got:
                     continue
                 got.add(target)
                 changed = True
@@ -181,7 +183,7 @@ def why_not(view, got, all_kinds, evo):
                     notes.append('evolves from %s by trade, which one cartridge cannot do' % parent[8:])
                 elif method == 'EVO_BEAUTY' and view != 'modern':
                     notes.append('evolves from %s by beauty, which has no source here' % parent[8:])
-                elif method in NEVER_HERE:
+                elif method in CLOCK_ONLY:
                     notes.append('evolves from %s by friendship at %s, which needs the clock' % (parent[8:], 'night' if method.endswith('NIGHT') else 'day'))
                 else:
                     notes.append('evolves from %s by %s, which this game does not do' % (parent[8:], method[4:].lower()))

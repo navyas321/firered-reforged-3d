@@ -2646,7 +2646,7 @@ mod tests {
     fn the_strip_never_hides_a_part_of_a_person_shoes_or_body() {
         use super::super::models::{Character, Role};
         use super::super::presentation::Geometry;
-        let mut world = World::new();
+        let mut world = bevy::ecs::world::World::new();
         let person = world.spawn((Character::new("tr0086_00_nresearcher", Role::Npc(1)), Geometry)).id();
         let node = world.spawn((Name::new("letsgo_char"), ChildOf(person))).id();
         let shoes = world.spawn((Name::new("tr0086_00_shoesSkin.body"), Mesh3d(Handle::default()), ChildOf(node))).id();

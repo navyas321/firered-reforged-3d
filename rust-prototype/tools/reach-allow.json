@@ -1,5 +1,5 @@
 {
- "_about": "PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game's own data and compares: FireRed's list must be equal, Modern's may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the 13 kinds of a choice made once (design section 1) (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217. Modern counts the Johto and Hoenn visitors (src/visitors.rs), the ALTERING CAVE's nine tables, the later games' legends and LATIAS and LATIOS. Modern also counts the LeafGreen half of every wild table (PX-1), PINSIR (LeafGreen's Safari Zone slot and the Game Corner, PX-4) and MILOTIC by the PRISM SCALE (PX-3). The 2 kinds left, ESPEON and UMBREON, wait for the clock (TD-12).",
+ "_about": "PX-16: the kinds (by internal species number) no source of the decomposition and of this game gives, per view (tools/reach_report.py). The Rust test src/reach.rs computes the same from the game's own data and compares: FireRed's list must be equal, Modern's may only be inside its list. A release that lands a source deletes the kinds it reaches from `modern`. Counted per some playthrough: the 13 kinds of a choice made once (design section 1) (two starter lines, the other fossil, the other Hitmon, two of the three roamers) are reachable here and unreachable per save; the doc has no 204, its rows sum to 217. Modern counts the Johto and Hoenn visitors (src/visitors.rs), the ALTERING CAVE's nine tables, the later games' legends and LATIAS and LATIOS. Modern also counts the LeafGreen half of every wild table (PX-1), PINSIR (LeafGreen's Safari Zone slot and the Game Corner, PX-4) and MILOTIC by the PRISM SCALE (PX-3). Modern leaves no kind unreachable: ESPEON and UMBREON come by friendship at day or night on the game's clock (TD-12).",
  "firered": [
   27,
   28,
@@ -208,10 +208,7 @@
   410,
   411
  ],
- "modern": [
-  196,
-  197
- ],
+ "modern": [],
  "reasons": {
   "firered": {
    "SANDSHREW": "no wild slot, gift, fixed battle, trade, roamer or Day Care route in this game (a Kanto kind)",
@@ -421,9 +418,6 @@
    "DEOXYS": "no wild slot, gift, fixed battle, trade, roamer or Day Care route in this game (a Hoenn kind)",
    "CHIMECHO": "no wild slot, gift, fixed battle, trade, roamer or Day Care route in this game (a Hoenn kind)"
   },
-  "modern": {
-   "ESPEON": "evolves from EEVEE by friendship at day, which needs the clock",
-   "UMBREON": "evolves from EEVEE by friendship at night, which needs the clock"
-  }
+  "modern": {}
  }
 }
