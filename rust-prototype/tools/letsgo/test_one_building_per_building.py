@@ -5,7 +5,9 @@ FireRed (pokefirered data/maps/CeladonCity/map.json:308-328, data/layouts/Celado
 door is three warps into its 1F, (29, 5), (30, 4) and (31, 5). (30, 4) is a south arrow warp in the mansion's own north edge (metatiles
 0x318..0x31E on x 27..33, the mansion's own columns), and the mansion's blocked cells (30, 5..10) join it to the front door (30, 11). The 0.20.2
 import gave each warp a stand-in of its own: a Bill's house over the path north of the mansion, whose four walls stood round (30, 3), the cell one
-steps out onto, with no wall or floor on it (so SF-4a listed nothing), and two rows of houses. Their one box covered the path.
+steps out onto, with no wall or floor on it (so SF-4a listed nothing), and two rows of houses. Their one box covered the path. Route 23's gate
+(pokefirered data/maps/Route23/map.json:150-163) has the same two kinds of warp, each with a door of its own in Let's Go's model: its first
+took a stand-in, and its second a second gate beside it.
 
 The FireRed facts read world.json (the game's made data, as test_field_footprints does). The last test reads a made import (FIRERED_LETSGO_ASSETS:
 the folder that holds letsgo/scenery.json) and is skipped without it."""
@@ -90,6 +92,45 @@ def test_the_other_back_doors_of_one_house_are_its_own_and_two_cave_mouths_are_t
     assert not imp.one_building(fm, a, b)
     fm = made_map(['XXX', 'X.X', 'XXX'])
     assert imp.one_building(fm, a, b) and not imp.one_building(fm, a, dict(b, map='other'))
+
+
+def test_route_23_s_gate_is_one_building_with_two_warps_as_the_mansion_s_back_door():
+    # pokefirered data/maps/Route23/map.json:150-163: (8, 153) a south arrow warp in the gate's top row, (9, 154) a blocked cell, both into
+    # ROUTE22_NORTH_ENTRANCE; (9, 153), the way out beside the arrow, is the cell the second's own gate stood over
+    fm, es = entries('route23')
+    a, b = entry_at(es, (8.0, 153.0)), entry_at(es, (9.0, 154.0))
+    assert a['arrow'] == 'down' and fm['tiles'][154][9] == 'X' and imp.one_building(fm, a, b)
+    assert imp.exit_cells(fm, b) == [(9, 153)] and (9, 153) in imp.exit_cells(fm, a)
+
+
+# --- SF-4c: which entry draws a building with several doors --------------------------------------------------------------------------------
+
+def test_door_host_one_building_drawn_once_and_let_s_go_s_own_that_fit_stay():
+    fm = made_map(['....', 'X.XX', 'XXXX', 'XX.X'])
+    a = dict(at=(1, 1), cells=[(1, 1)], kind='gate', map='g')      # the arrow warp in the top row
+    b = dict(at=(2, 3), cells=[(2, 3)], kind='gate', map='g')      # the building's other door, joined to it by the blocked cells
+    rec_a, rec_b = dict(name='own_a'), dict(name='own_b')
+    door_a, door_b = dict(node='door_a'), dict(node='door_b')
+    own_tiles = {(1, 1): (rec_a, door_a), (2, 3): (rec_b, door_b)}
+    stand_in = dict(rec=dict(name='stand_in'), door=dict(node='door_s'), cells=[])
+    # no door of its own: drawn by an entry with one, before that is placed, else by an entry already drawn
+    assert imp.door_host(fm, b, None, [a, b], {(1, 1): own_tiles[(1, 1)]}, [])[0] is a
+    assert imp.door_host(fm, b, None, [a, b], {}, [(a, 'stand_in', 'door_s', True)]) == (a, 'stand_in', 'door_s')
+    assert imp.door_host(fm, b, None, [a, b], {}, []) is None
+    # a door of its own on another of the building's doors, already drawn by a stand-in (Route 23): no second gate, whether a stand-in
+    # or its own at D-617's best pinned fit (a cell one walks on under its walls) was placed for it
+    drawn = [(a, 'stand_in', 'door_s', True)]
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=stand_in) == (a, 'stand_in', 'door_s')
+    pinned = dict(rec=rec_b, door=door_b, cells=[(2, 2)])
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=pinned) == (a, 'stand_in', 'door_s')
+    # its own that fits clean stays; and a building drawn by Let's Go's own keeps another own of the same FireRed building (Route 16's
+    # gate is two of Let's Go's), as before
+    clean = dict(rec=rec_b, door=door_b, cells=[])
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=clean) is None
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, [(a, 'own_a', 'door_a', False)], placed=pinned) is None
+    # another building's stand-in, however near, is not its host
+    other = dict(a, map='h')
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [other, b], own_tiles, [(other, 'stand_in', 'door_s', True)], placed=stand_in) is None
 
 
 # --- SF-4d: a stand-in never closes round the way out -----------------------------------------------------------------------------------

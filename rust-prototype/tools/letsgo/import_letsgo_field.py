@@ -1585,6 +1585,26 @@ def one_building(fm, a, b):
     return False
 
 
+def door_host(fm, e, own, entries, own_tiles, drawn, placed=None):
+    """SF-4c: the entry whose building draws entry `e`, another door of the same FireRed building (`one_building`), as (host entry, model
+    name, door node); None when `e` gets a building of its own. `own`: e's own (model record, door), or None; `own_tiles`: {tile: (model
+    record, door)} of the entries with a door of their own; `drawn`: (entry, model name, door node, a stand-in) of every entry a building was
+    placed for, in order.
+    - `e` with no door of its own: an entry with a door of its own that is a door of its building, else an entry already drawn that is.
+    - `e` with a door of its own (`placed`: what place_building gave it), when that is not its own building fitting clean (a stand-in, or its
+      own at D-617's best pinned fit): an entry already drawn by a stand-in that is a door of its building. Let's Go's own buildings that fit
+      stay, one FireRed building drawn as two of them (Route 16's gate, upper and lower). pokefirered data/maps/Route23/map.json:150-163:
+      the gate at the foot of Route 23 is (8, 153), a south arrow warp, and (9, 154), a blocked cell, both into ROUTE22_NORTH_ENTRANCE: the
+      second had a gate of its own beside the first's stand-in, or its own gate at its best pinned fit over (9, 153), the way out."""
+    if own is None:
+        return (next(((h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node']) for h in entries
+                      if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e)), None)
+                or next(((h, m, n) for h, m, n, _ in drawn if one_building(fm, h, e)), None))
+    if placed is None or (placed['rec'] is own[0] and placed['door'] is own[1] and not placed['cells']):
+        return None
+    return next(((h, m, n) for h, m, n, standin in drawn if standin and one_building(fm, h, e)), None)
+
+
 def landmark(entry):
     """A building that must be itself (a gym, a Pokemon Center, a Mart, the museum, the lab): it keeps its own model."""
     return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
@@ -2466,22 +2486,22 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
-    drawn = []      # SF-4c: (entry, model name, door node) of every entry a building was placed for, in order
+    drawn = []      # SF-4c: (entry, model name, door node, a stand-in) of every entry a building was placed for, in order
+
+    def drawn_by(e, host):
+        # SF-4c (BUG-487cc81a): one building for each of FireRed's buildings, not one for each of its doors (`door_host`): no stand-in stands on
+        # another door of a building already drawn (Celadon Mansion's back door took three, a Bill's house over the path and two rows of houses,
+        # for one back wall).
+        log(f'{mid}: entry {e["at"]} ({e["kind"]}): a door of the building of entry {host[0]["at"]} ({host[1]} {host[2]}): drawn by it, '
+            f'no stand-in (SF-4c)')
+        report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=host[1], door=host[2], scale=None, own=False,
+                                        shared=True, host=list(host[0]['at']), moved=None, shrunk=False, walls_on_walkable=[]))
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
-        if own is None:
-            # SF-4c (BUG-487cc81a): one building for each of FireRed's buildings, not one for each of its doors. An entry with no door of its own
-            # that is another door of a building an entry has its building for (`one_building`) is drawn by that building: no stand-in stands
-            # on it (Celadon Mansion's back door took three, a Bill's house over the path and two rows of houses, for one back wall).
-            host = next(((h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node']) for h in all_entries
-                         if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e)), None) \
-                or next(((h, m_, n_) for h, m_, n_ in drawn if one_building(fm, h, e)), None)
-            if host is not None:
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): a door of the building of entry {host[0]["at"]} ({host[1]} {host[2]}): drawn by it, '
-                    f'no stand-in (SF-4c)')
-                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=host[1], door=host[2], scale=None, own=False,
-                                                shared=True, host=list(host[0]['at']), moved=None, shrunk=False, walls_on_walkable=[]))
-                continue
+        host = door_host(fm, e, own, all_entries, own_tiles, drawn) if own is None else None
+        if host is not None:
+            drawn_by(e, host)
+            continue
         # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
         # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
         # one, with its own door slab beside the first's) stands over it.
@@ -2497,6 +2517,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
+            continue
+        host = door_host(fm, e, own, all_entries, own_tiles, drawn, placed=pl) if own is not None else None
+        if host is not None:
+            drawn_by(e, host)
             continue
         rec, d, k = pl['rec'], pl['door'], pl['scale']
         sk = SCALE * k
@@ -2530,7 +2554,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
         placed_buildings.append((rec, set(pl['keep'])))
-        drawn.append((e, rec['name'], d['node']))
+        drawn.append((e, rec['name'], d['node'], not mine))
         meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
@@ -2539,6 +2563,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+    # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
+    placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
+    for b in report['buildings']:
+        if b.get('host') and tuple(b['host']) in placed_at:
+            b['model'], b['door'] = placed_at[tuple(b['host'])]['model'], placed_at[tuple(b['host'])]['door']
     # R2 (receipts 12-06 #7): the ground meets each placed building, never covers it: set down to its floor under its foundation and on its door's
     # apron (the entry's cells and the cell in front of them), nowhere else; the game draws the height map where it changed (`reshaped`).
     # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
