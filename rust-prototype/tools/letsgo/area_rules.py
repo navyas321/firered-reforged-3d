@@ -416,8 +416,25 @@ KEEP_BEYOND = ('ground', 'water', 'bridge', 'rock')     # what a map still draws
 def parts_beyond(parts, inside):
     """CE-9: of a model carried to a second map (drawn by two maps), the keys of the pieces that stand on no cell of THIS map
     (by the piece's footprint centre): a building, door, sign, tree or prop belongs to exactly one map, the one whose cells it
-    stands on. The ground, water, bridges and rock faces keep their own rules."""
-    return {p['key'] for p in parts if p['kind'] not in KEEP_BEYOND and not inside(p['centre'])}
+    stands on. The ground, water, bridges and rock faces keep their own rules.
+    A tree whose parts know it (`tree`, model_parts: its trunk and the crowns hanging from it, tree_crowns.owners) goes or stays
+    whole, by where its trunk stands (its parts of a `miki` material, as `things` finds a trunk; a tree with none, by any of its parts): judged part by part,
+    Cerulean's town004_00 gave Route 24 the trunk of a tree on the edge and kept its crown, and the crown check stopped the
+    import (TreeCrownOwner, town004_00 mesh 66, the 0.20.2 Setup candidate)."""
+    out = set()
+    trees = {}
+    for p in parts:
+        if p['kind'] in KEEP_BEYOND:
+            continue
+        if p.get('tree') is not None:
+            trees.setdefault(p['tree'], []).append(p)
+        elif not inside(p['centre']):
+            out.add(p['key'])
+    for ps in trees.values():
+        feet = [p for p in ps if any('miki' in (n or '').lower() for n, _ in p['tris'])]
+        if not any(inside(p['centre']) for p in (feet or ps)):
+            out.update(p['key'] for p in ps)
+    return out
 
 
 def things(parts, by_cell=False):
