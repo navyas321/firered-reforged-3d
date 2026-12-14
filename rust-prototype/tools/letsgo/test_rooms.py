@@ -481,6 +481,22 @@ class Rules(unittest.TestCase):
             self.skipTest(f"importer packages missing: {e}")
         self.R = R
 
+    def test_an_escalator_is_both_its_cells_a_stairs_only_its_blocked_ones(self):
+        # The Pokemon Center's escalator up (metatiles 2d8 and 2d9, the second the warp a player steps on, a walkable cell) and its
+        # two cells are one piece's; a stairs' open cell is still the landing.
+        table = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))
+        up = [r for r in table["rows"] if r["kind"] == "escalator up" and r["tileset"] == "secondary/pokemon_center"][0]
+        self.assertEqual(up["ids"], ["2d8", "2d9"])
+        a, b = int(up["ids"][0], 16), int(up["ids"][1], 16)
+        cells = [a | (1 << 10), b, 0, 0]  # a blocked 2d8, the walkable warp 2d9; two plain cells
+        world_map = {"source": "T", "tiles": [[0, 0], [0, 0]], "cells": cells, "behaviors": [0, 0x6A, 0, 0],
+                     "tilesets": ["primary/general", "secondary/pokemon_center"]}
+        self.assertEqual(self.R.room_kinds(world_map, table, []), ({"escalator up": (2, 1, False)}, []))
+        # The same two cells as a stairs' metatiles (primary/building 016 blocked, 017 open): the blocked one only.
+        stairs = {"source": "T", "tiles": [[0, 0], [0, 0]], "cells": [0x016 | (1 << 10), 0x017, 0, 0], "behaviors": [0, 0x6C, 0, 0],
+                  "tilesets": ["primary/building", "secondary/pokemon_center"]}
+        self.assertEqual(self.R.room_kinds(stairs, table, []), ({"stairs up": (1, 1, False)}, []))
+
     def test_tokens(self):
         self.assertEqual(self.R.tokens("bm_tv011"), {"bm", "tv"})
         self.assertIn("spaceshuttle", self.R.tokens("object02_SpaceShuttle"))
@@ -868,6 +884,17 @@ class Rules(unittest.TestCase):
         self.assertEqual(R.stairs_entry(None, sink, ((0, 100), (-590, 55), (0, 100))), 0)
         with self.assertRaises(ValueError):
             R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)))
+
+    def test_look_route11_gate_2f_its_own_stairs_is_the_way_down_and_no_hand_row_forces_the_ships_flight(self):
+        """look-route11-gate-2f-stray-panel-and-bin: Route11_EastEntrance_2F's way down was a hand row (RC-28) forcing the ship's B1F flight
+        stairs01_t006r0305, which RISES 280.9 (a tall brown panel at the room's edge), because the old rule called the room's own stairs bm_stairs03 a way up
+        (its highest point is 50.0, over the old fixed 5.0). bm_stairs03 spans y -240.0 to 50.0 (measured with the importer's Model on r011g01/r011g0102_00;
+        the models are not in this test): by D-956 `flight_way` it is a way down, so the pick takes it and the hand row is gone."""
+        import import_letsgo_rooms as R
+        self.assertEqual(R.flight_way(((8398.5, 8825.0), (-240.0, 50.0), (796.8, 997.7))), "down")
+        self.assertEqual(R.flight_way(((0.0, 1.0), (0.0, 280.9), (0.0, 1.0))), "up")   # the flight the row forced
+        rows = [h for h in load("rooms.json")["corrections"] if h.get("map") == "Route11_EastEntrance_2F"]
+        self.assertEqual([h["piece"] for h in rows if "stairs" in h.get("piece", "")], [], "no hand row forces a stairs piece in Route11_EastEntrance_2F")
 
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full

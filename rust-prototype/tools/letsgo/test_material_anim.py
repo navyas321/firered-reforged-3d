@@ -231,6 +231,148 @@ def test_a_material_no_drawn_mesh_uses_is_dropped_from_the_sidecar_and_named():
         assert 'animation: Deck_scene.anim.json: no material of the clip is drawn, no sidecar' in log
 
 
+def made_glb(path, material_names):
+    """A glb whose JSON chunk lists the materials (the only part the piece rule reads)."""
+    j = json.dumps({'asset': {'version': '2.0'}, 'materials': [{'name': n} for n in material_names]}).encode()
+    j += b' ' * (-len(j) % 4)
+    with open(path, 'wb') as f:
+        f.write(struct.pack('<III', 0x46546C67, 2, 20 + len(j)) + struct.pack('<II', len(j), 0x4E4F534A) + j)
+    return path
+
+
+def wrote(path, materials, frames=100):
+    open(path, 'wb').write(clip(materials, frames))
+    return path
+
+
+SCROLL = [track('Tex01_Translate_U', 3, [0.0, 3.0], [0, 99])]
+
+
+def test_a_piece_holding_the_moving_material_gets_a_sidecar_with_exactly_that_track():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        anm = wrote(os.path.join(t, 'room.gfbanm'), [('screen', SCROLL, []), ('wall', [], []), ('lamp', [track('Tex01_Translate_V', 3, [0.0, 1.0], [0, 99])], [])])
+        glb = made_glb(os.path.join(t, 'pc.glb'), ['desk', 'screen'])
+        out = ma.write_piece_sidecar(glb, [(anm, {'desk', 'screen'})], log.append, 'Room PC')
+        assert out == os.path.join(t, 'pc.anim.json')
+        assert json.load(open(out)) == {'frames': 100, 'fps': 30, 'materials': {'screen': {'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [99, 3.0]]}}}}
+
+
+def test_a_piece_without_the_moving_material_gets_none():
+    with tempfile.TemporaryDirectory() as t:
+        anm = wrote(os.path.join(t, 'room.gfbanm'), [('screen', SCROLL, [])])
+        glb = made_glb(os.path.join(t, 'bed.glb'), ['bed', 'quilt'])
+        assert ma.write_piece_sidecar(glb, [(anm, {'bed', 'quilt'})], print, 'Room bed') is None
+        assert not os.path.exists(os.path.join(t, 'bed.anim.json'))
+        assert ma.write_piece_sidecar(glb, [(None, {'bed'})], print, 'Room bed') is None
+
+
+def test_the_source_decides_not_the_name_alone():
+    # the piece has a material called 'screen', but it came from a model whose own file does not move it: the other model's track is not its
+    with tempfile.TemporaryDirectory() as t:
+        other = wrote(os.path.join(t, 'other.gfbanm'), [('screen', SCROLL, [])])
+        own = wrote(os.path.join(t, 'own.gfbanm'), [('lamp', SCROLL, [])])
+        glb = made_glb(os.path.join(t, 'p.glb'), ['screen'])
+        assert ma.piece_decoded(glb, [(own, {'screen'})]) is None
+        assert ma.piece_decoded(glb, [(other, set())]) is None
+        assert list(ma.piece_decoded(glb, [(other, {'screen'})])['materials']) == ['screen']
+
+
+def test_a_joined_piece_takes_each_models_tracks_and_a_clashing_name_gets_none_and_is_logged():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        a = wrote(os.path.join(t, 'a.gfbanm'), [('screen', SCROLL, []), ('same', SCROLL, [])])
+        b = wrote(os.path.join(t, 'b.gfbanm'), [('panel', [track('Tex01_Translate_V', 3, [0.0, 2.0], [0, 99])], []),
+                                                ('same', [track('Tex01_Translate_U', 3, [0.0, 5.0], [0, 99])], [])])
+        glb = made_glb(os.path.join(t, 'joined.glb'), ['screen', 'panel', 'same'])
+        d = ma.piece_decoded(glb, [(a, {'screen', 'same'}), (b, {'panel', 'same'})], log.append, 'Room joined')
+        assert sorted(d['materials']) == ['panel', 'screen']
+    assert any('Room joined' in x and 'same' in x and 'different tracks' in x for x in log)
+
+
+def test_a_piece_whose_models_run_at_different_clocks_gets_none():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        a = wrote(os.path.join(t, 'a.gfbanm'), [('screen', SCROLL, [])], frames=100)
+        b = wrote(os.path.join(t, 'b.gfbanm'), [('panel', SCROLL, [])], frames=200)
+        glb = made_glb(os.path.join(t, 'j.glb'), ['screen', 'panel'])
+        assert ma.piece_decoded(glb, [(a, {'screen'}), (b, {'panel'})], log.append, 'Room j') is None
+    assert any('different clocks' in x for x in log)
+
+
+def test_a_piece_clip_that_does_not_wrap_is_named_and_not_written():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        anm = wrote(os.path.join(t, 'room.gfbanm'), [('screen', [track('Transparent', 3, [0.0, 1.0], [0, 99])], [])])
+        glb = made_glb(os.path.join(t, 'pc.glb'), ['screen'])
+        assert ma.write_piece_sidecar(glb, [(anm, {'screen'})], log.append, 'Room PC') is None
+    assert any('not seamless at the wrap' in x and 'Room PC' in x for x in log)
+
+
+def test_in_the_shared_pack_only_a_file_named_as_its_model_is_ambient_and_events_are_never_played():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        base = os.path.join(t, 'bin', 'field', 'model', 'anm')
+        os.makedirs(base)
+        open(os.path.join(base, 'warp01.gfbanm'), 'wb').write(clip([('warp01_01_add', [track('Tex01_Translate_V', 3, [0.0, 1.0], [0, 99])], [])]))
+        open(os.path.join(base, 'pc_machine_l.gfbanm'), 'wb').write(clip([('machine02_com_pc', SCROLL, [])]))
+        open(os.path.join(base, 'town001_door01.gfbanm'), 'wb').write(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))    # no material table: a bone clip
+        open(os.path.join(base, 'lamp.gfbanm'), 'wb').write(clip([]))    # a material table in which nothing moves
+        open(os.path.join(base, 'town001_door01.gfbanmcfg'), 'wb').write(b'x')
+        ambient, event, bone_only, still = ma.pack_files(t, {'warp01', 'pc_machine', 'town001_door01', 'lamp'}, log.append)
+    assert (ambient, event, bone_only, still) == (['lamp', 'town001_door01', 'warp01'], ['pc_machine_l'], ['town001_door01'], ['lamp'])
+    assert any('1 event clip(s) not played' in x and '1 with no material table' in x and '1 with a material table in which nothing moves' in x
+               for x in log)
+
+
+def test_a_pack_file_with_a_broken_material_table_stops_with_its_name():
+    with tempfile.TemporaryDirectory() as t:
+        base = os.path.join(t, 'bin', 'field', 'model', 'anm')
+        os.makedirs(base)
+        open(os.path.join(base, 'warp01.gfbanm'), 'wb').write(clip([('warp01_01_add', [track('Tex01_Translate_U', 2, [0.0, 1.0])], [])]))
+        with pytest.raises(ma.MaterialAnimError, match='shared pack: warp01.gfbanm cannot be decoded'):
+            ma.pack_files(t, {'warp01'}, lambda x: None)
+
+
+def test_a_piece_whose_source_file_cannot_be_decoded_or_is_missing_stops_with_the_piece_named():
+    with tempfile.TemporaryDirectory() as t:
+        anm = os.path.join(t, 'bad.gfbanm')
+        open(anm, 'wb').write(clip([('screen', [track('Tex01_Translate_U', 2, [0.0, 1.0])], [])]))
+        glb = made_glb(os.path.join(t, 'p.glb'), ['screen'])
+        with pytest.raises(ma.MaterialAnimError, match='Room PC: bad.gfbanm cannot be decoded'):
+            ma.piece_decoded(glb, [(anm, {'screen'})], lambda x: None, 'Room PC')
+        with pytest.raises(ma.MaterialAnimError, match='Room PC: its source animation file .*gone.gfbanm is not a file'):
+            ma.piece_decoded(glb, [(os.path.join(t, 'gone.gfbanm'), {'screen'})], lambda x: None, 'Room PC')
+        bone = os.path.join(t, 'bone.gfbanm')
+        open(bone, 'wb').write(build({0: ('tab', {1: ('I', 100), 2: ('I', 30)})}))
+        assert ma.piece_decoded(glb, [(bone, {'screen'})], lambda x: None, 'Room PC') is None
+
+
+def test_an_unreadable_pack_file_stops_with_its_name():
+    with tempfile.TemporaryDirectory() as t:
+        base = os.path.join(t, 'bin', 'field', 'model', 'anm')
+        os.makedirs(os.path.join(base, 'dirlike.gfbanm'))    # opening a directory as a file fails
+        with pytest.raises(ma.MaterialAnimError, match='dirlike.gfbanm cannot be read'):
+            ma.pack_files(t, set(), lambda x: None)
+
+
+def test_the_importer_finds_a_models_own_file_and_a_kit_models_file_only_in_the_pack_by_its_name():
+    import types
+    import import_letsgo_rooms as R
+    with tempfile.TemporaryDirectory() as t:
+        base = os.path.join(t, 'bin', 'field', 'model')
+        os.makedirs(os.path.join(base, 't001r01'))
+        os.makedirs(os.path.join(base, 'anm'))
+        open(os.path.join(base, 't001r01', 't001r0102_00.gfbanm'), 'wb').write(b'x')
+        open(os.path.join(base, 'anm', 'warp01.gfbanm'), 'wb').write(b'x')
+        open(os.path.join(base, 'anm', 'pc_machine_l.gfbanm'), 'wb').write(b'x')
+        mdl = lambda key: types.SimpleNamespace(key=key)
+        assert R.model_anim_file(t, mdl('t001r01/t001r0102_00')) == os.path.join(base, 't001r01', 't001r0102_00.gfbanm')
+        assert R.model_anim_file(t, mdl('t001r01/t001r0101_00')) is None
+        assert R.model_anim_file(t, mdl('buildmodel/warp01')) == os.path.join(base, 'anm', 'warp01.gfbanm')
+        assert R.model_anim_file(t, mdl('buildmodel/pc_machine')) is None    # pc_machine_l is an event clip, never a model's own file
+
+
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
 

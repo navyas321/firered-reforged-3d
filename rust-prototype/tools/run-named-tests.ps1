@@ -3,6 +3,8 @@ param(
     # The tests' full names, comma-joined (powershell.exe -File gives a parameter one value).
     [Parameter(Mandatory = $true)][string]$Tests
 )
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 # Playtest check script (kind_of_run "script-run"): the named tests only, headless, no window. Writes named-tests.ok in $Out last,
 # only when every named test passed: each one, by its exact name, has its own "test <name> ... ok" line. Exit 0 = passed, 1 = a named
 # test failed or did not run, or the build failed, 3 = no result (no cargo on this PC).

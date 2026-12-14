@@ -1,5 +1,5 @@
 # Proves tools/playtest.ps1 (the play test runner and its queue) through its real path, with a stand-in program for the
-# game, so it needs no game, GPU or ROM (CI runs it). The runner's own rounds are played in a temporary folder:
+# game, so it needs no game, GPU or ROM (no CI job runs it since D-1069). The runner's own rounds are played in a temporary folder:
 #   round 1  K01 in one place, a game stopped on purpose (a timeout) in the other: K01 is reached, the queue holds one
 #            game-died record
 #   round 2  the same again: K01 stays reached, the game-died record is the SAME file with count 2 (the design's proof of piece 3)
@@ -9,13 +9,15 @@
 #   prove    the same fault again adds a seen row to the same record and is not fixed; the fault gone, the record is fixed,
 #            its leg is reached (the design's proof of piece 5)
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
 $wt = Join-Path $top 'wt'
 $tools = Join-Path $wt 'rust-prototype\tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'run-keep.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
+foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'run-keep.ps1', 'run-shaders.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
 $playtest = Join-Path $tools 'playtest.ps1'
 @'
 { "legs": [
@@ -420,6 +422,43 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+    # D-1033, a leg proven once stays proven: K02 is reached on the build `$routeCommit`; the route's proofs for it then change in a later commit, and -Init must NOT set it back.
+    # It keeps state, commit and runs, and a separate field `proof_older_than` names the change; -Publish carries the field; a run's route that cannot be read leaves it reached too.
+    $tp0 = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $routeFile = Join-Path $wt 'rust-prototype\playtest-route.json'
+    $routeText = [IO.File]::ReadAllText($routeFile)
+    $tt0 = Get-Content -Raw $tp0 | ConvertFrom-Json
+    $k2z = @($tt0.rows) | Where-Object { $_.id -eq 'K02' }
+    foreach ($kv in @(@('state', 'reached'), @('commit', $routeCommit), @('runs', 2))) {
+        if ($k2z.PSObject.Properties[$kv[0]]) { $k2z.($kv[0]) = $kv[1] } else { $k2z | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
+    }
+    [IO.File]::WriteAllText($tp0, ($tt0 | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($routeFile, $routeText.Replace('"proofs": ["FLAG_TWO"]', '"proofs": ["FLAG_TWO", "FLAG_TWO_MORE"]'))
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'K02 asks one more proof'
+    $changeCommit = (& git -C $wt rev-parse HEAD).Trim()
+    [void](Run-Playtest @('-Init'))
+    $k2z1 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z1.state -eq 'reached' -and "$($k2z1.commit)" -eq $routeCommit -and [int]$k2z1.runs -eq 2) "D-1033: -Init keeps K02 reached with its commit and runs when the route's proofs for it changed ($($k2z1.state) $($k2z1.commit) runs $($k2z1.runs))"
+    Check ("$($k2z1.proof_older_than)" -eq $changeCommit -and "$($k2z1.note)" -notmatch 'stale') "D-1033: the separate field proof_older_than names the change commit, the note is not rewritten ($($k2z1.proof_older_than))"
+    $pubF = Join-Path $top 'published-d1033.json'
+    [void](Run-Playtest @('-Publish', '-Out', $pubF))
+    $pubK2 = @((Get-Content -Raw $pubF | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($pubK2.state -eq 'reached' -and "$($pubK2.commit)" -eq $routeCommit -and "$($pubK2.proof_older_than)" -eq $changeCommit -and (@($pubK2.proofs) -join ',') -eq 'FLAG_TWO') "D-1033: -Publish keeps K02 reached on its commit with the proofs it was run on, and names proof_older_than"
+    # the route put back as it was: the proofs match again, and the field goes
+    [IO.File]::WriteAllText($routeFile, $routeText)
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the route again'
+    [void](Run-Playtest @('-Init'))
+    $k2z2 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z2.state -eq 'reached' -and -not "$($k2z2.proof_older_than)") "D-1033: with the proofs equal again the field is cleared and K02 is still reached"
+    # a commit whose route cannot be read: still reached, and proof_unchecked says why
+    $tt1 = Get-Content -Raw $tp0 | ConvertFrom-Json
+    ($tt1.rows | Where-Object { $_.id -eq 'K02' }).commit = ('ab' * 20)
+    [IO.File]::WriteAllText($tp0, ($tt1 | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    [void](Run-Playtest @('-Init'))
+    $k2z3 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z3.state -eq 'reached' -and [int]$k2z3.runs -eq 2 -and "$($k2z3.proof_unchecked)" -match 'cannot be read') "D-1033: a run whose route cannot be read leaves K02 reached and says so in proof_unchecked ($($k2z3.proof_unchecked))"
     # -Rerun -Leg sets a reached leg back to not-run, keeps its start, clears its beats, and says so in the note and the log.
     # The row carries what a played leg leaves (a resume point, a bug, an outside count); -Rerun must clear each of them.
     $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
@@ -762,7 +801,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     '{"id":"r2","was":2,"gains":"GAINS-TWO","at":1}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r2.json')
     '{"id":"r3","was":3,"at":2}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r3.json')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\join_recipes.py') -Destination (Join-Path $pfWt 'tools\join_recipes.py')
-    '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
+    '{ "legs": [ { "id": "L1", "start": "NEW GAME", "after": "", "end": "B", "proofs": [], "makes": { "flags": [] } }, { "id": "L2", "start": "L1", "after": "B", "end": "C", "proofs": [], "makes": { "flags": [] } } ], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
     $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
     & git -C $pfWt init -q
     & git -C $pfWt add installer/recipes tools/join_recipes.py rust-prototype/playtest-route.json
@@ -785,12 +824,28 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     Check ($pfCode1 -eq 3 -and $pfOut1 -match 'GAINS-TWO' -and $pfOut1 -notmatch 'GAINS-FOUR' -and -not (Test-Path -LiteralPath $pfDir)) "a round on assets that lack a gain of the exe's own recipes stops with exit 3, names that gain (not one the worktree added after the build) and writes nothing (exit $pfCode1)"
     # The game's rule: a row the import lacks with no gains (r3) says nothing.
     '[{"group":"g1","recipe":2,"rows":[]}]' | Set-Content -Encoding ascii $pfNote
+    # The shader the game reads beside the exe is the exe's own: the file beside the exe (tools/run-shaders.ps1 rule 1) is the exe's.
+    $pfShaderDir = Join-Path $top 'shaders'
+    New-Item -ItemType Directory -Force $pfShaderDir | Out-Null
+    'struct U { a: vec4<f32> };' | Set-Content -Encoding ascii (Join-Path $pfShaderDir 'letsgo_field.wgsl')
     $pfOut2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight: ok') "-Preflight passes on a clean exe with --make-state, an import that lacks only a row with no gains, and FR3D_GAME_DATA's map data ($($pfOut2.Trim()))"
+    Check ($LASTEXITCODE -eq 0 -and $pfOut2 -match 'preflight ok: .*shader of the exe''s commit') "-Preflight (one line, 'preflight ok: <what was checked>') passes on a clean exe with --make-state, an import that lacks only a row with no gains, and FR3D_GAME_DATA's map data ($($pfOut2.Trim()))"
     $env:FR3D_GAME_DATA = $pfNoData
     $pfOut3 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
-    Check ($LASTEXITCODE -eq 3 -and $pfOut3 -match [regex]::Escape((Join-Path $pfNoData 'world.json'))) "FR3D_GAME_DATA on a folder with no world.json is a miss that names the file the runner reads"
+    Check ($LASTEXITCODE -eq 3 -and $pfOut3 -match '(?m)^FAIL: ' -and $pfOut3 -match [regex]::Escape((Join-Path $pfNoData 'world.json'))) "-Preflight says 'FAIL: <the miss>' and FR3D_GAME_DATA on a folder with no world.json is a miss that names the file the runner reads"
     $env:FR3D_GAME_DATA = $pfData
+    # A shader that is not the exe's commit's (no file beside the exe, and the tree here is no repository holding that commit): FAIL, named.
+    Move-Item -LiteralPath (Join-Path $pfShaderDir 'letsgo_field.wgsl') -Destination (Join-Path $top 'letsgo_field.wgsl.moved')
+    $pfOutSh = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutSh -match '(?m)^FAIL: ' -and $pfOutSh -match 'letsgo_field\.wgsl') "-Preflight with no shader of the exe's commit is FAIL, exit 3, naming the shader ($(("$pfOutSh" -replace '\s+', ' ').Trim()))"
+    Move-Item -LiteralPath (Join-Path $top 'letsgo_field.wgsl.moved') -Destination (Join-Path $pfShaderDir 'letsgo_field.wgsl')
+    # -Leg: a leg that starts a new game is ok; one that starts from a leg with no state on disk, and one the route lacks, are FAIL; nothing was written.
+    $pfOutL1 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg L1 -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $pfOutL1 -match 'preflight ok: .*leg L1') "-Preflight -Leg of a leg that starts a new game is ok ($(("$pfOutL1" -replace '\s+', ' ').Trim()))"
+    $pfOutL2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg L2 -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutL2 -match '(?m)^FAIL: leg L2 starts from L1 and has no start state') "-Preflight -Leg of a leg whose start state is not on disk is FAIL, exit 3 ($(("$pfOutL2" -replace '\s+', ' ').Trim()))"
+    $pfOutLeg = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg NOPE -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutLeg -match '(?m)^FAIL: .*has no leg NOPE' -and -not (Test-Path -LiteralPath $pfDir)) "-Preflight -Leg of a leg the route lacks is FAIL, exit 3, and writes nothing ($(("$pfOutLeg" -replace '\s+', ' ').Trim()))"
     # A run that plays no build of its own is not stopped: a check of the made models (no exe), a round with no -Exe (waiting proofs only).
     $pfOut4 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     $pfCode4 = $LASTEXITCODE

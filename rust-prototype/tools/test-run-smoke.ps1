@@ -5,6 +5,8 @@
 # exe says (tools/exe-stamp.ps1; the test makes a file that carries a stamp, as the game's exe does): a run reads
 # it before it starts, names nothing else, and writes it into the result as build_stamp. A build with
 # uncommitted changes must fail without -Quick (the quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
@@ -294,6 +296,76 @@ Remove-Item $mine -Force
     if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
     if (-not $copyFault) { $wrong += "run-smoke.ps1 does not say, after the run's own failure, that its files could not be copied (reason: $reason; said: $saidBad)" }
     if (-not $wired) { $wrong += "run-smoke.ps1 does not copy a failed run to its failed-runs folder and name it in its error (said: $said)" }
+    # Row picture-run-uses-the-exes-own-shaders: the shader the game reads beside the exe is the exe's own; a run whose shader is of another
+    # commit stops by name before the game starts (12-10: a line exe ran with #984's longer uniform: ~28,000 validation errors, 30 GB, a lost device).
+    . (Join-Path $PSScriptRoot 'run-shaders.ps1')
+    $repo = Join-Path $top 'shader-repo'
+    $rt = Join-Path $repo 'rust-prototype'
+    New-Item -ItemType Directory -Force (Join-Path $rt 'shaders') | Out-Null
+    $sh = Join-Path $rt 'shaders\letsgo_field.wgsl'
+    Set-Content -Encoding ascii $sh 'struct Fade { a: vec4<f32>, }'
+    $g = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $repo)
+    & git @g init -q
+    & git @g add -A
+    & git @g commit -q -m one
+    $c1 = (& git @g rev-parse HEAD).Trim()
+    $exeDir = Join-Path $top 'shader-exe'
+    New-Item -ItemType Directory -Force $exeDir | Out-Null
+    $exeF = Join-Path $exeDir 'game.exe'
+    Set-Content -Encoding ascii $exeF 'x'
+    $got = @{}
+    $got.same = Resolve-RunShader $exeF $c1 $rt
+    Set-Content -Encoding ascii $sh 'struct Fade { a: vec4<f32>, f: vec4<f32>, }'
+    $got.dirty = Resolve-RunShader $exeF "$c1-dirty-abc" $rt
+    $got.unstamped = Resolve-RunShader $exeF 'unstamped' $rt
+    $different = ''; try { [void](Resolve-RunShader $exeF $c1 $rt) } catch { $different = $_.Exception.Message }
+    $unknown = ''; try { [void](Resolve-RunShader $exeF ('0' * 40) $rt) } catch { $unknown = $_.Exception.Message }
+    New-Item -ItemType Directory -Force (Join-Path $exeDir 'shaders') | Out-Null
+    Set-Content -Encoding ascii (Join-Path $exeDir 'shaders\letsgo_field.wgsl') 'the exe''s own'
+    $own = Resolve-RunShader $exeF $c1 $rt
+    $shOk = $got.same -eq $sh -and $got.dirty -eq $sh -and $got.unstamped -eq $sh -and
+        $different -match 'is not the one the exe' -and $unknown -match 'cannot be read' -and $own -eq (Join-Path $exeDir 'shaders\letsgo_field.wgsl')
+    # run-smoke.ps1 asks before it takes the machine lock or starts anything, and copies that file beside the game.
+    $rtext = Get-Content -Raw $runner
+    $shWired = $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -gt 0 -and $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -lt $rtext.IndexOf('Enter-PcLock -Slot heavy') -and
+        $rtext.Contains("Copy-Item -Force `$shaderFile (Join-Path `$shaders 'letsgo_field.wgsl')")
+    Write-Output ('{0,-12} {1}' -f 'shaders', $(if ($shOk -and $shWired) { 'the exe''s own shader, or this tree''s only when it is the exe''s commit''s; else the run stops by name' } else { "WRONG: resolve=$shOk wired=$shWired same=$($got.same) different=$different unknown=$unknown" }))
+    if (-not $shOk) { $wrong += 'Resolve-RunShader did not pick or refuse the shader as the rule says' }
+    if (-not $shWired) { $wrong += 'run-smoke.ps1 does not resolve the shader before the machine lock and copy it beside the game' }
+    # -Preflight: the checks of the first seconds, alone. Exit 0 with 'preflight ok: ...' when the exe (a clean stamp), its shader (the file beside it), the assets folder and
+    # the game data are there; exit 3 with 'FAIL: <the first miss>' when one is not; no game started, nothing written (no runs folder).
+    $pfDir = Join-Path $top 'pf'
+    # The runner as a copy in a tree of its own (tools next to data), so the data folder it checks is this test's and no runs folder is made in the real tree.
+    $pfTools = Join-Path $pfDir 'rp\tools'
+    New-Item -ItemType Directory -Force (Join-Path $pfDir 'exe\shaders'), (Join-Path $pfDir 'import\assets'), (Join-Path $pfDir 'rp\data'), $pfTools | Out-Null
+    foreach ($f in 'run-smoke.ps1', 'run-keep.ps1', 'run-shaders.ps1', 'pc-lock.ps1', 'exe-stamp.ps1') { Copy-Item -Force (Join-Path $PSScriptRoot $f) (Join-Path $pfTools $f) }
+    $pfRunner = Join-Path $pfTools 'run-smoke.ps1'
+    $pfExe = Join-Path $pfDir 'exe\game.exe'
+    [IO.File]::WriteAllBytes($pfExe, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$commit] padding"))
+    'struct U { a: vec4<f32> };' | Set-Content -Encoding ascii (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
+    $pfArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $pfRunner, '-Mode', 'team-smoke', '-Arguments', '--team-smoke', '-Exe', $pfExe, '-Assets', (Join-Path $pfDir 'import'), '-Preflight')
+    $pfOk = & $shell @pfArgs 2>&1 | Out-String
+    $pfOkCode = $LASTEXITCODE
+    Remove-Item -Force (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
+    $pfNoShader = & $shell @pfArgs 2>&1 | Out-String
+    $pfNoShaderCode = $LASTEXITCODE
+    $pfOkRight = $pfOkCode -eq 0 -and $pfOk -match 'preflight ok: ' -and $pfNoShaderCode -eq 3 -and $pfNoShader -match '(?m)^FAIL: ' -and $pfNoShader -match 'letsgo_field' -and
+        -not (Test-Path -LiteralPath (Join-Path $pfDir 'rp\runs')) -and -not (Test-Path -LiteralPath (Join-Path $pfDir 'rp\output'))
+    Write-Output ('{0,-12} {1}' -f 'preflight', $(if ($pfOkRight) { '-Preflight says ok, or FAIL for the first miss, and starts nothing' } else { "WRONG: ok: $pfOkCode $pfOk; no shader: $pfNoShaderCode $pfNoShader" }))
+    if (-not $pfOkRight) { $wrong += '-Preflight did not say ok for a complete setup, or did not FAIL (exit 3) for a missing shader' }
+    # A job script that has no -Preflight must say so and stop, never run the whole job with the switch swallowed into $args (a script without [CmdletBinding()] does that).
+    # Each is run only when its text carries the guard (it is the first statement after the parameters, so nothing else starts).
+    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models', 'build', 'fetch-reference', 'fetch-modern', 'fetch-music-reference', 'test-playtest', 'test-run-smoke', 'test-pc-lock', 'test-run-slow-tests', 'test-tour-plan')
+    $swallowed = @()
+    foreach ($n in $noSwitch) {
+        $f = Join-Path $PSScriptRoot ($n + '.ps1')
+        if ((Get-Content -Raw -LiteralPath $f) -notmatch [regex]::Escape("if (`$args -contains '-Preflight') { Write-Host")) { $swallowed += "$n (no guard)"; continue }
+        $o = & $shell -NoProfile -ExecutionPolicy Bypass -File $f -Preflight 2>&1 | Out-String
+        # exit 3 with FAIL: from the guard, or PowerShell's own refusal of an unknown parameter (a script that declares its own switches fully)
+        if (-not (($LASTEXITCODE -eq 3 -and $o -match '(?m)^FAIL: .*has no -Preflight') -or ($LASTEXITCODE -ne 0 -and $o -match 'parameter cannot be found'))) { $swallowed += "$n (exit $LASTEXITCODE)" }
+    }
+    Write-Output ('{0,-12} {1}' -f 'no-switch', $(if (-not $swallowed) { 'a job script without -Preflight says so and stops' } else { 'WRONG: ' + ($swallowed -join ', ') }))
+    if ($swallowed) { $wrong += 'a job script without -Preflight did not stop when called with it: ' + ($swallowed -join ', ') }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top
