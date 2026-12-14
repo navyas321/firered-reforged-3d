@@ -1386,6 +1386,82 @@ class RoomWater(unittest.TestCase):
                           "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
 
 
+class FloorSign(unittest.TestCase):
+    """D-1107: Building metatiles 0x269 and 0x271 draw the second tileset's tiles (pokefirered data/tilesets/primary/building/metatiles.bin), and the
+    only maps that use them are Silph Co.'s eleven floors, where those tiles are the floor sign plate: each floor's bg_event
+    SilphCo_<n>F_EventScript_FloorSign stands on its 0x271 cell, under 0x269. The kind table names both "floor sign", a thing hung on the wall (they
+    were listed with the purple-carpet stairs, so each floor planned a one-cell stairs in the wall): no stairs is planned or picked there."""
+
+    FLOORS = ["SilphCo_%dF" % n for n in range(1, 12)]
+
+    def test_the_kind_table_names_the_two_metatiles_a_floor_sign_hung_on_the_wall(self):
+        t = load("room-kinds.json")
+        rows = {(r["tileset"], i): r["kind"] for r in t["rows"] for i in r["ids"]}
+        self.assertEqual((rows[("primary/building", "269")], rows[("primary/building", "271")]), ("floor sign", "floor sign"))
+        self.assertEqual(t["kinds"]["floor sign"], {"class": "wall", "letsgo": ["plate"]})
+
+    def test_only_silph_co_uses_them_and_each_floors_sign_stands_on_its_0x271(self):
+        """The rule is the metatiles' own (no cell is listed): it holds because no other map draws them (world.json, the game's made data)."""
+        import game_data
+        world = json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]
+        users = {}
+        for m in world:
+            w = len(m["tiles"][0])
+            for i, v in enumerate(m["cells"]):
+                if m["tilesets"][0] == "primary/building" and v & 0x3FF in (0x269, 0x271):
+                    users.setdefault(m["source"], []).append((i % w, i // w, v & 0x3FF))
+        self.assertEqual(sorted(users), sorted(self.FLOORS))
+        for m in (m for m in world if m["source"] in users):
+            self.assertEqual(m["tilesets"], ["primary/building", "secondary/silph_co"], m["source"])
+            signs = [tuple(s["at"]) for s in m["signs"] if s["script"] == m["source"] + "_EventScript_FloorSign"]
+            self.assertEqual(len(signs), 1, m["source"])
+            x, z = signs[0]
+            self.assertEqual(sorted(users[m["source"]]), [(x, z - 1, 0x269), (x, z, 0x271)], m["source"])
+
+    def test_the_plan_hangs_the_sign_on_the_wall_and_lays_no_stairs_there(self):
+        """room-plans.json (rooms.rs plans_json, the plan the game lays): one floor sign on each floor, on the wall over both cells, facing the room;
+        no other piece on its cell and no plain stairs piece left on the floor."""
+        plans = load("room-plans.json")["rooms"]
+        for name in self.FLOORS:
+            signs = [p for p in plans[name] if p["kind"] == "floor sign"]
+            self.assertEqual(len(signs), 1, name)
+            x, z = signs[0]["cells"][-1]
+            self.assertEqual((signs[0]["side"], signs[0]["cells"]), ("south", [[x, z - 1], [x, z]]), name)
+            self.assertEqual([p["kind"] for p in plans[name] if [x, z] in p["cells"]], ["floor sign"], name)
+            self.assertNotIn("stairs", {p["kind"] for p in plans[name]}, name)
+
+    def test_each_floors_own_model_has_one_sign_plate_on_the_wall(self):
+        """With your own Let's Go files: each floor's own Let's Go room (rooms.json) has exactly one part with the word of the kind ("plate": plate01),
+        on the wall (its lowest point above the floor) and one cell wide within RC-11b's quarter, so the importer's first place (RC-3, the room's own
+        model) holds the floor sign and nothing is borrowed."""
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not romfs:
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        import import_letsgo_rooms as R
+        rooms = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        for name in self.FLOORS:
+            mdl = R.Model(romfs, rooms[name]["letsgo"])
+            found = mdl.candidates(load("room-kinds.json")["kinds"]["floor sign"]["letsgo"], False)
+            self.assertEqual(len(found), 1, (name, [mdl.name(b) for _, b, _ in found]))
+            _, bone, e = found[0]
+            self.assertTrue(mdl.name(bone).startswith("plate01"), (name, mdl.name(bone)))
+            self.assertGreater(e[1][0], 50.0, (name, e))
+            self.assertTrue(0.75 <= (e[0][1] - e[0][0]) / R.UNIT <= 1.25, (name, e))
+
+    def test_the_import_hangs_each_floors_own_plate_and_no_stairs_piece(self):
+        """With a room import here (ROOMS_MANIFEST, else this clone's assets): each floor's floor sign is its own room's plate01, found in its own
+        room, and no floor keeps a plain stairs piece (the kaidan_frame1 frame, a kaidan set, a borrowed flight)."""
+        rooms = last_import()
+        if not set(self.FLOORS) <= set(rooms):
+            self.skipTest("the room import here did not make Silph Co.'s floors")
+        for name in self.FLOORS:
+            pieces = rooms[name]["pieces"]
+            self.assertNotIn("stairs", pieces, name)
+            sign = pieces["floor sign"]
+            self.assertEqual(sign["found"], "own room", name)
+            self.assertTrue(sign["source"].startswith(rooms[name]["letsgo"] + ":plate01"), (name, sign["source"]))
+
+
 class StairsKindsFromPlanTest(unittest.TestCase):
     """D-965: the importer takes a stairs group's way from the plan (rooms.rs names a piece "stairs up" or "stairs down"), Rocket Hideout B1F's shape."""
 
