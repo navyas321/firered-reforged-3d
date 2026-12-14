@@ -1558,6 +1558,66 @@ def exit_cells(fm, entry):
                    if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)})
 
 
+def _behaviour(fm, x, z):
+    w = len(fm['tiles'][0])
+    b = fm.get('behaviors') or []
+    return b[int(z) * w + int(x)] if 0 <= int(x) < w and 0 <= int(z) < len(fm['tiles']) and b else 0
+
+
+# pokefirered include/constants/metatile_behaviors.h:72-85, 89: MB_CAVE_DOOR 0x60 to MB_UP_LEFT_STAIR_WARP 0x6D (the arrows, the doors, ladders,
+# escalators, the fall and plain warps), MB_UNION_ROOM_WARP 0x71.
+WARP_BEHAVIOURS = frozenset(range(0x60, 0x6E)) | {0x71}
+
+
+def usable_door(fm, entry):
+    """SF-4f: whether one can go in by an entry. FireRed fires a warp only on a cell whose behaviour is a warp's (pokefirered
+    src/field_control_avatar.c:856-860 TryStartWarpEventScript and :901-920 IsWarpMetatileBehavior; :825 TryArrowWarp, :987 TryDoorWarp):
+    a warp on a cell with no such behaviour (Celadon Mansion's (29, 5) and (31, 5), Route 23's (9, 154), blocked cells of behaviour 0)
+    is no way in."""
+    return bool(entry.get('arrow')) or any(_behaviour(fm, x, z) in WARP_BEHAVIOURS for x, z in entry['cells'])
+
+
+BACK = {'up': 'down', 'down': 'up', 'left': 'right', 'right': 'left'}
+
+
+def way_out_side(fm, entry):
+    """SF-4e: the side a stand-in's door opens to, the side one comes out of the entry on. An arrow warp says it: one walks in the way
+    its arrow points (world_fit.ARROW_WARPS), so the door opens the other way (the Safari Zone's way out, (25, 30) and (26, 30) south
+    arrows: up). Else the side most of the cells beside the entry's cells one walks on are on; None when no side has more than every
+    other (no side is asked)."""
+    arrows = {world_fit.ARROW_WARPS[b] for b in (_behaviour(fm, x, z) for x, z in entry['cells']) if b in world_fit.ARROW_WARPS}
+    if entry.get('arrow'):
+        arrows.add(entry['arrow'])
+    if len(arrows) == 1:
+        return BACK[arrows.pop()]
+    cells = {tuple(c) for c in entry['cells']}
+    count = {}
+    for x, z in cells:
+        for side, (dx, dz) in OUTWARD.items():
+            if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz):
+                count[side] = count.get(side, 0) + 1
+    top = max(count.values()) if count else 0
+    best = [s for s, n in count.items() if n == top]
+    return best[0] if len(best) == 1 else None
+
+
+def face_cells(fm, entry):
+    """SF-4f: the cells a building stands on at an entry's door: for each cell of an arrow warp the cell its arrow points into (Celadon
+    Mansion's (30, 4), a south arrow: (30, 5)), for any other way in the cell itself (a door in the building's front)."""
+    out = []
+    for x, z in entry['cells']:
+        b = _behaviour(fm, x, z)
+        step = world_fit.ARROW_WARP_STEP.get(b)
+        out.append((int(x) + step[0], int(z) + step[1]) if step else (int(x), int(z)))
+    return out
+
+
+def reaches(fm, entry, cover):
+    """SF-4f: whether a building whose footprint is `cover` (area_rules.covered_cells, tall) stands at an entry's door: it covers one of
+    the entry's `face_cells`."""
+    return any(c in cover for c in face_cells(fm, entry))
+
+
 def one_building(fm, a, b):
     """SF-4c: whether two of FireRed's entries are doors of ONE building: they lead into the same map (one room, one building), neither is
     a cave's mouth (each mouth is an opening of its own in the rock: Rock Tunnel's two, Seafoam's two), and the cells FireRed blocks join
@@ -1585,24 +1645,40 @@ def one_building(fm, a, b):
     return False
 
 
-def door_host(fm, e, own, entries, own_tiles, drawn, placed=None):
+WAIT = 'wait'      # door_host: the host is an entry whose building is not placed yet
+
+
+def door_host(fm, e, own, entries, own_tiles, drawn, placed=None, final=False):
     """SF-4c: the entry whose building draws entry `e`, another door of the same FireRed building (`one_building`), as (host entry, model
     name, door node); None when `e` gets a building of its own. `own`: e's own (model record, door), or None; `own_tiles`: {tile: (model
-    record, door)} of the entries with a door of their own; `drawn`: (entry, model name, door node, a stand-in) of every entry a building was
-    placed for, in order.
+    record, door)} of the entries with a door of their own; `drawn`: (entry, model name, door node, a stand-in, its footprint) of every
+    entry a building was placed for, in order.
     - `e` with no door of its own: an entry with a door of its own that is a door of its building, else an entry already drawn that is.
     - `e` with a door of its own (`placed`: what place_building gave it), when that is not its own building fitting clean (a stand-in, or its
       own at D-617's best pinned fit): an entry already drawn by a stand-in that is a door of its building. Let's Go's own buildings that fit
       stay, one FireRed building drawn as two of them (Route 16's gate, upper and lower). pokefirered data/maps/Route23/map.json:150-163:
       the gate at the foot of Route 23 is (8, 153), a south arrow warp, and (9, 154), a blocked cell, both into ROUTE22_NORTH_ENTRANCE: the
-      second had a gate of its own beside the first's stand-in, or its own gate at its best pinned fit over (9, 153), the way out."""
+      second had a gate of its own beside the first's stand-in, or its own gate at its best pinned fit over (9, 153), the way out.
+    SF-4f: a door one can go in by (`usable_door`) is drawn by a host only when the host's building stands at it (`reaches`): Let's Go's
+    lower gate of Route 16 stops three cells short of FireRed's east door (27, 13). When the host with a door of its own is not placed
+    yet, WAIT (the caller comes back to `e` after every other entry); `final`: no more waiting, such a host is no host."""
+    need = usable_door(fm, e)
+    covers = {tuple(h['at']): cov for h, _, _, _, cov in drawn}
+    def at_door(h):
+        return not need or (tuple(h['at']) in covers and reaches(fm, e, covers[tuple(h['at'])]))
     if own is None:
-        return (next(((h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node']) for h in entries
-                      if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e)), None)
-                or next(((h, m, n) for h, m, n, _ in drawn if one_building(fm, h, e)), None))
+        for h in entries:
+            if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e):
+                if not need:
+                    return (h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node'])
+                if tuple(h['at']) not in covers and not final:
+                    return WAIT
+                if at_door(h):
+                    return next((h, m, n) for h_, m, n, _, _ in drawn if h_ is h)
+        return next(((h, m, n) for h, m, n, _, _ in drawn if one_building(fm, h, e) and at_door(h)), None)
     if placed is None or (placed['rec'] is own[0] and placed['door'] is own[1] and not placed['cells']):
         return None
-    return next(((h, m, n) for h, m, n, standin in drawn if standin and one_building(fm, h, e)), None)
+    return next(((h, m, n) for h, m, n, standin, _ in drawn if standin and one_building(fm, h, e) and at_door(h)), None)
 
 
 def landmark(entry):
@@ -1710,7 +1786,7 @@ def choose_by_cover(fits, blocked):
     return min(fits, key=lambda f: (blocked_missing(f[1], blocked, box), f[0]))[2]
 
 
-def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
+def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=()):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
@@ -1723,10 +1799,18 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     SF-4d: a stand-in (any candidate but the entry's own building) never stands over or round a cell one comes out of the entry onto
     (`exit_cells`): those cells count as under its walls when its walls close round them (area_rules.walled_in), and a placement that keeps
     one is no fit and never D-617's building kept at its best (BUG-487cc81a: out of Celadon Mansion's back door one stood inside a Bill's
-    house stand-in at (30, 3), and the import listed no cell under its walls)."""
+    house stand-in at (30, 3), and the import listed no cell under its walls).
+
+    SF-4e: a stand-in puts nothing over a cell one walks on: every triangle above a quarter tile counts, roofs, decks and high walls too
+    (area_rules.placed_cells tall), and so do the cells of `taken` (the footprints of the buildings already placed on the map). Its door opens
+    to the side one comes out of the entry on (`way_out_side`), never away from it (the Safari Zone's gatehouse stand-in opened south onto
+    its way out and stood north of it, over six rows one walks on and the Pokemon Center's front). A stand-in that covers any cell is never
+    D-617's building kept at its best: when no candidate fits, None (the game draws the building with its own pieces, BL-3283)."""
     own = bool(cands) and cands[0][2:3] == ('own',)
     entry0_cells = [tuple(c) for c in entry['cells']]
     entry0, exits = entry, None      # SF-4d: the entry's way out (exit_cells), read when a stand-in is first judged
+    side = way_out_side(fm, entry) if fm else None      # SF-4e
+    turned = {}      # SF-4e: the stand-in doors not tried, by the way they open
     if landmark(entry) and own:
         cands = cands[:1]
     def order():
@@ -1748,6 +1832,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
 
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
+        if side and not (own and cand is cands[0]) and d.get('opening') != side:
+            turned[d.get('opening')] = turned.get(d.get('opening'), 0) + 1      # SF-4e: a stand-in whose door opens away from the way out stands on the wrong side of it
+            continue
         parts = building_parts(models, rec, d)      # (a model read only to judge it is let go again there: every candidate that fits is judged, not the first met)
         keep = building_of(models, rec, d)
         if not parts:
@@ -1773,6 +1860,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             if exits is None:
                 exits = exit_cells(fm, entry0)
             closed = dict(closed=exits) if exits else {}      # SF-4d: a stand-in's walls never close round the way out
+            closed.update(tall=True, taken=taken)      # SF-4e: nothing of a stand-in over a cell one walks on or another building
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
             kept = [p for p in parts if p['key'] in keep_k]
@@ -1804,7 +1892,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in area_rules.pinned_axes():
                     cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed)
-                    if cells and not set(closed.get('closed', ())) & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
+                    if cells and own and cand is cands[0] and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
                         fitted = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False, axis=(kx, kz))
@@ -1826,6 +1914,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
+    if turned:
+        log(f'entry {entry["at"]} ({entry["kind"]}): {sum(turned.values())} stand-in door(s) opening away from its way out ({side}) not tried '
+            f'({", ".join(f"{n} {o}" for o, n in sorted(turned.items(), key=str))}) (SF-4e)')
     if fits:
         # Every candidate that fits is judged by its cover against the cells FireRed blocks, not met first (D-966 follow-up, row
         # door-candidates-by-cover-match): the same pick alone or with other maps, whatever the order the candidates came in.
@@ -1841,7 +1932,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
     if pinned:
         if pin_best is not None:
             # D-617: no entry is ever "not drawn" (the owner's missing-door fault; a missing building is worse than eaves over a path): the building
-            # of the kind that covers the fewest cells at its best pinned fit, the cells it still covers listed.
+            # of the kind that covers the fewest cells at its best pinned fit, the cells it still covers listed. SF-4e: the entry's own building
+            # only; a stand-in over a cell one walks on is never kept (the game draws the building with its own pieces instead, BL-3283).
             log(f'entry {entry["at"]} ({entry["kind"]}): keeps the building of {pin_best["rec"]["name"]} {pin_best["door"]["node"]} at its best pinned fit '
                 f'(scale {pin_best["scale"]}, axes {pin_best["axis"]}): {len(pin_best["cells"])} cell(s) one walks on stay under its walls: {pin_best["cells"][:6]}')
             return pin_best
@@ -2486,7 +2578,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
-    drawn = []      # SF-4c: (entry, model name, door node, a stand-in) of every entry a building was placed for, in order
+    drawn = []      # SF-4c: (entry, model name, door node, a stand-in, its footprint) of every entry a building was placed for, in order
+    occupied = set()      # SF-4e: the cells the buildings placed so far stand on (area_rules.covered_cells, tall): no stand-in over them
+    covers = {}      # SF-4f: each placed building's footprint, by its entry's tile
 
     def drawn_by(e, host):
         # SF-4c (BUG-487cc81a): one building for each of FireRed's buildings, not one for each of its doors (`door_host`): no stand-in stands on
@@ -2496,32 +2590,47 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             f'no stand-in (SF-4c)')
         report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=host[1], door=host[2], scale=None, own=False,
                                         shared=True, host=list(host[0]['at']), moved=None, shrunk=False, walls_on_walkable=[]))
-    for e in all_entries:
+    def place_entry(e, final=False):
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
-        host = door_host(fm, e, own, all_entries, own_tiles, drawn) if own is None else None
+        host = door_host(fm, e, own, all_entries, own_tiles, drawn, final=final) if own is None else None
+        if host == WAIT:
+            return WAIT
         if host is not None:
             drawn_by(e, host)
-            continue
+            return None
+        if own is None and usable_door(fm, e):
+            short = next((h for h, _, _, _, _ in drawn if one_building(fm, h, e)), None)
+            if short is not None:
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): the building of entry {short["at"]}, a door of its building, stops short of it: '
+                    f'a stand-in that stands at it, else the game\'s own pieces (SF-4f)')
         # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
         # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
-        # one, with its own door slab beside the first's) stands over it.
+        # one, with its own door slab beside the first's) stands over it. SF-4f: when that building stands at the door; one that stops
+        # short of a door one can go in by (Route 16's gates, three cells and one cell short of their east doors) leaves the door a
+        # stand-in that stands at it, else the game's own pieces (BL-3283), and never a second copy.
+        mine_door = own
         if own is not None:
             theirs = building_of(models, *own)
-            if any(rec_p is own[0] and theirs & keep_p for rec_p, keep_p in placed_buildings):
-                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
-                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
-                                                shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
-                continue
-        cands = candidates(models, md_list or stand, e, own, fm, owned_doors)
-        pl = place_building(models, cands, e, fm, ground_final, log, pinned=north) if cands else None
+            at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
+            if at_p is not None:
+                if not usable_door(fm, e) or reaches(fm, e, covers[at_p]):
+                    log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
+                    report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=own[0]['name'], door=own[1]['node'], scale=None, own=True,
+                                                    shared=True, moved=None, shrunk=False, walls_on_walkable=[]))
+                    return None
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on the building of entry {at_p}, which stops short of it: '
+                    f'a stand-in that stands at it, else the game\'s own pieces (SF-4f)')
+                mine_door = None
+        cands = candidates(models, md_list or stand, e, mine_door, fm, owned_doors)
+        pl = place_building(models, cands, e, fm, ground_final, log, pinned=north, taken=occupied) if cands else None
         if pl is None:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}) has no Let\'s Go building of its kind in the models read: not drawn')
             report['no_building'] = report.get('no_building', []) + [list(e['at'])]
-            continue
-        host = door_host(fm, e, own, all_entries, own_tiles, drawn, placed=pl) if own is not None else None
+            return None
+        host = door_host(fm, e, mine_door, all_entries, own_tiles, drawn, placed=pl) if mine_door is not None else None
         if host is not None:
             drawn_by(e, host)
-            continue
+            return None
         rec, d, k = pl['rec'], pl['door'], pl['scale']
         sk = SCALE * k
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
@@ -2553,8 +2662,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         fp_axis = pl.get('axis') or (1.0, 1.0)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
-        placed_buildings.append((rec, set(pl['keep'])))
-        drawn.append((e, rec['name'], d['node'], not mine))
+        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True))
+        covers[tuple(e['at'])] = cover
+        occupied.update(cover)
+        placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
+        drawn.append((e, rec['name'], d['node'], not mine, cover))
         meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
@@ -2563,6 +2675,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             taken.setdefault(rec['name'], set()).update(pl['keep'])
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
+        return None
+    deferred = [e for e in all_entries if place_entry(e) == WAIT]
+    for e in deferred:      # SF-4f: a door whose host was not placed when it came: after every other entry
+        place_entry(e, final=True)
     # SF-4c: an entry drawn by a host's building names the building placed for the host (a stand-in, when its own did not fit)
     placed_at = {tuple(b['tile']): b for b in report['buildings'] if not b.get('shared')}
     for b in report['buildings']:

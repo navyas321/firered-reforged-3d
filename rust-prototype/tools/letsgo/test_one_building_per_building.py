@@ -113,13 +113,15 @@ def test_door_host_one_building_drawn_once_and_let_s_go_s_own_that_fit_stay():
     door_a, door_b = dict(node='door_a'), dict(node='door_b')
     own_tiles = {(1, 1): (rec_a, door_a), (2, 3): (rec_b, door_b)}
     stand_in = dict(rec=dict(name='stand_in'), door=dict(node='door_s'), cells=[])
+    # (b's cell has no warp behaviour: no way in, so no building need stand at it: SF-4f is the next test's)
+    assert not imp.usable_door(fm, b)
     # no door of its own: drawn by an entry with one, before that is placed, else by an entry already drawn
     assert imp.door_host(fm, b, None, [a, b], {(1, 1): own_tiles[(1, 1)]}, [])[0] is a
-    assert imp.door_host(fm, b, None, [a, b], {}, [(a, 'stand_in', 'door_s', True)]) == (a, 'stand_in', 'door_s')
+    assert imp.door_host(fm, b, None, [a, b], {}, [(a, 'stand_in', 'door_s', True, set())]) == (a, 'stand_in', 'door_s')
     assert imp.door_host(fm, b, None, [a, b], {}, []) is None
     # a door of its own on another of the building's doors, already drawn by a stand-in (Route 23): no second gate, whether a stand-in
     # or its own at D-617's best pinned fit (a cell one walks on under its walls) was placed for it
-    drawn = [(a, 'stand_in', 'door_s', True)]
+    drawn = [(a, 'stand_in', 'door_s', True, set())]
     assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=stand_in) == (a, 'stand_in', 'door_s')
     pinned = dict(rec=rec_b, door=door_b, cells=[(2, 2)])
     assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=pinned) == (a, 'stand_in', 'door_s')
@@ -127,10 +129,53 @@ def test_door_host_one_building_drawn_once_and_let_s_go_s_own_that_fit_stay():
     # gate is two of Let's Go's), as before
     clean = dict(rec=rec_b, door=door_b, cells=[])
     assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, drawn, placed=clean) is None
-    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, [(a, 'own_a', 'door_a', False)], placed=pinned) is None
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [a, b], own_tiles, [(a, 'own_a', 'door_a', False, set())], placed=pinned) is None
     # another building's stand-in, however near, is not its host
     other = dict(a, map='h')
-    assert imp.door_host(fm, b, own_tiles[(2, 3)], [other, b], own_tiles, [(other, 'stand_in', 'door_s', True)], placed=stand_in) is None
+    assert imp.door_host(fm, b, own_tiles[(2, 3)], [other, b], own_tiles, [(other, 'stand_in', 'door_s', True, set())], placed=stand_in) is None
+
+
+def test_a_door_one_goes_in_by_is_drawn_by_its_host_only_where_the_host_stands_at_it():
+    # SF-4f (Route 16's east doors): b is a warp door now; its host draws it only when the host's footprint holds b's face cell (b itself)
+    fm = made_map(['....', 'X.XX', 'XXXX', 'XX.X'])
+    fm['behaviors'][3 * 4 + 2] = 0x69
+    a = dict(at=(1, 1), cells=[(1, 1)], kind='gate', map='g')
+    b = dict(at=(2, 3), cells=[(2, 3)], kind='gate', map='g')
+    own_tiles = {(1, 1): (dict(name='own_a'), dict(node='door_a'))}
+    assert imp.usable_door(fm, b) and imp.face_cells(fm, b) == [(2, 3)]
+    short, whole = {(1, 2), (2, 2)}, {(1, 2), (2, 2), (2, 3)}
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, [(a, 'own_a', 'door_a', False, whole)]) == (a, 'own_a', 'door_a')
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, [(a, 'own_a', 'door_a', False, short)]) is None
+    # its host with a door of its own not placed yet: WAIT, and none at the last
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, []) == imp.WAIT
+    assert imp.door_host(fm, b, None, [a, b], own_tiles, [], final=True) is None
+    # a stand-in host stopping short does not draw a door of its own either
+    own_b = (dict(name='own_b'), dict(node='door_b'))
+    placed = dict(rec=dict(name='x'), door=dict(node='y'), cells=[])
+    assert imp.door_host(fm, b, own_b, [a, b], own_tiles, [(a, 'stand_in', 'door_s', True, short)], placed=placed) is None
+    assert imp.door_host(fm, b, own_b, [a, b], own_tiles, [(a, 'stand_in', 'door_s', True, whole)], placed=placed) == (a, 'stand_in', 'door_s')
+
+
+def test_firered_s_ways_in_their_faces_and_the_side_one_comes_out_on():
+    fm, es = entries('celadon')
+    back, left, right, front = (entry_at(es, at) for at in ((30.0, 4.0), (29.0, 5.0), (31.0, 5.0), (30.0, 11.0)))
+    # pokefirered src/field_control_avatar.c:856-920: a warp fires only on a warp's behaviour; (29, 5) and (31, 5) are blocked cells of none
+    assert imp.usable_door(fm, back) and imp.usable_door(fm, front) and not imp.usable_door(fm, left) and not imp.usable_door(fm, right)
+    assert imp.face_cells(fm, back) == [(30, 5)] and imp.way_out_side(fm, back) == 'up'
+    assert imp.face_cells(fm, front) == [(30, 11)]
+    fm, es = entries('route16')
+    west, east = entry_at(es, (20.0, 13.0)), entry_at(es, (27.0, 13.0))
+    assert imp.way_out_side(fm, west) == 'left' and imp.face_cells(fm, west) == [(21, 13)]
+    assert imp.way_out_side(fm, east) == 'right' and imp.face_cells(fm, east) == [(26, 13)]
+    # the Safari Zone's way out to its entrance: (25, 30) and (26, 30) south arrows, (27, 30) a cell of no behaviour: one comes out north
+    fm, es = entries('safari_zone_center')
+    out = entry_at(es, (26.0, 30.0))
+    assert imp.way_out_side(fm, out) == 'up' and imp.usable_door(fm, out)
+    fm, es = entries('route23')
+    assert not imp.usable_door(fm, entry_at(es, (9.0, 154.0))) and imp.way_out_side(fm, entry_at(es, (9.0, 154.0))) == 'up'
+    # no arrow and the cells one walks on beside it on two sides as many: no side is asked
+    fm = made_map(['...', 'X..', 'XXX'])
+    assert imp.way_out_side(fm, dict(cells=[(1, 1)], at=(1, 1))) is None
 
 
 # --- SF-4d: a stand-in never closes round the way out -----------------------------------------------------------------------------------
@@ -223,6 +268,43 @@ def test_a_stand_in_whose_walls_close_round_the_way_out_is_never_placed():
         assert chosen is not None and chosen['rec']['name'] == 'b' and chosen['cells'] == [], pinned
 
 
+def flat(x0, x1, z0, z1, y):
+    """A flat roof, deck or canopy over x0..x1, z0..z1 at height y (model cells)."""
+    return [('bm_comroof01', ((x0, y, z0), (x1, y, z0), (x1, y, z1))), ('bm_comroof01', ((x0, y, z0), (x1, y, z1), (x0, y, z1)))]
+
+
+def test_a_stand_in_puts_nothing_over_a_cell_one_walks_on_at_any_height():
+    # SF-4e (the Safari Zone's gatehouse stand-in: only roof and deck, 1.5 to 4.7 up, over six rows one walks on): a canopy 2 up over the
+    # way out (3, 2) is no wall between a quarter tile and head height, but it is over a cell one walks on
+    fm, entry = back_door_map()
+    rec, door = house('c', 'up')
+    rec['aparts'][0]['tris'] = rec['aparts'][0]['tris'] + flat(2.6, 3.4, -1.4, 0.6, 2.0)
+    src, dst = world_fit.door_face(door), world_fit.entry_face(entry, 'up')
+    parts, g = rec['aparts'], (lambda x, z: 0.0)
+    assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'])[0] == []
+    assert area_rules.placed_cells(parts, src, dst, 1.0, g, fm, entry['cells'], tall=True)[0] == [(3, 2)]
+    for pinned in (False, True):
+        # never placed, and never D-617's building kept at its best: no candidate fits, no stand-in
+        chosen, lines = place([(rec, door)], pinned)
+        assert chosen is None, (pinned, lines)
+        chosen, _ = place([(rec, door), house('b', 'up')], pinned)
+        assert chosen is not None and chosen['rec']['name'] == 'b'
+    # another building's cells count as cells one walks on: a roofed house over (3, 5) where a building already stands
+    roofed, rdoor = house('r', 'up')
+    roofed['aparts'][0]['tris'] = roofed['aparts'][0]['tris'] + flat(1.6, 4.4, 0.6, 3.5, 1.2)
+    assert (3, 5) in area_rules.covered_cells(roofed['aparts'], world_fit.door_face(rdoor), dst, 1.0, g, tall=True)
+    assert area_rules.placed_cells(roofed['aparts'], world_fit.door_face(rdoor), dst, 1.0, g, fm, entry['cells'], tall=True)[0] == []
+    assert (3, 5) in area_rules.placed_cells(roofed['aparts'], world_fit.door_face(rdoor), dst, 1.0, g, fm, entry['cells'], tall=True,
+                                             taken={(3, 5)})[0]
+
+
+def test_a_stand_in_s_door_opens_to_the_way_out():
+    # SF-4e: the mansion's back door is a south arrow: one comes out north, so a stand-in's door opens north ('up'), and one opening
+    # south would stand over the way out; a candidate that does is not tried
+    chosen, lines = place([house('a', 'down')], False)
+    assert chosen is None and any('opening away from its way out (up)' in ln for ln in lines), lines
+
+
 def test_the_entry_s_own_building_is_judged_as_before():
     # SF-4d is a stand-in's rule: the entry's own building, paired with it by its door, keeps its own measure (S-23, D-617)
     rec, d = house('a', 'down')
@@ -243,9 +325,12 @@ def test_a_made_celadon_has_one_building_for_the_mansion_and_nothing_round_its_b
     folder = os.path.join(assets, 'letsgo')
     fit = json.load(open(os.path.join(folder, 'scenery.json'), encoding='utf-8'))['celadon']['fit']
     by_tile = {tuple(b['tile']): b for b in fit['buildings']}
-    for at in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0)):
+    for at in ((29.0, 5.0), (31.0, 5.0)):
         b = by_tile[at]
         assert b.get('shared') and b.get('host') == [30.0, 11.0] and (b['model'], b['door']) == (by_tile[(30.0, 11.0)]['model'], by_tile[(30.0, 11.0)]['door']), b
+    # SF-4f: the back door one goes in by, (30, 4), is not drawn by the mansion, whose back stops short of (30, 5); no stand-in opening north
+    # fits behind it (SF-4e), so none stands there
+    assert (30.0, 4.0) not in by_tile and [30.0, 4.0] in fit.get('no_building', [])
     assert not [b for b in fit['standins'] if tuple(b['tile']) in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0))]
     # the boxes the camera reads: none holds a cell of the path behind the mansion (x 27..41, rows 2 and 3)
     boxes = json.load(open(os.path.join(folder, 'celadon_height.json'), encoding='utf-8'))['buildings']

@@ -3,7 +3,7 @@
   "areas": [
     "route23"
   ],
-  "changes": "The gate at the foot of Route 23 is one building: its second warp is drawn by the gate stand-in at its first, in place of a second gate stand-in, a Route 7 gate, beside it",
-  "gains": "one gate at the foot of Route 23, an open way out of it",
+  "changes": "The gate at the foot of Route 23 is one building, Let's Go's own gate of Route 23 for both its warps, at its best fit (two cells one walks on beside its way out stay under its walls), in place of two gate stand-ins of Routes 5 and 7 that stood round RED. The second of Route 23's two caves, the way into Victory Road's second floor, gets a cave mouth of its own: the mouth both caves were paired with stood only at the first",
+  "gains": "one gate at the foot of Route 23, a cave mouth at each of Victory Road's two ways in",
   "at": "0.20.3"
 }
