@@ -302,11 +302,15 @@ mod tests {
         let trail: String = (0..30).map(|i| format!("12:00:{i:02} key {i}\n")).collect();
         std::fs::write(dir.join("input-trail.txt"), trail).unwrap();
         set_map("PalletTown");
-        let prior = std::panic::take_hook();
+        // The hook is the whole process's: a test on another thread that panics meanwhile (a should_panic test) goes to the hook there was,
+        // never into this file, where its entry and this one would be written at the same time and one of them lost.
+        let me = std::thread::current().id();
+        let prior = std::sync::Arc::new(std::panic::take_hook());
+        let others = prior.clone();
         let there = dir.clone();
-        std::panic::set_hook(Box::new(move |info| record_panic_in(&there, info)));
+        std::panic::set_hook(Box::new(move |info| if std::thread::current().id() == me { record_panic_in(&there, info) } else { (**others)(info) }));
         let caught = std::panic::catch_unwind(|| panic!("forced-by-the-crash-log-test"));
-        std::panic::set_hook(prior);
+        std::panic::set_hook(Box::new(move |info| (**prior)(info)));
         assert!(caught.is_err());
         let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
         let ours: Vec<&str> = text.split(SEPARATOR).filter(|e| e.contains("forced-by-the-crash-log-test")).collect();
