@@ -3,5 +3,5 @@
   "areas": "all",
   "changes": "Setup writes each door panel's record with every warp cell of its gate or doorway, so the 17 two-cell entries of Routes 2, 5, 6, 12 and 22, Cerulean, Fuchsia, Saffron and three Sevii roads no longer stop the field import",
   "gains": "the field import no longer stops at the 17 two-cell entries; Route 22's north gate and Cerulean's bike shop and house get opening doors",
-  "at": "0.20.2"
+  "at": "0.20.3"
 }
