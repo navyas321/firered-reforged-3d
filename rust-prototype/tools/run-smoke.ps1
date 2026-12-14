@@ -6,7 +6,8 @@
 # The stamp is never worked out from a worktree, typed or compared after the run: the exe says which build it is,
 # and the runner writes that into the result ("build_stamp"): the exe is copied in, the worktree's own data/
 # and shaders/ are linked or copied in, the imported pictures, models and music are linked from -Assets.
-# Folders of this worktree's earlier builds are removed. The result is only ever read from this folder.
+# Folders of this worktree's earlier builds are removed (tools/run-keep.ps1). The result is only ever read from this folder.
+# A FAILED run's logs and result are also copied to runs-failed/<build>-<stamp> beside runs/, which no run removes; the error says where.
 #
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
@@ -37,6 +38,12 @@ param(
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # The checks of the first seconds, alone (the line's hand-in check, design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1): the arguments name a test mode, the exe is there
+    # with a clean stamp, the shader is the exe's commit's, the assets folder and the data folder are there. Starts no game, takes no lock, writes nothing.
+    # Prints 'preflight ok: <what was checked>' and exits 0, or 'FAIL: <the first miss>' and exits 3.
+    [switch]$Preflight,
+    # Where a failed run's files are kept (default runs-failed beside runs; with -InPlace, nowhere unless this is given: tests).
+    [string]$FailedRoot = '',
     # Tests only, with -InPlace (the stand-in program carries no stamp): the file the stamp is read from.
     [string]$StampFrom,
     # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
@@ -55,6 +62,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'run-keep.ps1')
+. (Join-Path $PSScriptRoot 'run-shaders.ps1')
 
 # A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
 # game at its first picture (it keeps one preference per program path for the signed-in user), and that
@@ -119,9 +128,10 @@ $testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '-
 # A flag must be a whole argument: `powershell -File run-smoke.ps1 -Arguments a,b` hands over ONE string 'a,b', and the
 # game, not knowing '--battle-flow-smoke,refused', opened as a plain hidden game for a whole run (2026-12-04, #432).
 if (!$InPlace -and !($Arguments | Where-Object { $testFlags -contains $_ -or $_ -match '^--battle[a-z0-9-]*$' })) {
+    if ($Preflight) { Write-Host "FAIL: ${Mode}: -Arguments names no test mode ($($Arguments -join ' '))"; exit 3 }
     throw "${Mode}: -Arguments names no test mode ($($Arguments -join ' ')). It replaces '--$Mode', so add that flag; without one the game would open as an ordinary, visible game."
 }
-if (!$InPlace -and $Arguments -contains '--fullscreen') { throw "${Mode}: --fullscreen shows the window; the runner never starts one." }
+if (!$InPlace -and $Arguments -contains '--fullscreen') { if ($Preflight) { Write-Host "FAIL: ${Mode}: --fullscreen shows the window; the runner never starts one."; exit 3 }; throw "${Mode}: --fullscreen shows the window; the runner never starts one." }
 # A controller on this PC (a real one, or a streaming host's virtual one) must not change a test's
 # result: every smoke but the controller smoke runs with controllers ignored.
 if ($Mode -ne 'pad-smoke' -and !$InPlace) { $Arguments += '--ignore-controllers' }
@@ -137,6 +147,34 @@ if (!$InPlace) {
     # on a miss or a critical hit once in a while. A soak with other seeds passes its own --seed.
     if ($Arguments -notcontains '--seed') { $Arguments += @('--seed', '20261129') }
 }
+if ($Preflight) {
+    $pfExe = if ($Exe) { $Exe } else { Join-Path $root 'target/release/firered-native-prototype.exe' }
+    $pfAssets = if ($Assets) { $Assets } else { Join-Path $root 'output' }
+    $miss = @()
+    if (-not (Test-Path -LiteralPath $pfExe -PathType Leaf)) { $miss += "${Mode}: no exe at $pfExe" }
+    else {
+        . (Join-Path $PSScriptRoot 'exe-stamp.ps1')
+        $pfStamp = Get-ExeStamp $pfExe
+        if (-not $pfStamp -and -not $Unstamped) { $miss += "${Mode}: the exe $pfExe carries no build stamp (built before FR3D-BUILD-STAMP); build it again, or -Unstamped for an old build" }
+        elseif ($pfStamp -match '-dirty-' -and -not $Quick) { $miss += "${Mode}: build $pfStamp has uncommitted changes; it counts only for the quick gate (-Quick)" }
+        else {
+            try {
+                $pfShader = Resolve-RunShader $pfExe $(if ($pfStamp) { $pfStamp } else { 'unstamped' }) $root
+                if (-not (Test-Path -LiteralPath $pfShader)) { $miss += "${Mode}: the shader file $pfShader is not there" }
+            } catch { $miss += "${Mode}: $($_.Exception.Message)" }
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $pfAssets 'assets') -PathType Container)) { $miss += "${Mode}: the assets folder $(Join-Path $pfAssets 'assets') is not there: give -Assets <an import>" }
+    # The run's own check (Assert-PcPreflight below) names this folder, whatever FR3D_GAME_DATA says.
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'data'))) { $miss += "${Mode}: the data folder $(Join-Path $root 'data') is not there (make it with tools\make_data.ps1)" }
+    if ($miss.Count) {
+        Write-Host "FAIL: $($miss[0])"
+        $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
+        exit 3
+    }
+    Write-Host "preflight ok: ${Mode}: the arguments name a test mode, the exe $pfExe and its stamp, the shader of the exe's commit, the assets folder, the data folder"
+    exit 0
+}
 if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe' }
 if (!$Assets) { $Assets = Join-Path $root 'output' }
 $Exe = (Resolve-Path $Exe).Path
@@ -151,6 +189,9 @@ if (!$Commit) {
 if ($Commit -match '-dirty-' -and !$Quick) {
     throw "${Mode}: build $Commit has uncommitted changes; it counts only for the quick gate (-Quick). Commit, rebuild and run again."
 }
+# The shader the game reads beside the exe is the exe's own (tools/run-shaders.ps1); a run whose shader is of another commit stops here, before any game starts.
+$shaderFile = $null
+if (!$InPlace) { try { $shaderFile = Resolve-RunShader $Exe $Commit $root } catch { throw "${Mode}: $($_.Exception.Message)" } }
 
 # The machine lock (LG-19, tools/pc-lock.ps1): a run is a heavy job and takes the heavy slot, waiting while another
 # session's smoke set, import or Setup test holds it. Inside a set (tools/smokes.ps1 holds the slot and its jobs
@@ -169,6 +210,7 @@ if ($InPlace) {
     if (!$RunDir) { throw '-InPlace needs -RunDir' }
     $dir = $RunDir
     $game = $Exe
+    $buildName = Split-Path $RunDir -Leaf      # a run in place has no build folder of its own: its run folder names it
 } else {
     # runs/<first 12 of the stamp>[-<changes hash>]: one folder per build.
     $buildName = Get-StampFolder $Commit
@@ -198,10 +240,7 @@ if ($InPlace) {
         if (!$RunDir) {
             # Housekeeping: it never fails a run. rmdir removes a link to data or assets as a link (it does
             # not go into the folder the link points to); a folder still in use stays for the next run.
-            foreach ($old in @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $buildName })) {
-                try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
-            }
-            $global:LASTEXITCODE = 0
+            Remove-EarlierBuilds $runs $buildName
         }
         $want = Get-Item $Exe
         $have = Get-Item $copy -ErrorAction SilentlyContinue
@@ -235,6 +274,7 @@ if ($InPlace) {
     $shaders = Join-Path $assetDir 'shaders'
     New-Item -ItemType Directory -Force $shaders | Out-Null
     Copy-Item -Force (Join-Path $root 'shaders/*.wgsl') $shaders
+    Copy-Item -Force $shaderFile (Join-Path $shaders 'letsgo_field.wgsl')
 }
 
 $names = @{ 'smoke' = 'smoke-result.json'; 'diagonal-smoke' = 'smoke-result.json'; 'free-smoke' = 'smoke-result.json' }
@@ -368,16 +408,26 @@ if (!$NoResult) {
 if ($fail) {
     # A rerun writes the logs anew: keep what the failed run printed, and its result, under the time it failed.
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $copyFailed = ''
     foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
-        Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
+        try { Copy-Item -Force $f $kept } catch { $copyFailed += "; the run's file $f could NOT be kept as $kept ($($_.Exception.Message))" }
+    }
+    # The same files (and the game's crash log) where the next build's run does not remove them: named by build and stamp.
+    $keptAlso = ''
+    $keepRoot = if ($FailedRoot) { $FailedRoot } elseif (!$InPlace) { Join-Path $root 'runs-failed' } else { '' }      # -InPlace (tests) keeps nowhere unless told
+    if ($keepRoot) {
+        try {
+            $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) $keepRoot $buildName $stamp $Name
+            $keptAlso = "; and in $keepDir"
+        } catch { $keptAlso = "; its files could NOT be copied to ${keepRoot}: $($_.Exception.Message)" }   # the run's own failure is still the error thrown below
     }
     # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
     # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a
     # failed assertion): that is a FAILED run, its log kept.
     $memory = ((Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $commitAtEnd -lt 2
     $said = if ($memory) { 'OUT OF MEMORY, not a result' } else { 'failed' }
-    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir)"
+    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir$keptAlso$copyFailed)"
 }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result

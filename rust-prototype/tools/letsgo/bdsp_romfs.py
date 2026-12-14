@@ -4,7 +4,10 @@ The same way Setup opens Let's Go (installer/src/install.rs): hactool does every
 drives it. Nothing is read by hand but the 16 bytes of the title key and the 16 of the rights id that sit at fixed places in the
 NSP's own ticket (what installer/src/files.rs `identify_nsp` reads), because hactool takes title keys only from a title.keys file.
 
-  1. hactool -t pfs0 --pfs0dir=<work>/game  <game.nsp>      (and the update's): lists out the .tik and the .nca files.
+  1. The NSP is a PFS0 container; this script copies its .tik and its .nca files out into <work>/game_nsp (and update_nsp) itself
+     (`extract_pfs0`, the same way Setup's Rust copies the Let's Go program NCA, install.rs copy_range). hactool is NEVER given the NSP's
+     path: it turns the paths it is given into UTF-16 assuming UTF-8, but Windows hands it the local code page, so a folder with a
+     letter outside English (a user name with an accent) made `hactool -t pfs0 <absolute path>` fail (install.rs: "Failed to convert ... to UTF-16").
   2. <work>/.switch/title.keys gets `<rights id> = <title key>` for the game and the update; prod.keys is copied beside it
      (your own keys file; it is copied into a private work folder and removed after, never sent anywhere).
   3. hactool -k .switch/prod.keys -t nca --romfsdir=romfs [--basenca=game.nca update.nca | game.nca]
@@ -59,6 +62,48 @@ def pick_files(folder):
     return os.path.join(folder, tik[0]), os.path.join(folder, biggest)
 
 
+def extract_pfs0(nsp, folder):
+    """Copies the .tik and the .nca files (not the .cnmt.nca metadata, which nothing here reads) out of an NSP, a PFS0 container, into `folder`.
+    Reads the container itself so that hactool never sees the NSP's path. A file that is not a PFS0, is cut short, or names a path is refused by name."""
+    try:
+        f = open(nsp, 'rb')
+    except OSError:
+        raise RomfsError('a game file can\'t be read: is it on a drive that\'s still connected?')
+    with f:
+        head = f.read(16)
+        if len(head) < 16 or head[:4] != b'PFS0':
+            raise RomfsError('this is not a Switch game file (.nsp)')
+        count = int.from_bytes(head[4:8], 'little')
+        strsize = int.from_bytes(head[8:12], 'little')
+        if count == 0 or count > 4096 or strsize > 1 << 20:      # the limits installer/src/files.rs pfs0_entries holds
+            raise RomfsError('this is not a Switch game file (.nsp), or it is damaged')
+        table = f.read(24 * count)
+        names = f.read(strsize)
+        if len(table) < 24 * count or len(names) < strsize:
+            raise RomfsError('this game file is incomplete: copy it from your Switch again')
+        data = 16 + 24 * count + strsize
+        for i in range(count):
+            off, size, noff = int.from_bytes(table[24 * i:24 * i + 8], 'little'), int.from_bytes(table[24 * i + 8:24 * i + 16], 'little'), int.from_bytes(table[24 * i + 16:24 * i + 20], 'little')
+            end = names.find(b'\0', noff)
+            name = names[noff:end if end >= 0 else len(names)].decode('utf-8', 'replace')
+            if not name or '/' in name or '\\' in name or ':' in name or name in ('.', '..'):
+                raise RomfsError('this game file holds a file with a name Setup will not open')
+            if not (name.endswith('.tik') or (name.endswith('.nca') and not name.endswith('.cnmt.nca'))):
+                continue
+            try:
+                f.seek(data + off)
+                left = size
+                with open(os.path.join(folder, name), 'wb') as out:
+                    while left > 0:
+                        chunk = f.read(min(left, 4 << 20))
+                        if not chunk:
+                            raise RomfsError('this game file is incomplete: copy it from your Switch again')
+                        out.write(chunk)
+                        left -= len(chunk)
+            except OSError:
+                raise RomfsError('a game file could not be copied into the work folder: is there enough free space, and is the drive still connected?')
+
+
 def hactool_args(has_update):
     """The arguments of the last step, run inside the work folder (the Let's Go ones, install.rs)."""
     args = ['-k', '.switch/prod.keys', '-t', 'nca', '--romfsdir=romfs']
@@ -92,7 +137,7 @@ def unpack(game, keys, out, update=None, hactool='hactool', game_id=BRILLIANT_DI
                 continue
             folder = os.path.join(work, label + '_nsp')
             os.makedirs(folder)
-            run(tool + ['-t', 'pfs0', '--pfs0dir=' + os.path.relpath(folder, work).replace(os.sep, '/'), os.path.abspath(nsp)], work, env)
+            extract_pfs0(nsp, folder)
             tik, program = pick_files(folder)
             with open(tik, 'rb') as f:
                 rights, key = ticket_keys(f.read())

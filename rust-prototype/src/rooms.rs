@@ -120,7 +120,7 @@ pub struct Room {
     pub turned: bool,
     /// RC-27: ways through that carry no doormat (a hole in a broken wall: Cerulean's burgled house).
     pub bare: Vec<Cell>,
-    /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_covers` says whether the import's scene stands under enough of it.
+    /// The room is drawn as one whole Let's Go scene (the S.S. Anne's deck): `scene_stands` says whether the import's census leaves no walkable cell of it without ground.
     pub scene: bool,
 }
 
@@ -203,6 +203,13 @@ pub fn metatile(map: &Map, c: Cell) -> (String, u16) {
     let mid = map.shipped_cell(c) & 0x3ff;
     let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_default();
     (ts, mid)
+}
+
+/// The kind the cell's metatile NOW has in the room's kind table (a script's setmetatile changes it; `cell_kind` reads the shipped one).
+pub fn kind_now(map: &Map, c: Cell) -> Option<String> {
+    let mid = map.cell(c) & 0x3ff;
+    let ts = map.tilesets.get(usize::from(mid >= PRIMARY_COUNT)).cloned().unwrap_or_else(|| panic!("{}: no tileset for metatile {mid:#x}", map.id));
+    kinds().by_metatile.get(&(ts, mid)).cloned()
 }
 
 pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
@@ -648,6 +655,20 @@ pub struct Plan {
 }
 
 impl Plan {
+    /// A stairwell is open under a way-down stairs piece (`plan`). When the room does not draw that piece (the importer left it out, RC-19:
+    /// no flight fits FireRed's cells) nothing stands in the well, so its cells keep the room's own floor: a left-out piece never leaves a
+    /// hole.
+    pub fn close_undrawn_stairwells(&mut self, drawn: impl Fn(&str) -> bool) {
+        let shut: Vec<Cell> = self
+            .pieces
+            .iter()
+            .filter(|p| p.stairs.is_some_and(|(up, _)| !up) && !drawn(&p.kind))
+            .flat_map(|p| p.cells.iter().copied())
+            .filter(|c| !self.floor.contains(c))
+            .collect();
+        self.floor.extend(shut);
+    }
+
     /// FA-5, FA-11: a room with a fixture of no row or an unclear one is not built.
     pub fn complete(&self) -> bool {
         self.missing.is_empty() && self.unclear.is_empty()
@@ -1076,8 +1097,12 @@ pub fn plan(map: &Map) -> Plan {
             continue;
         }
         // The cells it stands on: the blocked ones, and the open ones where one stands on it (FA-8). The open
-        // cells of stairs are their landing: floor.
-        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand).collect();
+        // cells of stairs are their landing: floor. An escalator is all the cells of its metatiles: the cell one steps on to be
+        // carried (its warp, MB_UP_ESCALATOR 0x6A / MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing.
+        // (a released room keeps its plan as shipped, RC-24: no rule changes it)
+        let kept = rooms().rooms.iter().any(|r| r.map == map.source && r.released);
+        let escalator = n.starts_with("escalator") && !kept;
+        let all_feet: Vec<Cell> = group.iter().copied().filter(|&c| blocked(c) || info.stand || escalator).collect();
         if all_feet.is_empty() {
             continue;
         }
@@ -1178,7 +1203,8 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     // The floor is open under a stairwell.
-    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.clone()).collect();
+    // (an escalator's warp cell is open and one steps on it to be carried: it stays floor, the piece covers it)
+    let hole: HashSet<Cell> = out.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).flat_map(|p| p.cells.iter().copied().filter(|&c| blocked(c) || !p.kind.starts_with("escalator")).collect::<Vec<Cell>>()).collect();
     out.water = cells.iter().copied().filter(|&c| !band(c) && map.water(c) && matches!(name(c), Some("pool" | "sea" | "pier"))).collect();
     out.floor = cells.iter().copied().filter(|&c| !band(c) && !hole.contains(&c) && !out.water.contains(&c)).collect();
     // (Taken before broken_wall and ship_doors below change the floor: neither map has an invisible wall.)
@@ -1506,6 +1532,16 @@ impl Side {
     }
 }
 
+/// The kind the plan names a piece by. A stairs the table calls plain "stairs" goes a way (`plan`: FireRed's own directional stair-warp behaviours
+/// leading onto it, D-965), so the plan names it "stairs up" or "stairs down": the importer takes its stairs kinds and groups from the plan and
+/// derives no direction of its own. A room the newest release shipped keeps its plan as shipped (RC-24), so its pieces keep their kind.
+fn plan_kind(p: &Piece, released: bool) -> String {
+    match (p.kind.as_str(), p.stairs) {
+        ("stairs", Some((up, _))) if !released => if up { "stairs up" } else { "stairs down" }.to_string(),
+        _ => p.kind.clone(),
+    }
+}
+
 /// RC-11n's one place: each listed room's pieces as the game lays them (kind, cells, the side the piece faces and its
 /// width and depth in cells in that side's frame, and the whole group's box when it is cut into rectangles), for the
 /// importer to fit its pieces in the same orientation (`room-plans.json`, kept current by a test).
@@ -1532,7 +1568,7 @@ pub fn plans_json(world: &crate::World) -> String {
                     size[1] += steps as f32;
                 }
                 serde_json::json!({
-                    "kind": p.kind,
+                    "kind": plan_kind(p, r.released),
                     "cells": p.cells.iter().map(|c| [c.0, c.1]).collect::<Vec<_>>(),
                     "side": side.name(),
                     "size": [round(size[0]), round(size[1])],
@@ -1603,7 +1639,8 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
     for p in &plan.pieces {
         let Some((way, _)) = p.stairs else { continue };
         for w in stairs_warps_of(map, &p.cells) {
-            if !out.iter().any(|(c, _)| *c == w.at) {
+            // A warp cell an escalator covers is the piece's own cell, not a step beside it.
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.kind.starts_with("escalator") && q.cells.contains(&w.at)) {
                 out.push((w.at, way));
             }
         }
@@ -1614,7 +1651,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
             .find_map(|d| plan.pieces.iter().find(|p| p.stairs.is_some() && p.cells.contains(&w.at.offset(*d))))
             .map(|p| (p.stairs.map_or(false, |(up, _)| up), ()));
         if let Some((up, _)) = beside {
-            if !out.iter().any(|(c, _)| *c == w.at) {
+            if !out.iter().any(|(c, _)| *c == w.at) && !plan.pieces.iter().any(|q| q.kind.starts_with("escalator") && q.cells.contains(&w.at)) {
                 out.push((w.at, up));
             }
         }
@@ -1625,8 +1662,9 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
 /// BL-3256: the rule for every stairs and escalator a built room draws: each cell of the way on and off it warps. FireRed
 /// gives one cell of the landing a warp (Red's room: (10, 2) of a landing two cells wide), but the piece is drawn across its
 /// whole width, so a cell beside the warp looked like the stairs and could be stood on without going down. Every open
-/// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`), (its marker is its neighbour's, so it is drawn and counted as the same way through).
-pub fn complete_stair_warps(map: &mut Map) {
+/// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`) except a cell another map's
+/// warp arrives at (`World::arrival_cells`, D-1024), (its marker is its neighbour's, so it is drawn and counted as the same way through).
+pub fn complete_stair_warps(map: &mut Map, arrivals: Option<&HashSet<Cell>>) {
     if !map.indoor || room(map).is_none() {
         return;
     }
@@ -1651,7 +1689,9 @@ pub fn complete_stair_warps(map: &mut Map) {
                 || map.signs.iter().any(|s| s.at == c)
                 || map.npcs.iter().any(|n| n.at == c)
                 || plan.pieces.iter().any(|q| !q.stand && q.cells.contains(&c));
-            if !taken && map.in_bounds(c) && map.shipped_walkable(c) {
+            // D-1024: a cell another map's warp arrives at is where the player stands on coming up the stairs: plain floor, not the lane.
+            let arrives = arrivals.is_some_and(|a| a.contains(&c));
+            if !taken && !arrives && map.in_bounds(c) && map.shipped_walkable(c) {
                 add.push((c, to, dest.clone()));
             }
         }
@@ -1698,10 +1738,11 @@ pub fn ground(map: &Map) -> Ground {
     }
 }
 
-/// A whole scene stands under enough of its map when its ground covers at least four of five of the walkable cells (the importer's fit,
-/// `covers` in the manifest). Under that the scene is not drawn and the stand-in's blocks are: a map never shows nothing under RED.
-pub fn scene_covers(covered: u64, total: u64) -> bool {
-    total > 0 && covered * 5 >= total * 4
+/// A whole scene is drawn when the import's census for it (`without_ground` in the manifest) says no walkable cell of its map is left without
+/// ground: the scene's own ground and the quads the importer laid under the cells it did not cover. Any other number, or none (a manifest without
+/// the census), and the stand-in's blocks are drawn: a map never shows nothing under RED. No share of the cells is allowed to go without.
+pub fn scene_stands(without_ground: Option<u64>) -> bool {
+    without_ground == Some(0)
 }
 
 #[cfg(test)]
@@ -1820,9 +1861,9 @@ mod tests {
     /// Test 1's count over every imported indoor map: furniture and fixture cells in rooms not built yet, exactly (a room built, or a
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
-    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays (its ten unclear cells are now gate).
-    const FIXTURE_CELLS_NOT_BUILT: usize = 3_310;
-    // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310).
+    /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays here until rooms-cinnabar-gym-gate-rule.
+    const FIXTURE_CELLS_NOT_BUILT: usize = 2_997;
+    // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310), less Cinnabar's Gym, now a room (rooms-cinnabar-gym-gate-rule): its 313 fixture cells (piece rule 36, structure 277) = 2,997.
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -1910,6 +1951,7 @@ mod tests {
                 "CeruleanCity_Mart",
                 "CeruleanCity_PokemonCenter_1F",
                 "CeruleanCity_PokemonCenter_2F",
+                "CinnabarIsland_Gym",
                 "CinnabarIsland_Mart",
                 "CinnabarIsland_PokemonCenter_1F",
                 "CinnabarIsland_PokemonCenter_2F",
@@ -2179,7 +2221,9 @@ mod tests {
                         || p.water.contains(&c)
                         || wall.iter().any(|r| r.covers(c) > 0.)
                         || (m.terrain_walkable(c) && p.floor.contains(&c))
-                        || p.unseen.contains(&c);
+                        || p.unseen.contains(&c)
+                        // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                        || crate::gym_gates::draws(m, c);
                     assert!(placed, "{} {:?} ({:?}) has no place", m.source, c, cell_kind(m, c));
                 }
             }
@@ -2295,8 +2339,8 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755.
-        assert_eq!(rules, [("no rule", 4), ("piece rule", 211), ("structure", 3_095)]);
+        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755, less Cinnabar's Gym (rooms-cinnabar-gym-gate-rule): piece rule 36, structure 277 (211 -> 175, 3,095 -> 2,818).
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 175), ("structure", 2_818)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
@@ -2322,7 +2366,7 @@ mod tests {
         }
         println!("ground: {count:?}");
         assert!(count.get("Scene") == Some(&1));
-        assert!(scene_covers(111, 129) && scene_covers(4, 5) && !scene_covers(3, 5) && !scene_covers(0, 0) && !scene_covers(1000, 0));
+        assert!(scene_stands(Some(0)) && !scene_stands(Some(1)) && !scene_stands(Some(18)) && !scene_stands(None), "a scene with one walkable cell without ground, or no census, is not drawn");
     }
 
     /// The S.S. ANNE's maps are rooms like the rest and are counted: every one is listed and its plan names every fixture
@@ -2685,7 +2729,8 @@ mod tests {
                     } else {
                         // A blocked cell of the sea (a harbour's water, FireRed blocks the walk there) is water, which has no floor: only
                         // a floor cell it draws open is the fault. An invisible wall (Plan::unseen, Koga's maze) is FireRed's blocked cell drawn as floor, on purpose.
-                        let floor_free = p.floor.contains(&c) && on <= 0.5;
+                        // A quiz gate (kind gate) is floor under its panel, which gym_gates draws from the cell.
+                        let floor_free = p.floor.contains(&c) && on <= 0.5 && !crate::gym_gates::draws(m, c);
                         assert!(!floor_free || p.pieces.iter().any(|q| q.cells.contains(&c)) || p.unseen.contains(&c), "{} {:?}: blocked but drawn as open floor", m.source, c);
                     }
                 }
@@ -2703,7 +2748,8 @@ mod tests {
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let c = Cell(x, z);
-                    if m.terrain_walkable(c) {
+                    // A quiz gate (kind gate) is drawn by gym_gates from the cell, not by a piece of the plan.
+                    if m.terrain_walkable(c) || crate::gym_gates::draws(m, c) {
                         continue;
                     }
                     let covered: f32 = p.pieces.iter().filter(|q| q.class != Class::Wall).map(|q| q.rect.covers(c)).sum::<f32>()
@@ -2825,6 +2871,47 @@ mod tests {
         }
         println!("rooms: {doors} doors checked, {ways} other ways through, {known} known (named): {known_rooms:?}");
         assert!(doors >= 30);
+    }
+
+    /// D-1024 (`look-arrival-cell-player-on-counter-bloc`): the cell another map's warp puts the player on is plain floor: it is never a
+    /// stairs' `LANE` warp (`complete_stair_warps`) and never a stairs step (`stair_steps`), over every built room. A step that is a
+    /// FireRed warp of its own (not `LANE`) is the real way through and stays. The faults are listed by room and cell.
+    #[test]
+    fn a_cell_another_maps_warp_arrives_at_is_never_a_stairs_lane_or_step() {
+        let w = world();
+        let arrivals = w.arrival_cells();
+        let mut faults: Vec<String> = Vec::new();
+        for m in built_maps(&w) {
+            let Some(cells) = arrivals.get(&m.id) else { continue };
+            let steps = stair_steps(m, &plan(m));
+            for c in cells {
+                if m.warps.iter().any(|x| x.at == *c && x.source_index == LANE) {
+                    faults.push(format!("{} {:?}: a lane warp", m.source, c));
+                }
+                if steps.iter().any(|(s, _)| s == c) && !m.warps.iter().any(|x| x.at == *c && x.source_index != LANE) {
+                    faults.push(format!("{} {:?}: a stairs step that is no FireRed warp", m.source, c));
+                }
+            }
+        }
+        faults.sort();
+        assert!(faults.is_empty(), "{} cells: {faults:#?}", faults.len());
+    }
+
+    /// D-1024: where the player stands on coming down the stairs of Silph Co. 3F, 5F and 9F and the S.S. Anne's 1F corridor was a riser (a lane warp
+    /// drawn as a step). The real warp beside it still warps and is the stairs' step; the arrival cell is plain walkable floor with no warp;
+    /// the stairs of the other rooms keep their lane warps (`every_cell_of_the_stairs_warps_in_every_room`).
+    #[test]
+    fn the_arrival_cell_beside_a_real_stairs_warp_is_plain_floor_and_the_real_warp_warps() {
+        let w = world();
+        let arrivals = w.arrival_cells();
+        for (source, warp, arrival) in [("SilphCo_3F", Cell(28, 2), Cell(28, 3)), ("SilphCo_5F", Cell(28, 2), Cell(28, 3)), ("SilphCo_9F", Cell(16, 2), Cell(16, 3)), ("SSAnne_1F_Corridor", Cell(28, 17), Cell(28, 18))] {
+            let m = w.maps.iter().find(|m| m.source == source).unwrap();
+            assert!(arrivals[&m.id].contains(&arrival), "{source}: {arrival:?} is where a warp lands");
+            assert!(m.warps.iter().any(|x| x.at == warp && x.source_index != LANE), "{source}: the real warp {warp:?} is still a FireRed warp");
+            assert!(stair_steps(m, &plan(m)).iter().any(|(c, _)| *c == warp), "{source}: the real warp {warp:?} is still the stairs' step");
+            assert!(!m.warps.iter().any(|x| x.at == arrival), "{source}: {arrival:?} warps nowhere");
+            assert!(m.shipped_walkable(arrival), "{source}: {arrival:?} is walkable floor");
+        }
     }
 
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
@@ -3260,7 +3347,7 @@ mod tests {
         let bare: Vec<(i32, i32)> = p
             .floor
             .iter()
-            .filter(|c| built(m) && !m.terrain_walkable(**c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
+            .filter(|c| built(m) && !m.terrain_walkable(**c) && !crate::gym_gates::draws(m, **c) && !under_a_piece(**c) && !p.walls.iter().any(|b| b.rect.covers(**c) > 0.0) && !p.unseen.contains(c))
             .map(|c| (c.0, c.1))
             .collect();
         if !bare.is_empty() {
@@ -3302,8 +3389,8 @@ mod tests {
 
     /// 0.20.0 rooms-kanto-rest: FireRed's collision decides wall or floor, not the metatile's picture. In every built room, an open cell the
     /// kind table calls wall or void is floor with no wall box, and a blocked cell it calls floor is a wall box. Only the Power Plant (MB_CAVE:
-    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose ten unclear cells are named
-    /// gate (the quiz gates), keeps its stand-in until a gate opens with its quiz.
+    /// every cell a fixture, named by its metatile) has such cells: these 22 and 34, exactly. Cinnabar's Gym, whose quiz gates are named
+    /// gate and drawn by gym_gates from the cells now, is a room.
     #[test]
     fn firereds_collision_decides_wall_or_floor() {
         const OPEN_WALL: [(i32, i32); 22] = [
@@ -3347,7 +3434,8 @@ mod tests {
         for (x, z) in [(5, 9), (6, 9), (17, 9), (18, 9), (26, 9), (27, 9), (17, 16), (18, 16), (5, 17), (6, 17)] {
             assert_eq!(cell_kind(gym, Cell(x, z)), CellKind::Kind("gate".to_string()), "Cinnabar's quiz gate cell {x},{z}");
         }
-        assert!(!built(gym) && room(gym).is_none(), "Cinnabar's Gym keeps its stand-in (its status) until a gate opens with its quiz");
+        // The gates are drawn by gym_gates from the cells now (a gate opens with its quiz), so the room has no unclear cell and is listed.
+        assert!(plan(gym).complete() && room(gym).is_some(), "Cinnabar's Gym is a room: its gates are drawn by gym_gates (missing {:?}, unclear {:?})", plan(gym).missing, plan(gym).unclear);
     }
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
@@ -3455,6 +3543,32 @@ mod tests {
         }
         assert!(plan(&m).missing.is_empty(), "every set metatile has a row: {:?}", plan(&m).missing);
         assert!(built(&m));
+    }
+
+    /// D-965: the plan names a stairs piece by the way FireRed's directional stair warps onto it go (`plan`), not "stairs": Rocket Hideout B1F's three
+    /// flights are one up (the warp at (12, 2), 0x6D, to the Game Corner) and two down (the warps at (17, 2) and (15, 30), 0x6E, to B2F); a room
+    /// the newest release shipped keeps the kind its pinned plan has.
+    #[test]
+    fn the_plan_names_each_stairs_up_or_down_by_its_warps() {
+        let w = world();
+        let plans: serde_json::Value = serde_json::from_str(&plans_json(&w)).unwrap();
+        let stairs = |room: &str| -> Vec<(String, Vec<[i64; 2]>)> {
+            plans["rooms"][room].as_array().unwrap().iter().filter(|p| p["kind"].as_str().unwrap().starts_with("stairs")).map(|p| {
+                (p["kind"].as_str().unwrap().to_string(), p["cells"].as_array().unwrap().iter().map(|c| [c[0].as_i64().unwrap(), c[1].as_i64().unwrap()]).collect())
+            }).collect()
+        };
+        let b1f = stairs("RocketHideout_B1F");
+        let at = |x: i64, z: i64| b1f.iter().find(|(_, cells)| cells.contains(&[x, z])).map(|(k, _)| k.as_str());
+        assert_eq!((at(10, 2), at(18, 2), at(16, 30)), (Some("stairs up"), Some("stairs down"), Some("stairs down")));
+        assert!(b1f.iter().all(|(k, _)| k != "stairs"), "no plain stairs piece is left in B1F: {b1f:?}");
+        let released: Vec<&str> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.as_str()).collect();
+        assert!(!released.is_empty(), "the newest release shipped rooms as built");
+        let shipped: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("room-plans-released.json").unwrap()).unwrap();
+        for m in released {
+            assert!(plans["rooms"][m].is_array(), "{m}: the plan has the released room");
+            assert!(shipped["rooms"][m]["plan"].is_array(), "{m}: room-plans-released.json has the released room's plan");
+            assert_eq!(plans["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a released room keeps its plan as shipped");
+        }
     }
 
     /// RC-11n: the importer reads the same plans the game lays (room-plans.json is current).
@@ -3648,6 +3762,8 @@ mod tests {
     fn every_cell_of_the_stairs_warps_in_every_room() {
         let w = world();
         let (mut stairs, mut lanes) = (0, 0);
+        // D-1024: a cell another map's warp arrives at is plain floor, not a lane cell.
+        let arrivals = w.arrival_cells();
         for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
             let p = plan(m);
             if !p.complete() {
@@ -3655,7 +3771,7 @@ mod tests {
             }
             for piece in p.pieces.iter().filter(|q| q.stairs.is_some()) {
                 let (_, entry) = piece.stairs.unwrap();
-                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c)).collect();
+                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && !arrivals.get(&m.id).is_some_and(|a| a.contains(c))).collect();
                 if !lane.iter().any(|c| m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)) {
                     continue;
                 }
@@ -3684,7 +3800,8 @@ mod tests {
         }
         assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
         let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
-        assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
+        assert!(bedroom.warps.iter().any(|x| x.at == Cell(10, 2)), "the stairwell's own cell warps down");
+        assert!(arrivals.get(&bedroom.id).is_some_and(|a| a.contains(&Cell(10, 3))) && !bedroom.warps.iter().any(|x| x.at == Cell(10, 3)), "(10, 3) is where the stairs arrive: plain floor (D-1024)");
     }
 
     /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
@@ -3784,6 +3901,33 @@ mod tests {
         assert_eq!(way_of(Cell(29, 1)), Some(None), "the column between them is set dressing");
         let steps = stair_steps(m, &p);
         assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "each warp is its flight's step: {steps:?}");
+    }
+
+    /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
+    /// carried (its warp, MB_UP_ESCALATOR 0x6A, a walkable cell) as well as the blocked one beside it, one rule for every Center floor; the warp
+    /// cell is then no step beside the piece (no slab or mat of its own) and the piece still goes up. A released Center (RC-24) keeps its plan as shipped and is left out here.
+    #[test]
+    fn a_centers_escalator_covers_both_its_cells_the_warp_cell_included() {
+        let w = world();
+        let mut centers = 0;
+        for m in w.maps.iter().filter(|m| m.source.ends_with("_PokemonCenter_1F") && !rooms().rooms.iter().any(|r| r.map == m.source && r.released)) {
+            let p = plan(m);
+            // FireRed's own cells say whether a Center has an escalator up: a 0x6A warp. It has a piece exactly then.
+            let warps: Vec<Cell> = m.warps.iter().filter(|w| m.behavior(w.at) == 0x6A).map(|w| w.at).collect();
+            let piece = p.pieces.iter().find(|q| q.kind == "escalator up");
+            if warps.is_empty() {
+                assert!(piece.is_none(), "{}: an escalator up piece without a 0x6A warp", m.source);
+                continue;
+            }
+            let q = piece.unwrap_or_else(|| panic!("{}: a 0x6A warp {:?} and no escalator up piece", m.source, warps));
+            centers += 1;
+            assert!(warps.iter().all(|c| q.cells.contains(c)), "{}: the warp cell {:?} is in the piece {:?}", m.source, warps, q.cells);
+            assert_eq!(q.cells.len(), 2, "{}: both metatiles' cells: {:?}", m.source, q.cells);
+            assert_eq!(q.stairs.map(|(up, _)| up), Some(true), "{}: it goes up", m.source);
+            let steps = stair_steps(m, &p);
+            assert!(warps.iter().all(|c| !steps.iter().any(|(s, _)| s == c)), "{}: the covered warp cell is no step beside it: {steps:?}", m.source);
+        }
+        assert!(centers > 0, "the loop found Centers with an escalator");
     }
 
     /// A stair warp leads onto the cell on the side it names, never the other: a warp made on Silph Co 2F's (28, 2) with each of the four stair

@@ -47,7 +47,9 @@
 #                                nothing the exe's own recipes add (the table at the exe's commit, by the game's rule, imports.rs still_missing_of);
 #                                the world.json the runner reads (FR3D_GAME_DATA's, else the worktree's) is there. A miss prints the cause and what to
 #                                do and exits 3 before anything is written (table.json, the queue, the log): a fault outside the game is never a result
-#                                and never a bug record. A check of the test set and a round with no -Exe play no build of their own; a waiting
+#                                and never a bug record. With -Preflight a miss prints 'FAIL: <the first miss>' (then 'also:' lines) and exits 3; an ok prints
+#                                'preflight ok: <what was checked>' and exits 0; the shader of the exe's commit is checked too, and -Leg K03 checks the route has the
+#                                leg and its start state is on disk. A check of the test set and a round with no -Exe play no build of their own; a waiting
 #                                proof's own build is checked when the round picks it, and a miss refuses that proof only.
 #   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
 #                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
@@ -122,6 +124,7 @@ function Get-AssetsDir {
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
+. (Join-Path $Tools 'run-shaders.ps1')
 . (Join-Path $Tools 'tour-plan.ps1')
 $TourMapsGiven = $PSBoundParameters.ContainsKey('TourMaps')   # -TourMaps given with no name in it is an error, never the whole tour
 
@@ -326,26 +329,37 @@ function Invoke-Init {
             Set-Prop $row 'start_leg' "$($r.start)"; Set-Prop $row 'after' "$($r.after)"; Set-Prop $row 'end' "$($r.end)"
         }
         $t.rows = $rows
-        # A reached leg whose proofs in the route have changed since its run is not reached any more (tests/readme_facts.rs counts it
-        # stale): it goes back to not-run, keeping its start state, so the next -Round plays it again against the proofs as they are now.
+        # D-1033: a leg proven once stays proven. A reached leg keeps "reached", its commit and its run (the exe it was reached on). Where the route's proofs for it
+        # have changed since its run, a SEPARATE field `proof_older_than` names the change (the first commit after its run whose route holds other proofs for it); where its run's route
+        # cannot be read, `proof_unchecked` says why. Neither changes the result: only -Rerun -Leg sets a reached leg back.
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
             $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
             if ($now.Count -ne 1) { throw "init: leg $($r.id) is reached in the table but the route holds it $($now.Count) times (it must be once)" }
             try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
             catch {
-                # Its proofs cannot be compared, so it is not known to be reached against the route as it is now: played again, the reason its note.
-                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared; played again"
-                Say "init: leg $($r.id): $why"
-                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'note' $why
+                # Its proofs cannot be compared: the leg stays reached (D-1033) and the field says the proofs were not compared, and why.
+                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared"
+                Say "init: leg $($r.id) stays reached at $($r.commit): $why"
+                Set-Prop $r 'proof_unchecked' $why
+                Set-Prop $r 'proof_older_than' $null
                 continue
             }
             $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }
             $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
+            Set-Prop $r 'proof_unchecked' $null
             if ($was -ne $is) {
-                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
-                Set-Prop $r 'note' "stale: its proofs changed after its run at $($r.commit); played again"
-                Say "init: leg $($r.id) was reached at $($r.commit) with other proofs than the route's now: back to not-run"
-            }
+                # The named change: the first commit after the run (oldest first) whose route holds other proofs for this leg than the run's.
+                if ((& git -C $Wt status --porcelain -- rust-prototype/playtest-route.json | Out-String).Trim()) { throw "init: leg $($r.id)'s proofs differ from its run's, and the route file has uncommitted changes in $Wt, so the change cannot be named; commit it first" }
+                $after = @(& git -C $Wt log --reverse --format=%H "$($r.commit)..HEAD" -- rust-prototype/playtest-route.json | Where-Object { $_ })
+                $change = ''
+                foreach ($c in $after) {
+                    $at = @((Get-RouteAt "$c").legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
+                    if ($at.Count -eq 1 -and (ConvertTo-Json -Compress -Depth 6 @($at[0].proofs)) -ne $was) { $change = "$c"; break }
+                }
+                if ($change -notmatch '^[0-9a-f]{40}$') { throw "init: leg $($r.id)'s proofs differ from its run's at $($r.commit), and no commit of the route file after it (in $Wt) holds the change, so it cannot be named" }
+                Set-Prop $r 'proof_older_than' $change
+                Say "init: leg $($r.id) stays reached at $($r.commit); its proofs are older than the route change $change"
+            } else { Set-Prop $r 'proof_older_than' $null }
         }
         Update-Starts $t
     }
@@ -989,11 +1003,30 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
             if ($lack.Count) { $misses += "${Who}: the assets lack what the exe's recipes add ($($lack -join '; ')): run Setup again on a full install copy, or give -Assets a newer copy" }
         }
     }
+    # -Preflight only (a played run gets this from run-smoke.ps1, which stops by the same rule before its game starts): the shader the game
+    # reads beside the exe is the one of the exe's commit (D-1025, tools/run-shaders.ps1).
+    if ($Preflight -and $stamp) {
+        try { $shaderFile = Resolve-RunShader $ExePath $stamp (Split-Path $PSScriptRoot -Parent); if (-not (Test-Path -LiteralPath $shaderFile)) { $misses += "${Who}: the shader file $shaderFile is not there" } }
+        catch { $misses += "${Who}: $($_.Exception.Message)" }
+    }
     # The map data every mode reads (Get-WorldFile: the tour's and the census's lists, the cause keys) and the game reads.
     $world = Get-WorldFile $WtPath
     $w = Read-Json $world
     if (-not $w -or -not $w.PSObject.Properties['maps']) { $misses += "${Who}: the game data is missing or unreadable at ${world}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)" }
     return $misses
+}
+# -Preflight -Leg K03: the route file has the leg, and a leg that starts from another leg has its start state on disk (the table's start_state;
+# a seed registered with -Seed is one). Reads only: the table is read, never saved.
+function Get-LegMisses {
+    if (-not $Leg) { return @() }
+    $route = Get-Route
+    $rr = $route | Where-Object { $_.id -eq $Leg } | Select-Object -First 1
+    if (-not $rr) { return @("the route file ($(Get-RoutePath)) has no leg $Leg") }
+    $start = "$($rr.start)"
+    if (-not $start -or $start -eq 'NEW GAME') { return @() }
+    $row = Get-Row (Read-Table) $Leg
+    if ($row -and $row.start_state -and (Test-Path -LiteralPath "$($row.start_state)")) { return @() }
+    return @("leg $Leg starts from $start and has no start state on disk: play $start first, or register a seed (playtest.ps1 -Seed -Leg $Leg -State <file>)")
 }
 # The builds this command plays a game on, each read before anything is written: (exe, worktree, assets, who). A command that plays no game
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
@@ -1141,6 +1174,14 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
                 # A state with no beat to start after would be played from the game's own default (Cerulean City): never.
                 if (-not $after) { Say "$($r.id): its start state names no beat it stands after; not played"; continue }
+                # The first act of a leg stands on the map its start leg ended on: a start state on another map would send the walker from a place the
+                # route never left (12-10: K05 ran from a state in Pewter, its first act Go(route25) stands in Cerulean).
+                $srcRow = Get-StartSource $T $r
+                if (-not $srcRow) { Say "$($r.id): REFUSED, the leg it starts from ($($r.start_leg)) has no row in the table to say where its first act stands; not played"; continue }
+                if (-not "$($srcRow.end_state)" -or -not (Test-Path -LiteralPath "$($srcRow.end_state)")) { Say "$($r.id): REFUSED, the end state of $($srcRow.id), where its first act stands, is missing ($($srcRow.end_state)); not played"; continue }
+                $wantMap = (Get-StartPosition "$($srcRow.end_state)").map
+                $haveMap = (Get-StartPosition $start).map
+                if ($haveMap -ne $wantMap) { Say "$($r.id): REFUSED, its start state $start stands on map $haveMap but its first act stands on $wantMap (the end of $($srcRow.id)); not played"; continue }
             }
             $n = [int]$r.runs + 1
             $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
@@ -1638,6 +1679,30 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
         $null = Wait-Job -Job $Job -Timeout 1   # fg-wait-ok: ends when the job ends or the life sign shows; the job is the bound
     }
 }
+# A resume state belongs to the build that wrote it (12-10: K05 resumed on 6c05e96 from a state the pin build 17fb4c6 wrote, with Pewter's story var
+# at 0, and circled Pewter's Gym Guide). A round on another build does not resume from it: the file is marked void by name (<file>.void, as the
+# states folder already does) and the leg plays from its start state.
+function Void-ForeignResumes {
+    Use-Table {
+        param($t)
+        foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'partial' -and "$($_.resume_state)" -and (-not $Only -or $Only -contains $_.id) })) {
+            if (-not "$($r.commit)") { throw "leg $($r.id) is partial with a resume state but its row names no build: cannot tell whether $($r.resume_state) is this build's" }
+            if ("$($r.commit)" -eq $script:RoundStamp) { continue }
+            $from = "$($r.resume_state)"
+            $voided = "its resume file $from was already gone"
+            if (Test-Path -LiteralPath $from) {
+                $void = "$from.void"
+                if (Test-Path -LiteralPath $void) { $void = "$from.void-$($r.commit)" }
+                Move-Item -LiteralPath $from -Destination $void
+                $voided = "moved to $void"
+            }
+            Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'resume_progress' $null
+            Set-Prop $r 'state' 'not-run'
+            Set-Prop $r 'note' "its resume state was written by build $($r.commit), not $($script:RoundStamp): void ($voided), plays from its start state"
+            Say "round: leg $($r.id): resume state $from was written by build $($r.commit), the round's build is $($script:RoundStamp): void ($voided), the leg plays from its start state"
+        }
+    }
+}
 function Invoke-Round {
     $route = Get-Route
     Invoke-Init
@@ -1649,6 +1714,8 @@ function Invoke-Round {
     $script:AssetsDir = if ($NoLegs -or -not $script:RoundExe) { "$Assets" } else { Get-AssetsDir }
     if (-not $script:RoundExe -and -not $NoLegs) { Say 'round: no -Exe given, so only waiting proofs (which carry their own build) are played' }
     if (-not $env:FR3D_PLAYTEST_STANDIN -and $script:RoundExe -and -not $NoLegs -and -not (Test-Path -LiteralPath (Join-Path $script:AssetsDir 'assets'))) { throw "the import is not at $($script:AssetsDir)\assets (give -Assets)" }
+    $script:RoundStamp = if ($script:RoundExe -and -not $NoLegs) { Get-BuildStamp "$($script:RoundExe)" } else { '' }
+    if ($script:RoundStamp) { Void-ForeignResumes }
     # Peek first: nothing to play is no reason to wait for the heavy slot.
     $peek = @(Select-Jobs (Read-Table) $route 2)
     if (-not $peek.Count) { Say 'round: nothing to play (no waiting proof, no leg with a start state that has not run)'; return }
@@ -1988,7 +2055,7 @@ function Invoke-Notes {
 function Get-PublicCause([string]$Text) {
     $t = Get-Plain $Text
     $t = $t -replace '\s*\[free commit at its end: [^\]]*\]', ''
-    $t = $t -replace '\s*\(kept: [^)]*\)', ''
+    $t = $t -replace '(?s)\s*\(kept: .*$', ''   # the note is the end of the cause (run-smoke's throw ends with it); a cause cut short inside it loses the rest too
     $t = [regex]::Replace($t, '(?i)(?<![\w/\\])(?:[a-z]:[\\/]|\\\\[^\\\s]+\\|/[a-z]/)[^\s"''<>|;,()\[\]]*', {
         param($m)
         $parts = @($m.Value -split '[\\/]' | Where-Object { $_ -ne '' })
@@ -2046,11 +2113,12 @@ function Invoke-Publish {
             $o['date'] = Get-PublicDate $r.at
             if ($null -eq $o['date']) { throw "-Publish: row $($r.id) is $state and names no day it was run" }
             if ($r.kind -eq 'leg') {
-                # The leg's proofs as they were run: the route at the row's commit. tests/readme_facts.rs takes a reached leg as reached only
-                # while the route's proofs for it are still these, so a leg whose proofs change after its run is no longer counted.
+                # The leg's proofs as they were run: the route at the row's commit. A leg stays reached when the route's proofs for it change after
+                # its run (D-1033); -Init then names the change in `proof_older_than`, which is published beside them.
                 $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
                 if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
                 $o['proofs'] = @($ran[0].proofs)
+                if ($r.PSObject.Properties['proof_older_than'] -and "$($r.proof_older_than)") { $o['proof_older_than'] = "$($r.proof_older_than)" }
             }
         }
         if ($state -eq 'bug') {
@@ -2863,12 +2931,22 @@ if ($cmds.Count -ne 1) {
 if ($Preflight -or $Check -or $Prove -or $Skip -or $Seeds -or $Tour -or $Census -or $Round) {
     $miss = @()
     try { foreach ($b in @(Get-PreflightBuilds)) { $miss += @(Get-BuildMissesOnce $b) } } catch { $miss += "the preflight could not read what it checks: $($_.Exception.Message)" }
+    if ($Preflight) { try { $miss += @(Get-LegMisses) } catch { $miss += "the preflight could not read the leg: $($_.Exception.Message)" } }
+    if ($miss.Count -and $Preflight) {
+        # The line's hand-in check (design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1) shows the last five lines: the first miss, then the others.
+        Write-Host "FAIL: $($miss[0])"
+        $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
+        exit 3
+    }
     if ($miss.Count) {
         Write-Host "preflight: $($miss.Count) fault(s) outside the game; no round was played and nothing was written:"
         $miss | ForEach-Object { Write-Host "  - $_" }
         exit 3
     }
-    if ($Preflight) { Write-Host 'preflight: ok'; exit 0 }
+    if ($Preflight) {
+        Write-Host ('preflight ok: the exe, its stamp and --make-state, the assets against the exe''s recipes, the shader of the exe''s commit, the map data (world.json)' + $(if ($Leg) { ", leg $Leg in the route with its start state" } else { '' }))
+        exit 0
+    }
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
 foreach ($f in $Folders) { $d = Join-Path $QueueDir $f; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }

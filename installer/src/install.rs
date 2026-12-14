@@ -70,10 +70,12 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
-    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
-    /// touches the player's own entry.
+    /// `--no-shortcuts` (the automatic update): Setup does not touch the shortcuts at all, neither adding nor removing; the ones
+    /// there stay as they are. An unticked box in the window is not this: `start_menu`/`desktop` false removes Setup's own shortcut.
+    pub leave_shortcuts: bool,
+    /// Write the Add/Remove Programs entry (under HKCU). A test or proof run still registers, but under its own key (`--register-as`), never the player's.
     pub register: bool,
-    /// The key it is written to when `register` is true: always `Registry::real()` outside tests.
+    /// The key it is written to when `register` is true: `Registry::real()` for the player's run, `Registry::named` (`--register-as <name>`) for a test or proof run.
     pub registry: system::Registry,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
@@ -97,6 +99,9 @@ pub struct Part {
     pub state: State,
     /// Plain-language result shown under the part when it failed (or a note when it worked).
     pub message: String,
+    /// When a helper program stopped the part: its last error line, one line with no folder names (`stop_cause`); setup-result.json
+    /// carries it as the part's "cause" and the setup log as "STOPPED: ...". Empty when no helper stopped it.
+    pub cause: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -178,7 +183,7 @@ pub fn start(plan: Plan, repaint: impl Fn() + Send + 'static) -> Job {
         parts: plan
             .part_titles()
             .into_iter()
-            .map(|title| Part { title, state: State::Waiting, message: String::new() })
+            .map(|title| Part { title, state: State::Waiting, message: String::new(), cause: String::new() })
             .collect(),
         ..Default::default()
     }));
@@ -230,6 +235,8 @@ struct Ctx<'a> {
     log: Option<File>,
     /// When the work began: the log's time marks count from here.
     began: std::time::Instant,
+    /// What the last helper program that ended with a failure printed last (`Stop`); `finish_part` reads it into the failed part.
+    stop: Option<Stop>,
 }
 
 impl Ctx<'_> {
@@ -262,6 +269,17 @@ impl Ctx<'_> {
         if let Some(p) = s.parts.get_mut(index) {
             p.state = state;
             p.message = message.into();
+        }
+        drop(s);
+        (self.repaint)();
+    }
+    /// A part that a helper program stopped: the plain message for the player, and the helper's own last error line as `cause`.
+    fn part_stopped(&self, index: usize, message: &str, cause: &str) {
+        let mut s = self.st.lock().unwrap();
+        if let Some(p) = s.parts.get_mut(index) {
+            p.state = State::Failed;
+            p.message = message.into();
+            p.cause = cause.into();
         }
         drop(s);
         (self.repaint)();
@@ -299,7 +317,7 @@ impl Drop for Updating {
 }
 
 fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send)) {
-    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now() };
+    let mut cx = Ctx { st, cancel, repaint, log: None, began: std::time::Instant::now(), stop: None };
     let mut index = 0;
     trail(&format!("install folder {}", plan.dir.display()));
     // Fresh: missing or empty (a folder just made with the Browse dialog's "New folder" counts). Decided before
@@ -445,7 +463,9 @@ fn finish_part(cx: &mut Ctx, index: usize, result: Result<(), String>, ok: &str)
         }
         Err(e) => {
             cx.log(&format!("FAILED: {e}"));
-            cx.part(index, State::Failed, &e);
+            // A helper that stopped says why in its last line: the part carries it (setup-result.json "cause"). It is read once, here.
+            let cause = cx.stop.take().and_then(|s| s.cause).unwrap_or_default();
+            cx.part_stopped(index, &e, &cause);
             false
         }
     }
@@ -654,6 +674,7 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
 fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<Vec<String>, String> {
     // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
     // can name keys) never touches the disk, even if setup is killed.
+    cx.stop = None;
     let out = Arc::new(Mutex::new(ToolOutput::default()));
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
     cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
@@ -722,7 +743,126 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     for line in &lines {
         cx.log(line);
     }
-    if status.success() { Ok(lines) } else { Err(format!("helper exit code {}", status.code().unwrap_or(-1))) }
+    if status.success() {
+        return Ok(lines);
+    }
+    // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
+    // with no line in the result or the log that said why).
+    let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: out.lock().unwrap().stages.join("\n") };
+    if let Some(cause) = &stop.cause {
+        cx.log(&format!("STOPPED: {cause}"));
+    }
+    cx.stop = Some(stop);
+    Err(format!("helper exit code {}", status.code().unwrap_or(-1)))
+}
+
+/// What a helper program that ended with a failure printed: the line that says why (`stop_cause`), the script of the stage that failed
+/// (`failed_script`) and the "== <script>" stage lines.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Stop {
+    cause: Option<String>,
+    script: Option<String>,
+    stages: String,
+}
+
+/// The script of the stage that failed, as import_all.py's own `subprocess.CalledProcessError` line names it
+/// ("... Command '['import_letsgo_rooms.py', ...' returned non-zero exit status 1."). import_all.py runs some stages at the same time, so the stage
+/// that began and did not end is not always the one that failed: this line is.
+fn failed_script(lines: &[String]) -> Option<String> {
+    let line = lines.iter().rev().find(|l| l.trim().starts_with("subprocess.CalledProcessError: Command '['"))?;
+    let rest = line.trim().strip_prefix("subprocess.CalledProcessError: Command '['")?;
+    rest.split('\'').next().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Whether a line is a count of how far a stage has come ("rooms: <room> (3 of 252)"), which is progress and never the reason for a stop.
+fn is_count(line: &str) -> bool {
+    let Some(open) = line.rfind(" (") else { return false };
+    let Some(inner) = line[open + 2..].strip_suffix(')') else { return false };
+    inner.split_once(" of ").is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The line of a failed helper's output that says why it stopped. import_all.py runs stages (some at the same time), each prints its own message
+/// and ends with a code, and import_all.py then prints a traceback of its own that ends in `subprocess.CalledProcessError`; a killed stage may still
+/// print a line after the failing one. So, in this order: (1) the last line of the last Python traceback that is not import_all.py's own ("KeyError:
+/// ..."): a stage prints many ordinary lines with its own prefix, so an exception comes first; (2) the last line the failed stage printed with its
+/// own prefix ("rooms: <room>: ...", the stage's name before a colon) that is not a count; (3) the last line that is not blank, a stage or progress line, or the chrome of a traceback. Folder names are hidden (`hide_paths`), control
+/// characters become spaces, the line is cut at 300 characters.
+fn stop_cause(lines: &[String]) -> Option<String> {
+    let chrome = |l: &str| {
+        let t = l.trim();
+        t.is_empty()
+            || l.starts_with(' ')
+            || l.starts_with('\t')
+            || t.starts_with("Traceback (most recent call last)")
+            || t.starts_with("During handling of the above exception")
+            || t.starts_with("The above exception was the direct cause")
+            || t.starts_with("subprocess.CalledProcessError")
+            || t.starts_with("== ")
+            || t.starts_with("field: ")
+            || t.starts_with("field memory: ")
+            || (t.starts_with("pokemon ") && t.contains('/'))
+            || is_count(t)
+    };
+    // (2) The failed stage's own message (used when no stage traceback exists: a stage that ends with SystemExit prints none).
+    let own = failed_script(lines)
+        .and_then(|script| script.strip_prefix("import_letsgo_").and_then(|r| r.strip_suffix(".py")).map(|stem| format!("{stem}: ")))
+        .and_then(|prefix| lines.iter().rev().find(|l| l.starts_with(&prefix) && !is_count(l.trim())));
+    // (1) The last traceback that is not import_all.py's: its first unindented line after the indented frames.
+    let from_traceback = || {
+        let mut found: Option<&String> = None;
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim().starts_with("Traceback (most recent call last)") {
+                let mut j = i + 1;
+                let mut ours = false;
+                while j < lines.len() && (lines[j].starts_with(' ') || lines[j].starts_with('\t')) {
+                    ours |= lines[j].contains("import_all.py");
+                    j += 1;
+                }
+                if !ours && j < lines.len() && !chrome(lines[j].as_str()) {
+                    found = Some(&lines[j]);
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        found
+    };
+    let line = from_traceback().or(own).or_else(|| lines.iter().rev().find(|l| !chrome(l.as_str())))?;
+    Some(hide_paths(line.trim()).chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect())
+}
+
+/// A line with every folder or file path in it hidden, so a player's name in a folder never goes into the result or the log, whatever spaces the
+/// folder names hold: from the first place a path begins (a drive such as `C:\` or `C:/`, two backslashes, or `/Users/`) to the last `\` or `/`
+/// of the line becomes "[path]/", so only the last file name and what comes after it stay.
+fn hide_paths(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let starts = |i: usize| {
+        let prev_word = i > 0 && chars[i - 1].is_alphanumeric();
+        let drive = !prev_word && chars[i].is_ascii_alphabetic() && chars.get(i + 1) == Some(&':') && matches!(chars.get(i + 2).copied(), Some('\\') | Some('/'));
+        let share = chars[i] == '\\' && chars.get(i + 1) == Some(&'\\');
+        let users = chars[i] == '/' && chars[i..].iter().take(7).collect::<String>() == "/Users/";
+        drive || share || users
+    };
+    let Some(first) = (0..chars.len()).find(|&i| starts(i)) else { return line.to_string() };
+    let last = (first..chars.len()).rev().find(|&i| chars[i] == '\\' || chars[i] == '/').unwrap_or(first);
+    let mut out: String = chars[..first].iter().collect();
+    out.push_str("[path]/");
+    out.extend(&chars[last + 1..]);
+    out
+}
+
+/// The player's message when the Let's Go importer stopped: the sentence it always was, and the area the stage that failed builds, in plain words
+/// ("It stopped while building the rooms."). The stage is the one import_all.py names as failed (some run at the same time); when it names none, the
+/// stage that began and did not end; the sentence alone when no stage began.
+fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
+    let base = "Setup couldn't build the Let's Go models from your game files.";
+    let named = stop.and_then(|s| s.script.as_deref()).and_then(|script| STAGES.iter().find(|(file, _)| *file == script)).map(|(_, area)| *area);
+    match named.or_else(|| stop.and_then(|s| letsgo_stage_of(&s.stages, scripts, false)).map(|(_, area)| area)) {
+        Some(area) => format!("{base} It stopped while building the {area}."),
+        None => base.to_string(),
+    }
 }
 
 /// The helper's own progress lines (a stage starting and ending, each scenery area as it begins and as it is made, each Pokemon kind) go into the setup log as they come, with the seconds
@@ -884,12 +1024,102 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd
 }
 
-fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
+/// The folder `to` with `suffix` added to its name, beside it (the same drive: a rename, never a copy).
+fn beside(to: &Path, suffix: &str) -> PathBuf {
+    let mut name = to.file_name().expect("an assets folder path ends in a name").to_os_string();
+    name.push(suffix);
+    to.with_file_name(name)
+}
+
+/// The size in bytes of every file under `dir`.
+fn tree_bytes(dir: &Path) -> std::io::Result<u64> {
+    let mut sum = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        sum += if entry.file_type()?.is_dir() { tree_bytes(&entry.path())? } else { entry.metadata()?.len() };
+    }
+    Ok(sum)
+}
+
+/// `from` copied into `to`, file by file; a copy that fails says WHICH file (the one in `to`) and why.
+fn copy_tree(from: &Path, to: &Path, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_dir() {
+            copy_tree(&entry.path(), &dest, copy_file)?;
+        } else {
+            copy_file(&entry.path(), &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The imported folder `from` replaces the game's folder `to` without ever leaving the game with none: the new files are copied BESIDE the old
+/// ones (`<to>.new`, the same drive), checked against the size of what was made, and only then swapped in (the old folder is renamed to `<to>.old`,
+/// the new one renamed in, the old one deleted last). A copy that fails (the drive is short, a file is locked) deletes the half copy, leaves the
+/// old folder exactly as it was and says what failed. A run that stopped between the renames is cleaned up at the next: an `.old` with no `<to>`
+/// is put back first. `free` is the free space of the game's drive (None: not known, no check).
+fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
     if !from.is_dir() {
         return Err(format!("expected output missing: {}", from.display()));
     }
-    let _ = std::fs::remove_dir_all(to);
-    system::copy_dir(from, to).map(|_| ()).map_err(|e| cx_err("copying the imported files", &e.to_string()))
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    if new.exists() {
+        std::fs::remove_dir_all(&new).map_err(|e| format!("Something went wrong while clearing a half copy of an earlier run ({}: {e}). Close any program that uses it and try again.", new.display()))?;
+    }
+    if old.exists() {
+        if to.exists() {
+            std::fs::remove_dir_all(&old).map_err(|e| format!("Something went wrong while clearing the old copy of an earlier run ({}: {e}). Close any program that uses it and try again.", old.display()))?;
+        } else {
+            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
+    if let Some(free) = free.filter(|free| *free < need) {
+        return Err(format!(
+            "There isn't enough free disk space to copy the imported files: they need about {} MB and {} MB are free on the game's drive. Your earlier files are still in place; free up some space and try again.",
+            need.div_ceil(1 << 20),
+            free / (1 << 20)
+        ));
+    }
+    let copied = copy_tree(from, &new, copy_file).and_then(|()| match tree_bytes(&new) {
+        Ok(got) if got == need => Ok(()),
+        Ok(got) => Err(format!("{}: {got} bytes were copied of {need}", new.display())),
+        Err(e) => Err(format!("{}: {e}", new.display())),
+    });
+    if let Err(e) = copied {
+        let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The half copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+        return Err(format!(
+            "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again.{left}"
+        ));
+    }
+    let had = to.exists();
+    if had {
+        if let Err(e) = std::fs::rename(to, &old) {
+            let left = std::fs::remove_dir_all(&new).err().map(|r| format!(" The new copy {} could not be deleted either ({r}); Setup deletes it at the next run.", new.display())).unwrap_or_default();
+            return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.{left}", to.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&new, to) {
+        let back = if had { std::fs::rename(&old, to).err() } else { None };
+        return Err(match back {
+            None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
+            Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
+        });
+    }
+    // The new files are in place: the import worked. The old copy is deleted last and only when there was one (a first install has none to
+    // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
+    // an import whose files are already in the game.
+    if had {
+        let _ = std::fs::remove_dir_all(&old);
+    }
+    Ok(())
+}
+
+fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
+    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -1088,9 +1318,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 }
             }
         })
-        .map_err(|e| {
-            if e == CANCELLED { e } else { "Setup couldn't build the Let's Go models from your game files.".to_string() }
-        })?;
+        .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), &scripts) })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
         cx.mark("Let's Go: copying what was made into the game's folder");
@@ -1227,6 +1455,11 @@ const FIELD_STAGE: &str = "scenery";
 /// "== <script> ..." as one begins and "== <script> took N s" as it ends, so the stage shown is the first of them that has begun
 /// and not ended (the long one; one after another, the only one running), else the last that was printed.
 fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)> {
+    letsgo_stage_of(output, running, true)
+}
+
+/// `letsgo_stage`; with `or_last` false only a stage that began and did not end is named (a stage that has ended is never the one that stopped).
+fn letsgo_stage_of(output: &str, running: &[&str], or_last: bool) -> Option<(usize, &'static str)> {
     let (mut began, mut ended, mut last) = (vec![false; running.len()], vec![false; running.len()], None);
     for line in output.lines().filter(|l| l.starts_with("== ")) {
         if let Some(i) = running.iter().position(|script| line.contains(script)) {
@@ -1238,29 +1471,49 @@ fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)>
             }
         }
     }
-    let i = (0..running.len()).find(|&i| began[i] && !ended[i]).or(last)?;
+    let i = (0..running.len()).find(|&i| began[i] && !ended[i]).or(if or_last { last } else { None })?;
     STAGES.iter().find(|(script, _)| script == &running[i]).map(|(_, name)| (i + 1, *name))
 }
 
-fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
-    cx.activity("Adding shortcuts", None);
+/// What Setup does with one of its shortcut places: make it (the player wants it), remove Setup's own (the player unticked the box),
+/// or leave it as it is (`--no-shortcuts`: the flag says do not touch shortcuts).
+#[derive(Debug, PartialEq)]
+enum ShortcutAction {
+    Make,
+    RemoveOurs,
+    Leave,
+}
+
+fn shortcut_action(leave_shortcuts: bool, wanted: bool) -> ShortcutAction {
+    if leave_shortcuts {
+        ShortcutAction::Leave
+    } else if wanted {
+        ShortcutAction::Make
+    } else {
+        ShortcutAction::RemoveOurs
+    }
+}
+
+/// Applies the plan's shortcut choice to Setup's own shortcut places under `start` (Start menu programs) and `desk` (Desktop).
+fn apply_shortcuts(plan: &Plan, start: Option<&Path>, desk: Option<&Path>) -> Result<(), String> {
     let dir = &plan.dir;
     let game = dir.join(GAME_EXE);
     let icon = dir.join(ICON_FILE);
     let setup = dir.join(SETUP_EXE);
-    let paths = system::shortcut_paths();
-    let start = system::start_menu_dir();
-    let desk = system::desktop_dir();
-    for lnk in paths {
-        let in_start = start.as_ref().is_some_and(|s| lnk.starts_with(s));
-        let in_desk = desk.as_ref().is_some_and(|d| lnk.starts_with(d));
+    for lnk in system::shortcut_paths_in(start, desk) {
+        let in_start = start.is_some_and(|s| lnk.starts_with(s));
+        let in_desk = desk.is_some_and(|d| lnk.starts_with(d));
         let wanted = (in_start && plan.start_menu) || (in_desk && plan.desktop);
-        if !wanted {
-            // Only remove our own shortcut (unticked box); one for another copy stays.
-            if system::shortcut_points_into(&lnk, dir) {
-                let _ = std::fs::remove_file(&lnk);
+        match shortcut_action(plan.leave_shortcuts, wanted) {
+            ShortcutAction::Leave => continue,
+            ShortcutAction::RemoveOurs => {
+                // Only remove our own shortcut (unticked box); one for another copy stays.
+                if system::shortcut_points_into(&lnk, dir) {
+                    std::fs::remove_file(&lnk).map_err(|e| cx_err("removing a shortcut", &format!("{}: {e}", lnk.display())))?;
+                }
+                continue;
             }
-            continue;
+            ShortcutAction::Make => {}
         }
         let is_setup = lnk.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("Setup"));
         let (target, desc) = if is_setup {
@@ -1273,20 +1526,28 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
         }
         system::shortcut(&lnk, target, "", &icon, &desc).map_err(|e| cx_err("adding shortcuts", &e))?;
     }
+    Ok(())
+}
+
+fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
+    if !plan.leave_shortcuts {
+        cx.activity("Adding shortcuts", None);
+    }
+    apply_shortcuts(plan, system::start_menu_dir().as_deref(), system::desktop_dir().as_deref())?;
     let mut archive = plan.source.open()?;
     let version = payload::version(&mut archive);
     let made = payload::made(&mut archive);
     if plan.register {
-        plan.registry.register(dir, &version, made, system::folder_size(dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
-        cx.log("shortcuts and uninstall entry added");
+        plan.registry.register(&plan.dir, &version, made, system::folder_size(&plan.dir) / 1024).map_err(|e| cx_err("registering the game with Windows", &e))?;
+        cx.log(if plan.leave_shortcuts { "uninstall entry added; shortcuts left as they are (--no-shortcuts)" } else { "shortcuts and uninstall entry added" });
     } else {
-        cx.log("shortcuts added; no uninstall entry (--no-register)");
+        cx.log(if plan.leave_shortcuts { "shortcuts left as they are (--no-shortcuts); no uninstall entry (--no-register)" } else { "shortcuts added; no uninstall entry (--no-register)" });
     }
     Ok(())
 }
 
 /// Removes the game. `keep_save` keeps config.ini and native-state.json in the folder.
-pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
+pub fn uninstall(dir: &Path, keep_save: bool, registry: &system::Registry) -> Result<(), String> {
     // Never empty a folder that isn't an install of the game.
     if !dir.join(GAME_EXE).exists() && !dir.join(system::MARKER).exists() {
         return Err(format!("{} doesn't contain {APP_NAME}, so nothing was removed.", dir.display()));
@@ -1335,10 +1596,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
         }
     }
     // The Add/Remove Programs entry is removed only when it describes this folder.
-    if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
-        system::unregister_uninstall();
+    if registry.installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
+        registry.unregister();
     }
-    sweep_leftovers();
+    sweep_leftovers(registry);
     if running_inside {
         // Waits for this window to close, then removes Setup.exe and the folder if it is empty.
         system::delete_after_exit(&dir.join(SETUP_EXE), dir);
@@ -1351,10 +1612,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
 /// Removes what an interrupted run could have left (setup killed, sleep, power loss): the
 /// temporary work folder with its unpacked game data and title keys, and the old raw-output
 /// files. Called when setup starts (only one setup runs at a time) and on uninstall.
-pub fn sweep_leftovers() {
+pub fn sweep_leftovers(registry: &system::Registry) {
     let temp = std::env::temp_dir();
     let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
-    if let Some((dir, _)) = system::installed() {
+    if let Some((dir, _)) = registry.installed() {
         let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
     }
     // A work folder next to an install that never got registered (setup died first).
@@ -1410,7 +1671,7 @@ mod tests {
         let st: super::Shared = Default::default();
         let cancel = std::sync::atomic::AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        let mut cx = super::Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_pokemon.py & echo pokemon: 130 of 151 Pokemon added (not added: mr_mime, ditto); 1.0 MB of models; 1 s"]);
         let mut ticks_saw_count = false;
@@ -1429,6 +1690,84 @@ mod tests {
 
     use super::*;
 
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// Finding setup-replace-dir-deletes-assets-before-copy: a copy that fails half way (the file c.txt here, after the others were copied or not) leaves the game's old folder exactly as it
+    /// was, leaves no half copy beside it, and names the file that failed. Before, the old folder was deleted first and the player was left with none.
+    #[test]
+    fn a_copy_that_fails_half_way_leaves_the_old_assets_in_place_and_names_the_file() {
+        let guard = crate::testdir::TestDir::new("replace-fails");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/music"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&from.join("sub/c.txt"), "new c");
+        put(&to.join("keep.txt"), "old keep");
+        let failing = |a: &Path, b: &Path| {
+            if b.file_name().is_some_and(|n| n == "c.txt") {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "in use by another program"))
+            } else {
+                std::fs::copy(a, b)
+            }
+        };
+        let err = super::replace_dir_with(&from, &to, None, &failing).unwrap_err();
+        assert!(err.contains("c.txt") && err.contains("in use by another program"), "it names the file and why: {err}");
+        assert!(err.contains("earlier files are still in place"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the old folder is as it was");
+        assert!(!to.join("a.txt").exists(), "no new file is mixed into the old folder");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists(), "no half copy and no .old is left");
+    }
+
+    /// A drive too short for the new files says how much is needed and free, before anything is copied or renamed.
+    #[test]
+    fn a_short_drive_says_how_much_is_needed_and_how_much_is_free_and_touches_nothing() {
+        let guard = crate::testdir::TestDir::new("replace-short");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/battle"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        put(&to.join("keep.txt"), "old keep");
+        let err = super::replace_dir_with(&from, &to, Some(1 << 20), &|a, b| std::fs::copy(a, b)).unwrap_err();
+        assert!(err.contains("need about 3 MB") && err.contains("1 MB are free"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
+        assert!(!super::beside(&to, ".new").exists());
+    }
+
+    /// The good path: the new files replace the old ones (an old file the new set lacks is gone), and neither `.new` nor `.old` is left.
+    #[test]
+    fn a_good_copy_swaps_the_new_assets_in_and_leaves_nothing_beside_them() {
+        let guard = crate::testdir::TestDir::new("replace-good");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        super::replace_dir_with(&from, &to, Some(u64::MAX), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists());
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+        // a folder that did not exist yet is made the same way
+        let fresh = root.join("game/assets/music");
+        super::replace_dir_with(&from, &fresh, None, &|a, b| std::fs::copy(a, b)).unwrap();
+        assert_eq!(std::fs::read_to_string(fresh.join("a.txt")).unwrap(), "new a");
+    }
+
+    /// A run that stopped between the two renames (the old folder renamed away, the new one not yet in) leaves `<to>.old` and no `<to>`: the next run
+    /// puts the old folder back before it does anything, so a copy that then fails still leaves the player's files.
+    #[test]
+    fn an_earlier_run_that_stopped_between_the_renames_is_put_back_first() {
+        let guard = crate::testdir::TestDir::new("replace-leftover");
+        let root = guard.path().to_path_buf();
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        let err = super::replace_dir_with(&from, &to, None, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
+    }
+
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
     /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
     #[test]
@@ -1439,7 +1778,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-progress-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("setup-log.txt");
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now() };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
         let mut cmd = crate::system::hidden("cmd");
         cmd.args(["/C", "echo == import_letsgo_field.py & echo field: pallet_town (1 of 3) & echo field memory: pallet_town 5 bytes at most & echo some other line & echo pokemon 7/151 squirtle: done & echo done"]);
         run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap();
@@ -1465,6 +1804,135 @@ mod tests {
             super::pokemon_added("pokemon: 149 of 151 Pokemon added (not added: mr__mime, nidoran_, éclair, ); 1 s"),
             "149 of 151 Pokémon added. Not added: Mr Mime, Nidoran, Éclair."
         );
+    }
+
+    fn lines(text: &[&str]) -> Vec<String> {
+        text.iter().map(|l| l.to_string()).collect()
+    }
+
+    /// What stopped a failed importer is its own last message, not the Python traceback chrome after it: import_all.py's stage prints its message and
+    /// ends with a code, and import_all.py then prints a traceback of its own that ends in `subprocess.CalledProcessError`. A stage's own exception
+    /// ends in its last line. Progress lines and blanks never are the cause; folder names are hidden; nothing but a line printed after the stage began.
+    #[test]
+    fn the_cause_of_a_stop_is_the_importers_last_message() {
+        let rooms = lines(&[
+            "== import_letsgo_rooms.py",
+            "rooms: Route25_SeaCottage: the piece door at [3, 4] from the scene's part Door1 has no cell",
+            "Traceback (most recent call last):",
+            "  File \"C:\\Users\\bob\\AppData\\Local\\Temp\\FireRed Reforged 3D setup\\repo\\rust-prototype\\tools\\letsgo\\import_all.py\", line 85, in run",
+            "    raise subprocess.CalledProcessError(code, [script, *args])",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py']' returned non-zero exit status 1.",
+            "",
+        ]);
+        assert_eq!(stop_cause(&rooms).as_deref(), Some("rooms: Route25_SeaCottage: the piece door at [3, 4] from the scene's part Door1 has no cell"));
+        // A stage that ends in an exception: its last line, after the progress that came before.
+        let field = lines(&[
+            "== import_letsgo_field.py",
+            "field: route2 (3 of 40)",
+            "Traceback (most recent call last):",
+            "  File \"x.py\", line 1294, in make",
+            "KeyError: 'route2_glb'",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_field.py']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(stop_cause(&field).as_deref(), Some("KeyError: 'route2_glb'"));
+        // Only progress, blanks and chrome: no cause is made up.
+        assert_eq!(stop_cause(&lines(&["== import_letsgo_field.py", "field: pallet_town (1 of 3)", "pokemon 7/151 squirtle: done", "  ", ""])), None);
+        assert_eq!(stop_cause(&[]), None);
+        // A user's folder never reaches the line (a drive path, a share, a /Users/ path, a URL); the line is one line and at most 300 characters.
+        let paths = lines(&["rooms: C:\\Users\\bob\\Games\\game.nsp: cannot read \\\\nas\\share\\a.glb or /Users/bob/x.glb (see http://x/y)"]);
+        let cause = stop_cause(&paths).unwrap();
+        assert_eq!(cause, "rooms: [path]/y)");
+        assert!(!cause.contains("bob"));
+        // A folder name with a space (a player's "John Smith") does not leak either: what is left is the last file name and the words after it.
+        let spaced = stop_cause(&lines(&["rooms: C:\\Users\\John Smith\\AppData\\Local\\Temp\\a.glb: has no pieces"])).unwrap();
+        assert_eq!(spaced, "rooms: [path]/a.glb: has no pieces");
+        assert!(!spaced.contains("Smith"));
+        assert_eq!(hide_paths("route2: ground quads on 10 cells, a/b is not a path"), "route2: ground quads on 10 cells, a/b is not a path", "a / that begins no path hides nothing");
+        let long = lines(&[&format!("rooms: {}", "x".repeat(500))]);
+        assert_eq!(stop_cause(&long).unwrap().chars().count(), 300);
+        assert_eq!(stop_cause(&lines(&["rooms: a\tb"])).as_deref(), Some("rooms: a b"));
+    }
+
+    /// The player's message names the area the stopped stage builds, in plain words, beside the sentence it always was; with no stage begun it is that
+    /// sentence alone.
+    #[test]
+    fn the_message_of_a_stopped_import_names_the_area() {
+        let scripts = ["import_letsgo_field.py", "import_letsgo_rooms.py"];
+        let stop = |stages: &str| Stop { cause: Some("rooms: x".into()), script: None, stages: stages.into() };
+        let base = "Setup couldn't build the Let's Go models from your game files.";
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py\n== import_letsgo_field.py took 40 s\n== import_letsgo_rooms.py")), &scripts), format!("{base} It stopped while building the rooms."));
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py")), &scripts), format!("{base} It stopped while building the scenery."));
+        assert_eq!(letsgo_stop_message(Some(&stop("")), &scripts), base);
+        assert_eq!(letsgo_stop_message(None, &scripts), base);
+        // import_all.py runs the scenery and the rooms at the same time: the stage that began first and did not end is the scenery, but the one it names as failed is the rooms.
+        let both = Stop { cause: Some("rooms: x".into()), script: Some("import_letsgo_rooms.py".into()), stages: "== import_letsgo_field.py\n== import_letsgo_rooms.py".into() };
+        assert_eq!(letsgo_stop_message(Some(&both), &scripts), format!("{base} It stopped while building the rooms."));
+        // import_all.py itself failed after every stage that began had ended: no stage is named (a finished stage did not stop).
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py\n== import_letsgo_field.py took 40 s")), &scripts), base);
+    }
+
+    /// Stages that run at the same time: the rooms stage ends with its message while the scenery stage, not yet killed, prints a line of its own after
+    /// it, and import_all.py's traceback comes last. The cause is the rooms stage's own message and the failed stage is the rooms; a count of how far the
+    /// rooms had come is no cause.
+    #[test]
+    fn stages_running_together_do_not_mix_up_the_cause() {
+        let out = lines(&[
+            "== import_letsgo_field.py",
+            "== import_letsgo_rooms.py",
+            "rooms: Route25_SeaCottage (7 of 252)",
+            "rooms: Route25_SeaCottage: the piece door has no cell",
+            "route2: R2 ground quads on 10 cells",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py', '/x']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(failed_script(&out).as_deref(), Some("import_letsgo_rooms.py"));
+        assert_eq!(stop_cause(&out).as_deref(), Some("rooms: Route25_SeaCottage: the piece door has no cell"));
+        assert!(is_count("rooms: Route25_SeaCottage (7 of 252)") && !is_count("rooms: a (b of c)") && !is_count("rooms: x"));
+        assert_eq!(failed_script(&lines(&["rooms: x"])), None);
+        // A stage that ends in an exception after many ordinary lines with its own prefix: the exception is the cause, not the last census line.
+        let raised = lines(&[
+            "== import_letsgo_rooms.py",
+            "rooms: R: census: walkable cells without ground 0 of 12",
+            "Traceback (most recent call last):",
+            "  File \"import_letsgo_rooms.py\", line 425, in kit",
+            "KeyError: 'no kit model x'",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(stop_cause(&raised).as_deref(), Some("KeyError: 'no kit model x'"));
+    }
+
+    /// Through a real helper process: it prints a stage line and its message and ends with a failure; `run_tool_with` still returns the failure, the
+    /// cause is in `cx.stop` with the stage line, and the setup log carries "STOPPED: <cause>" after the helper's own lines. A helper that ends well
+    /// leaves no stop.
+    #[test]
+    fn a_helper_that_stops_leaves_its_last_line_in_the_log_and_for_the_part() {
+        let st: Shared = Default::default();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let repaint = || {};
+        let dir = std::env::temp_dir().join(format!("fr3d-stop-log-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("setup-log.txt");
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: Some(File::create(&path).unwrap()), began: std::time::Instant::now(), stop: None };
+        let mut cmd = crate::system::hidden("cmd");
+        cmd.args(["/C", "echo == import_letsgo_rooms.py & echo rooms: Route25_SeaCottage: a piece has no cell & exit 1"]);
+        let e = run_tool_with(&mut cmd, &mut cx, false, |_, _| {}).unwrap_err();
+        assert_eq!(e, "helper exit code 1");
+        let stop = cx.stop.clone().expect("a failed helper leaves its stop");
+        assert_eq!(stop.cause.as_deref(), Some("rooms: Route25_SeaCottage: a piece has no cell"));
+        assert!(stop.stages.contains("import_letsgo_rooms.py"));
+        let mut ok = crate::system::hidden("cmd");
+        ok.args(["/C", "echo fine"]);
+        run_tool_with(&mut ok, &mut cx, false, |_, _| {}).unwrap();
+        assert!(cx.stop.is_none(), "a helper that ends well leaves no stop");
+        drop(cx);
+        let log = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(log.contains("STOPPED: rooms: Route25_SeaCottage: a piece has no cell"), "{log}");
     }
 
     /// SETUP-BY-AREA: an update whose rows name areas runs the field importer for exactly those maps and nothing else of the scenery.
@@ -1619,12 +2087,70 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// `--no-shortcuts` leaves every shortcut as it is (the automatic update deleted the player's Start menu and Desktop shortcuts on
+    /// 12-10); an unticked box in the window removes Setup's own; a ticked box makes it.
+    #[test]
+    fn no_shortcuts_flag_leaves_them_alone_and_an_unticked_box_removes_ours() {
+        // the flag: wanted or not, nothing is made and nothing is removed
+        assert_eq!(shortcut_action(true, false), ShortcutAction::Leave);
+        assert_eq!(shortcut_action(true, true), ShortcutAction::Leave);
+        // no flag: an unticked box removes Setup's own, a ticked one makes it
+        assert_eq!(shortcut_action(false, false), ShortcutAction::RemoveOurs);
+        assert_eq!(shortcut_action(false, true), ShortcutAction::Make);
+    }
+
+    /// The real shortcut step (`apply_shortcuts`, the one `finish_install` runs) on throwaway Start menu and Desktop folders:
+    /// with `--no-shortcuts` a shortcut Setup made earlier and one of another copy both stay and none is added; without the flag
+    /// an unticked box removes only the one that points into this install, and a ticked box makes it.
+    #[test]
+    fn the_shortcut_step_with_the_flag_touches_nothing_and_without_it_follows_the_boxes() {
+        let guard = crate::testdir::TestDir::new("shortcuts");
+        let dir = guard.path().join("game");
+        let other = guard.path().join("game 2");
+        let start = guard.path().join("start");
+        let desk = guard.path().join("desk");
+        for d in [&dir, &other, &start, &desk] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let source = Source::locate(Some(guard.path().join("none.zip"))).unwrap();
+        let plan = |leave: bool, start_menu: bool, desktop: bool| Plan { dir: dir.clone(), start_menu, desktop, leave_shortcuts: leave, register: false, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let ours_start = start.join(format!("{APP_NAME}.lnk"));
+        let ours_desk = desk.join(format!("{APP_NAME}.lnk"));
+        let theirs = start.join(format!("{APP_NAME} Setup.lnk"));
+        let icon = dir.join(ICON_FILE);
+        // A shortcut's target must exist for the link to be written: the game's exe, and the other copy's Setup.
+        std::fs::write(dir.join(GAME_EXE), b"x").unwrap();
+        std::fs::write(other.join(SETUP_EXE), b"x").unwrap();
+        system::shortcut(&ours_start, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
+        system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
+        system::shortcut(&theirs, &other.join(SETUP_EXE), "", &other.join(ICON_FILE), "Setup").unwrap();
+        // the flag: nothing made, nothing removed, nothing rewritten, whatever the boxes say. The Desktop one is missing, so a ticked box
+        // that made it would show; the two that exist keep their exact bytes.
+        let (start_bytes, theirs_bytes) = (std::fs::read(&ours_start).unwrap(), std::fs::read(&theirs).unwrap());
+        std::fs::remove_file(&ours_desk).unwrap();
+        for (sm, dk) in [(false, false), (true, true)] {
+            apply_shortcuts(&plan(true, sm, dk), Some(&start), Some(&desk)).unwrap();
+            assert!(!ours_desk.exists(), "--no-shortcuts boxes {sm}/{dk}: no shortcut is added");
+            assert_eq!(std::fs::read(&ours_start).unwrap(), start_bytes, "--no-shortcuts boxes {sm}/{dk}: ours is left as it was");
+            assert_eq!(std::fs::read(&theirs).unwrap(), theirs_bytes, "--no-shortcuts boxes {sm}/{dk}: another copy's is left as it was");
+        }
+        system::shortcut(&ours_desk, &dir.join(GAME_EXE), "", &icon, "Play").unwrap();
+        // no flag, both boxes unticked: ours go, another copy's stays
+        apply_shortcuts(&plan(false, false, false), Some(&start), Some(&desk)).unwrap();
+        assert!(!ours_start.exists() && !ours_desk.exists(), "an unticked box removes ours");
+        assert!(theirs.exists(), "a shortcut of another copy stays");
+        // no flag, only the Start menu ticked: that one is made, the Desktop one is not
+        apply_shortcuts(&plan(false, true, false), Some(&start), Some(&desk)).unwrap();
+        assert!(ours_start.exists() && system::shortcut_points_into(&ours_start, &dir), "a ticked box makes ours, and it points into this install");
+        assert!(!ours_desk.exists(), "an unticked box has none");
+    }
+
     #[test]
     fn a_panic_in_the_work_finishes_the_job_with_a_message() {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::for_test("panic-test"), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -1647,7 +2173,7 @@ mod tests {
     }
 
     /// `--no-register`: Setup's own last step (`finish_install`) writes the Add/Remove Programs entry only when the plan registers.
-    /// The key is a throwaway one of this test (`Registry::for_test`, under Software\FR3DSetupTest-), never the player's Uninstall key.
+    /// The key is a throwaway one of this test (`Registry::named`, under Software\FR3DSetupTest-<name>), never the player's Uninstall key.
     #[test]
     fn a_run_with_no_register_writes_no_uninstall_entry_and_one_without_the_flag_writes_it() {
         use std::io::Write;
@@ -1663,18 +2189,21 @@ mod tests {
             }
             w.finish().unwrap();
         }
-        let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
-        assert!(!key.0.exists(), "the throwaway key starts absent");
+        let key = TestKey(system::Registry::named(&format!("noreg-{}", std::process::id())).unwrap());
+        assert!(!key.0.exists(), "the run's own key starts absent");
+        // The player's own entry, read before and after: a run with its own key (--register-as) never touches it.
+        let players = system::Registry::real().snapshot();
         let source = Source::locate(Some(zip_path)).unwrap();
-        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
+        let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
         let st: Shared = Default::default();
         let cancel = AtomicBool::new(false);
         let repaint = || {};
-        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now() };
+        let mut cx = Ctx { st: &st, cancel: &cancel, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
-        assert!(key.0.exists(), "without the flag the entry is written");
+        assert!(key.0.exists(), "without --no-register the entry is written, under the run's own key");
+        assert_eq!(system::Registry::real().snapshot(), players, "a run with its own key leaves the player's Uninstall entry as it was");
     }
 
     #[test]
@@ -1699,7 +2228,7 @@ mod tests {
         let (st2, cancel2, script) = (st.clone(), cancel.clone(), script.to_string());
         let handle = std::thread::spawn(move || {
             let repaint = || {};
-            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now() };
+            let mut cx = Ctx { st: &st2, cancel: &cancel2, repaint: &repaint, log: None, began: std::time::Instant::now(), stop: None };
             let mut cmd = system::hidden("powershell.exe");
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
             let _ = run_tool_with(&mut cmd, &mut cx, false, |_, _| {});

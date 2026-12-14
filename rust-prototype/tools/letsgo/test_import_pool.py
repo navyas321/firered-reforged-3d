@@ -196,6 +196,7 @@ for m in maps:
     manifest[m] = dict(scenes=[m + '_0.glb'], heights=m + '_height.json')
     json.dump(manifest, open(path, 'w'), indent=1)
     print('field memory: %s %d bytes at most' % (m, par.peak_memory()), flush=True)      # as import_letsgo_field says it
+    print('field time: %s %.1f s, peak %d bytes, 1 model(s)' % (m, 0.1 * len(m), par.peak_memory()), flush=True)      # and its one line per map
     if m == os.environ.get('FAKE_HOLD'):      # stays running until another part has made a map: one started while this part runs
         parts_dir, t0 = os.path.dirname(os.path.dirname(out)), time.time()
         while not any(f.endswith('_height.json') and f[:-12] not in maps and f[:-12] not in manifest
@@ -246,6 +247,46 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     # Setup's progress lines: numbered by the maps begun so far, of all of them
     numbered = [l for l in lines_together if l.startswith('field: ')]
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
+
+
+# The 12 maps of the whole field import of ticket 20261213-232215-9420 that had said their "steps (s): ... total N s" line (and their "field memory:" line)
+# when it was read: (map, seconds, peak commit in bytes). Real figures, not made-up ones.
+REAL_MAPS = [('viridian', 409.3, 4338614272), ('route21_north', 338.6, 3002114048), ('route21_south', 50.3, 1244741632), ('viridian_forest', 476.8, 3743604736),
+             ('route7', 640.0, 4464754688), ('safari_zone_center', 774.9, 5730852864), ('digletts_cave_north_entrance', 202.0, 2328981504),
+             ('digletts_cave_b1f', 9.5, 1418964992), ('pewter', 351.5, 3149070336), ('digletts_cave_south_entrance', 198.9, 2328539136),
+             ('route3', 186.8, 2324217856), ('mt_moon_1f', 257.5, 2897215488)]
+
+
+def test_each_map_says_one_time_line_and_the_run_ends_with_a_table_of_the_slowest():
+    line = field_parts.time_line('safari_zone_center', 774.9, 5730852864, 31)
+    assert line == 'field time: safari_zone_center 774.9 s, peak 5730852864 bytes, 31 model(s)'
+    m = field_parts.TIME_LINE.match(line)
+    assert (m.group(1), float(m.group(2)), int(m.group(3)), int(m.group(4))) == ('safari_zone_center', 774.9, 5730852864, 31)
+    assert not field_parts.FIELD_LINE.match(line) and not field_parts.MEMORY_LINE.match(line), 'the progress and memory readers do not take it'
+    assert not line.startswith('field: '), "Setup's progress reader (installer ToolOutput) takes only 'field: ' lines"
+    rows = [(n, s, p, 1) for n, s, p in REAL_MAPS]
+    table = field_parts.slowest_table(rows)
+    assert len(table) == 10, 'ten lines'
+    assert [l.split()[3] for l in table] == ['safari_zone_center', 'route7', 'viridian_forest', 'viridian', 'pewter', 'route21_north', 'mt_moon_1f', 'digletts_cave_north_entrance', 'digletts_cave_south_entrance', 'route3'], 'slowest first'
+    assert table[0] == 'field slowest:  1. safari_zone_center 774.9 s, peak 5.34 GB, 1 model(s)'
+    assert field_parts.slowest_table([]) == []
+    # through the real run_parts: every part's line comes to the parent and the table is said at the end of the run (the fake part says 0.1 s a letter)
+    parts = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]
+    with tempfile.TemporaryDirectory() as root:
+        _, lines = run_fake(parts, 2, root)
+    said = [l for l in lines if l.startswith('field time: ')]
+    table = [l for l in lines if l.startswith('field slowest: ')]
+    assert len(said) == 7 and len(table) == 7, 'seven maps, each said once and each in the table (fewer than ten)'
+    assert lines.index(table[0]) > max(lines.index(l) for l in said), 'the table comes after the last map'
+    import_rooms = load('import_letsgo_rooms')
+    rrow = import_rooms.time_line('SafariZone_Office', 12.3, 1073741824, 9)
+    assert rrow == 'rooms time: SafariZone_Office 12.3 s, peak 1073741824 bytes, 9 piece(s)'
+    made = dict(rooms={'SafariZone_Office': dict(pieces={'a': {}, 'b': {}, 'c': {}})}, seconds=12.3, peak=1073741824)
+    assert import_rooms.timing_of(made, 'SafariZone_Office') == ('SafariZone_Office', 12.3, 1073741824, 3), 'the pieces are counted from the made room'
+    assert import_rooms.timing_of(dict(rooms={}, stop='STOP x: y'), 'x') is None and import_rooms.timing_of(dict(rooms={}), 'x') is None
+    rooms = [('r%d' % k, float(k), k << 20, 1) for k in range(1, 13)]
+    t = import_rooms.slowest_table(rooms)
+    assert len(t) == 10 and t[0].startswith('rooms slowest:  1. r12 12.0 s') and t[-1].startswith('rooms slowest: 10. r3 3.0 s')
 
 
 def test_the_run_says_where_its_time_goes_and_the_files_are_the_same():
@@ -597,6 +638,89 @@ def test_what_a_kind_does_to_the_manifest_is_done_in_its_order():
     assert manifest[1] == {'key': 'pidgey', 'height': 2, 'x': 1, 'stride_speed': 3}
     assert list(manifest[1]) == ['key', 'height', 'x', 'stride_speed'], 'keys keep their places, new ones come after'
     assert manifest[3] == {'key': 'ghost', 'file': 'f', 'height': 5}, 'what was done before an error stays'
+
+
+def make_romfs(root, all_, skip=(), pikachu=True):
+    """A made-up Let's Go RomFS: every folder and file the stages read (import_all.READS), empty, but those named in `skip`; no game file is used."""
+    for d in all_.ROOT_DIRS:
+        if 'bin/archive/' + d not in skip:
+            os.makedirs(os.path.join(root, 'bin', 'archive', d), exist_ok=True)
+    for reads in all_.READS.values():
+        for kind, what in reads:
+            if kind == 'any':
+                what = what[0] if pikachu else what[1]
+            if what in skip or any(what.startswith(k + '/') for k in skip):   # a folder taken away takes what is inside it
+                continue
+            path = os.path.join(root, *what.split('/'))
+            if kind == 'dir':
+                os.makedirs(path, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, 'wb').close()
+
+
+def test_preflight_names_every_file_the_chosen_stages_read():
+    all_ = load('import_all')
+    stages = all_.chosen(None)
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_)
+        assert all_.romfs_misses(root, stages) == [], all_.romfs_misses(root, stages)
+    # each folder or file a stage reads, taken away alone: the miss names it and the stage that needs it
+    wanted = sorted({(what, script) for script, reads in all_.READS.items() for kind, what in reads if kind != 'any'})
+    assert len(wanted) >= 14, wanted
+    roots = ['bin/archive/' + d for d in all_.ROOT_DIRS]
+    for what, script in wanted:
+        with tempfile.TemporaryDirectory() as root:
+            make_romfs(root, all_, skip=(what,))
+            miss = all_.romfs_misses(root, stages)
+            assert len(miss) == 1 and what in miss[0] and "does not look like a Let's Go RomFS root" in miss[0], (what, miss)
+            if what not in roots and what != 'bin/archive/field/buildmodel.gfpak':
+                assert script in miss[0], (what, script, miss)   # the kit and the rooms both read buildmodel.gfpak: named once, for the first stage
+            if what not in roots:
+                # a run of only the stages that never read it does not need it
+                others = [st for st in stages if what not in [w for _, w in all_.READS.get(st[0], [])]]
+                assert all_.romfs_misses(root, others) == [], (what, all_.romfs_misses(root, others))
+
+
+def test_preflight_takes_pikachus_or_eevees_spawns_file_and_names_both_when_neither_is_there():
+    all_ = load('import_all')
+    spawns = [('import_letsgo_spawns.py', True)]
+    for pikachu in (True, False):
+        with tempfile.TemporaryDirectory() as root:
+            make_romfs(root, all_, pikachu=pikachu)
+            assert all_.romfs_misses(root, spawns) == [], (pikachu, all_.romfs_misses(root, spawns))
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_)
+        os.remove(os.path.join(root, 'bin', 'field', 'param', 'encount', 'encount_data_p.bin'))
+        miss = all_.romfs_misses(root, spawns)
+        assert len(miss) == 1 and 'encount_data_p.bin or bin/field/param/encount/encount_data_e.bin' in miss[0], miss
+
+
+def test_a_dump_that_lacks_a_file_ends_main_with_a_named_sentence_before_any_stage_runs():
+    all_ = load('import_all')
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_, skip=('bin/field/param/placement/table/ZoneNameHashTable.tbl',))
+        try:
+            all_.main(root, 'import_letsgo_spawns.py')
+        except SystemExit as e:
+            text = str(e)
+        else:
+            raise AssertionError('a dump with no name table was let through')
+        assert 'ZoneNameHashTable.tbl' in text and 'import_letsgo_spawns.py' in text and 'does not look like' in text, text
+        assert not os.path.exists(os.path.join(root, 'out')), 'nothing is written'
+
+
+def test_preflight_names_the_first_miss_and_writes_nothing():
+    all_ = load('import_all')
+    with tempfile.TemporaryDirectory() as root:
+        assert 'does not look like' in all_.preflight(root)[0], 'a folder with no bin/archive is not a RomFS root'
+        make_romfs(root, all_)
+        assert all_.preflight(root) == [], all_.preflight(root)
+        assert 'no stage named' in all_.preflight(root, 'import_nothing.py')[0], 'an --only that names no stage is a miss'
+        assert sorted(os.listdir(root)) == ['bin'], 'a preflight writes nothing'
+    ran = subprocess.run([sys.executable, os.path.join(HERE, 'import_all.py'), '--preflight', os.path.join(tempfile.gettempdir(), 'no-such-romfs-xyz')],
+                         capture_output=True, text=True)
+    assert ran.returncode == 3 and ran.stdout.startswith('FAIL: '), (ran.returncode, ran.stdout)
 
 
 if __name__ == '__main__':

@@ -1,0 +1,7 @@
+{
+  "id": "built-room-machines-animate",
+  "areas": "all",
+  "changes": "Each piece the rooms are built from (a Pokemon Center's PC and machines, monitors, lab machines) is saved with the sliding motion of its screen, read from Let's Go's own animation file of the room it was cut from, as a small file beside the piece that the game plays",
+  "gains": "screens on the machines and PCs of the built rooms that scroll as they do in Let's Go",
+  "at": "0.20.0"
+}
