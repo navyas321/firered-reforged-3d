@@ -456,8 +456,9 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
                 return true;
             }
             // A step onto a door or warp tile is the warp (the field's own step takes it): he is not left standing on the tile to walk
-            // on over it, he is where the warp puts him (and where a warp puts him he does not warp again until he steps).
-            let (m, q) = match world.map(&m).warps.iter().find(|w| w.at == q) {
+            // on over it, he is where the warp puts him (and where a warp puts him he does not warp again until he steps). A warp event fires on
+            // arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::warp_taken_at`).
+            let (m, q) = match world.map(&m).warp_taken_at(q) {
                 Some(w) => {
                     let to_map = w.map.clone();
                     let arrive = crate::arrival_cell(world, &to_map, w.to).0;

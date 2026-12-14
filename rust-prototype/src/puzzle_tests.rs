@@ -94,11 +94,14 @@ fn every_arrow_of_the_rocket_hideout_ends_on_its_stop_cell() {
 /// The pads of the Saffron Gym and Silph Co., the rooms of the Lost Cave, the falls of the Dotted Hole and the Icefall, the stairs and holes of the
 /// Seafoam, Victory Road, Mt. Ember, Ruin Valley, Sevault Canyon, the Mansion and the Hideout, and the gyms': every warp of each map is where the decomp's
 /// map.json puts it and, walked onto, takes the player where the warp its dest_warp_id names stands (a pad, a hole or a stairway; a door leaves him a cell off
-/// it, as `arrival_cell` says), and a hole (MB_FALL_WARP) is a fall.
+/// it, as `arrival_cell` says), and a hole (MB_FALL_WARP) is a fall. D-1106: a warp event fires on arrival only on a warp tile or on an exit mat's side cell
+/// (BL-3282; `Map::warp_taken_at`, FireRed's TryStartWarpEventScript, field_control_avatar.c 860): the cell a hole drops him on is plain floor with a warp
+/// event (FireRed's dest_warp_id needs one there), and walked onto it takes him nowhere. These maps have 18 such cells, each where a hole of the world lands.
 #[test]
 fn every_warp_of_the_puzzle_maps_takes_him_where_the_decomp_says() {
     let world = world();
     let (mut walked, mut pads, mut falls) = (0, 0, 0);
+    let mut landings: Vec<String> = Vec::new();
     for (source, rows) in decomp_warps::WARPS {
         let id = id_of(&world, source);
         let map = world.map(&id);
@@ -116,15 +119,92 @@ fn every_warp_of_the_puzzle_maps_takes_him_where_the_decomp_says() {
             let mut g = Game::new(&world, &id);
             g.position = Cell(x, y);
             g.arrive(&world);
+            walked += 1;
+            if !map.fires(w) {
+                // Where a hole drops him: he stays on the cell, and a hole of the world does lead there.
+                assert_eq!((g.map.as_str(), g.position, g.fell), (id.as_str(), Cell(x, y), false), "{source}: the warp event at {x},{y} is no warp tile and takes him nowhere");
+                let fallen_onto = world.maps.iter().any(|m| m.warps.iter().any(|h| m.behavior(h.at) == MB_FALL_WARP && h.map == id && h.to == Cell(x, y)));
+                assert!(fallen_onto, "{source}: {x},{y} is where a hole lands");
+                landings.push(format!("{source} {x},{y}"));
+                continue;
+            }
             let (cell, _) = arrival_cell(&world, &dest_id, Cell(dx, dy));
             assert_eq!((g.map.as_str(), g.position), (dest_id.as_str(), if dest_id == id { Cell(dx, dy) } else { cell }), "{source}: the warp at {x},{y}");
             assert_eq!(g.fell, map.behavior(Cell(x, y)) == MB_FALL_WARP, "{source}: a hole is a fall, {x},{y}");
-            walked += 1;
             pads += usize::from(dest_id == id);
             falls += usize::from(map.behavior(Cell(x, y)) == MB_FALL_WARP);
         }
     }
     assert!(walked >= 300 && pads >= 37 && falls >= 31, "the warps were walked: {walked}, {pads} pads, {falls} falls");
+    landings.sort();
+    assert_eq!(
+        landings,
+        [
+            "PokemonMansion_1F 19,22",
+            "PokemonMansion_1F 20,22",
+            "PokemonMansion_2F 27,17",
+            "SeafoamIslands_B1F 21,8",
+            "SeafoamIslands_B1F 29,8",
+            "SeafoamIslands_B2F 22,7",
+            "SeafoamIslands_B2F 29,8",
+            "SeafoamIslands_B3F 23,9",
+            "SeafoamIslands_B3F 24,9",
+            "SeafoamIslands_B4F 8,17",
+            "SeafoamIslands_B4F 9,17",
+            "SixIsland_DottedHole_1F 6,7",
+            "SixIsland_DottedHole_B1F 6,7",
+            "SixIsland_DottedHole_B2F 6,7",
+            "SixIsland_DottedHole_B3F 6,7",
+            "SixIsland_DottedHole_B4F 6,7",
+            "SixIsland_DottedHole_SapphireRoom 5,9",
+            "VictoryRoad_2F 34,19",
+        ],
+        "the 18 cells where a hole lands, each a warp event on no warp tile"
+    );
+}
+
+/// D-1106 over the whole world: a warp event fires on arrival only on a warp tile or on an exit mat's side cell (BL-3282). The FireRed warp events on a cell
+/// the map ships open that are neither are exactly the 18 where a hole lands and three ways in that FireRed never walks back through (the Game Corner's third
+/// mat cell, Lance's room's way in from Agatha's, the Hall of Fame's from the Champion's); a step onto each leaves him there. Each of those three rooms is still
+/// entered by the warp FireRed uses, and each fall from a hole still lands where its warp says.
+#[test]
+fn a_warp_event_fires_on_arrival_only_on_a_warp_tile_or_an_exit_mats_side_cell() {
+    let world = world();
+    let mut inert: Vec<String> = Vec::new();
+    for m in &world.maps {
+        for w in m.warps.iter().filter(|w| !m.fires(w)) {
+            assert!(w.source_index != LANE && m.shipped_walkable(w.at) && !warp_tile(m.behavior(w.at)), "{} {:?}", m.id, w.at);
+            let mut g = Game::new(&world, &m.id);
+            g.position = w.at;
+            g.arrive(&world);
+            assert_eq!((g.map.as_str(), g.position), (m.id.as_str(), w.at), "{}: the warp event at {:?} takes him nowhere", m.id, w.at);
+            inert.push(format!("{} {},{}", m.id, w.at.0, w.at.1));
+        }
+        // Every hole falls where its warp says, onto a cell he then stands on.
+        for h in m.warps.iter().filter(|h| m.behavior(h.at) == MB_FALL_WARP) {
+            let mut g = Game::new(&world, &m.id);
+            g.position = h.at;
+            g.arrive(&world);
+            let lands = if h.map == m.id { h.to } else { arrival_cell(&world, &h.map, h.to).0 };
+            assert_eq!((g.map.as_str(), g.position, g.fell), (h.map.as_str(), lands, true), "{} {:?}: the fall", m.id, h.at);
+        }
+    }
+    inert.sort();
+    assert_eq!(inert.len(), 21, "{inert:#?}");
+    for three in ["celadon_game_corner 11,13", "league_lance 23,13", "hall_of_fame 5,12"] {
+        assert!(inert.iter().any(|c| c == three), "{three}: {inert:#?}");
+    }
+    // The ways in FireRed uses: Celadon City's door to the Game Corner's mat, Agatha's door (shipped shut, opened by her script) to Lance's room, the Champion's
+    // cave door to the Hall of Fame. Each fires, and an exit mat's side cell (the Game Corner's (10, 13), Red's house's (5, 8)) still does.
+    for (from, into) in [("celadon", "celadon_game_corner"), ("league_agatha", "league_lance"), ("league_champion", "hall_of_fame")] {
+        let m = world.map(from);
+        let way = m.warps.iter().find(|w| w.map == into).unwrap_or_else(|| panic!("{from} has no way into {into}"));
+        assert!(m.fires(way), "{from} {:?}: the way into {into} fires", way.at);
+    }
+    for (id, side) in [("celadon_game_corner", Cell(10, 13)), ("home", Cell(5, 8))] {
+        let m = world.map(id);
+        assert!(!warp_tile(m.behavior(side)) && m.warp_taken_at(side).is_some(), "{id} {side:?}: an exit mat's side cell fires (BL-3282)");
+    }
 }
 
 mod boulder_tests {

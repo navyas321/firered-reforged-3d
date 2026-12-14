@@ -29,7 +29,7 @@ def convert_stage(romfs, name, dst):
     mdl = max((d for _, d in files if d[:4] == b'\x20\x00\x00\x00'), key=len)
     tmp = os.path.join(work, name + '.gfbmdl')
     open(tmp, 'wb').write(mdl)
-    return gf2glb.convert(tmp, texdir, dst, root=(0.0, 0.0, 0.01), sky=True)
+    return gf2glb.convert(tmp, texdir, dst, root=(0.0, 0.0, 0.01), sky=True, crowns=False)
 
 def main(romfs, out, only=()):
     dst_dir = os.path.join(out, 'battle')

@@ -75,7 +75,8 @@ impl Floor {
         let e = self.map().elevation(from);
         (self.boulders.iter().map(|b| b.0).collect(), from, if e == 15 { 0 } else { e })
     }
-    /// Every cell the player can walk to (with the elevation he has there) from `from`, the boulders where `boulders` says; the warps are reached and not left.
+    /// Every cell the player can walk to (with the elevation he has there) from `from`, the boulders where `boulders` says; the warps are reached and not left
+    /// (a warp event that does not fire, where a hole drops him, is floor: D-1106, `Map::warp_taken_at`).
     pub fn reach(&self, boulders: &[Cell], from: Cell, elevation: u8) -> HashSet<(Cell, u8)> {
         let m = self.map();
         let mut seen: HashSet<(Cell, u8)> = HashSet::new();
@@ -83,7 +84,7 @@ impl Floor {
         seen.insert((from, elevation));
         queue.push_back((from, elevation));
         while let Some((p, e)) = queue.pop_front() {
-            if p != from && (m.behavior(p) == MB_FALL_WARP || m.warps.iter().any(|w| w.at == p)) {
+            if p != from && (m.behavior(p) == MB_FALL_WARP || m.warp_taken_at(p).is_some()) {
                 continue;
             }
             for d in DIRS {
@@ -114,7 +115,7 @@ impl Floor {
             let reach = self.reach(&self.walls(boulders, cleared), from, elevation);
             let m = self.map();
             // He does not stand on a warp he has reached (it takes him away: `reach` does not go on from one), so he clears nothing from it.
-            let stands = |c: &Cell| *c == from || !(m.behavior(*c) == MB_FALL_WARP || m.warps.iter().any(|w| w.at == *c));
+            let stands = |c: &Cell| *c == from || !(m.behavior(*c) == MB_FALL_WARP || m.warp_taken_at(*c).is_some());
             let more: Vec<Cell> = self
                 .breakable
                 .iter()
