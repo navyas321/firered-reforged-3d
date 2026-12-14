@@ -6177,13 +6177,16 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
-            if round_led && self.mons[actor].moves[slot] == "MOVE_ROUND" {
+            // Read before the move runs: a move can change the list it came from (TRANSFORM, MIMIC, SKETCH) or the Pokemon in the
+            // slot, so the slot may not be there afterwards (a Modern case read moves[1] of a one-move list and stopped the battle).
+            let used_round = self.mons[actor].moves.get(slot).map(String::as_str) == Some("MOVE_ROUND");
+            if round_led && used_round {
                 self.round_boosted[actor] = true;
             }
             if crate::engine::claims(all, &id, self.split) {
                 self.try_move_passed = false;
                 crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
-                round_led = actor == first && self.mons[actor].moves[slot] == "MOVE_ROUND" && self.try_move_passed;
+                round_led = actor == first && used_round && self.try_move_passed;
             } else {
                 crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
             }
