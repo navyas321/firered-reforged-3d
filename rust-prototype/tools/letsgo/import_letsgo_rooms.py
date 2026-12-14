@@ -1993,7 +1993,7 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
     log(f"rooms: {room['map']}: the scene's loose furniture left out (S8.3): {len(left)} part(s) {sorted(set(left))[:12]}")
     at = room.get("scene_at") or [ax, round(-(floor_y if floor_y is not None else lo[1]) / UNIT, 3), az]
     # The deck rule, rule 1: a walkable cell the scene's ground does not cover gets a floor quad of the part that covers most of the walkable cells
-    # beside it; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
+    # of the map; what the scene holds under such a cell is listed (a quad over open sea is named, not hidden).
     without = len(walk)   # a scene with no ground has none under any walkable cell
     filled = []
     low = {}

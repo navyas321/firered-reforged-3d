@@ -874,8 +874,8 @@ class Rules(unittest.TestCase):
         path = os.path.join(tempfile.mkdtemp(), "x.glb")
         g.save(path)
         pts = r.rail_points(path, [0], 0.01)
-        self.assertTrue(all(abs(b[0] - a[0]) <= r.RAIL_STEP + 1e-9 for a, b in zip(pts, pts[1:]) if abs(a[1]) < 1e-9 and abs(b[1]) < 1e-9),
-                        "a 4 cell run has a sample at least every RAIL_STEP, not only its two ends")
+        too_far = [(a, b) for a, b in zip(pts, pts[1:]) if abs(a[1]) < 1e-9 and abs(b[1]) < 1e-9 and abs(b[0] - a[0]) > r.RAIL_STEP + 1e-9]
+        self.assertEqual(too_far, [], "a 4 cell run has a sample at least every RAIL_STEP, not only its two ends")
         self.assertIn((2.0, 0.0), pts)
 
 

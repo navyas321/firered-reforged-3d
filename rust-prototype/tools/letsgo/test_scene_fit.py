@@ -75,7 +75,7 @@ class DeckGround(unittest.TestCase):
         runs = S.fill_parts(S.ground_parts(path), walk, {(10, 5), (11, 5), (12, 5)}, 0, (10, 5))
         G.fill(path, S.ground_parts(path), runs, 0, (10, 5))
         after, _ = S.ground_cells(path)
-        self.assertTrue(walk <= {(x + 10, z + 5) for x, z in after})
+        self.assertEqual(walk - {(x + 10, z + 5) for x, z in after}, set(), "no walkable cell is left without ground")
         turned = made_scene({(0, 0), (1, 0), (2, 0)})
         walk90 = {(10, 5 + k) for k in range(4)}      # turned 90: the scene's x runs along the map's -z
         t, at, covered, total = S.fit(S.ground_cells(turned)[0], walk90)
@@ -113,7 +113,7 @@ class DeckGround(unittest.TestCase):
 
     def test_a_scene_with_no_ground_under_the_walkable_cells_stops(self):
         path = made_scene({(50, 50)})
-        with self.assertRaises(SystemExit):
+        with self.assertRaisesRegex(SystemExit, "no part of the scene's ground covers a walkable cell: no part to take the ground from"):
             S.fill_parts(S.ground_parts(path), {(0, 0)}, set(), 0, (0, 0))
 
 
