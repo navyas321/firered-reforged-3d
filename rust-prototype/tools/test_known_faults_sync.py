@@ -33,4 +33,15 @@ assert 'not_a_fault' in ks.match_record(rules, 'check-failed', 'check|C12|the sc
 assert ks.match_record(rules, 'look', 'look|indigo_plateau_center|ground-floor-unbuilt')['entry'] == 'league-rooms-lose-look'
 assert ks.match_row(rules, 'gpu-device-lost-under-load')['entry'] == 'graphics-device-lost'
 assert ks.match_row(rules, 'setup-battle-art-stall-under-load')['entry'] == 'setup-stalls-under-load'
+import json
+import tempfile
+with tempfile.TemporaryDirectory() as d:
+    q = pathlib.Path(d) / 'open'
+    q.mkdir()
+    (q / 'BUG-a.json').write_text(json.dumps(recs[0]), encoding='utf-8')
+    board = pathlib.Path(d) / 'BOARD.json'
+    board.write_text(json.dumps({'rows': [rows[0], rows[2]]}), encoding='utf-8')
+    assert ks.main(['--queue', str(q), '--board', str(board)]) == 0, 'mapped data must exit 0'
+    (q / 'BUG-c.json').write_text(json.dumps(recs[2]), encoding='utf-8')
+    assert ks.main(['--queue', str(q), '--board', str(board)]) == 1, 'an unmapped record must exit 1'
 print('known faults sync: %d rules checked' % (len(rules['queue_signature']) + len(rules['rows']) + len(rules['queue_kind'])))

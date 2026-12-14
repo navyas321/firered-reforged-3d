@@ -15,7 +15,7 @@
     "stuck": {"entry": "story-runs-stop-at-places"},
     "missing-asset": {"entry": "pictures-without-models"},
     "check-failed": {"not_a_fault": "an old-build play-test check that failed without the game dying (scenery not loaded, a result that did not pass, a timing check); the row rerun-stale-checks-pass-2 runs them again"},
-    "world-look": {"not_a_fault": "a warp marker missing on a Cerulean house, found by an old-build run; the census of warps with nothing drawn is empty since #1044 (tools/warp_gaps_known.json), so a new gap fails that census instead"},
+    "world-look": {"not_a_fault": "two warps drawn as holes by design (the robbed house1 broken wall, rooms.rs 802-810; the burgled house2 bare hole, rooms.rs 3522); the tour's warps_without_marker check (rooms.rs 737-762) files them again each run, the warp census (empty since #757) does not count them"},
     "warp-unwalkable": {"entry": "dropped-warps"}
   },
   "rows": [
@@ -30,11 +30,11 @@
     {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
   ],
   "stops": {
-    "game-stops-in-test-runs": "crash: a panic, a stack overflow and a hang in three old play-test checks",
+    "game-stops-in-test-runs": "crash: a panic and a stack overflow, and a hang, in three old play-test checks",
     "graphics-device-lost": "crash: the graphics device is lost and the game closes (test runs)",
     "crash-at-start-stack": "crash: the game closed once right after it started",
     "slow-first-start": "stop: the window can show not responding for a long time at start",
-    "story-runs-stop-at-places": "stop: the play test's story runs stop at named places (a script that does not go on)",
+    "story-runs-stop-at-places": "stop: the play test's story runs made no progress at named places",
     "no-softlock-watch": "stop: a stuck story script does not release you; I'm stuck (U) is the way out"
   },
   "lost_save": "none known: no entry of docs/known-faults.json and no queue record or open row names a lost or damaged save"
