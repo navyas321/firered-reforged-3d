@@ -176,6 +176,20 @@ impl Gate {
             self.pad_prompts = false;
             out.trail.push(format!("{now:.3}s prompts switch to keyboard (controller disconnected)"));
         }
+        // A release read this frame counts before the held-back inputs act: a key let go in the very frame its hold-back ends acts for one
+        // frame (`still_down` false). Counted after, it acted as still down, and nothing ever lifted it again: its release had been read
+        // already, so the key stayed pressed in the game, and a controller button that stands for the same key (B is Shift on most
+        // screens) gave no new press, so B could not close the BOXES (BUG-166059b4).
+        for ev in events {
+            let up = match *ev {
+                Event::KeyUp(k) => Held::Key(k),
+                Event::ButtonUp(b) => Held::Button(b),
+                _ => continue,
+            };
+            for h in self.held.iter_mut().filter(|h| h.0 == up) {
+                h.2 = true;
+            }
+        }
         // Rule 3: held-back inputs drop when the controller comes into use, or act once their time is up.
         let mut keep = Vec::new();
         for (what, at, released) in std::mem::take(&mut self.held) {
@@ -397,6 +411,34 @@ mod tests {
             assert_eq!(acts.len(), 1, "{fps} fps");
             assert_eq!(acts[0].1, Act::Key { key: KeyCode::Space, still_down: false }, "{fps} fps");
         }
+    }
+
+    /// BUG-166059b4: a key let go in the very frame its hold-back ends acts once, for one frame. Acting as still down, it stayed pressed in
+    /// the game for good (its release was already read), and the controller's B, which stands for the same Shift, could not close the BOXES.
+    #[test]
+    fn a_key_let_go_in_the_frame_its_hold_back_ends_acts_once_and_is_not_left_down() {
+        for fps in [30., 60., 120., 240.] {
+            let mut g = on_controller();
+            let read = 0.5;
+            assert!(g.step(read, true, &stick(0.0), &[up(KeyCode::ShiftLeft)]).act.is_empty(), "{fps} fps: acted at once");
+            let mut t = read;
+            let out = loop {
+                t += 1. / fps;
+                let ends = t - read >= HOLD_BACK_SECS;
+                let out = g.step(t, true, &stick(0.0), if ends { &[Event::KeyUp(KeyCode::ShiftLeft)] } else { &[] });
+                if ends {
+                    break out;
+                }
+                assert!(out.act.is_empty(), "{fps} fps: acted before its hold-back ended");
+            };
+            assert_eq!(out.act, [Act::Key { key: KeyCode::ShiftLeft, still_down: false }], "{fps} fps: the key was let go in this frame");
+            assert!(!g.pad_prompts, "{fps} fps: the key acted, so the prompts switch to keyboard");
+        }
+        // The same for a mouse button let go as its hold-back ends.
+        let mut g = on_controller();
+        g.step(0.5, true, &stick(0.0), &[Event::ButtonDown(MouseButton::Left)]);
+        let out = g.step(0.5 + HOLD_BACK_SECS + 0.001, true, &stick(0.0), &[Event::ButtonUp(MouseButton::Left)]);
+        assert_eq!(out.act, [Act::Button { button: MouseButton::Left, still_down: false }], "the button was let go in this frame");
     }
 
     #[test]

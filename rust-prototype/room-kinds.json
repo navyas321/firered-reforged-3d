@@ -549,7 +549,8 @@
    "class": "piece",
    "letsgo": [
     "telephone",
-    "phone"
+    "phone",
+    "extension"
    ]
   },
   "boxes": {
