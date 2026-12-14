@@ -23,5 +23,5 @@
   ],
   "changes": "In the Pokemon Centers, the escalator is laid over both of its cells (the one stepped on and the one beside it): in the 15 unreleased Centers' 1F the escalator up, turned so its low end is at the east, instead of a jagged piece cut into the west wall with a loose slab beside it; in all 19 Centers' 2F the escalator down over its two cells (the four released Centers' 1F keep their shipped plan, RC-24)",
   "gains": "the Pokemon Centers' escalator as one piece over both its cells",
-  "at": "0.20.0"
+  "at": "0.20.1"
 }

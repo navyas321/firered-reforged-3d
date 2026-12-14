@@ -53,8 +53,6 @@ PROTO = os.path.dirname(os.path.dirname(HERE))
 # FR3D_ONLY_ROOMS=Room_A,Room_B: the import makes only these rooms (to try a correction row; the manifest then holds only them).
 ONLY = {n for n in os.environ.get("FR3D_ONLY_ROOMS", "").split(",") if n}
 UNIT = 100.0          # Let's Go units to a cell
-# 0.12.0: a piece of a twin part this near its mirror plane (Let's Go units) is a tube joining the twins, not part of either.
-TWIN_JOIN = 60.0
 # A part of this many separate lumps or more is a heap (the Pewter Gym's rocks: 166), whose cells take lumps of it.
 MANY_LUMPS = 50
 HASH = re.compile(r"^[0-9a-f]{16,32}$")
@@ -97,6 +95,40 @@ def building_of(folder):
 
 
 # ---- FireRed side: the kinds in each room, as the game's room builder reads them -------------------------------
+
+def stairs_kinds_from_plan(kinds, groups, with_tops, laid):
+    """D-965: a stairs the kind table calls plain "stairs" goes a way, and rooms.rs plan() says which (FireRed's own directional stair-warp
+    behaviours leading onto it): the plan names each such piece "stairs up" or "stairs down" (room-plans.json). The room's stairs cells that a
+    directed plan piece stands on become that kind's group; no direction is derived here. A group the plan leaves "stairs" (no stair warp onto
+    it: set dressing) stays. `kinds`, `groups` and `with_tops` are room_kinds' results and are changed in place."""
+    if "stairs" not in groups:
+        return
+    pieces = [(p["kind"], {tuple(c) for c in p["cells"]}, tuple(p["size"])) for p in laid if p["kind"] in ("stairs up", "stairs down")]
+    keep = []
+    for g in groups["stairs"]:
+        ways = {k for k, cells, _ in pieces if cells & g}
+        if len(ways) > 1:
+            raise ValueError(f"stairs: the flight at {sorted(g)[:3]}... is in plan pieces of both {sorted(ways)}")
+        if not ways:
+            keep.append(g)
+            continue
+        k = ways.pop()
+        groups.setdefault(k, []).append(g)
+        # The flight's tops are the cells of its own group and the cells FireRed draws in the row above it: the same rule the box builder
+        # reads (a cell (x, z - 1) above a group cell (x, z) in `with_tops`, "the tops FireRed draws in the wall row above the group").
+        # ("stairs" is in `groups`, so room_kinds' `with_tops` holds its cells too: a missing entry would be a fault of room_kinds, named by the KeyError)
+        with_tops.setdefault(k, set()).update(c for c in with_tops["stairs"] if c in g or (c[0], c[1] + 1) in g)
+    # Each directed kind's size is its plan's: the largest piece the plan lays of that kind (the plan's own size, in its side's frame); tall as the
+    # stairs of the table are.
+    for k in {k for k, _, _ in pieces if k in groups}:
+        w, d = max((size for kk, _, size in pieces if kk == k), key=lambda z: z[0] * z[1])
+        kinds[k] = (w, d, kinds["stairs"][2])
+    if keep:
+        groups["stairs"] = keep
+    else:
+        del groups["stairs"], kinds["stairs"]
+        with_tops.pop("stairs", None)
+
 
 # MB_COUNTER (pokefirered include/constants/metatile_behaviors.h:91; MetatileBehavior_IsCounter, src/metatile_behavior.c:390-396; used by
 # GetInteractedObjectEventScript, src/field_control_avatar.c:432-446): the cell one talks across to the person behind it.
@@ -712,9 +744,9 @@ class Model:
         """The triangles of the twin on `side` ("left": smaller x) of x = `cut` in the part `bone` (or in `via`, another
         part cut at the same x), keeping only the materials named in `only` or leaving those named in `leave`."""
         out = []
-        for g, cx, _, _ in self.pieces_of(bone if via is None else via):
-            if (cx < cut) != (side == "left") or abs(cx - cut) < TWIN_JOIN:
-                continue    # (the other twin's, or a tube that joins the two, left to the cable)
+        for g, cx, lo, hi in self.pieces_of(bone if via is None else via):
+            if (cx < cut) != (side == "left") or lo <= cut <= hi:
+                continue    # (the other twin's, or a tube that crosses the plane and joins the two, left to the cable)
             for t in g:
                 mat = self.m["materials"][t[0]]["name"]
                 if (only and mat not in only) or mat in leave:
@@ -735,7 +767,7 @@ class Model:
         """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
         counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
         'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
-        mirror plane (none on it, none of the tubes BILL's machine joins its twins with), and the two sides hold the same
+        mirror plane, except the tubes BILL's machine joins its twins with (they cross the plane and lie between the twins: neither twin's), and the two sides hold the same
         number of triangles over an outline of the same width, height and depth."""
         key = ("twins", bone)
         if key not in self.splits:
@@ -744,9 +776,17 @@ class Model:
             if not [g for g, _, _, _ in pieces if len(g) >= 4]:
                 return []   # no piece twin_cut counts: nothing to cut
             cut = self.twin_cut(bone)
-            if all(hi < cut or lo > cut for _, _, lo, hi in pieces) and all(abs(cx - cut) >= TWIN_JOIN for _, cx, _, _ in pieces):
-                left = sum(len(g) for g, cx, _, _ in pieces if cx < cut)
-                right = sum(len(g) for g, cx, _, _ in pieces if cx > cut)
+            # A piece that crosses the plane is a tube that joins the twins (BILL's machine): neither twin's, as `half` leaves it out. Every
+            # other piece lies wholly on one side of it.
+            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if hi < cut or lo > cut]
+            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi]
+            lefts = [hi for _, _, lo, hi in twin_pieces if hi < cut]
+            rights = [lo for _, _, lo, hi in twin_pieces if lo > cut]
+            # ...and a tube must lie BETWEEN the twins (right of the left twin's far edge, left of the right twin's near edge): one that reaches
+            # into either twin's extent is a body, not a joint. A side with no piece has no twin.
+            if lefts and rights and all(lo >= max(lefts) and hi <= min(rights) for lo, hi in tubes):
+                left = sum(len(g) for g, cx, _, _ in twin_pieces if cx < cut)
+                right = sum(len(g) for g, cx, _, _ in twin_pieces if cx > cut)
                 if left and left == right:
                     ids = [self.half_object(bone, "left"), self.half_object(bone, "right")]
                     (lx0, lx1), ly, lz = self.extent([ids[0]])
@@ -929,6 +969,32 @@ class Model:
         self.splits[key] = ids
         return ids
 
+    def whole_of_group(self, i):
+        """The object a lump group `i` is cut from, whole: the group's lumps and every lump joined to them through lump_stack (overlapping on
+        the floor plan and touching from above or below), however far that goes: the steps of a flight touch one another, so a window of
+        the flight takes the whole flight and never half of it. A new object (the group itself is shared and stays as it is); the same
+        name. A group whose lumps touch nothing outside it comes back as it is."""
+        if ("whole", i) in self.splits:
+            return self.splits[("whole", i)]
+        bone, tris, k = self.objects[i]
+        lumps, stack = self.lumps(bone), self.lump_stack(bone)
+        have = {id(t) for t in tris}
+        members = {j for j, (_, trs) in enumerate(lumps) if any(id(t) in have for t in trs)}
+        seen, todo = set(members), list(members)
+        while todo:
+            for j in stack[todo.pop()]:
+                if j not in seen:
+                    seen.add(j)
+                    todo.append(j)
+        n = i
+        if seen != members:
+            n = len(self.m["bones"]) + len(self.objects)
+            self.objects[n] = (bone, [t for j in sorted(seen) for t in lumps[j][1]], k)
+            if i in self.grouped:
+                self.grouped[n] = self.grouped[i]
+        self.splits[("whole", i)] = n
+        return n
+
     def lump_stack(self, bone):
         """For each of the part's lumps, the lumps that overlap it on the floor plan and touch it from above or below."""
         key = ("stack", bone)
@@ -1098,7 +1164,8 @@ def hand_part(mdl, part_name, cells, contain=True):
         groups = mdl.split(by_name[obj.group(1)]) if obj and obj.group(1) in by_name else []
     for i in groups:
         if mdl.name(i) == part_name:
-            return i
+            # A window of lumps is never half a thing: what touches the window's lumps comes with it (a flight of stairs: its steps).
+            return mdl.whole_of_group(i) if lump else i
     raise SystemExit(f"rooms: a correction names the part {part_name} of {mdl.key}, and that model has no such part, lump group or object")
 
 
@@ -1333,16 +1400,47 @@ def base_texture(model, texdir, bone, level=False, sampler=None):
     return t, round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
 
 
+def face_rates(pa, pb, pc, ua, ub, uc):
+    """room-wall-rows-thresholds: how fast the picture runs over one wall face, read exactly: the face's own two axes are its level direction
+    along it (the cross product of up with its normal) and its up-the-wall direction (in the face's plane); the picture's coordinates are a
+    linear function of the face's points, so its rates along and up are the lengths of the derivatives of (u, v) in those two directions.
+    Returns (along, up) in picture repeats per model unit, or None for a face with no area (in position or picture coordinates)."""
+    e1 = tuple(pb[k] - pa[k] for k in range(3))
+    e2 = tuple(pc[k] - pa[k] for k in range(3))
+    n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+    nl = math.sqrt(sum(x * x for x in n))
+    if nl == 0.0:
+        return None
+    n = tuple(x / nl for x in n)
+    along = (n[2], 0.0, -n[0])                       # up x n: level, in the face's plane
+    al = math.sqrt(along[0] ** 2 + along[2] ** 2)
+    if al == 0.0:
+        return None                                   # a face lying flat has no along or up
+    along = (along[0] / al, 0.0, along[2] / al)
+    up = (n[1] * along[2] - n[2] * along[1], n[2] * along[0] - n[0] * along[2], n[0] * along[1] - n[1] * along[0])
+    g11, g12, g22 = sum(x * x for x in e1), sum(a * b for a, b in zip(e1, e2)), sum(x * x for x in e2)
+    det = g11 * g22 - g12 * g12
+    if det == 0.0:
+        return None
+    du, dv = (ub[0] - ua[0], ub[1] - ua[1]), (uc[0] - ua[0], uc[1] - ua[1])
+
+    def rate(d):
+        r1, r2 = sum(a * b for a, b in zip(d, e1)), sum(a * b for a, b in zip(d, e2))
+        alpha, beta = (g22 * r1 - g12 * r2) / det, (g11 * r2 - g12 * r1) / det
+        return math.hypot(alpha * du[0] + beta * dv[0], alpha * du[1] + beta * dv[1])
+    return rate(along), rate(up)
+
+
 def wall_measure(model, texdir):
     """What wall_texture and wall_trim read from the model's upright faces at its bounds: the area of each material, the
     picture's rate along an edge, and the band each material's faces cover (lowest and highest vertex, in the model's units),
-    and the rates up the wall (the fourth). (None when the model has no upright faces at its bounds.)"""
+    and the rates up the wall (the fourth), each face's own, read exactly (face_rates). (None when the model has no upright faces at its bounds.)"""
     (x0, x1), (z0, z1) = room_box(model)
     if x0 < -1e8:
         return None
     near = 40.0
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
-    area, span, faces, band, up = {}, {}, [], {}, {}
+    area, span, faces, band, up, plumb = {}, {}, [], {}, {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         pa, pb, pc = (cols[0][v] for v in f)
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
@@ -1371,6 +1469,10 @@ def wall_measure(model, texdir):
         band[t] = (min(lo, low), max(hi, top))
         uv = cols.get(3)
         if uv:
+            rates = face_rates(cols[0][f[0]][:3], cols[0][f[1]][:3], cols[0][f[2]][:3], uv[f[0]][:2], uv[f[1]][:2], uv[f[2]][:2])
+            if rates is not None:   # a face with an area has its up rate, a measured zero as well
+                up.setdefault(t, []).append(rates[1])
+            # The rate ALONG the wall (what wall.cells is made of) is read as it always was, on the level edges: this PR changes the rows only.
             for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
                 d = math.dist(cols[0][a][:3], cols[0][b][:3])
                 du = math.dist(uv[a][:2], uv[b][:2])
@@ -1381,9 +1483,9 @@ def wall_measure(model, texdir):
                     if lean <= 0.2:
                         span.setdefault(t, []).append(du / d)
                     elif lean >= 0.8:
-                        up.setdefault(t, []).append(du / d)
-    for t in up:
-        span.setdefault(t, list(up[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
+                        plumb.setdefault(t, []).append(du / d)
+    for t in plumb:
+        span.setdefault(t, list(plumb[t]))  # a wall with no level edge in its faces: the plumb ones are all there is
     return (area, span, band, up) if area else None
 
 
@@ -1439,18 +1541,31 @@ def repeat_by_size(path, cells):
 
 
 def cells_per_repeat(span, t):
-    rates = sorted(span.get(t, [0.01]))
+    rates = sorted(span.get(t) or [])
+    if not rates:
+        raise ValueError(f"the wall picture {t}: no face measured the rate of its repeat")
     per_unit = rates[len(rates) // 2]
-    return round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0
+    if per_unit <= 0.0:
+        raise ValueError(f"the wall picture {t}: its repeat has a measured rate of {per_unit} (the middle of {len(rates)} face(s)), no repeat to count in cells")
+    return round(1.0 / (per_unit * UNIT), 3)
 
 
 def wall_rows(model, texdir, t):
-    """How many cells one repeat of wall picture `t` covers UP the wall, read on the plumb edges of the faces wall_texture read
-    (None when the model gives none, or when it is the same as along: the key is then left out and the rooms' files do not change)."""
+    """How many cells one repeat of wall picture `t` covers UP the wall, read on the faces wall_texture read, each face's own up axis
+    (face_rates; None when the model gives none). The room's entry always carries it."""
     m = wall_measure(model, texdir)
     if m is None or not m[3].get(t):
         return None
     return cells_per_repeat(m[3], t)
+
+
+def wall_rows_of(name, model, texdir, t):
+    """The wall rows of room `name`'s wall picture `t`: every room's entry carries them. A wall picture none of whose faces gives a measure
+    (no face with an area and a picture) stops the import by name."""
+    rows = wall_rows(model, texdir, t)
+    if not rows:
+        raise ValueError(f"{name}: the wall picture {t} has no face that measures its rows up the wall (wall.rows)")
+    return rows
 
 
 def pillar_records(model):
@@ -2241,9 +2356,12 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: not in the game's world import; not built")
             continue
         kinds, missing = room_kinds(fr, table, rooms_data["corrections"])
+        if name not in plans:
+            raise ValueError(f"rooms: {name}: no plan in room-plans.json (rooms.rs plans_json lays every room of rooms.json)")
+        stairs_kinds_from_plan(kinds, room_kinds.groups, room_kinds.with_tops, plans[name])
         # RC-11n: each kind's cells as the game lays them (rooms.rs plans_json): width and depth in the frame of the
         # side the piece faces, the largest piece of the kind; and a cut group's whole box.
-        laid = plans.get(name, [])
+        laid = plans[name]
         # RC-19: every piece of a kind is squeezed within the bound, not only the largest: the size of each, in its own side's frame.
         wants_of = {}
         for p in laid:
@@ -2295,9 +2413,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             entry["wall"] = {"texture": "letsgo/rooms/" + file, "cells": cells, "source": f"{room['letsgo']}: upright faces at its bounds, {share:.0%} {t}"}
             if tint_of(own, t):
                 entry["wall"]["tint"] = tint_of(own, t)
-            rows = wall_rows(own, texdir, t)
-            if rows and cells and abs(rows - cells) > 0.05 * cells:
-                entry["wall"]["rows"] = rows
+            entry["wall"]["rows"] = wall_rows_of(name, own, texdir, t)
             # The second picture of the wall (a cabin's wood frame), never on a room released as built (RC-24).
             trim = None if frozen(name) else wall_trim(own, texdir)
             if trim:

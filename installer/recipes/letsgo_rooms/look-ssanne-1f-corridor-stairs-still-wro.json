@@ -1,0 +1,11 @@
+{
+  "id": "look-ssanne-1f-corridor-stairs-still-wro",
+  "areas": [
+    "ssanne_1f_corridor",
+    "ssanne_kitchen",
+    "pokemon_tower_7f"
+  ],
+  "changes": "In the rooms, a lump group a correction row names (a flight of stairs, a counter unit, a gravestone) is no longer cut to the size of its cells: what touches its lumps comes with it, so the S.S. Anne's 1F corridor draws its whole staircase (before, only the upper half of the flight stood free, rising to nothing), the S.S. Anne kitchen's counter unit is the whole unit, and the 7F gravestone of the Pokemon Tower is the whole stone",
+  "gains": "the S.S. Anne 1F corridor's stairs are one whole flight from the floor to the wall, not a free-standing half",
+  "at": "0.20.0"
+}

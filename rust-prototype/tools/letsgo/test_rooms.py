@@ -308,10 +308,63 @@ class KindTable(unittest.TestCase):
         try:
             t, cells, _ = R.wall_texture(Fake(), tex)
             self.assertEqual(t, "paint")
-            self.assertAlmostEqual(cells, 6.0, places=2)
-            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5, places=2)
+            self.assertEqual(cells, 6.0)
+            self.assertAlmostEqual(R.wall_rows(Fake(), tex, "paint"), 2.5)
         finally:
             R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
+    def test_a_wall_picture_that_measures_nothing_stops_the_import_by_name_and_one_that_measures_gives_its_rows(self):
+        import tempfile
+        import import_letsgo_rooms as R
+
+        class Fake:
+            m = {"bones": [{"parent": -1}], "materials": [{"shader": "paint"}]}
+
+            def __init__(self, uv):
+                self.uv = uv
+
+            def triangles(self, roots):
+                v = [(0.0, 0.0, 0.0), (600.0, 0.0, 0.0), (600.0, 250.0, 0.0), (0.0, 250.0, 0.0)]
+                for f in ((0, 1, 2), (0, 2, 3)):
+                    yield 0, f, ({0: v, 3: self.uv} if self.uv else {0: v}), None
+        tex = tempfile.mkdtemp()
+        open(os.path.join(tex, "paint.png"), "wb").close()
+        saved = R.room_box, R.gf2glb.choose, R.gf2glb.tex_name
+        R.room_box = lambda model: ((0.0, 600.0), (0.0, 600.0))
+        R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
+        R.gf2glb.tex_name = lambda m, mat, shader: shader
+        try:
+            self.assertAlmostEqual(R.wall_rows_of("Made_Room", Fake([(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]), tex, "paint"), 2.5)
+            with self.assertRaisesRegex(ValueError, "Made_Room: the wall picture paint has no face that measures its rows"):
+                R.wall_rows_of("Made_Room", Fake(None), tex, "paint")
+            # a picture mapped to one point (every rate 0) is a measured zero: no repeat to count, named, not a stand-in of one cell
+            with self.assertRaisesRegex(ValueError, "the wall picture paint: its repeat has a measured rate of 0.0"):
+                R.wall_rows_of("Made_Room", Fake([(0.5, 0.5)] * 4), tex, "paint")
+            with self.assertRaisesRegex(ValueError, "no face measured the rate"):
+                R.cells_per_repeat({}, "paint")
+        finally:
+            R.room_box, R.gf2glb.choose, R.gf2glb.tex_name = saved
+
+    def test_face_rates_are_exact_along_and_up_whatever_the_lean_or_the_turn_of_the_picture(self):
+        """room-wall-rows-thresholds: a face's picture rate along it and up it is read from its own axes, with no lean cut and no fallback."""
+        import import_letsgo_rooms as R
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 0), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        # the wall leans back 45 degrees: the same picture spreads over a longer way up
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 250), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / (250 * 2 ** 0.5))
+        # the picture turned a quarter: its u runs up the wall and its v along it; the rates stay those of the axes
+        along, up = R.face_rates((0, 0, 0), (600, 0, 0), (600, 250, 0), (0, 0), (0, 1), (-1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        # a wall turned to face another way gives the same
+        along, up = R.face_rates((0, 0, 0), (0, 0, 600), (0, 250, 600), (0, 0), (1, 0), (1, 1))
+        self.assertAlmostEqual(along, 1 / 600)
+        self.assertAlmostEqual(up, 1 / 250)
+        self.assertIsNone(R.face_rates((0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 0), (1, 0), (2, 0)))     # a face with no area
+        self.assertIsNone(R.face_rates((0, 0, 0), (600, 0, 0), (600, 0, 600), (0, 0), (1, 0), (1, 1)))     # a floor has no along or up
 
     def test_no_centre_or_mart_wall_repeats_its_picture_to_the_cell(self):
         """Census over the last room import: every Pokemon Center and Mart wall covers more than two cells to a repeat along
@@ -516,6 +569,37 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.R.hand_part(m, "vent01_03#1", (1, 1)), 8, "an object of a cluster part")
         with self.assertRaises(SystemExit):
             self.R.hand_part(m, "vent01_03#5", (1, 1))
+
+    def test_a_window_of_lumps_a_row_names_takes_what_touches_it_never_half_a_flight(self):
+        # S.S. Anne 1F corridor: the staircase part holds two flights of many step lumps; a 2x3-cell window took the upper half of the up flight only.
+        # Lumps 0-1-2 are steps of one flight (each touches the next through lump_stack); lump 3 is another flight far away.
+        R = self.R
+        m = object.__new__(R.Model)
+        m.m = {"bones": [{"name": "stairs01", "parent": -1}]}
+        t = [("t0",), ("t1",), ("t2",), ("t3",)]
+        m.lump_cache = {0: [([0, 1, 0, 1], [t[0]]), ([1, 2, 0, 1], [t[1]]), ([2, 3, 0, 1], [t[2]]), ([9, 10, 0, 1], [t[3]])]}
+        m.near_cache = {("stack", 0): [[1], [0, 2], [1], []]}
+        m.objects, m.grouped, m.splits = {5: (0, [t[0]], "lumps0"), 6: (0, [t[3]], "lumps1")}, {5: "closed"}, {}
+        whole = m.whole_of_group(5)
+        self.assertNotEqual(whole, 5, "a new object: the shared group stays as it is")
+        self.assertEqual(m.objects[whole], (0, [t[0], t[1], t[2]], "lumps0"))
+        self.assertEqual(m.objects[5], (0, [t[0]], "lumps0"))
+        self.assertEqual(m.grouped[whole], "closed")
+        self.assertEqual(m.name(whole), "stairs01#lumps0", "the name a row gave")
+        self.assertEqual(m.whole_of_group(6), 6, "a group that touches nothing outside it comes back as it is")
+        # the one rule for every row: hand_part gives the whole of a lump group, not the group
+        m.lump_groups = lambda bone, cells, contain=True: [5, 6]
+        self.assertEqual(R.hand_part(m, "stairs01#lumps0", (2, 3)), whole)
+        self.assertEqual(R.hand_part(m, "stairs01#lumps1", (2, 3)), 6)
+
+    def test_the_corridors_own_staircase_is_its_whole_up_flight(self):
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t006r0302")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        m = self.R.Model(romfs, "t006r0302/t006r0302_00")
+        i = self.R.hand_part(m, "stairs01_t006r0302#lumps0", (2, 3))
+        (x0, x1), (y0, y1), _ = m.extent([i])
+        self.assertEqual((round(x0), round(x1), round(y0), round(y1)), (-210, 221, 0, 281), "the whole up flight (4.3 cells long, 2.81 high), not x -210..9")
 
     def test_a_rock_cell_takes_a_lump_or_a_small_group_of_the_gyms_own_rocks(self):
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
@@ -828,10 +912,25 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_half_leaves_out_a_piece_that_crosses_the_plane_and_keeps_one_that_lies_beside_it(self):
+        # twins-pieces: `half` leaves out what CROSSES the plane (a tube), no longer what lies within 60 units of it: a piece 30 units short of the plane is its twin's.
+        R = self.R
+
+        def tri(x0, x1):
+            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 0.), (x0, 1., 0.)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * 2
+        mdl = R.Model.__new__(R.Model)
+        mdl.lump_cache, mdl.m = {}, {"materials": [{"name": "body"}], "bones": [{"name": "ma"}]}
+        parts = tri(0, 100) + tri(150, 190) + tri(170, 230) + tri(210, 250) + tri(300, 400)
+        mdl.triangles = lambda bones, drop=(): parts
+        low = lambda tris: {min(p[0] for p in t[2][0]) for t in tris}
+        self.assertEqual(low(mdl.half(0, "left", 200.0)), {0, 150}, "170..230 crosses the plane: neither twin's")
+        self.assertEqual(low(mdl.half(0, "right", 200.0)), {210, 300})
+
     def test_a_part_that_is_only_two_mirror_twins_offers_each_twin(self):
         # 0.20.0 rooms-kanto-rest: the Saffron gates' one counter part (counter02, counter03) holds both long side counters. A part
         # whose pieces all lie off the mirror plane, the same number of triangles each side over outlines of one size, gives its two
-        # twins as candidates of their own; with a tube on the plane (BILL's machine), or one side larger, it gives none.
+        # twins as candidates of their own; a tube that crosses the plane between the twins (BILL's machine) belongs to neither twin; with a piece off the plane that crosses it, or one side larger, it gives none.
         R = self.R
 
         def tri(x0, x1):
@@ -848,7 +947,12 @@ class Rules(unittest.TestCase):
         twins = mdl.twins(0)
         self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
         self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
-        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400)).twins(0), [], "a tube on the mirror plane")
+        tube = model(tri(0, 100) + tri(20, 40) + tri(170, 230) + tri(360, 380) + tri(300, 400))   # BILL's machine: a tube on the plane joins the pods
+        pods = tube.twins(0)
+        self.assertEqual([tube.name(t) for t in pods], ["counter02#left", "counter02#right"])
+        self.assertEqual([tube.extent([t])[0] for t in pods], [(0, 100), (300, 400)], "each twin without the tube that joins them")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(190, 340) + tri(360, 380) + tri(300, 400)).twins(0), [], "a piece off the plane that crosses it is no tube")
+        self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(40, 360) + tri(360, 380) + tri(300, 400)).twins(0), [], "a wide body centred on the plane reaches into the twins: no tube")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
@@ -948,10 +1052,11 @@ class DrawnFirst(unittest.TestCase):
             self.skipTest(str(e))
         self.assertEqual(len(R.DRAWN_FIRST), 6)
         # the recipe row rooms-kanto-rest names the same rooms in its `rooms_built` (as the map ids of the world)
-        recipes = os.path.join(PROTO, "..", "installer", "recipes.json")
-        if os.path.exists(recipes):
+        import scenery_kinds
+        table = scenery_kinds.recipe_table()
+        if table is not None:
             import re
-            row = next(r for g in json.load(open(recipes, encoding="utf-8"))["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
+            row = next(r for g in table["recipes"] for r in g.get("rows", []) if r.get("id") == "rooms-kanto-rest")
             self.assertEqual(sorted(re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", n).replace("__", "_").lower() for n in R.DRAWN_FIRST), sorted(row["rooms_built"]))
         for name in R.DRAWN_FIRST:
             self.assertIn(name, rooms, name)
@@ -1010,6 +1115,70 @@ class RoomWater(unittest.TestCase):
         self.assertEqual(r.water_entry(pool, "letsgo/rooms/t004gym01_00_sea02_com.png", 6.0, "t004gym01_00:water_01"),
                          {"texture": "letsgo/rooms/t004gym01_00_sea02_com.png", "cells": 6.0, "color": [0.0292, 0.8917, 1.0],
                           "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
+
+
+class StairsKindsFromPlanTest(unittest.TestCase):
+    """D-965: the importer takes a stairs group's way from the plan (rooms.rs names a piece "stairs up" or "stairs down"), Rocket Hideout B1F's shape."""
+
+    def made(self):
+        up = {(10, 1), (10, 2), (10, 3), (11, 2)}
+        down_a = {(18, 2), (18, 3), (19, 2), (19, 3)}
+        down_b = {(16, 30), (16, 31), (17, 30), (17, 31)}
+        kinds = {"stairs": (3, 4, True), "wall": (1, 1, False)}
+        groups = {"stairs": [up, down_a, down_b], "wall": [{(0, 0)}]}
+        tops = {"stairs": up | down_a | down_b | {(10, 0), (18, 1)}}
+        laid = [{"kind": "stairs up", "cells": sorted(up), "side": "east", "size": [3.0, 4.0], "group": None},
+                {"kind": "stairs down", "cells": sorted(down_a), "side": "west", "size": [2.0, 4.0], "group": None},
+                {"kind": "stairs down", "cells": sorted(down_b), "side": "west", "size": [2.0, 4.0], "group": None}]
+        return kinds, groups, tops, laid, up, down_a, down_b
+
+    def test_each_group_takes_the_kind_its_plan_piece_has(self):
+        import import_letsgo_rooms as R
+        kinds, groups, tops, laid, up, down_a, down_b = self.made()
+        R.stairs_kinds_from_plan(kinds, groups, tops, laid)
+        self.assertNotIn("stairs", kinds)
+        self.assertNotIn("stairs", groups)
+        self.assertEqual(groups["stairs up"], [up])
+        self.assertEqual(groups["stairs down"], [down_a, down_b])
+        self.assertEqual(tops["stairs up"], up | {(10, 0)})
+        self.assertEqual(tops["stairs down"], down_a | down_b | {(18, 1)})
+        self.assertEqual((kinds["stairs up"], kinds["stairs down"], kinds["wall"]), ((3.0, 4.0, True), (2.0, 4.0, True), (1, 1, False)), "each way's size is its plan piece's own")
+
+    def test_a_flight_the_plan_leaves_plain_stairs_stays_and_a_flight_in_two_ways_stops(self):
+        import import_letsgo_rooms as R
+        kinds, groups, tops, laid, up, down_a, down_b = self.made()
+        R.stairs_kinds_from_plan(kinds, groups, tops, [p for p in laid if p["kind"] == "stairs up"])
+        self.assertEqual(groups["stairs"], [down_a, down_b])
+        self.assertEqual(groups["stairs up"], [up])
+        self.assertIn("stairs", kinds)
+        kinds, groups, tops, laid, up, down_a, down_b = self.made()
+        laid.append({"kind": "stairs up", "cells": [[18, 2]], "side": "west", "size": [1.0, 1.0], "group": None})
+        with self.assertRaises(ValueError):
+            R.stairs_kinds_from_plan(kinds, groups, tops, laid)
+
+    def test_the_real_plan_of_b1f_gives_each_flight_its_own_size_and_cells(self):
+        """Rocket Hideout B1F's own plan (room-plans.json, written from rooms.rs): its three flights are named by the plan itself, one up and two down
+        (the stair warps at (12,2), (17,2) and (15,30)); the importer's groups are the plan pieces' cells and each kind's size is the plan piece's own."""
+        import json
+        import import_letsgo_rooms as R
+        plan = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "room-plans.json")))["rooms"]["RocketHideout_B1F"]
+        flights = [p for p in plan if p["kind"].startswith("stairs")]
+        self.assertEqual(sorted(p["kind"] for p in flights), ["stairs down", "stairs down", "stairs up"])
+        cells = [{tuple(c) for c in p["cells"]} for p in flights]
+        kinds, groups, tops = {"stairs": (9, 9, True)}, {"stairs": list(cells)}, {"stairs": set().union(*cells)}
+        R.stairs_kinds_from_plan(kinds, groups, tops, flights)
+        self.assertEqual((kinds["stairs up"], kinds["stairs down"]), ((3.0, 4.0, True), (2.0, 4.0, True)))
+        # The flights' own cells, each the one its stair warp leads onto (FireRed: (12,2) 0x6D onto (11,2); (17,2) and (15,30) 0x6E onto (18,2) and (16,30)).
+        self.assertEqual(sorted(sorted(g) for g in groups["stairs up"]), [[(10, 1), (10, 2), (10, 3), (11, 2), (11, 3)]])
+        self.assertEqual(sorted(sorted(g) for g in groups["stairs down"]), [[(16, 30), (16, 31), (17, 30), (17, 31)], [(18, 2), (18, 3), (19, 2), (19, 3)]])
+        self.assertNotIn("stairs", groups)
+
+    def test_a_directed_kind_of_the_table_is_left_alone(self):
+        import import_letsgo_rooms as R
+        kinds = {"stairs down": (2, 3, False)}
+        groups = {"stairs down": [{(1, 1)}]}
+        R.stairs_kinds_from_plan(kinds, groups, {}, [{"kind": "stairs down", "cells": [[1, 1]], "side": "east", "size": [2.0, 3.0], "group": None}])
+        self.assertEqual((kinds, groups), ({"stairs down": (2, 3, False)}, {"stairs down": [{(1, 1)}]}))
 
 
 if __name__ == "__main__":
