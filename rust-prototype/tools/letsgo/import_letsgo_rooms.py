@@ -1235,6 +1235,7 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+COLLECT = os.environ.get("FR3D_ROOMS_COLLECT") == "1"   # a proof job lists every room that stops instead of ending at the first (make_one_room); Setup never sets it
 WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
@@ -3033,10 +3034,22 @@ def _start_worker(romfs, out, proto, work):
     _RUN = RoomRun(romfs, out, proto, os.path.join(work, "rooms-%d" % os.getpid()))
 
 
+def make_one_room(run, room, lines):
+    """One room, made by `make_rooms`. With FR3D_ROOMS_COLLECT=1 (a proof job's switch, never Setup's) a room's stop is caught and comes back as made["stop"],
+    the line "STOP <room>: <message>", with nothing made for that room, so one run lists every room that stops; without it the stop is raised as it always was."""
+    try:
+        return make_rooms(run, [room], lines.append)
+    except (SystemExit, Exception) as stop:
+        if not COLLECT:
+            raise
+        WAY_NOTES.clear()
+        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}")
+
+
 def _make_one(room):
     """One room, made in a worker process; its log lines come back with it, for the caller to print in the rooms' order."""
     lines = []
-    made = make_rooms(_RUN, [room], lines.append)
+    made = make_one_room(_RUN, room, lines)
     made["log"] = lines
     made["name"] = room["map"]
     return made
@@ -3062,7 +3075,18 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
 
     n = par.workers(len(rows))      # the cores; how many rooms are made at once within it is measured as they are made (par.MemoryGate)
-    if n <= 1:
+    if n <= 1 and COLLECT:
+        run = RoomRun(romfs, out, proto, work)
+        results = []
+        for row in rows:
+            said(row["map"])
+            lines = []
+            made = make_one_room(run, row, lines)
+            for line in lines:
+                log(line)
+            made["name"] = row["map"]
+            results.append(made)
+    elif n <= 1:
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
     else:
         def finished(i, row, made):
@@ -3070,6 +3094,12 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(line)
             said(row["map"])
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+    stops = [made["stop"] for made in results if made.get("stop")]
+    if stops:
+        for line in stops:
+            log(line)
+        log(f"rooms: {len(stops)} of {len(rows)} rooms stop (FR3D_ROOMS_COLLECT=1 lists them all; Setup stops at the first)")
+        raise SystemExit(4)
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:
