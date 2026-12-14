@@ -97,15 +97,7 @@ impl Data {
     /// Whether `graphics` (an OBJ_EVENT_GFX name, a variable one already resolved) is an inanimate thing: an item ball, a boulder, a cut tree.
     pub fn is_inanimate(graphics: &str) -> bool {
         static SET: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
-        SET.get_or_init(|| {
-            #[derive(Deserialize)]
-            struct List {
-                inanimate: Vec<String>,
-            }
-            let list: List = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/actors.json"))).expect("Original actor data");
-            list.inanimate.into_iter().collect()
-        })
-        .contains(graphics)
+        SET.get_or_init(|| Self::file_source().inanimate.into_iter().collect()).contains(graphics)
     }
     /// FireRed's own actor data as the file has it, before the game's own scenes' people are merged in.
     pub fn file_source() -> Self {

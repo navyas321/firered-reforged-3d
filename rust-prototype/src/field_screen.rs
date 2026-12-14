@@ -8148,6 +8148,16 @@ pub(crate) mod trainer_battle_tests {
         let own = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).count();
         assert_eq!(firered, 389, "FireRed's things with a script, over all maps");
         assert_eq!(things, firered + own, "the actors' data: FireRed's things and the own scenes' built ones ({own})");
+        // The 16 graphics FireRed's graphics info marks `.inanimate = TRUE` (object_event_graphics_info.h through the pointers table), by name: a person's graphic (Oak) is not one.
+        let mut graphics = ActorData::file_source().inanimate;
+        graphics.sort();
+        let want = ["CLIPBOARD", "CUT_TREE", "FOSSIL", "GYM_SIGN", "ITEM_BALL", "LAPRAS_DOLL", "METEORITE", "OLD_AMBER", "POKEDEX", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "RUBY", "SAPPHIRE", "SIGN", "TOWN_MAP", "TRAINER_TIPS"].map(|g| format!("OBJ_EVENT_GFX_{g}"));
+        assert_eq!(graphics, want, "the graphics FireRed marks inanimate");
+        assert!(!ActorData::is_inanimate("OBJ_EVENT_GFX_PROF_OAK"));
+        // The own scenes' built things with a script, by name: the Vermilion pier plaque, the two Ruin Valley fossils and the Power Plant's Meltan.
+        let mut own_ids: Vec<&str> = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).map(|p| p.id.as_str()).collect();
+        own_ids.sort_unstable();
+        assert_eq!(own_ids, ["MEW_PLAQUE", "POWER_PLANT_MELTAN", "RUIN_VALLEY_CLAW_FOSSIL", "RUIN_VALLEY_ROOT_FOSSIL"], "the own scenes' things");
         let (route, found) = {
             let data = ActorData::source();
             let mut ids: Vec<&String> = data.maps.keys().filter(|k| k.starts_with("route")).collect();
