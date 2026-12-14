@@ -731,6 +731,11 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
 pub fn ways_out(map: &Map) -> Vec<Cell> {
     map.warps.iter().filter(|w| w.source_index != LANE && map.fires(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
 }
+/// `ways_out` on the map as it shipped (`Map::fires_as_shipped`): the ways out the room's plan marks, whatever a script's `setmetatile` made of a
+/// warp's cell since (the Game Corner's stairs, hidden until the poster's switch, are still the room's stairs).
+fn ways_out_as_shipped(map: &Map) -> Vec<Cell> {
+    map.warps.iter().filter(|w| w.source_index != LANE && map.fires_as_shipped(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
+}
 
 /// D-563: the ways out of a room (`ways_out`: its warps that fire, D-1106) that show no FireRed marker (a mat, a door or an opening, the cell
 /// beside stairs or a way between floors, or a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
@@ -1284,7 +1289,7 @@ pub fn plan(map: &Map) -> Plan {
     let steps = stair_steps(map, &out);
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
-    for c in ways_out(map) {
+    for c in ways_out_as_shipped(map) {
         if dead_warps.contains(&c) || !map.in_bounds(c) || is_broken_wall(map, c) || rooms().rooms.iter().any(|r| r.map == map.source && r.bare.contains(&c)) {
             continue;
         }

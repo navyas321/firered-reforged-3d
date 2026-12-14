@@ -1051,10 +1051,18 @@ impl Map {
     }
     /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
     pub fn fires(&self, w: &Warp) -> bool {
+        self.fires_by(w, |c| self.behavior(c))
+    }
+    /// `fires` on the map as it shipped (the behaviours before any script's `setmetatile`): what the room's plan reads, so the Game Corner's
+    /// hidden stairs are drawn as the room ships them.
+    pub fn fires_as_shipped(&self, w: &Warp) -> bool {
+        self.fires_by(w, |c| self.shipped_behavior(c))
+    }
+    fn fires_by(&self, w: &Warp, behavior: impl Fn(Cell) -> u16) -> bool {
         let mat_side = || {
-            self.warps.iter().any(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1 && warp_tile(self.behavior(v.at)))
+            self.warps.iter().any(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1 && warp_tile(behavior(v.at)))
         };
-        w.source_index == LANE || warp_tile(self.behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
+        w.source_index == LANE || warp_tile(behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
     }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
