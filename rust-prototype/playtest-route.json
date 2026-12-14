@@ -1607,6 +1607,7 @@
   "fast": {
     "lead": "SPECIES_MEWTWO",
     "level": 100,
+    "teach": ["MOVE_CONFUSION"],
     "members": [
       {"species": "SPECIES_VENUSAUR", "level": 50},
       {"species": "SPECIES_BLASTOISE", "level": 50},
