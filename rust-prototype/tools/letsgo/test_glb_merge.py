@@ -102,3 +102,16 @@ def test_an_accessor_it_cannot_read_whole_is_refused_by_name():
         bad['accessors'][pos]['count'] = 13
         with pytest.raises(ValueError, match='runs past the end'):
             glb_merge.accessor_values(bad, b, pos)
+
+
+def test_merge_names_the_node_each_point_stands_in():
+    with tempfile.TemporaryDirectory() as d:
+        a, b, dst = os.path.join(d, 'a.glb'), os.path.join(d, 'b.glb'), os.path.join(d, 'out.glb')
+        _source(a)
+        _source(b)
+        nodes = glb_merge.merge([(a, [(1.0, 0.0, 2.0), (5.0, 0.0, 2.0)]), (b, [(9.0, 1.0, 3.0)])], dst)
+        j, _ = glb_merge.read(dst)
+        assert [len(n) for n in nodes] == [2, 1]
+        assert [[j['nodes'][n]['translation'] for n in ns] for ns in nodes] == [[[1.0, 0.0, 2.0], [5.0, 0.0, 2.0]], [[9.0, 1.0, 3.0]]]
+        assert all(j['nodes'][n]['name'] == 'fill' for ns in nodes for n in ns)
+        assert j['scenes'][0]['nodes'] == [n for ns in nodes for n in ns], 'the scene lists them in the order they are named'

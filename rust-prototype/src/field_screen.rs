@@ -4094,6 +4094,13 @@ pub(super) fn update(
     if lift_bell {
         sound.sounds.effect("SE_DING_DONG");
     }
+    // PlaySE of the door sequences (field_door.c GetDoorSoundEffect): the door's own sound as it opens.
+    for door in std::mem::take(&mut simulation.game.door_sounds) {
+        sound.sounds.effect(match door {
+            firered_native_prototype::door_anim::DoorSound::Normal => "SE_DOOR",
+            firered_native_prototype::door_anim::DoorSound::Sliding => "SE_SLIDING_DOOR",
+        });
+    }
     // PlaySpinSound: each step the spinner floor carries him.
     if std::mem::take(&mut simulation.game.spun) {
         sound.sounds.effect("SE_M_RAZOR_WIND2");
