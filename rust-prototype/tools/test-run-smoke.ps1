@@ -236,14 +236,15 @@ Remove-Item $mine -Force
     New-Item -ItemType Directory -Force $aDir | Out-Null
     Set-Content -Encoding ascii (Join-Path $aDir 'smoke-errors.log') 'the graphics device was lost: first build'
     Set-Content -Encoding ascii (Join-Path $aDir 'crash-log.txt') 'crash entry of the first build'
-    $keptA = Save-FailedRun @((Join-Path $aDir 'smoke-errors.log'), (Join-Path $aDir 'crash-log.txt'), (Join-Path $aDir 'no-such-file.log'), $null) $keepT $buildA '20261210-100559' ''
+    $keptA = Save-FailedRun @((Join-Path $aDir 'smoke-errors.log'), (Join-Path $aDir 'crash-log.txt'), (Join-Path $aDir 'no-such-file.log'), $null) $keepT $buildA '20261210-100559' '' -WarningVariable warnMissing -WarningAction SilentlyContinue
     $bDir = Join-Path $runsT $buildB
     New-Item -ItemType Directory -Force $bDir | Out-Null
     Remove-EarlierBuilds $runsT $buildB
     $keepOk = (Split-Path $keptA -Leaf) -ceq "$buildA-20261210-100559" -and -not (Test-Path $aDir) -and (Test-Path $bDir) -and
         (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n" -and
         (Get-Content -Raw (Join-Path $keptA 'crash-log.txt')) -ceq "crash entry of the first build`r`n" -and
-        -not (Test-Path (Join-Path $keptA 'no-such-file.log'))
+        -not (Test-Path (Join-Path $keptA 'no-such-file.log')) -and
+        "$warnMissing" -ceq "failed run: $(Join-Path $aDir 'no-such-file.log') does not exist, so it is not kept in $keptA"
     # A folder with a file in use stays (rmdir says so in words and exits 0): it is named in a warning with those words, and the run goes on.
     $cDir = Join-Path $runsT 'cccccccccccc'
     New-Item -ItemType Directory -Force $cDir | Out-Null
@@ -277,8 +278,21 @@ Remove-Item $mine -Force
         $wired = $copies.Count -ge 1 -and (($copies.Name | Sort-Object) -join '|') -ceq (($own.Name | Sort-Object) -join '|')
         foreach ($c in $copies) { $wired = $wired -and ((Get-FileHash $c.FullName).Hash -ceq (Get-FileHash (Join-Path $keepRun $c.Name)).Hash) }
     }
-    Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired" }))
+    # A failed-runs folder that cannot be made (its parent is a file): the run's own failure text is still the error, and it ends with the
+    # folder named and PowerShell's own reason for it (the reason is taken from making that folder here, not typed).
+    $blocker = Join-Path $top 'runs-failed-blocker.txt'
+    Set-Content -Encoding ascii $blocker 'a file where a folder is needed'
+    $badRoot = Join-Path $blocker 'runs-failed'
+    $reason = ''
+    try { [void](Save-FailedRun @() $badRoot 'x' 'y' '') } catch { $reason = "$($_.Exception.Message)" }
+    ('{"passed":true,"commit":"' + $stampK + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $saidBad = ''
+    try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $badRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $saidBad = "$($_.Exception.Message)" }
+    $copyFault = $reason -ne '' -and $saidBad -cmatch 'failed: ' -and $saidBad.EndsWith("; its files could NOT be copied to ${badRoot}: ${reason})")
+    Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired -and $copyFault) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired copyFault=$copyFault (said: $saidBad)" }))
     if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
+    if (-not $copyFault) { $wrong += "run-smoke.ps1 does not say, after the run's own failure, that its files could not be copied (reason: $reason; said: $saidBad)" }
     if (-not $wired) { $wrong += "run-smoke.ps1 does not copy a failed run to its failed-runs folder and name it in its error (said: $said)" }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
