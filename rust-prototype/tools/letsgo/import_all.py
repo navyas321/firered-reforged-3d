@@ -190,6 +190,11 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     except OSError:
         pass
     free = par.free_memory()
+    # The scenery step's biggest map needs more than its share of this PC's free memory: say so in plain words and go on (par.memory_note).
+    if 'import_letsgo_field.py' in scripts:
+        note = par.memory_note(free, MEMORY_SHARE['import_letsgo_field.py'])
+        if note:
+            print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
     processes, failures = [], []
 

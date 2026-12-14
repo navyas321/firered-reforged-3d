@@ -3097,8 +3097,12 @@ def make_one_room(run, room, lines):
 
 def _make_one(room):
     """One room, made in a worker process; its log lines come back with it, for the caller to print in the rooms' order."""
+    import par
     lines = []
-    made = make_one_room(_RUN, room, lines)
+    try:
+        made = make_one_room(_RUN, room, lines)
+    except MemoryError as e:
+        raise par.out_of_memory("rooms: " + room["map"]) from e      # the stop Setup shows names the room, not a bare MemoryError
     made["log"] = lines
     made["name"] = room["map"]
     return made

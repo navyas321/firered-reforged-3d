@@ -1,0 +1,200 @@
+"""What Setup tells a player when the PC may be too small for the scenery step, and the stop a MemoryError gives (row setup-says-too-little-memory-before-fiel).
+
+usage: python -I tools/letsgo/test_memory_note.py        (or pytest)
+The peaks are the REAL ones: the "field memory:" lines of the whole field import of ticket 20261213-232215-9420 (a part's peak commit, one map to
+a part; the first 44 maps it measured), not made-up figures.
+"""
+import contextlib
+import importlib.util
+import io
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import par  # noqa: E402
+import field_parts  # noqa: E402
+
+GB = 1 << 30
+REAL_PEAKS = [
+    ("viridian", 4338614272),
+    ("ssanne_exterior", 1645199360),
+    ("altering_cave", 1440407552),
+    ("dotted_hole_1f", 1457131520),
+    ("dotted_hole_b1f", 1426194432),
+    ("dotted_hole_b2f", 1426313216),
+    ("dotted_hole_b3f", 1430425600),
+    ("dotted_hole_b4f", 1429962752),
+    ("dotted_hole_sapphire_room", 1455878144),
+    ("icefall_cave_1f", 1329176576),
+    ("icefall_cave_b1f", 1329614848),
+    ("icefall_cave_back", 1329786880),
+    ("icefall_cave_entrance", 1330483200),
+    ("kindle_road_ember_spa", 1269211136),
+    ("route21_north", 3002114048),
+    ("lost_cave_entrance", 1444966400),
+    ("lost_cave_room1", 1444929536),
+    ("lost_cave_room10", 1440190464),
+    ("lost_cave_room11", 1439289344),
+    ("route21_south", 1244741632),
+    ("lost_cave_room12", 1439510528),
+    ("lost_cave_room13", 1440690176),
+    ("lost_cave_room14", 1439526912),
+    ("lost_cave_room2", 1445658624),
+    ("lost_cave_room3", 1444626432),
+    ("lost_cave_room4", 1444052992),
+    ("lost_cave_room5", 1445244928),
+    ("lost_cave_room6", 1445801984),
+    ("viridian_forest", 3743604736),
+    ("lost_cave_room7", 1444212736),
+    ("lost_cave_room8", 1444605952),
+    ("lost_cave_room9", 1445822464),
+    ("mt_ember_ruby_path_1f", 1272946688),
+    ("mt_ember_ruby_path_b1f", 1270116352),
+    ("mt_ember_ruby_path_b1f_stairs", 1268813824),
+    ("mt_ember_ruby_path_b2f", 1269518336),
+    ("mt_ember_ruby_path_b2f_stairs", 1270730752),
+    ("route7", 4464754688),
+    ("safari_zone_center", 5730852864),
+    ("digletts_cave_north_entrance", 2328981504),
+    ("digletts_cave_b1f", 1418964992),
+    ("pewter", 3149070336),
+    ("digletts_cave_south_entrance", 2328539136),
+    ("route3", 2324217856),
+]
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(HERE, name + '.py'))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Held:
+    """What par.ProcessMemory gives for one running worker: (holds now, the most it has held)."""
+
+    def __init__(self, now, peak):
+        self.now, self.peak = now, peak
+
+    def read(self):
+        return self.now, self.peak
+
+
+def test_the_biggest_map_figure_is_the_largest_real_peak():
+    assert len(REAL_PEAKS) == 44
+    assert max(p for _, p in REAL_PEAKS) == par.FIELD_LARGEST_PEAK
+    assert dict(REAL_PEAKS)['safari_zone_center'] == par.FIELD_LARGEST_PEAK
+
+
+def test_setup_says_so_when_the_share_of_free_memory_is_under_the_biggest_map():
+    share = 0.65
+    # 8 GB free: 5.2 GB of it is the share, under the 5.34 GB the biggest map needs: the note says how much is free, what it needs and what to do
+    note = par.memory_note(8 * GB, share)
+    assert note is not None and note.startswith('memory: ')
+    assert '8.0 GB of memory free' in note and 'about 5.3 GB at its peak' in note and 'Close other programs' in note and 'Setup goes on' in note
+    # 3 GB free (an 8 GB PC in use): said too
+    assert par.memory_note(3 * GB, share) is not None
+    # 10 GB free: 6.5 GB is enough for the biggest map: nothing is said; 64 GB too; and memory that could not be read (0) says nothing
+    assert par.memory_note(10 * GB, share) is None
+    assert par.memory_note(64 * GB, share) is None
+    assert par.memory_note(0, share) is None
+    # the line between the two is exactly the biggest map's peak over the share
+    edge = int(par.FIELD_LARGEST_PEAK / share)
+    assert par.memory_note(edge - 2, share) is not None and par.memory_note(edge + 2, share) is None
+
+
+def test_the_gate_with_the_real_peaks_runs_one_big_map_at_a_time_in_a_16_gb_share_and_many_in_none():
+    os.environ.pop('FR3D_IMPORT_MEMORY', None)
+    smallest = sorted(p for _, p in REAL_PEAKS)[:4]
+    biggest = max(p for _, p in REAL_PEAKS)
+    # a 16 GB PC with 10 GB free: the field share is 0.65 of that
+    os.environ['FR3D_IMPORT_MEMORY'] = str(int(10 * GB * 0.65))
+    try:
+        gate = par.MemoryGate()
+        assert gate.may_start(0, [])                                   # a lone unit always starts
+        assert not gate.may_start(1, [Held(1 * GB, 1 * GB)])           # nothing measured yet: the first runs alone
+        for p in smallest:
+            gate.measure(p)
+        assert gate.may_start(1, [Held(smallest[0], smallest[0])], free=40 * GB)        # small maps measured: a second starts
+        gate.measure(biggest)                                          # then the biggest is measured
+        assert not gate.may_start(1, [Held(biggest, biggest)], free=40 * GB), 'with the biggest peak measured no second map starts in a 6.5 GB share'
+        assert not gate.may_start(1, [Held(1 * GB, 1 * GB)], free=40 * GB)
+    finally:
+        del os.environ['FR3D_IMPORT_MEMORY']
+    # our own proof job: no share, 64 GB PC: the real peaks let several start (the 27.6 GB seen in the job)
+    gate = par.MemoryGate()
+    for _, p in REAL_PEAKS:
+        gate.measure(p)
+    running = [Held(biggest, biggest)] * 5
+    assert gate.may_start(5, running, free=50 * GB)
+    # and with only 5 GB of commit left (under the biggest peak) the gate refuses a second
+    assert not gate.may_start(1, [Held(biggest, biggest)], free=5 * GB)
+
+
+def test_a_memory_error_in_a_map_ends_with_a_named_cause_and_collecting_still_lists_it():
+    def out_of_memory():
+        raise MemoryError()
+    os.environ.pop('FR3D_FIELD_COLLECT', None)
+    try:
+        field_parts.attempt('safari_zone_center', out_of_memory)
+        raise AssertionError('a MemoryError must stop the run')
+    except MemoryError as e:
+        text = str(e)
+        assert text.startswith('field: safari_zone_center ran out of memory'), text
+        assert 'close other programs' in text and 'run Setup again' in text
+    # collecting (a proof job) lists the stop as before and goes on
+    os.environ['FR3D_FIELD_COLLECT'] = '1'
+    try:
+        said = []
+        assert field_parts.attempt('safari_zone_center', out_of_memory, say=said.append) == (False, None)
+        assert said and said[0].startswith('STOP safari_zone_center: MemoryError')
+    finally:
+        del os.environ['FR3D_FIELD_COLLECT']
+
+
+def test_a_room_that_runs_out_of_memory_is_named_not_bare():
+    rooms = load('import_letsgo_rooms')
+
+    def broken(run, room, lines):
+        raise MemoryError()
+    rooms.make_one_room = broken
+    try:
+        rooms._make_one({'map': 'SafariZone_Office'})
+        raise AssertionError('a MemoryError must stop the room')
+    except MemoryError as e:
+        assert str(e).startswith('rooms: SafariZone_Office ran out of memory'), str(e)
+
+
+def test_run_together_says_the_note_once_before_the_field_stage_and_goes_on():
+    all_ = load('import_all')
+    ran = []
+
+    def runner(script, *args, started=None, env=None):
+        ran.append(script)
+    free = par.free_memory
+    par.free_memory = lambda: 8 * GB
+    try:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            all_.run_together(['import_letsgo_rooms.py', 'import_letsgo_field.py'], {s: [] for s in ('import_letsgo_rooms.py', 'import_letsgo_field.py')}, runner, os.path.join(HERE, 'no-such-mark'))
+        assert out.getvalue().count('memory: this PC has about 8.0 GB of memory free') == 1
+        assert sorted(ran) == ['import_letsgo_field.py', 'import_letsgo_rooms.py'], 'Setup goes on'
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            all_.run_together(['import_letsgo_rooms.py'], {'import_letsgo_rooms.py': []}, runner, os.path.join(HERE, 'no-such-mark'))
+        assert 'memory:' not in out.getvalue(), 'no scenery step, no note'
+        par.free_memory = lambda: 64 * GB
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            all_.run_together(['import_letsgo_field.py'], {'import_letsgo_field.py': []}, runner, os.path.join(HERE, 'no-such-mark'))
+        assert 'memory:' not in out.getvalue(), 'enough memory, nothing said'
+    finally:
+        par.free_memory = free
+
+
+if __name__ == '__main__':
+    for name, fn in sorted(globals().items()):
+        if name.startswith('test_') and callable(fn):
+            fn()
+            print('ok', name)
