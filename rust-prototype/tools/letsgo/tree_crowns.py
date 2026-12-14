@@ -103,6 +103,7 @@ class Report:
         self.worst_pass = {'trunk': None, 'crown': None}     # (rms / bound, rms, bound, where)
         self.best_fail = {'trunk': None, 'crown': None}
         self.reshaped = []                                   # (where, tree, passed)
+        self.fallback = []                                   # (where, why): meshes owned by the nearest trunk (D-1105)
 
     def note(self, what, rms, b, where):
         r = (rms / b, rms, b, where)
@@ -312,92 +313,126 @@ def owners(tris, cols, where='', report=None, is_trunk=None):
     report.trees += len(trunks)
     report.parts += len(parts)
 
-    # Classes, largest template first.
-    order = sorted(range(len(trunks)), key=lambda i: (-len({mesh.place[v] for v in trunks[i]}), -len(tc[i]), trunks[i][0]))
-    classes = []                 # [(template index, [(member index, fit T->member, [(T corner, member corner)])])]
-    for i in order:
-        for c in classes:
-            got = _pair_trunk(mesh, tc[c[0]], tc[i], report)
-            if got is not None:
-                c[1].append((i, got[0], got[1]))
-                break
+    def strict():
+        """The owners by how Let's Go copied each tree (module doc): every part claimed by exactly one tree, or TreeCrownError."""
+        # Classes, largest template first.
+        order = sorted(range(len(trunks)), key=lambda i: (-len({mesh.place[v] for v in trunks[i]}), -len(tc[i]), trunks[i][0]))
+        classes = []                 # [(template index, [(member index, fit T->member, [(T corner, member corner)])])]
+        for i in order:
+            for c in classes:
+                got = _pair_trunk(mesh, tc[c[0]], tc[i], report)
+                if got is not None:
+                    c[1].append((i, got[0], got[1]))
+                    break
+            else:
+                classes.append((i, [(i, (1.0, np.eye(3), np.zeros(3)), [(x, x) for x in tc[i]])]))
+        report.classes += len(classes)
+        owner = [None] * len(parts)
+        every = mesh.pool(list(parts_at))
+        all_parts = list(range(len(parts)))
+
+        part_pool = {}
+
+        def passes(pairs, src, proposals, what):
+            """Whether one proposal's joint refit (trunk pairs + src corners onto their image) is within the bound; the best is noted."""
+            best = None
+            for _, img in proposals:
+                a = np.concatenate([mesh.CP[[x for x, _ in pairs]], mesh.CP[src]])
+                b = np.concatenate([mesh.CP[[y for _, y in pairs]], mesh.CP[img]])
+                _, _, _, rms, b_ = fit(a, b)
+                if best is None or rms / b_ < best[0] / best[1]:
+                    best = (rms, b_)
+            if best is None:
+                return False
+            report.note('crown', best[0], best[1], what)
+            return best[0] <= best[1]
+
+        def claim(p, k, what):
+            if owner[p] is not None and owner[p] != k:
+                raise TreeCrownError(f'TreeCrownAmbiguous({where}, part {parts[p][0]}, trees {trunks[owner[p]][0]} and {trunks[k][0]}): {what}')
+            owner[p] = k
+
+        for T, members in classes:
+            if len(members) < 2:
+                continue
+            # The template crown: parts every other member's map carries onto one of its parts within the bound.
+            tmpl = set(all_parts)
+            for k, (s, r, tr), pairs in members[1:]:
+                cand = sorted(tmpl)
+                imgs = _onto(mesh, [pc[p] for p in cand], lambda cs: s * (mesh.CP[cs] @ r.T) + tr, every, parts_at, pc, part_pool)
+                tmpl &= {p for p, got in zip(cand, imgs)
+                         if passes(pairs, pc[p], got, f'{where} template crown part {parts[p][0]} -> tree {trunks[k][0]}')}
+            if not tmpl:
+                raise TreeCrownError(f'TreeCrownUnmatched({where}, class of tree {trunks[T][0]}): no crown part of its template is carried onto '
+                                     f'every other member within the bound')
+            for p in tmpl:
+                claim(p, T, 'a template crown part')
+            tpool = mesh.pool(sorted({c for p in tmpl for c in pc[p]}))
+            tparts_at = {c: {q for q in qs if q in tmpl} for c, qs in parts_at.items()}
+            # Every part is tried on every tree of the class (the template too, by its own frame, and the template's own parts too): a part two
+            # trees fit is never given to either.
+            for k, (s, r, tr), pairs in members:
+                back = [(y, x) for x, y in pairs]
+                imgs = _onto(mesh, [pc[p] for p in all_parts], lambda cs: ((mesh.CP[cs] - tr) @ r) / s, tpool, tparts_at, pc, part_pool)
+                for p, got in zip(all_parts, imgs):
+                    if passes(back, pc[p], got, f'{where} crown part {parts[p][0]} -> tree {trunks[k][0]}'):
+                        claim(p, k, 'two trees fit it (a placement symmetric about their middle)')
+
+        left = [p for p in all_parts if owner[p] is None]
+        alone = [c for c in classes if len(c[1]) == 1]
+        report.alone += len(alone)
+        if left:
+            if len(alone) != 1:
+                raise _unmatched(where, parts, left, alone, trunks)
+            o = alone[0][0]
+            # A reshaped copy of other classes' template trunks: the parts left to it must be the crown of one of those classes, triangle for
+            # triangle by key (uv0, uv1, colour; winding kept). A copy may weld or split its vertices otherwise (town007 mesh 67: tree 6344's
+            # crown is 807 vertices, the crowns of its class 800, all 747 corners alike), so it is compared by its corners' keys, not by index.
+            copied = [T for T, members in classes if len(members) >= 2 and T != o and _same(mesh, ttris[T], trunks[T], ttris[o], trunks[o])]
+            if copied:
+                mine = _key_tris(mesh, [t for p in left for t in part_tris[p]])
+                ok = [T for T in copied if _key_tris(mesh, [t for p in all_parts if owner[p] == T for t in part_tris[p]]) == mine]
+                report.reshaped.append((where, trunks[o][0], bool(ok)))
+                if not ok:
+                    raise TreeCrownError(f'TreeCrownUnmatched({where}, tree {trunks[o][0]}): its trunk is a reshaped copy of the trunks of trees '
+                                         f'{[trunks[T][0] for T in copied]}, and the {len(left)} parts left to it are none of their crowns, '
+                                         f'triangle for triangle by key')
+            for p in left:
+                owner[p] = o
+        report.owned += len(parts)
+        return {v: trunks[owner[p]][0] for p in all_parts for v in parts[p]}
+    try:
+        return strict()
+    except TreeCrownError as e:
+        # D-1105 (12-14): a mesh the copies cannot decide (Route 17, road017_00 mesh 5: a template crown part two classes of trees both
+        # carry; Cerulean before #1077) hangs its crowns from their nearest trunk instead of stopping the whole import, and Setup with
+        # it. Every other mesh keeps the owners above. `report.fallback` names each such mesh and why (crown_census.py).
+        report.fallback.append((where, str(e)))
+        print('crown owners: %s: each crown hangs from its nearest trunk (D-1105): %s' % (where, e), flush=True)
+        return _nearest(mesh, trunks, parts)
+
+
+def _nearest(mesh, trunks, parts):
+    """D-1105: the owners of a mesh whose copies cannot decide them: each crown part hangs from the trunk it touches (shares a vertex
+    with), else from the trunk whose middle is nearest its own across the ground (x, z), the least such trunk on a tie. Every part has
+    one trunk, so every tree stays whole (area_rules.things, scenery_kinds.standing_pieces)."""
+    trunk_of = {}
+    for i, t in enumerate(trunks):
+        for v in t:
+            trunk_of.setdefault(v, i)
+    middle = lambda verts: np.mean(np.array([mesh.place[v] for v in verts], dtype=float), axis=0)
+    tm = np.array([middle(t) for t in trunks])
+    out = {}
+    for p in parts:
+        touch = sorted({trunk_of[v] for v in p if v in trunk_of})
+        if touch:
+            k = touch[0]
         else:
-            classes.append((i, [(i, (1.0, np.eye(3), np.zeros(3)), [(x, x) for x in tc[i]])]))
-    report.classes += len(classes)
-    owner = [None] * len(parts)
-    every = mesh.pool(list(parts_at))
-    all_parts = list(range(len(parts)))
-
-    part_pool = {}
-
-    def passes(pairs, src, proposals, what):
-        """Whether one proposal's joint refit (trunk pairs + src corners onto their image) is within the bound; the best is noted."""
-        best = None
-        for _, img in proposals:
-            a = np.concatenate([mesh.CP[[x for x, _ in pairs]], mesh.CP[src]])
-            b = np.concatenate([mesh.CP[[y for _, y in pairs]], mesh.CP[img]])
-            _, _, _, rms, b_ = fit(a, b)
-            if best is None or rms / b_ < best[0] / best[1]:
-                best = (rms, b_)
-        if best is None:
-            return False
-        report.note('crown', best[0], best[1], what)
-        return best[0] <= best[1]
-
-    def claim(p, k, what):
-        if owner[p] is not None and owner[p] != k:
-            raise TreeCrownError(f'TreeCrownAmbiguous({where}, part {parts[p][0]}, trees {trunks[owner[p]][0]} and {trunks[k][0]}): {what}')
-        owner[p] = k
-
-    for T, members in classes:
-        if len(members) < 2:
-            continue
-        # The template crown: parts every other member's map carries onto one of its parts within the bound.
-        tmpl = set(all_parts)
-        for k, (s, r, tr), pairs in members[1:]:
-            cand = sorted(tmpl)
-            imgs = _onto(mesh, [pc[p] for p in cand], lambda cs: s * (mesh.CP[cs] @ r.T) + tr, every, parts_at, pc, part_pool)
-            tmpl &= {p for p, got in zip(cand, imgs)
-                     if passes(pairs, pc[p], got, f'{where} template crown part {parts[p][0]} -> tree {trunks[k][0]}')}
-        if not tmpl:
-            raise TreeCrownError(f'TreeCrownUnmatched({where}, class of tree {trunks[T][0]}): no crown part of its template is carried onto '
-                                 f'every other member within the bound')
-        for p in tmpl:
-            claim(p, T, 'a template crown part')
-        tpool = mesh.pool(sorted({c for p in tmpl for c in pc[p]}))
-        tparts_at = {c: {q for q in qs if q in tmpl} for c, qs in parts_at.items()}
-        # Every part is tried on every tree of the class (the template too, by its own frame, and the template's own parts too): a part two
-        # trees fit is never given to either.
-        for k, (s, r, tr), pairs in members:
-            back = [(y, x) for x, y in pairs]
-            imgs = _onto(mesh, [pc[p] for p in all_parts], lambda cs: ((mesh.CP[cs] - tr) @ r) / s, tpool, tparts_at, pc, part_pool)
-            for p, got in zip(all_parts, imgs):
-                if passes(back, pc[p], got, f'{where} crown part {parts[p][0]} -> tree {trunks[k][0]}'):
-                    claim(p, k, 'two trees fit it (a placement symmetric about their middle)')
-
-    left = [p for p in all_parts if owner[p] is None]
-    alone = [c for c in classes if len(c[1]) == 1]
-    report.alone += len(alone)
-    if left:
-        if len(alone) != 1:
-            raise _unmatched(where, parts, left, alone, trunks)
-        o = alone[0][0]
-        # A reshaped copy of other classes' template trunks: the parts left to it must be the crown of one of those classes, triangle for
-        # triangle by key (uv0, uv1, colour; winding kept). A copy may weld or split its vertices otherwise (town007 mesh 67: tree 6344's
-        # crown is 807 vertices, the crowns of its class 800, all 747 corners alike), so it is compared by its corners' keys, not by index.
-        copied = [T for T, members in classes if len(members) >= 2 and T != o and _same(mesh, ttris[T], trunks[T], ttris[o], trunks[o])]
-        if copied:
-            mine = _key_tris(mesh, [t for p in left for t in part_tris[p]])
-            ok = [T for T in copied if _key_tris(mesh, [t for p in all_parts if owner[p] == T for t in part_tris[p]]) == mine]
-            report.reshaped.append((where, trunks[o][0], bool(ok)))
-            if not ok:
-                raise TreeCrownError(f'TreeCrownUnmatched({where}, tree {trunks[o][0]}): its trunk is a reshaped copy of the trunks of trees '
-                                     f'{[trunks[T][0] for T in copied]}, and the {len(left)} parts left to it are none of their crowns, '
-                                     f'triangle for triangle by key')
-        for p in left:
-            owner[p] = o
-    report.owned += len(parts)
-    return {v: trunks[owner[p]][0] for p in all_parts for v in parts[p]}
+            m = middle(p)
+            k = int(np.argmin((tm[:, 0] - m[0]) ** 2 + (tm[:, 2] - m[2]) ** 2))
+        for v in p:
+            out[v] = trunks[k][0]
+    return out
 
 
 def _same(mesh, tris_a, verts_a, tris_b, verts_b):
