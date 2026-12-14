@@ -1865,9 +1865,10 @@ def fitting_flight(kind, cells, words, places, model, side, group):
 def stairs_on_cells(own, name, kind, laid, words, places, model, side, group):
     """D-1023, D-1104: a stairs kind of STAIRS_CUT is drawn on the plan's own cells, never scaled: the room's own flight of its way cut to them
     (`cut_to_cells`); where the room has none to cut, a flight of another room that fits them whole (`fitting_flight`); where none fits, no
-    piece: its cells keep the room's floor (the game closes a way down's well with it, rooms.rs close_undrawn_stairwells) and the manifest
-    lists the kind with the room's stairs parts (`left_out`). Returns the pick's `found` (None when left out) and the manifest's record: the
-    cut's (cut_to_cells), None for a flight taken whole, or the left-out record."""
+    flight: the caller then keeps the line's own pick if the game draws it at half or more on the cells (#1104, `line_kept`), else no piece:
+    its cells keep the room's floor (the game closes a way down's well with it, rooms.rs close_undrawn_stairwells) and the manifest lists the
+    kind with the room's stairs parts (`left_out`). Returns the pick's `found` (None when no flight fits) and the manifest's record: the cut's
+    (cut_to_cells), None for a flight taken whole, or the no-flight record (why, cells, parts)."""
     try:
         return cut_to_cells(own, name, kind, laid, words)
     except SystemExit as stop:
@@ -3022,6 +3023,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         cuts = {}   # D-1104: kind -> the record of its own flight cut to the plan's cells (cut_to_cells), written with its piece
+        kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
         left_why = None
         for kind, want in sorted(kinds.items()):
@@ -3092,6 +3094,21 @@ def make_rooms(run, rooms, log=print, announce=None):
                             found = None
                             pin = None
                             thawed.add((name, kind))
+            floor_rule = None   # #1104: the rule's record when it finds no flight for the cells; the line's own pick (below) then decides
+            if found is None and not hand and kind in STAIRS_CUT.get(name, ()):
+                # D-1023, D-1104: on its own cells, never scaled: the room's own flight of the kind's way (whole where it fits, else cut to
+                # them), else another room's flight that fits them whole (RC-3's places after the room's own). Where none fits, the piece is
+                # never worse than the line's (#1104, the bound of #1093): the line's own pick below is kept if the game draws it at half or
+                # more on its cells (RC-19), else no piece (the floor), listed with the room's stairs parts.
+                others = list(zip(("field kit", "same kind of building", "anywhere"),
+                                  [list(table["kinds"][kind].get("kit", [])),
+                                   [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
+                                   [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]))
+                found, cut = stairs_on_cells(own, name, kind, laid, words, others, model, sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
+                if found is None:
+                    floor_rule = cut
+                elif cut:
+                    cuts[kind] = cut
             if found is not None:
                 pass
             elif hand:
@@ -3121,20 +3138,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if info["class"] == "piece" and sc < 0.5:
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
-            elif kind in STAIRS_CUT.get(name, ()):
-                # D-1023, D-1104: on its own cells, never scaled: the room's own flight of the kind's way (whole where it fits, else cut to
-                # them), else another room's flight that fits them whole (RC-3's places after the room's own), else no piece (the floor).
-                others = list(zip(("field kit", "same kind of building", "anywhere"),
-                                  [list(table["kinds"][kind].get("kit", [])),
-                                   [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
-                                   [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]))
-                found, cut = stairs_on_cells(own, name, kind, laid, words, others, model, sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
-                if found is None:
-                    entry.setdefault("left_out", {})[kind] = cut
-                    log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {cut['why']}")
-                    continue
-                if cut:
-                    cuts[kind] = cut
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
@@ -3336,6 +3339,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                             unbound[(name, kind)] = whole_s
                     else:
                         found = item[1:] + (place + ", none fits: covers under half its cells",)
+            if not found and floor_rule is not None:
+                unbound.pop((name, kind), None)
+                floor_rule["why"] += "; the line has no piece for it either"
+                entry.setdefault("left_out", {})[kind] = floor_rule
+                log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                continue
             if not found:
                 log(f"rooms: {name}: no Let's Go piece of kind {kind}; FA-9 wants a corrections row")
                 continue
@@ -3343,6 +3352,19 @@ def make_rooms(run, rooms, log=print, announce=None):
             own_e = mdl.extent([bone])
             # The squeeze the selection counted, in the plan's frame, kept for the manifest (the test reads it).
             _, e_c, q_c, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+            if floor_rule is not None:
+                # #1104: the line's own pick, as the game draws it: squeezed on the kind's own cells (rooms.rs lays a stairs piece on p.rect).
+                gx, gz, _ = squeeze(e_c, q_c, floor_rule["cells"]) if e_c else (1.0, 1.0, True)
+                line = (f"the line's own pick {mdl.key}:{mdl.name(bone)} ({place}) is drawn at {gx:.2f} x {gz:.2f} on its "
+                        f"{floor_rule['cells'][0]} x {floor_rule['cells'][1]} cells")
+                if min(gx, gz) < 0.5 or (name, kind) in unbound:
+                    unbound.pop((name, kind), None)
+                    floor_rule["why"] += f"; {line}, below half (RC-19)"
+                    entry.setdefault("left_out", {})[kind] = floor_rule
+                    log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                    continue
+                kept[kind] = dict(floor_rule, why=floor_rule["why"] + f"; {line}: kept, never worse than the line (#1104)", drawn=[round(gx, 3), round(gz, 3)])
+                log(f"rooms: {name}: {kind}: {kept[kind]['why']}")
             # RC-19: a piece joined to another kind (RC-13) is laid over both kinds' cells, and the pick counted it on them: so is `counted`.
             counted = (squeeze_pairs(e_c, q_c, room_kinds.groups, kind, joins_kind) if joins_kind else squeeze(e_c, q_c, want))[:2] if e_c else (1.0, 1.0)
             # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
@@ -3420,6 +3442,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["grouping"] = mdl.grouped[bones[0]]
             if kind in cuts:
                 item["cut"] = cuts[kind]
+            if kind in kept:
+                item["line_kept"] = kept[kind]
             if info.get("stand"):
                 # FA-8: the height one stands at on it: its highest point over its middle.
                 mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
