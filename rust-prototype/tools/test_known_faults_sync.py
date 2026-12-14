@@ -28,4 +28,9 @@ assert lost_rows == ['a-row-no-rule-covers'], lost_rows
 assert ks.match_record(rules, 'spike', 'spike|route1')['entry'] == 'frame-stutter'
 assert 'not_a_fault' in ks.match_record(rules, 'look', 'look|K01|sheet-to-read')
 assert ks.match_row(rules, 'stable-bar-known-faults-sync')['not_a_fault']
+assert ks.match_record(rules, 'check-failed', 'check|C15|game-died')['entry'] == 'game-stops-in-test-runs'
+assert 'not_a_fault' in ks.match_record(rules, 'check-failed', 'check|C12|the scenery of celadon is loaded')
+assert ks.match_record(rules, 'look', 'look|indigo_plateau_center|ground-floor-unbuilt')['entry'] == 'league-rooms-lose-look'
+assert ks.match_row(rules, 'gpu-device-lost-under-load')['entry'] == 'graphics-device-lost'
+assert ks.match_row(rules, 'setup-battle-art-stall-under-load')['entry'] == 'setup-stalls-under-load'
 print('known faults sync: %d rules checked' % (len(rules['queue_signature']) + len(rules['rows']) + len(rules['queue_kind'])))
