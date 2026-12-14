@@ -167,7 +167,9 @@ def seat_fill(thing, point, ground, out):
             if p['foot'] is not None:
                 fx, fy, fz = places[p['foot']]
                 want[i] = f32((ground(fx, fz) - m[1][3]) / m[1][1])
-        if all(want[i] == g.read(p['foot'][0])[p['foot'][1]][1] for i, p in enumerate(pieces) if p['foot'] is not None):
+        # A card of a trunkless tree mesh is not seated by its foot (scenery_kinds.standing_seats): its file height is its height over the thing's
+        # lowest ground, so it moves by the ground change at its foot against the placement (`want`), and no vertex of it is set exactly.
+        if all(want[i] == (0.0 if p['card'] else g.read(p['foot'][0])[p['foot'][1]][1]) for i, p in enumerate(pieces) if p['foot'] is not None):
             continue
         moved = True
         # The parts (triangles joined by a vertex) a piece's vertices are in move with it, as gf2glb.standing_seats moves them.
@@ -187,10 +189,10 @@ def seat_fill(thing, point, ground, out):
             own = i if p['foot'] is not None else p['follows']
             fk = pieces[own]['foot']
             pos = files.setdefault(fk[0], g.read(fk[0]))
-            d = want[own] - pos[fk[1]][1]
+            d = want[own] if pieces[own]['card'] else want[own] - pos[fk[1]][1]
             for v in p['verts']:
                 dy.setdefault(find(v), d)
-            if p['foot'] is not None:
+            if p['foot'] is not None and not p['card']:
                 for v in p['verts']:
                     if v[0] == fk[0] and files[v[0]][v[1]][1] == pos[fk[1]][1]:
                         exact[v] = want[i]

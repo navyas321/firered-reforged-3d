@@ -129,7 +129,7 @@ def test_the_real_route2_cards_keep_their_authored_height_over_the_ground_exactl
     positions = lambda g: {pr['attributes']['POSITION'] for mj in g.j['meshes'] for pr in mj['primitives']}
     before_y, after_y = ({ai: [v[1] for v in g.read(ai)] for ai in positions(g)} for g in (a, b))
     seen = 0
-    for nodes, _, m in b.mesh_nodes():      # the pieces are read from the made file (it keeps the crown owners; the file without `stand` does not)
+    for nodes, _, m in b.mesh_nodes():      # the pieces as the made file reads them
         got, _, _ = b.pieces(nodes[-1], m)
         if not any(p['card'] for p in got):
             continue
@@ -160,3 +160,45 @@ def test_the_route13_groves_float_by_the_gaps_lets_go_authored_them_and_celadons
     assert not any('#132 ' in n for n in got['celadon']), 'celadon_12 node 132: 0 floating'
     assert {n.split(' ')[0][-3:]: gap for n, gap in got['route13'].items()} == {'#45': 0.021247808283034797, '#46': 0.031689416198730225}
     assert len(got['route13/groves']) == 2
+
+
+# --- A fill's thing ---
+
+def card_thing_glb(path):
+    """A fill's thing as gf2glb makes it for two trunkless cards, two tiles apart: each card's lowest corner is 30 model units over the thing's
+    lowest ground (file height 30), the thing's feet at 0 being for trees with a trunk."""
+    import struct
+    pos = [(0.0, 30.0, 0.0), (40.0, 30.0, 0.0), (0.0, 80.0, 0.0),
+           (200.0, 30.0, 0.0), (240.0, 30.0, 0.0), (200.0, 80.0, 0.0)]
+    pb = b''.join(struct.pack('<3f', *p) for p in pos)
+    ib = struct.pack('<6I', 0, 1, 2, 3, 4, 5)
+    name = CARD + '|c'
+    j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])],
+             nodes=[dict(name='letsgo_root', translation=[-1.0, 0.0, 0.0], scale=[0.01, 0.01, 0.01], children=[1]), dict(name='g', mesh=0)],
+             meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=0)])],
+             materials=[dict(name=name, extras=dict(lg=dict(shader=CARD_SHADER)))],
+             accessors=[dict(bufferView=0, componentType=5126, count=6, type='VEC3', min=[0, 30, 0], max=[240, 80, 0]),
+                        dict(bufferView=1, componentType=5125, count=6, type='SCALAR')],
+             bufferViews=[dict(buffer=0, byteOffset=0, byteLength=len(pb)), dict(buffer=0, byteOffset=len(pb), byteLength=len(ib))],
+             buffers=[dict(byteLength=len(pb) + len(ib))])
+    g = standing_glb.Glb.__new__(standing_glb.Glb)
+    g.j, g.bin, g.shader_of = j, bytearray(pb + ib), {name: CARD_SHADER}
+    g.save(path)
+
+
+def test_a_fills_cards_keep_their_height_over_the_ground_under_their_own_foot_and_are_not_set_on_it():
+    d = tempfile.mkdtemp()
+    thing = os.path.join(d, 'thing.glb')
+    card_thing_glb(thing)
+    rising = lambda x, z: 0.1 + 0.3 * x
+    path, y = standing_glb.seat_fill(thing, (5.0, 7.0, 0.8), rising, os.path.join(d, 'b.glb'))
+    assert path != thing
+    g = standing_glb.Glb(path)
+    g.j['nodes'].append(dict(name='fill', translation=[5.0, y, 7.0], scale=[0.8, 0.8, 0.8], children=[0]))
+    over = []
+    for nodes, _, m in g.mesh_nodes(tops=[len(g.j['nodes']) - 1]):
+        got, places, _ = g.pieces(nodes[-1], m)
+        assert [p['card'] for p in got] == [True, True]
+        over += [places[p['foot']][1] - rising(places[p['foot']][0], places[p['foot']][2]) for p in got]
+    assert over[0] == pytest.approx(0.8 * 0.01 * 30.0, rel=1e-5) and over[1] == pytest.approx(0.8 * 0.01 * 30.0, rel=1e-5), \
+        'each card stands 30 units over the ground under it, not on it'
