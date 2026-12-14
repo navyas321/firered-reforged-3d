@@ -1328,7 +1328,9 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         else:
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
-            q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            # D-956: a flight's way is read on the WHOLE part (`mdl.extent`, its wall panel included), the one extent the pick reads it on; the piece as made (`e`) has the
+            # panel left out and can read the other way (PewterCity_Museum_1F stairs_03: -213.4 to 294.0 whole, -213.4 to 70.0 as made).
+            q = stairs_entry(mdl, tris, e, flight_way(mdl.extent([bones[0]]))) if stairs else front_of(mdl, e, room_box(mdl))
             q = QUARTER.get((ROOM[0], mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
@@ -1368,13 +1370,12 @@ def way_up_whole(mdl, bone, kind, sq, side, group):
     return sum(cov.values()) / len(cov) >= 0.5
 
 
-def stairs_entry(model, tris, e):
+def stairs_entry(model, tris, e, way):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
-    going down (below the floor) the highest."""
+    going down (below the floor) the highest. `way`: the flight's way, `flight_way` of the whole part's extent (the pick's own reading); `e` is the extent of the piece as made."""
     (x0, x1), (y0, y1), (z0, z1) = e
-    way = flight_way(e)   # D-956: the flight's own extents decide, the same rule that picks it (here the extents of the piece as made: its wall panel left out)
     if way is None:
-        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (heights {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
+        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (whole part heights, as made {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
     down = way == "down"
     strips = {0: [], 1: [], 2: [], 3: []}
     for t in tris:
@@ -2612,6 +2613,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                     # materials named to leave out (the lamp, drawn by the game as its own lit part).
                     bone = mdl.half_object(bone, hand[0]["half"], tuple(hand[0].get("leave_materials", ())))
                 e = mdl.extent([bone])
+                if stairs and (flight_way(e) is None or (flight_way(e) == "down") != kind.endswith("down")):
+                    # D-956: FireRed's own cells decide the kind (up or down); a hand-picked flight must go the way they do, else the import stops by name.
+                    raise ValueError(f"rooms: {name}: {kind}: the hand row's {mdl.name(bone)} is a way {flight_way(e)} (heights {e[1]}), not the way FireRed's cells make this {kind}")
                 under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
                 if under is not None and info.get("device"):
                     # as a pinned room replays it (RC-24): the pin must hold the size the shipped import makes
@@ -2762,9 +2766,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if ext_m is None:
                                 continue
                             if stairs and flight_way(ext_m) != way:
-                                # D-956: the pick read the whole part's extent, `stairs_entry` reads the piece as made (its wall panel left out): one rule, and the
-                                # two must agree on this flight, else the import stops here by name rather than turn a way down as a way up.
-                                raise ValueError(f"rooms: {name}: {kind}: {mdl.name(bone)} is a way {way} by its whole extent {e[1]} but {flight_way(ext_m)} as made {ext_m[1]}")
+                                # D-956: the way is the whole part's (the pick's and `stairs_entry`'s one reading); where the piece as made (its wall panel left out) would read otherwise, it is named here.
+                                log(f"rooms: {name}: {kind}: {mdl.name(bone)} is a way {way} by its whole extent {e[1]} and {flight_way(ext_m)} as made {ext_m[1]}: the whole part's way is the one used")
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))

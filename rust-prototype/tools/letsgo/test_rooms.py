@@ -830,11 +830,16 @@ class Rules(unittest.TestCase):
         # no way stops by name.
         tri = lambda pts: (0, [0, 1, 2], (pts,))
         rise = [tri([(0, 0, 0), (100, 0, 0), (0, 300, 100)]), tri([(100, 0, 0), (100, 300, 100), (0, 300, 100)])]
-        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (0, 300), (0, 100))), 2)
+        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (0, 300), (0, 100)), "up"), 2)
         sink = [tri([(0, -590, 0), (100, -590, 0), (0, 55, 100)]), tri([(100, -590, 0), (100, 55, 100), (0, 55, 100)])]
-        self.assertEqual(R.stairs_entry(None, sink, ((0, 100), (-590, 55), (0, 100))), 0)
+        self.assertEqual(R.stairs_entry(None, sink, ((0, 100), (-590, 55), (0, 100)), "down"), 0)
         with self.assertRaises(ValueError):
-            R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)))
+            R.stairs_entry(None, rise, ((0, 100), (-100, 100), (0, 100)), None)
+        # The way is the whole part's, never the made piece's own reading: PewterCity_Museum_1F's stairs_03 spans -213.4 to 294.0 whole (a way up) but -213.4 to 70.0 as
+        # made (wall panel left out), which read alone is a way down. Given its whole part's way "up" the turn is the way up's, whatever the made extent says.
+        self.assertEqual(R.flight_way(ext(-213.4, 294.0)), "up")
+        self.assertEqual(R.flight_way(ext(-213.4, 70.0)), "down")
+        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (-213.4, 70.0), (0, 100)), "up"), 2)
 
     def test_look_route11_gate_2f_its_own_stairs_is_the_way_down_and_no_hand_row_forces_the_ships_flight(self):
         """look-route11-gate-2f-stray-panel-and-bin: Route11_EastEntrance_2F's way down was a hand row (RC-28) forcing the ship's B1F flight
