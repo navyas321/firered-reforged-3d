@@ -66,7 +66,14 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| landed(w, "five_island"),
         acts: &[Act::Go("six_island_harbor", None), Act::Ferry("six_island_harbor", "Sailor", "Five Island")],
     },
-    Beat { name: "The Rocket Warehouse of Five Island", reached: |w| w.s.game.map == "rocket_warehouse", acts: &[Act::Go("five_isle_meadow", None), Act::Talk("five_isle_meadow", "Rocket1"), Act::Go("rocket_warehouse", None)] },
+    // FiveIsland_Meadow scripts.inc 9-27: the warehouse's door (the sign at (12, 21), map.json bg_events) opens when read with
+    // FLAG_LEARNED_YES_NAH_CHANSEY set (P04's makes), and only then is its warp a way in (setmetatile ..._RocketWarehouseDoor_Unlocked). On
+    // 98d44e0538 P05.2 found no way into it, cut a tree that shut nothing and stood (BUG-4ad0d9d7).
+    Beat {
+        name: "The Rocket Warehouse of Five Island",
+        reached: |w| w.s.game.map == "rocket_warehouse",
+        acts: &[Act::Go("five_isle_meadow", None), Act::Talk("five_isle_meadow", "Rocket1"), Act::Read("five_isle_meadow", "WarehouseDoor"), Act::Go("rocket_warehouse", None)],
+    },
     Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar, Act::Talk("rocket_warehouse", "Gideon")] },
     // ---- P06: the Water Labyrinth's man gives the EGG. The labyrinth is a sea route, so the way to the man sails (on foot P06 found no way from
     // the Rocket Warehouse on 0.20.2, BUG-f0f40519; route.rs, the_water_labyrinth_s_man_is_reached_by_water_and_left_by_water).
@@ -100,5 +107,19 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), BEATS.len());
+    }
+
+    /// P05 reads the Rocket Warehouse's door before it goes in: the door is a sign of the meadow (FiveIsland_Meadow map.json bg_events, the
+    /// world's own) and the way in is shut until it is read (BUG-4ad0d9d7).
+    #[test]
+    fn the_warehouse_door_is_read_before_the_warehouse_is_gone_into() {
+        let beat = BEATS.iter().find(|b| b.name == "The Rocket Warehouse of Five Island").expect("the P05 beat");
+        let at = |want: &dyn Fn(&Act) -> bool| beat.acts.iter().position(want);
+        let read = at(&|a| matches!(a, Act::Read("five_isle_meadow", "WarehouseDoor"))).expect("the door is read");
+        let go = at(&|a| matches!(a, Act::Go("rocket_warehouse", None))).expect("the warehouse is gone into");
+        assert!(read < go);
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let door = world.map("five_isle_meadow").signs.iter().find(|g| g.script.ends_with("WarehouseDoor")).expect("the door's sign");
+        assert_eq!(door.at, firered_native_prototype::Cell(12, 21));
     }
 }
