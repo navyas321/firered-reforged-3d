@@ -1218,11 +1218,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 f = poly['faces']
                 for t in range(0, len(f) - 2, 3):
                     a, b2, c = f[t], f[t + 1], f[t + 2]
-                    if a in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened:
+                    if a in gone or (pi, t) in flagged or (pi, t) in cuts or (pi, t) in opened or (pi, t) in whole_at:      # a tree, hedge or boulder is never cut
                         continue
                     corners = ((cols[0][a][0], cols[0][a][2]), (cols[0][b2][0], cols[0][b2][2]), (cols[0][c][0], cols[0][c][2]))
-                    if drop is not None and drop(name, ((corners[0][0] + corners[1][0] + corners[2][0]) / 3, (corners[0][1] + corners[1][1] + corners[2][1]) / 3,
-                                                       max(cols[0][a][1], cols[0][b2][1], cols[0][c][1]), corners)):
+                    if drop is not None and drop(name, tri_info(cols, (a, b2, c), None)):      # what `drop` is told everywhere else (tri_info)
                         continue
                     pieces = cut(name, corners)
                     if pieces is None:

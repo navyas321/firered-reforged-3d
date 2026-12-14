@@ -208,3 +208,20 @@ def test_a_fills_cards_move_by_the_ground_change_at_their_foot_and_are_not_set_o
                 'each card moves, whole, by the ground change at its foot against the placement'
             seen += want != 0.0
     assert seen == 1, 'the first card is the placement itself (no move), the second is moved by the rising ground'
+
+
+@needs_romfs
+def test_a_convert_with_a_cut_a_stand_and_a_drop_that_reads_the_foot_asks_no_standing_triangle_and_tells_drop_what_it_tells_everywhere():
+    imp, rec, root, work, res, grid, holes = route2('area02', 'road002_1_00')
+    tx, tz, s = root
+    asked, told = [], []
+
+    def drop(name, info):
+        told.append(len(info))
+        return info[4] is not None and False      # reads the foot slot: a 4-item tuple would stop here with an IndexError
+    cut = lambda name, corners: asked.append(name)      # cuts nothing (None), notes what it was asked
+    authored = lambda x, z: (lambda a: None if a is None else a / s)(imp.authored_ground(res, grid, holes, x * s + tx, z * s + tz))
+    gf2glb.convert(rec['tmp'], rec['texdir'], os.path.join(work, 'cut.glb'), root=root, lift=lambda x, z: 0.0, stand=lambda x, z: 25.0 + 0.01 * z,
+                   authored=authored, drop=drop, cut=cut)
+    assert asked and all(scenery_kinds.standing_piece(n) is None for n in asked), 'a face of a tree, hedge or boulder is never asked to be cut'
+    assert set(told) == {5}, 'drop is told (x, z, top y, corners, foot) for every face, the cut\'s too'
