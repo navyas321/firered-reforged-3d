@@ -3827,7 +3827,12 @@ mod tests {
             let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().expect("the battle screen's Modern numbers load") } else { firered_native_prototype::battle::Data::source() };
             firered_native_prototype::engine::set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
-            for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE") {
+            // Left out: MOVE_UNAVAILABLE (a marker, no move); an added move under FireRed's rules (added_moves: Modern's tables alone hold it,
+            // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (engine.rs ADDED_NOT_ON_ENGINE:
+            // it plays as "But it failed!" and is in neither battle table).
+            let not_on_engine = ["MOVE_ALLY_SWITCH", "MOVE_GASTRO_ACID", "MOVE_PSYCHO_SHIFT"];
+            for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE" && k.as_str() != firered_native_prototype::engine::MOVE_UNAVAILABLE
+                && !(firered_native_prototype::added_moves::is_added(k) && (!modern || not_on_engine.contains(&k.as_str())))) {
                 let core = s.data.moves.get(id).map(|m| m.pp);
                 let screen = screen_data.move_data(name).map(|m| m.pp);
                 let eng = firered_native_prototype::engine::move_of(engine, name).ok().map(|m| m.pp);

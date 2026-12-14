@@ -1106,7 +1106,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
         let back = if had { std::fs::rename(&old, to).err() } else { None };
         return Err(match back {
             None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
-            Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be put back ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
+            Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be restored ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
         });
     }
     // The new files are in place: the import worked. The old copy is deleted last and only when there was one (a first install has none to
@@ -1765,7 +1765,7 @@ mod tests {
         put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
         let err = super::replace_dir_with(&from, &to, None, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
         assert!(err.contains("locked"), "{err}");
-        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were put back");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were restored");
     }
 
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
