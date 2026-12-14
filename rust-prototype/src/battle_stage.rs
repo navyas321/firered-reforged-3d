@@ -2366,7 +2366,19 @@ pub(super) fn backdrop(
     // The camera's own vertical field of view, read each frame, and the window's shape: the trainer shots (`camera`) write a fresh projection
     // every frame whose `aspect_ratio` is bevy's default 1.0 until bevy's own camera system sets it later in the frame, so the projection's
     // aspect is never read here (it made the panel square: 9/16 of the width at 16:9).
-    let Projection::Perspective(projection) = camera.1 else { panic!("the stage camera is not a perspective camera: the versus panel cannot be sized from its field of view") };
+    // Outside a battle the camera is the field's, and that is an orthographic one with CAMERA WITH THE MOUSE OR STICK off (the fixed camera
+    // above): the panel is hidden then and needs no size. Only the versus shot itself must have a field of view to size the panel from.
+    let Projection::Perspective(projection) = camera.1 else {
+        if versus {
+            panic!("the stage camera is not a perspective camera: the versus panel cannot be sized from its field of view");
+        }
+        for (_, mut visibility, _) in &mut lines {
+            if *visibility != Visibility::Hidden {
+                *visibility = Visibility::Hidden;
+            }
+        }
+        return;
+    };
     let (fov, aspect) = (projection.fov, window.width() / window.height());
     for (material, mut visibility, mut at) in &mut lines {
         let want = if versus { Visibility::Inherited } else { Visibility::Hidden };
@@ -2662,6 +2674,26 @@ mod tests {
             )
             .expect("the system runs");
         assert_eq!(asked, [false, false, false, true, false], "shoes, body and root of a person are not scene parts; a wall's part is; a bare mesh is not");
+    }
+
+    /// With CAMERA WITH THE MOUSE OR STICK off the field's camera is an orthographic one: outside a battle the versus panel stays hidden and
+    /// asks nothing of it (it panicked on every frame there since 12-10, so turning that OPTION off ended the game; the controller smoke C15 did).
+    #[test]
+    fn the_versus_panel_outside_a_battle_lets_the_field_camera_be_orthographic() {
+        let mut world = bevy::ecs::world::World::new();
+        world.insert_resource(battle_screen::Screen::new(false));
+        world.init_resource::<super::super::battle_director::Director>();
+        world.init_resource::<Time<Real>>();
+        world.init_resource::<Assets<Mesh>>();
+        world.init_resource::<Assets<super::super::versus_backdrop::VersusMaterial>>();
+        world.spawn((Window::default(), bevy::window::PrimaryWindow));
+        world.spawn((SceneCamera, Projection::Orthographic(OrthographicProjection::default_3d())));
+        // The first frame makes the panel, the next ones read the camera.
+        for _ in 0..3 {
+            world.run_system_once(backdrop).expect("the system runs");
+        }
+        let shown: Vec<Visibility> = world.query_filtered::<&Visibility, With<SpeedLines>>().iter(&world).copied().collect();
+        assert_eq!(shown, [Visibility::Hidden], "one panel, hidden outside a battle");
     }
 
     /// A ball clip begins and ends with the director's beat for it, whatever its own length: a Brilliant Diamond clip of 0.6667 s over

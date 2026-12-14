@@ -1018,6 +1018,9 @@ pub(super) fn drive(
     stills: Query<(), With<crate::flat_check::PendingShot>>,
 ) {
     let Some(path) = sm.result.clone() else { return };
+    // The walker's own time (its searches for a way, the states it saves, the result it writes): the watcher's slow frames are not the game's
+    // when this explains them (story_watch.rs).
+    let _own = super::story_watch::WalkerTime::start();
     let sm = &mut *sm;
     // The frame bounds count the game's own frames: a frame with files or people still loading is not one (smoke_clock.rs, D-946).
     if !sm.clock.counts(loading.pending(), "scene files and people") {

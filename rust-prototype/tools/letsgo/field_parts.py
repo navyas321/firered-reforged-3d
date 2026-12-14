@@ -11,6 +11,8 @@ memory (par.MemoryGate): the first part runs alone until one map of it is made; 
 less what the running parts may still take, holds the most a part process has held so far (each part process says its own peak as
 each of its maps is made: "field memory: <map> <bytes> bytes at most"). The finished part's files are moved into the
 output folder and its entries put into scenery.json in the parts' own order, so the files are the files of one process.
+Which keys of those two files a map's import reads is pinned in import_letsgo_field.py (HEIGHT_READS, edge_band); an update asks, as each
+reader's turn comes, whether that changed (run_parts' `keep`, import_letsgo_field.Cascade).
 """
 import json
 import os
@@ -122,14 +124,24 @@ def read_json(path):
         return json.load(f)
 
 
-def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=()):
+def kept_line(maps, why, n, total):
+    """The progress line of a part an update keeps as the folder holds it (`run_parts`' `keep`): counted like a map begun, so Setup's count
+    still runs to its end ("field: <map> kept, <why> (n of N)")."""
+    return 'field: %s kept, %s (%d of %d)' % (' '.join(maps), why, n, total)
+
+
+def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, released=(), keep=None):
     """Makes every part and puts the result into `out` (which holds what the released importer made: the maps `released`, which a part may
     be beside). `launch(index, part, part_out, part_work, base)` starts the process of a part and returns a subprocess.Popen whose output
     (stdout and stderr in one) is read here; the lines "field: <map> (n of N)" it prints are numbered here by the maps begun so far, in
     whichever part. `workers` (default par.workers) is the most parts run at once; par.MemoryGate decides each start within it, from the
     most a part process has held as each of its maps ends (its "field memory:" line, said by the process itself). A process that fails stops
     the run: the others are ended and the error raised. Returns nothing; scenery.json in `out` then holds the released maps' entries and
-    each part's, in the parts' order."""
+    each part's, in the parts' order.
+    `keep(part, made)` (an update that names some maps: import_letsgo_field.Cascade.keep) is asked once for each part, as soon as every part
+    it waits for is done and before it starts; `made` is the maps of the parts made and done in this run. None: the part is made. Else it is
+    why the part is not made: it counts as done at once, its maps' files stay as `out` holds them, and `kept_line` is said. Unset, every
+    part is made, as before."""
     deps = dependencies(parts, neighbours)
     where = {m: i for i, part in enumerate(parts) for m in part}
     total = sum(len(p) for p in parts)
@@ -140,6 +152,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     base_entries = read_json(manifest_path) if os.path.exists(manifest_path) else {}
     entries = {}                    # map -> its manifest entry, from the parts done
     done, running, pending = set(), {}, list(range(len(parts)))
+    made_maps, asked = set(), set()     # the maps of the parts made and done; the parts `keep` was asked about
     lock = threading.Lock()
     begun = [0]
     map_times = []                  # (map, seconds, peak bytes, models) from each map's "field time:" line, for the table of the slowest
@@ -217,6 +230,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 entries[m] = made[m]
         shutil.rmtree(os.path.join(work, 'part%d' % j), ignore_errors=True)
         done.add(j)
+        made_maps.update(parts[j])
         ran[j] = clock() - began[j]
         say('field timing: part %d (%s) ran %.0f s' % (j, ' '.join(parts[j]), ran[j]))
 
@@ -242,10 +256,22 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         while pending or running:
             look()
             for j in list(pending):
-                if len(running) >= capacity:
-                    break
                 if not deps[j] <= done:
                     continue
+                if keep is not None and j not in asked:
+                    # Asked once, when every part it reads of is done (a part it does not wait for is later and never read): what decides
+                    # is in files that no longer change. A part kept is done at once, so a later part that waits only for it is asked in this pass.
+                    asked.add(j)
+                    why = keep(parts[j], set(made_maps))
+                    if why is not None:
+                        pending.remove(j)
+                        done.add(j)
+                        with lock:
+                            begun[0] += len(parts[j])
+                            say(kept_line(parts[j], why, begun[0], total))
+                        continue
+                if len(running) >= capacity:
+                    break
                 with lock:
                     room = gate.may_start(len(running), [r[5] for r in running.values()])
                 if not room:

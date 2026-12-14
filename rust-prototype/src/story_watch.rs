@@ -10,7 +10,14 @@
 //!   `flag-not-set` (the leg's end beat is reached and a proof of playtest-route.json is not in the game's state: story_route.rs), and
 //!   `beat-timeout` (story_smoke.rs's own guard, the last one). With the record: the picture (`story-stopped.png`) and the state the game
 //!   stood in (`story-fault-state.json`, when the game could save one). The run then ends.
-//! - `story-spikes.json`: a frame over 500 ms outside the two seconds after a map change is only noted (the worst per map); the run plays on.
+//! - `story-spikes.json`: a frame in which the GAME's own work took over 500 ms (the worst per map), outside the two seconds after a map
+//!   change; the run plays on and the runner files each row. The game's own work is its slowest timed system in the frame
+//!   (`title_gate::system_time`), no more than the process's CPU time in it: a frame's wall time also holds the PC's load (other games, an
+//!   import, paging) and the walker's own work, and the same map measured 10 to 100 times apart between runs with no game system slow
+//!   (T1 of reports/bug-triage-2026-12-14.md). Real hitches are judged by C13, the paired stutter check, not here.
+//! - `story-slow-frames.json`: every other frame over 500 ms (the worst per map), with why it is not the game's: the start (LOAD GAME or
+//!   NEW GAME until the scenery reports loaded), a picture of the walker's being taken and written, the walker's own work (a state saved,
+//!   a search of the world for a way: `story_smoke::drive`'s own time), or the game's own work in it under the bar. Never filed.
 //!
 //! Faults found by the game itself only; a game that ended with no result at all, or was killed, is the runner's to record (`game-died`).
 use super::story_route::{self, Facts};
@@ -20,6 +27,7 @@ use bevy::prelude::*;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -29,9 +37,14 @@ pub(super) const STUCK_FRAMES: u32 = 7200;
 const CIRCLE_FRAMES: u32 = 36_000;
 /// A battle past this many turns never ends by itself.
 pub(super) const ENDLESS_TURNS: u32 = 150;
-/// A frame longer than this, outside `SPIKE_GRACE` after a map change, is a spike.
+/// A frame longer than this, outside `SPIKE_GRACE` after a map change, is slow; one in which the game's own work was longer is a spike.
 const SPIKE: Duration = Duration::from_millis(500);
 const SPIKE_GRACE: Duration = Duration::from_secs(2);
+/// The frame the walker asks for LOAD GAME (or NEW GAME) on (story_smoke::drive).
+const START_FRAME: u32 = 30;
+/// Frames after the last one with a picture in flight that are still the picture's: Bevy writes a capture in the `Update` after its
+/// screenshot entity is gone (bevy_render 0.17.3 screenshot.rs: `trigger_screenshots` in Update, `clear_screenshots` in First).
+const PICTURE_TAIL: u8 = 2;
 const PROGRESS_EVERY: Duration = Duration::from_secs(2);
 const LOG_TAIL: usize = 40;
 
@@ -39,7 +52,41 @@ const PROGRESS: &str = "story-progress.json";
 const FAULT: &str = "story-fault.json";
 const FAULT_STATE: &str = "story-fault-state.json";
 const SPIKES: &str = "story-spikes.json";
+const SLOW_FRAMES: &str = "story-slow-frames.json";
 const PICTURE: &str = "story-stopped.png";
+
+/// The walker's own wall time since the watcher last took it, in microseconds (`WalkerTime`, around `story_smoke::drive`).
+static WALKER_US: AtomicU64 = AtomicU64::new(0);
+/// The slowest timed game system since the watcher last took it (`note_system`, from `title_gate::system_time`).
+static SLOWEST: Mutex<Option<(&'static str, f32)>> = Mutex::new(None);
+
+/// Times the walker's own work (story_smoke::drive: its searches of the world for a way, the states it saves, the result it writes): held
+/// for the whole of the walker's system, it adds the time when it drops.
+pub(super) struct WalkerTime(Instant);
+impl WalkerTime {
+    pub(super) fn start() -> Self {
+        WalkerTime(Instant::now())
+    }
+}
+impl Drop for WalkerTime {
+    fn drop(&mut self) {
+        WALKER_US.fetch_add(self.0.elapsed().as_micros() as u64, Ordering::Relaxed);
+    }
+}
+
+/// The slower of two timed systems.
+fn slower(kept: Option<(&'static str, f32)>, name: &'static str, ms: f32) -> Option<(&'static str, f32)> {
+    match kept {
+        Some((_, worst)) if worst >= ms => kept,
+        _ => Some((name, ms)),
+    }
+}
+
+/// A timed game system ran for `ms` (every `presentation::Slow` and `letsgo_material::Timed` guard, through `title_gate::system_time`).
+pub(super) fn note_system(name: &'static str, ms: f32) {
+    let mut kept = SLOWEST.lock().unwrap_or_else(|e| e.into_inner());
+    *kept = slower(*kept, name, ms);
+}
 
 /// What the panic hook needs: the run's folder, and the progress last written (the place the game stood in).
 static HOOK_DIR: OnceLock<PathBuf> = OnceLock::new();
@@ -152,7 +199,13 @@ pub(super) struct StoryWatch {
     spans: Vec<(String, usize, usize)>,
     last_progress: Option<Instant>,
     reached_seen: usize,
-    last_frame: Option<Instant>,
+    /// When the watcher's own work on the frame before ended, and the machine's CPU counts then: the next frame is measured from there.
+    last_end: Option<Instant>,
+    last_cost: Option<super::looks_smoke::Cost>,
+    /// Frames still a picture's after the last one with a picture in flight (`picture_frame`).
+    picture_tail: u8,
+    /// The start: until LOAD GAME (or NEW GAME) is asked for and its place reports its scenery loaded (`start_is_over`).
+    starting: bool,
     map: String,
     map_since: Instant,
     print: Option<Print>,
@@ -160,8 +213,9 @@ pub(super) struct StoryWatch {
     /// The act and beat the circling check last saw, and the frames since either changed or a battle or a timed scene was on.
     circle_key: Option<(usize, usize)>,
     circle_frames: u32,
-    /// The worst frame per map: milliseconds and the frame it was.
-    spikes: HashMap<String, (u128, u32, (i32, i32), Option<String>)>,
+    /// The worst spike per map (by the game's own work in it) and the worst other slow frame per map (by its wall time): the measure and the row.
+    spikes: HashMap<String, (f32, serde_json::Value)>,
+    slow: HashMap<String, (f32, serde_json::Value)>,
 }
 
 impl StoryWatch {
@@ -169,7 +223,7 @@ impl StoryWatch {
         let mut spans = Vec::new();
         if enabled {
             // An old run's files must never pass for this one's.
-            for f in [PROGRESS, FAULT, FAULT_STATE, SPIKES, PICTURE] {
+            for f in [PROGRESS, FAULT, FAULT_STATE, SPIKES, SLOW_FRAMES, PICTURE] {
                 let _ = std::fs::remove_file(dir.join(f));
             }
             let chain = story_smoke::chain();
@@ -180,7 +234,24 @@ impl StoryWatch {
                 Err(e) => eprintln!("[story-watch] the route does not fit the chain: {e}"),
             }
         }
-        Self { dir: enabled.then_some(dir), spans, last_progress: None, reached_seen: 0, last_frame: None, map: String::new(), map_since: Instant::now(), print: None, print_frames: 0, circle_key: None, circle_frames: 0, spikes: HashMap::new() }
+        Self {
+            dir: enabled.then_some(dir),
+            spans,
+            last_progress: None,
+            reached_seen: 0,
+            last_end: None,
+            last_cost: None,
+            picture_tail: 0,
+            starting: true,
+            map: String::new(),
+            map_since: Instant::now(),
+            print: None,
+            print_frames: 0,
+            circle_key: None,
+            circle_frames: 0,
+            spikes: HashMap::new(),
+            slow: HashMap::new(),
+        }
     }
 
     fn leg_at(&self, chain_index: Option<usize>) -> Option<String> {
@@ -205,6 +276,97 @@ impl Facts for Live<'_> {
     }
 }
 
+/// A frame over `SPIKE`, outside the grace after a map change, as the watcher saw it.
+#[derive(Clone, Copy, Debug)]
+struct SlowFrame {
+    /// Its wall time, from the end of the watcher's own work on the frame before (the watcher's files are not the game's work).
+    wall_ms: f32,
+    /// The walker's own time in it (`WalkerTime`).
+    walker_ms: f32,
+    /// A picture of the walker's was asked for, taken or written in it (`picture_frame`).
+    pictures: bool,
+    /// The start was not over (`start_is_over`).
+    starting: bool,
+    /// The slowest timed game system in it.
+    slowest: Option<(&'static str, f32)>,
+    /// The process's CPU time in it, every thread, when Windows gave it.
+    cpu_ms: Option<f32>,
+}
+
+/// The game's own work in a frame: its slowest timed system, and no more than the process's CPU time in the frame (a system that waited
+/// for the PC, the disk or memory paged out ran longer than it worked). With no CPU numbers, the system's time.
+fn own_work(slowest: Option<(&'static str, f32)>, cpu_ms: Option<f32>) -> f32 {
+    let system = slowest.map_or(0., |(_, ms)| ms);
+    cpu_ms.map_or(system, |cpu| system.min(cpu))
+}
+
+/// A slow frame is a spike (Ok: the game's own work in it, ms) only when that work is over `SPIKE`. Not the game's (Err: why): the start;
+/// a picture of the walker's; a frame the walker's own work made slow (the rest of it is not over the bar); the game's own work under the bar
+/// (the PC's load, or work no timed system did: C13's to judge, never the walker's).
+fn verdict(f: &SlowFrame) -> Result<f32, String> {
+    let bar = SPIKE.as_secs_f32() * 1000.;
+    if f.starting {
+        return Err("the start: LOAD GAME (or NEW GAME) until its place reports the scenery loaded".into());
+    }
+    if f.pictures {
+        return Err("a picture of the walker's was being asked for, taken or written".into());
+    }
+    if f.wall_ms - f.walker_ms <= bar {
+        return Err(format!("the walker's own work (a search for a way, a state saved) took {:.0} ms of it", f.walker_ms));
+    }
+    let own = own_work(f.slowest, f.cpu_ms);
+    if own > bar { Ok(own) } else { Err(format!("the game's own work in it was {own:.0} ms (its slowest timed system, no more than the process's CPU)")) }
+}
+
+/// The start is over once the walker has asked for LOAD GAME (or NEW GAME, frame `START_FRAME`; `input` does it that same frame) and the
+/// place it brought reports its scenery loaded, or nothing of it waits (a scene file that failed is a fault of its own, never a wait).
+/// `scenery` is the game's own signal (scenery_loaded.rs) as (its map, nothing waits); None where the game has none.
+fn start_is_over(frames: u32, scenery: Option<(&str, bool)>, map: &str) -> bool {
+    frames > START_FRAME && scenery.is_none_or(|(m, nothing_waits)| m == map && nothing_waits)
+}
+
+/// Whether this frame is a picture's (one is in flight now, or was within `PICTURE_TAIL` frames), and the tail left after it.
+fn picture_frame(in_flight: bool, tail: u8) -> (bool, u8) {
+    if in_flight { (true, PICTURE_TAIL) } else { (tail > 0, tail.saturating_sub(1)) }
+}
+
+/// A slow frame's row: where and when, its wall time, the game's own work in it (a spike's `own_ms`) or why it is not the game's (`why`),
+/// and the numbers that decide it: the slowest timed game system, the process's CPU time, the PC's busy share, the walker's own time, and the
+/// machine (the game's graphics memory and the game instances running: gpu_watch::memory_line).
+fn slow_row(map: &str, frame: u32, cell: (i32, i32), beat: Option<&str>, f: &SlowFrame, busy: Option<f32>, verdict: &Result<f32, String>) -> serde_json::Value {
+    let whole = |v: Option<f32>| v.map(|v| v.round() as u64);
+    serde_json::json!({
+        "map": map,
+        "ms": f.wall_ms.round() as u64,
+        "frame": frame,
+        "cell": [cell.0, cell.1],
+        "beat": beat,
+        "own_ms": whole(verdict.as_ref().ok().copied()),
+        "why": verdict.as_ref().err(),
+        "slowest": f.slowest.map(|(name, _)| name),
+        "slowest_ms": whole(f.slowest.map(|(_, ms)| ms)),
+        "cpu_ms": whole(f.cpu_ms),
+        "busy_pct": whole(busy),
+        "walker_ms": f.walker_ms.round() as u64,
+        "machine": super::gpu_watch::memory_line(),
+    })
+}
+
+/// Keeps a map's worst row by `measure`; true when this one is kept (its file is then written again).
+fn keep_worst(rows: &mut HashMap<String, (f32, serde_json::Value)>, map: &str, measure: f32, row: impl FnOnce() -> serde_json::Value) -> bool {
+    if rows.get(map).is_some_and(|(worst, _)| *worst >= measure) {
+        return false;
+    }
+    rows.insert(map.to_string(), (measure, row()));
+    true
+}
+
+fn write_rows(path: &Path, rows: &HashMap<String, (f32, serde_json::Value)>) {
+    let mut list: Vec<&serde_json::Value> = rows.values().map(|(_, r)| r).collect();
+    list.sort_by_key(|r| r["map"].as_str().unwrap_or("").to_string());
+    write_whole(path, &serde_json::to_string_pretty(&list).unwrap_or_default());
+}
+
 /// Every frame, after the story smoke has played it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn watch(
@@ -217,6 +379,7 @@ pub(super) fn watch(
     battle: Res<battle_screen::Screen>,
     evolution: Res<evolution_screen::Evolution>,
     hall: Res<hall_of_fame_screen::HallOfFameScreen>,
+    (shots, scenery): (Query<(), Or<(With<crate::flat_check::PendingShot>, With<Screenshot>)>>, Option<Res<super::scenery_loaded::SceneryLoaded>>),
 ) {
     let Some(dir) = w.dir.clone() else { return };
     let now = Instant::now();
@@ -226,22 +389,39 @@ pub(super) fn watch(
     let label = field.script_label.clone();
     let chain_index = sm.chain_index();
 
-    // A frame over 500 ms outside the two seconds after a map change: noted, the worst per map, the run plays on.
+    // A frame over 500 ms outside the two seconds after a map change: a spike when the game's own work in it was over 500 ms (story-spikes.json,
+    // filed by the runner), else noted with why it is not the game's (story-slow-frames.json); the worst per map; the run plays on. The walker's
+    // own time and the slowest timed game system are taken on every frame, so each counts in its own frame only.
+    let walker_ms = WALKER_US.swap(0, Ordering::Relaxed) as f32 / 1000.;
+    let slowest = SLOWEST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let (pictures, tail) = picture_frame(!shots.is_empty(), w.picture_tail);
+    w.picture_tail = tail;
+    if w.starting && start_is_over(sm.frames(), scenery.as_deref().map(|l| (l.map.as_str(), l.waiting.is_empty())), &map) {
+        w.starting = false;
+    }
     if map != w.map {
         w.map = map.clone();
         w.map_since = now;
     }
-    if let Some(before) = w.last_frame.replace(now) {
+    if let Some(before) = w.last_end {
         let took = now.duration_since(before);
         // The start-up's loading frames (before frame 30) are not the map's.
-        if took > SPIKE && now.duration_since(w.map_since) > SPIKE_GRACE && sm.frames() >= 30 {
-            let ms = took.as_millis();
-            let frame = sm.frames();
-            if w.spikes.get(&map).is_none_or(|(worst, ..)| ms > *worst) {
-                w.spikes.insert(map.clone(), (ms, frame, cell, sm.beat_name().map(str::to_string)));
-                let mut rows: Vec<_> = w.spikes.iter().map(|(m, (ms, f, c, b))| serde_json::json!({ "map": m, "ms": *ms as u64, "frame": f, "cell": [c.0, c.1], "beat": b })).collect();
-                rows.sort_by_key(|r| r["map"].as_str().unwrap_or("").to_string());
-                write_whole(&dir.join(SPIKES), &serde_json::to_string_pretty(&rows).unwrap_or_default());
+        if took > SPIKE && now.duration_since(w.map_since) > SPIKE_GRACE && sm.frames() >= START_FRAME {
+            let (cpu_ms, busy) = match (w.last_cost, super::looks_smoke::read_cost()) {
+                (Some(a), Some(b)) => {
+                    let (cpu, busy) = super::looks_smoke::cost_between(a, b);
+                    (Some(cpu), busy)
+                }
+                _ => (None, None),
+            };
+            let f = SlowFrame { wall_ms: took.as_secs_f32() * 1000., walker_ms, pictures, starting: w.starting, slowest, cpu_ms };
+            let (frame, beat) = (sm.frames(), sm.beat_name());
+            let found = verdict(&f);
+            let row = || slow_row(&map, frame, cell, beat, &f, busy, &found);
+            match found {
+                Ok(own) if keep_worst(&mut w.spikes, &map, own, row) => write_rows(&dir.join(SPIKES), &w.spikes),
+                Err(_) if keep_worst(&mut w.slow, &map, f.wall_ms, row) => write_rows(&dir.join(SLOW_FRAMES), &w.slow),
+                _ => {}
             }
         }
     }
@@ -424,6 +604,9 @@ pub(super) fn watch(
         }
         eprintln!("[story-watch] FAULT {kind}: {text}");
     }
+    // The next frame is measured from here, with the machine's CPU counts read now: the watcher's own work (its files, a record) is not the game's.
+    w.last_end = Some(Instant::now());
+    w.last_cost = super::looks_smoke::read_cost();
 }
 
 #[cfg(test)]
@@ -441,5 +624,94 @@ mod tests {
         assert_eq!((tail.len(), tail[0].as_str(), tail[39].as_str()), (40, Some("line 60"), Some("line 99")));
         assert_eq!(r["commit"].as_str(), Some(crate::smoke_report::COMMIT));
         assert!(r["state_at"].is_string() && r["picture"].is_string());
+    }
+
+    fn slow(wall_ms: f32, slowest: Option<(&'static str, f32)>, cpu_ms: Option<f32>) -> SlowFrame {
+        SlowFrame { wall_ms, walker_ms: 0., pictures: false, starting: false, slowest, cpu_ms }
+    }
+
+    /// T1 (reports/bug-triage-2026-12-14.md): a slow frame is filed only for the game's own work in it, its slowest timed system no more
+    /// than the process's CPU, over 500 ms. The frames of the queue's spike records were the PC's (16.5 s with no system over 400 ms), the
+    /// walker's (a beat's state saved, a search for a way), a picture's, or the start's (frames 30 to 171 after LOAD GAME).
+    #[test]
+    fn a_slow_frame_is_a_spike_only_for_the_games_own_work_in_it() {
+        // The PC's: BUG-ae4e58aa's 16,553 ms frame with no game system slow.
+        assert!(verdict(&slow(16_553., Some(("rebuild", 12.)), Some(94.))).is_err_and(|why| why.contains("the game's own work in it was 12 ms")));
+        // No timed system ran in it at all, whatever the CPU: never the walker's to judge (C13's).
+        assert!(verdict(&slow(3_000., None, Some(2_900.))).is_err());
+        // K05.5's letsgo_swap of 4,502 ms in a battle, worked through: a spike, the game's own work no more than the CPU it had.
+        assert_eq!(verdict(&slow(4_600., Some(("letsgo_swap", 4_502.)), Some(4_480.))), Ok(4_480.));
+        // The same system waiting for the PC (memory paged out, the disk, other games): its 4.5 s held 140 ms of work.
+        assert!(verdict(&slow(4_600., Some(("letsgo_swap", 4_502.)), Some(140.))).is_err_and(|why| why.contains("140 ms")));
+        // No CPU numbers (not Windows): the system's own time.
+        assert_eq!(verdict(&slow(1_000., Some(("build_ahead_scenery", 900.)), None)), Ok(900.));
+        // The bar itself is not over it.
+        assert!(verdict(&slow(900., Some(("rebuild", 500.)), Some(600.))).is_err());
+        // The walker's own work: a state saved and a search for a way made this frame slow; the rest of it is under the bar.
+        let walker = SlowFrame { walker_ms: 2_700., ..slow(3_100., Some(("rebuild", 2.)), Some(2_650.)) };
+        assert!(verdict(&walker).is_err_and(|why| why.contains("the walker's own work") && why.contains("2700 ms")));
+        // ... but a frame the walker does not explain is judged on the game's own work in it.
+        let beside = SlowFrame { walker_ms: 300., ..slow(3_000., Some(("build_ahead_scenery", 1_429.)), Some(1_700.)) };
+        assert_eq!(verdict(&beside), Ok(1_429.));
+        // A picture of the walker's in flight, and the start, are never spikes, whatever the game did.
+        assert!(verdict(&SlowFrame { pictures: true, ..slow(5_000., Some(("rebuild", 4_000.)), Some(4_000.)) }).is_err_and(|why| why.contains("picture")));
+        assert!(verdict(&SlowFrame { starting: true, ..slow(5_000., Some(("rebuild", 4_000.)), Some(4_000.)) }).is_err_and(|why| why.contains("LOAD GAME")));
+    }
+
+    /// The slowest timed system of a frame is the longest one noted since the watcher last took it.
+    #[test]
+    fn the_slowest_system_is_the_longest_noted() {
+        let mut kept = None;
+        for (name, ms) in [("keep_scenes", 4.), ("rebuild", 310.), ("letsgo_images", 12.), ("letsgo_swap", 310.)] {
+            kept = slower(kept, name, ms);
+        }
+        assert_eq!(kept, Some(("rebuild", 310.)), "the first of two equal times stays");
+        assert_eq!(slower(kept, "build_ahead_scenery", 1_429.), Some(("build_ahead_scenery", 1_429.)));
+    }
+
+    /// The start lasts from the run's first frame through LOAD GAME (frame 30) until the place it brought reports its scenery loaded: a load
+    /// that holds the frame count still keeps it on, and the title's scenery (before the load) or another map's does not end it.
+    #[test]
+    fn the_start_is_over_only_once_the_loaded_place_reports_its_scenery() {
+        assert!(!start_is_over(29, Some(("pallet_town", true)), "pallet_town"), "the title's scenery, before LOAD GAME");
+        assert!(!start_is_over(START_FRAME, Some(("pallet_town", true)), "pallet_town"), "the frame LOAD GAME is asked for");
+        assert!(!start_is_over(40, Some(("pewter_gym", false)), "pewter_gym"), "the scenery still waits");
+        assert!(!start_is_over(40, Some(("pallet_town", true)), "pewter_gym"), "the verdict is another map's");
+        assert!(start_is_over(40, Some(("pewter_gym", true)), "pewter_gym"));
+        assert!(start_is_over(31, None, "pewter_gym"), "a game with no scenery signal starts at once");
+    }
+
+    /// A picture is the walker's while it is asked for or taken, and for two frames after (Bevy writes the capture in the Update after its
+    /// screenshot entity is gone).
+    #[test]
+    fn a_pictures_frames_run_until_two_after_it_is_gone() {
+        let mut tail = 0;
+        let mut seen = Vec::new();
+        for in_flight in [false, true, true, false, false, false, false] {
+            let (picture, left) = picture_frame(in_flight, tail);
+            tail = left;
+            seen.push(picture);
+        }
+        assert_eq!(seen, [false, true, true, true, true, false, false]);
+    }
+
+    /// The row the runner files a spike from (tools/playtest.ps1 Get-SpikeList) and the noted row: the place, the wall time, the game's own
+    /// work or why it is not the game's, and the numbers both are read from.
+    #[test]
+    fn a_slow_frames_row_carries_the_numbers_it_is_judged_by() {
+        let f = SlowFrame { walker_ms: 3.4, ..slow(4_600.4, Some(("letsgo_swap", 4_502.2)), Some(4_480.)) };
+        let r = slow_row("route25", 1234, (10, 7), Some("bill"), &f, Some(37.6), &verdict(&f));
+        assert_eq!((r["map"].as_str(), r["ms"].as_u64(), r["frame"].as_u64(), r["cell"][0].as_i64(), r["beat"].as_str()), (Some("route25"), Some(4600), Some(1234), Some(10), Some("bill")));
+        assert_eq!((r["own_ms"].as_u64(), r["slowest"].as_str(), r["slowest_ms"].as_u64(), r["cpu_ms"].as_u64(), r["busy_pct"].as_u64(), r["walker_ms"].as_u64()), (Some(4480), Some("letsgo_swap"), Some(4502), Some(4480), Some(38), Some(3)));
+        assert!(r["why"].is_null() && r["machine"].as_str().is_some_and(|m| m.contains("game instances running")));
+        let pc = slow(16_553., None, Some(94.));
+        let r = slow_row("route3", 9, (0, 0), None, &pc, None, &verdict(&pc));
+        assert!(r["own_ms"].is_null() && r["why"].as_str().is_some_and(|w| w.contains("0 ms")) && r["slowest"].is_null() && r["busy_pct"].is_null());
+        // The worst per map: a lighter frame on the same map keeps the row; a heavier one replaces it.
+        let mut rows = HashMap::new();
+        assert!(keep_worst(&mut rows, "route25", 900., || serde_json::json!({ "map": "route25", "n": 1 })));
+        assert!(!keep_worst(&mut rows, "route25", 600., || serde_json::json!({ "map": "route25", "n": 2 })));
+        assert!(keep_worst(&mut rows, "route25", 1_200., || serde_json::json!({ "map": "route25", "n": 3 })));
+        assert_eq!(rows["route25"].1["n"].as_u64(), Some(3));
     }
 }
