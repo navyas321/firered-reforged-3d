@@ -327,7 +327,7 @@ function Invoke-Init {
         }
         $t.rows = $rows
         # D-1033: a leg proven once stays proven. A reached leg keeps "reached", its commit and its run (the exe it was reached on). Where the route's proofs for it
-        # have changed since its run, a SEPARATE field `proof_older_than` names the change (the newest commit of the route file in this tree); where its run's route
+        # have changed since its run, a SEPARATE field `proof_older_than` names the change (the first commit after its run whose route holds other proofs for it); where its run's route
         # cannot be read, `proof_unchecked` says why. Neither changes the result: only -Rerun -Leg sets a reached leg back.
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
             $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
@@ -338,6 +338,7 @@ function Invoke-Init {
                 $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared"
                 Say "init: leg $($r.id) stays reached at $($r.commit): $why"
                 Set-Prop $r 'proof_unchecked' $why
+                Set-Prop $r 'proof_older_than' $null
                 continue
             }
             $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }

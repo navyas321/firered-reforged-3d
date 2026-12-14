@@ -58,10 +58,10 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
 | Viridian City | Done | OAK's PARCEL | Yes | All 6 | No wild Pokémon |
-| Route 22 | Partly done | Your rival | Yes | All 1 | Yes |
-| Route 2 | Partly done | Yes | Yes | All 4 | Yes |
-| Viridian Forest | Partly done | Its trainers | Yes | No buildings | Yes |
-| Pewter City | Partly done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
+| Route 22 | Done | Your rival | Yes | All 1 | Yes |
+| Route 2 | Done | Yes | Yes | All 4 | Yes |
+| Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
+| Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
 | Route 3 | Partly done | Not played through yet | Yes | No buildings | Yes |
 | Mt. Moon | Partly done | Not played through yet | Yes | No buildings | Yes |
 | Route 4 | Partly done | Not played through yet | Yes | All 2 | Yes |
