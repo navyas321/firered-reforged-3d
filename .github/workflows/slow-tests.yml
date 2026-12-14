@@ -12,11 +12,8 @@ on:
   # itself on the line before it reaches the default branch, where "Run workflow" and the schedule begin. Not on work/* branches (lead,
   # owner 12-09): a pull request branch that merges the line takes in the line's last change to this file, and each such merge ran the
   # slowest job again (9 or more a day).
-  push:
-    branches: [main, 'next/**']
-    paths: ['.github/workflows/slow-tests.yml']
-  schedule:
-    - cron: '43 6 * * *'
+  # Owner 12-13 (D-1083, "Make it manual only"): no schedule and no push run. The daily run tested code that had not
+  # changed, and no job runs cargo test by itself (D-1074). Start it by hand from Actions, "Run workflow".
   workflow_dispatch:
 
 permissions:
