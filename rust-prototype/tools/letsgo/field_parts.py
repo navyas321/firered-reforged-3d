@@ -26,6 +26,55 @@ import par  # noqa: E402
 
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
+STOP_LINE = re.compile(r'^STOP (\S+): ')     # FR3D_FIELD_COLLECT=1: a map's stop, said by the process that made it
+STOPS = []                                    # the STOP lines the parent has seen from its parts (a proof job's list)
+
+
+def collecting():
+    """FR3D_FIELD_COLLECT=1 is a proof job's switch (never Setup's): each map's stop is said as "STOP <map>: <message>" and the run goes on, so one run lists
+    every map that stops; the run then ends with exit code 4 (`finish_collecting`). Without it the first stop ends the run, as Setup needs."""
+    return os.environ.get('FR3D_FIELD_COLLECT') == '1'
+
+
+def attempt(mid, make, say=lambda line: print(line, flush=True)):
+    """(True, what `make()` returns), or, when collecting and `make` stops (a SystemExit or any error), (False, None) after saying "STOP <mid>: <message>".
+    Without the switch the stop is raised as it always was."""
+    try:
+        return True, make()
+    except (SystemExit, Exception) as stop:
+        if not collecting():
+            raise
+        say(f'STOP {mid}: {stop}')
+        return False, None
+
+
+def note(line):
+    """The parent takes a STOP line a part said into its list."""
+    if STOP_LINE.match(line):
+        STOPS.append(line)
+
+
+def run_part(cmd, env):
+    """One part in a process, its output shown as it comes. Collecting, the STOP lines are noted on the way; a part that fails still stops the run."""
+    if not collecting():
+        subprocess.run(cmd, check=True, env=env)
+        return
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace', bufsize=1, env=env)
+    for raw in proc.stdout:
+        line = raw.rstrip('\r\n')
+        print(line, flush=True)
+        note(line)
+    if proc.wait():
+        raise subprocess.CalledProcessError(proc.returncode, cmd)
+
+
+def finish_collecting(say=lambda line: print(line, flush=True)):
+    """Collecting and a map stopped: every STOP line again together, and the run ends with exit code 4. Nothing when no map stopped."""
+    if STOPS:
+        for line in STOPS:
+            say(line)
+        say(f'field: {len(STOPS)} map(s) stop (FR3D_FIELD_COLLECT=1 lists them all; Setup stops at the first; a map after a stopped one that reads its files may stop because of it)')
+        raise SystemExit(4)
 
 
 def partition(order, v1_maps, size=1):
@@ -132,6 +181,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
                 if m:
                     begun[0] += 1
                     line = 'field: %s (%d of %d)' % (m.group(1), begun[0], total)
+                note(line)
                 say(line)
 
     def finish(j):
