@@ -23,6 +23,8 @@
 //!   place must be surfable water;
 //! - `door`: optional, `{"cell": [x, z], "step": 0 to 3}`: the panel of the door at that cell of the shot's map is held at that drawn step of
 //!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
+//! - `face`: optional, a compass direction in degrees like `look`: the player faces it instead of the way the camera looks (a picture of him
+//!   coming out of a door towards the camera: `look` 0, `face` 180);
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -65,6 +67,8 @@ pub(super) struct Shot {
     pub surf: Option<String>,
     /// A door held at one drawn step of its opening (0 shut to 3 open, `door_anim::Door::step`): the cell of the door and the step.
     pub door: Option<(Cell, u32)>,
+    /// The compass direction the player faces, when it is not the camera's (`look`).
+    pub face: Option<f32>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -193,6 +197,7 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                     }
                 },
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
+                face: s["face"].as_f64().map(|v| v as f32),
             })
         })
         .collect()
@@ -369,8 +374,8 @@ pub(super) fn drive(
         s.game.position = Cell(x.round() as i32, z.round() as i32);
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
-        // The player faces the way the camera looks, as when walking away from it.
-        s.free.yaw = p.angle + std::f32::consts::PI;
+        // The player faces the way the camera looks, as when walking away from it, or the shot's own `face`.
+        s.free.yaw = camera_angle(shot.face.unwrap_or(shot.look)) + std::f32::consts::PI;
         view.boom = shot.boom;
         // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
@@ -861,6 +866,14 @@ mod tests {
         assert_eq!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 3}"#)).unwrap()[0].door, Some((Cell(6, 7), 3)));
         assert!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 4}"#)).unwrap_err().contains("without a step 0 to 3"));
         assert!(parse(&shot(r#", "door": {"step": 1}"#)).unwrap_err().contains("without a cell"));
+    }
+
+    /// A shot's `face` turns the player to its compass direction, not the camera's; without it he faces the way the camera looks.
+    #[test]
+    fn a_shot_may_turn_the_player_to_face_the_camera() {
+        let shot = |face: &str| format!(r#"[{{"name": "d", "map": "pallet", "x": 6, "z": 8, "look": 0, "pitch": 0.5{face}}}]"#);
+        assert_eq!(parse(&shot("")).unwrap()[0].face, None);
+        assert_eq!(parse(&shot(r#", "face": 180"#)).unwrap()[0].face, Some(180.0));
     }
 
     #[test]
