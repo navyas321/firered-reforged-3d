@@ -225,6 +225,111 @@ Remove-Item $mine -Force
         Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
+    # Row failed-run-files-kept-across-builds: a run of a second build removes the first build's run folder, but what the first build's
+    # FAILED run kept stays where it was copied (runs-failed beside runs), named by build and stamp, and the runner's error says where.
+    . (Join-Path $PSScriptRoot 'run-keep.ps1')
+    $runsT = Join-Path $top 'runs-keep'
+    $keepT = Join-Path $top 'runs-failed-keep'
+    $buildA = 'aaaaaaaaaaaa'
+    $buildB = 'bbbbbbbbbbbb'
+    $aDir = Join-Path $runsT $buildA
+    New-Item -ItemType Directory -Force $aDir | Out-Null
+    Set-Content -Encoding ascii (Join-Path $aDir 'smoke-errors.log') 'the graphics device was lost: first build'
+    Set-Content -Encoding ascii (Join-Path $aDir 'crash-log.txt') 'crash entry of the first build'
+    $keptA = Save-FailedRun @((Join-Path $aDir 'smoke-errors.log'), (Join-Path $aDir 'crash-log.txt'), (Join-Path $aDir 'no-such-file.log'), $null) $keepT $buildA '20261210-100559' '' -WarningVariable warnMissing -WarningAction SilentlyContinue
+    $bDir = Join-Path $runsT $buildB
+    New-Item -ItemType Directory -Force $bDir | Out-Null
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = (Split-Path $keptA -Leaf) -ceq "$buildA-20261210-100559" -and -not (Test-Path $aDir) -and (Test-Path $bDir) -and
+        (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n" -and
+        (Get-Content -Raw (Join-Path $keptA 'crash-log.txt')) -ceq "crash entry of the first build`r`n" -and
+        -not (Test-Path (Join-Path $keptA 'no-such-file.log')) -and
+        "$warnMissing" -ceq "failed run: $(Join-Path $aDir 'no-such-file.log') does not exist, so it is not kept in $keptA"
+    # A folder with a file in use stays (rmdir says so in words and exits 0): it is named in a warning with those words, and the run goes on.
+    $cDir = Join-Path $runsT 'cccccccccccc'
+    New-Item -ItemType Directory -Force $cDir | Out-Null
+    $held = [System.IO.File]::Open((Join-Path $cDir 'held.log'), 'Create', 'ReadWrite', 'None')
+    try { Remove-EarlierBuilds $runsT $buildB -WarningVariable warnC -WarningAction SilentlyContinue } finally { $held.Dispose() }
+    $keepOk = $keepOk -and (Test-Path $cDir) -and (Test-Path $bDir) -and ("$warnC" -like "*the run folder of an earlier build stays ($cDir)*being used by another process*")
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = $keepOk -and -not (Test-Path $cDir)
+    # A second failure (another build, and a named run) lands beside the first, never over it.
+    $keptB = Save-FailedRun @() $keepT $buildB '20261210-110000' 'shots'
+    $keepOk = $keepOk -and (Test-Path (Join-Path $keptA 'smoke-errors.log')) -and (Split-Path $keptB -Leaf) -ceq "$buildB-20261210-110000-shots"
+    # The same build, stamp and name twice never overwrites: the second copy is an error, and the first one's files are as they were.
+    $again = ''
+    try { [void](Save-FailedRun @() $keepT $buildA '20261210-100559' '') } catch { $again = "$($_.Exception.Message)" }
+    $keepOk = $keepOk -and $again -ceq "An item with the specified name $keptA already exists." -and (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n"
+    # run-smoke.ps1 itself: a failed run (the stand-in exits 101) copies its files to -FailedRoot, the error says where, and the copies are
+    # the run's own files byte for byte (the real failure branch, with the stand-in program).
+    $keepRun = Join-Path $top 'run-keep-real'
+    $keepRoot = Join-Path $top 'runs-failed-real'
+    New-Item -ItemType Directory -Force $keepRun | Out-Null
+    $stampK = $commit
+    ('{"passed":true,"commit":"' + $stampK + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $said = ''
+    try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $keepRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $said = "$($_.Exception.Message)" }
+    $keptReal = @(Get-ChildItem -LiteralPath $keepRoot -Directory)
+    $wired = $keptReal.Count -eq 1 -and $said.EndsWith("; and in $($keptReal[0].FullName))") -and $said -cmatch 'failed: ' -and $keptReal[0].Name.StartsWith('run-keep-real-')
+    if ($wired) {
+        $own = @(Get-ChildItem -LiteralPath $keepRun -File | Where-Object { $_.Name -notmatch '\.failed-' } | Where-Object { $_.Name -like 'team-smoke*' })
+        $copies = @(Get-ChildItem -LiteralPath $keptReal[0].FullName -File)
+        $wired = $copies.Count -ge 1 -and (($copies.Name | Sort-Object) -join '|') -ceq (($own.Name | Sort-Object) -join '|')
+        foreach ($c in $copies) { $wired = $wired -and ((Get-FileHash $c.FullName).Hash -ceq (Get-FileHash (Join-Path $keepRun $c.Name)).Hash) }
+    }
+    # A failed-runs folder that cannot be made (its parent is a file): the run's own failure text is still the error, and it ends with the
+    # folder named and PowerShell's own reason for it (the reason is taken from making that folder here, not typed).
+    $blocker = Join-Path $top 'runs-failed-blocker.txt'
+    Set-Content -Encoding ascii $blocker 'a file where a folder is needed'
+    $badRoot = Join-Path $blocker 'runs-failed'
+    $reason = ''
+    try { [void](Save-FailedRun @() $badRoot 'x' 'y' '') } catch { $reason = "$($_.Exception.Message)" }
+    ('{"passed":true,"commit":"' + $stampK + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $saidBad = ''
+    try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $badRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $saidBad = "$($_.Exception.Message)" }
+    $copyFault = $reason -ne '' -and $saidBad -cmatch 'failed: ' -and $saidBad.EndsWith("; its files could NOT be copied to ${badRoot}: ${reason})")
+    Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired -and $copyFault) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired copyFault=$copyFault (said: $saidBad)" }))
+    if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
+    if (-not $copyFault) { $wrong += "run-smoke.ps1 does not say, after the run's own failure, that its files could not be copied (reason: $reason; said: $saidBad)" }
+    if (-not $wired) { $wrong += "run-smoke.ps1 does not copy a failed run to its failed-runs folder and name it in its error (said: $said)" }
+    # Row picture-run-uses-the-exes-own-shaders: the shader the game reads beside the exe is the exe's own; a run whose shader is of another
+    # commit stops by name before the game starts (12-10: a line exe ran with #984's longer uniform: ~28,000 validation errors, 30 GB, a lost device).
+    . (Join-Path $PSScriptRoot 'run-shaders.ps1')
+    $repo = Join-Path $top 'shader-repo'
+    $rt = Join-Path $repo 'rust-prototype'
+    New-Item -ItemType Directory -Force (Join-Path $rt 'shaders') | Out-Null
+    $sh = Join-Path $rt 'shaders\letsgo_field.wgsl'
+    Set-Content -Encoding ascii $sh 'struct Fade { a: vec4<f32>, }'
+    $g = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $repo)
+    & git @g init -q
+    & git @g add -A
+    & git @g commit -q -m one
+    $c1 = (& git @g rev-parse HEAD).Trim()
+    $exeDir = Join-Path $top 'shader-exe'
+    New-Item -ItemType Directory -Force $exeDir | Out-Null
+    $exeF = Join-Path $exeDir 'game.exe'
+    Set-Content -Encoding ascii $exeF 'x'
+    $got = @{}
+    $got.same = Resolve-RunShader $exeF $c1 $rt
+    Set-Content -Encoding ascii $sh 'struct Fade { a: vec4<f32>, f: vec4<f32>, }'
+    $got.dirty = Resolve-RunShader $exeF "$c1-dirty-abc" $rt
+    $got.unstamped = Resolve-RunShader $exeF 'unstamped' $rt
+    $different = ''; try { [void](Resolve-RunShader $exeF $c1 $rt) } catch { $different = $_.Exception.Message }
+    $unknown = ''; try { [void](Resolve-RunShader $exeF ('0' * 40) $rt) } catch { $unknown = $_.Exception.Message }
+    New-Item -ItemType Directory -Force (Join-Path $exeDir 'shaders') | Out-Null
+    Set-Content -Encoding ascii (Join-Path $exeDir 'shaders\letsgo_field.wgsl') 'the exe''s own'
+    $own = Resolve-RunShader $exeF $c1 $rt
+    $shOk = $got.same -eq $sh -and $got.dirty -eq $sh -and $got.unstamped -eq $sh -and
+        $different -match 'is not the one the exe' -and $unknown -match 'cannot be read' -and $own -eq (Join-Path $exeDir 'shaders\letsgo_field.wgsl')
+    # run-smoke.ps1 asks before it takes the machine lock or starts anything, and copies that file beside the game.
+    $rtext = Get-Content -Raw $runner
+    $shWired = $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -gt 0 -and $rtext.IndexOf('Resolve-RunShader $Exe $Commit $root') -lt $rtext.IndexOf('Enter-PcLock -Slot heavy') -and
+        $rtext.Contains("Copy-Item -Force `$shaderFile (Join-Path `$shaders 'letsgo_field.wgsl')")
+    Write-Output ('{0,-12} {1}' -f 'shaders', $(if ($shOk -and $shWired) { 'the exe''s own shader, or this tree''s only when it is the exe''s commit''s; else the run stops by name' } else { "WRONG: resolve=$shOk wired=$shWired same=$($got.same) different=$different unknown=$unknown" }))
+    if (-not $shOk) { $wrong += 'Resolve-RunShader did not pick or refuse the shader as the rule says' }
+    if (-not $shWired) { $wrong += 'run-smoke.ps1 does not resolve the shader before the machine lock and copy it beside the game' }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top

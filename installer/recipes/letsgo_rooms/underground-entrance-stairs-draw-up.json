@@ -1,0 +1,9 @@
+{
+  "id": "underground-entrance-stairs-draw-up",
+  "areas": [
+    "all"
+  ],
+  "changes": "In the rooms, a flight of stairs is a way down when its model descends below the floor by more than it rises, not by a fixed height: the Underground Path entrances' stairs now go down into the tunnel instead of rising",
+  "gains": "the Underground Path entrances' stairs drawn going down",
+  "at": "0.20.0"
+}

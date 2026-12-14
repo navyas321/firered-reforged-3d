@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// A script that starts with no speaker named: its speaker is the person its own commands move or turn (field_screen.rs `person_name`).
+pub const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 /// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
 /// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
 pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -105,6 +107,7 @@ pub mod fan_club;
 pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
+pub mod gym_gates;
 pub mod held_items;
 pub mod item_picture;
 pub mod intro;
@@ -1776,7 +1779,9 @@ impl Game {
                 // gate before it (the rival battle in Oak's lab) belongs to the story the player
                 // turned off (D-41).
                 let script = if !self.field_scripts && n.graphics == "OBJ_EVENT_GFX_MOM" { format!("{}Heal", n.script) } else { n.script.clone() };
-                self.pending_script = Some((script, n.name.clone()));
+                // A thing (an item ball: FireRed's graphics info says `.inanimate`) is no speaker: its script's own people are.
+                let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
+                self.pending_script = Some((script, speaker));
                 self.script_locked = true;
                 return;
             }
@@ -1869,16 +1874,24 @@ mod tests {
     }
     /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
     /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
-    /// Each of the four spawns that stood on an object is the one import_world.py names now.
+    /// D-1026: a spawn is computed by the importer (the new game's start, a heal location's spot, the cell after the first warp, a route's first
+    /// connection border), never typed, and is never a warp (FireRed's, a lift's, or a cell the game gave its neighbour's warp: LANE) or an object.
     #[test]
     fn every_spawn_is_free_of_objects() {
         let w = world();
+        let mut on_warp: Vec<String> = Vec::new();
         for m in &w.maps {
             assert!(m.terrain_walkable(m.spawn), "{}: spawn {:?} is not a cell one can stand on", m.id, m.spawn);
             let on: Vec<&str> = m.npcs.iter().filter(|n| n.at == m.spawn).map(|n| n.graphics.as_str()).collect();
             assert!(on.is_empty(), "{}: spawn {:?} is the cell of {:?}", m.id, m.spawn, on);
+            if m.warps.iter().any(|x| x.at == m.spawn) || m.dynamic_warps.contains(&m.spawn) {
+                on_warp.push(format!("{} {:?}", m.id, m.spawn));
+            }
         }
-        for (id, at) in [("digletts_cave_north_entrance", Cell(4, 6)), ("digletts_cave_south_entrance", Cell(4, 6)), ("route2", Cell(5, 51)), ("ruin_valley", Cell(24, 26))] {
+        assert!(on_warp.is_empty(), "spawns that are a warp or lane cell: {on_warp:?}");
+        // The cells of the ones that once stood on an object, and of the three real-play starts: the new game's room (new_game.c (6,6)), the
+        // home's whiteout spot (heal_location.c (8,5)) and Pallet Town's fly spot (heal_locations.json).
+        for (id, at) in [("digletts_cave_north_entrance", Cell(6, 5)), ("digletts_cave_south_entrance", Cell(4, 5)), ("route2", Cell(5, 12)), ("ruin_valley", Cell(24, 26)), ("bedroom", Cell(6, 6)), ("home", Cell(8, 5)), ("pallet", Cell(6, 8)), ("route1", Cell(11, 0))] {
             assert_eq!(w.map(id).spawn, at, "{id}");
         }
     }
@@ -2472,6 +2485,7 @@ mod tests {
     fn turning_does_not_move() {
         let w = world();
         let mut g = Game::new(&w, "pallet");
+        g.position = Cell(10, 10);
         g.tick(
             &w,
             Input {
@@ -2512,6 +2526,7 @@ mod tests {
     fn running_restrictions() {
         let w = world();
         let mut g = Game::new(&w, "home");
+        g.position = Cell(4, 7);
         g.facing = NORTH;
         g.tick(
             &w,
@@ -3449,6 +3464,8 @@ mod tests {
             m.behaviors.fill(0);
             m.npcs.clear();
             m.warps.clear();
+            // The open fixture's own start: the cell the movement tests were written around.
+            m.spawn = Cell(10, 10);
         }
         w
     }

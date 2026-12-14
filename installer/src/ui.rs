@@ -246,6 +246,7 @@ impl App {
             dir: self.dir(),
             start_menu: self.start_menu,
             desktop: self.desktop,
+            leave_shortcuts: false,
             register: true,
             registry: crate::system::Registry::real(),
             rom: self.rom.ok(),
