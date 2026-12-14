@@ -59,3 +59,17 @@ def test_every_cache_is_empty_after_reset_process_state():
     imp.reset_process_state(models, {}, 'viridian', '.', stopped=True)
     for name in ('_FILES', '_MODELS', '_DECODED', '_COMPS', '_CANOPY', '_OWNERS', '_WHOLE'):
         assert not getattr(gf2glb, name), name + ' is empty after a map'
+
+
+def test_a_battle_arena_is_converted_without_asking_for_crown_owners():
+    """0.20.1's Setup stopped at the battle arenas: `convert` asked tree_crowns for the owners of every mesh of every file it made, and an arena's
+    trees are not a field's batched forest (TreeCrownUnmatched, btl_N_grass mesh 18). No fill and no census reads an arena, so its importer says
+    `crowns=False`, and `convert` asks only when `crowns` is set (its default, for the field's files)."""
+    import ast
+    import inspect
+    assert inspect.signature(gf2glb.convert).parameters['crowns'].default is True
+    src = open(os.path.join(HERE, 'import_letsgo_battle.py'), encoding='utf-8').read()
+    calls = [c for c in ast.walk(ast.parse(src)) if isinstance(c, ast.Call) and getattr(c.func, 'attr', None) == 'convert']
+    assert calls and all(any(k.arg == 'crowns' and getattr(k.value, 'value', None) is False for k in c.keywords) for c in calls)
+    body = inspect.getsource(gf2glb.convert)
+    assert 'if crowns else {}' in body, 'the owners written into the file are asked for only when `crowns` is set'
