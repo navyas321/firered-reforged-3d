@@ -181,6 +181,11 @@ class DockPier(unittest.TestCase):
         self.assertEqual(self.plan(['..'], cells), [], 'the bed at -2 was taken for the ground of the cell over it')
         self.assertEqual(self.plan(['..'], cells, bed=-0.5), [((1, 0), 'tile_pier')])
 
+    def test_a_dock_cell_whose_nearest_land_is_grass_takes_the_pier_not_the_kit_grass(self):
+        cells = {0: [(0.0, 'land', 'grass01_com')], 9: [(0.0, 'land', 'tile_pier')]}       # cell 1 beside a lawn, the pier's tiles 8 cells off
+        self.assertNotIn((1, 0), [c for c, _ in self.plan(['..........'], cells)], 'R2: the nearest land is grass, the cell is left to the kit grass')
+        self.assertIn(((1, 0), 'tile_pier'), self.plan(['..........'], cells, dry=True), 'E4: the dock is pier: the nearest walk surface, at any distance')
+
     def test_the_dry_cells_are_every_cell_but_water(self):
         self.assertEqual(hr.dry_cells(fm_of(['.XW', 'WX.'])), {(0, 0), (1, 0), (1, 1), (2, 1)})
 

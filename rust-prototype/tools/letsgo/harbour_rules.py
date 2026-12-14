@@ -267,8 +267,9 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
     distance (a cave's floor is one model's, there is no 'too far'), and a cell with any sample of no ground is filled (MC-2 counts every one); the cells of `keep` (a ladder's opening and its rim, which the game fills
     on purpose) are not filled.
-    E4 (the S.S. ANNE dock, BUG-f1e51c63): `dry` takes every dry cell (`dry_cells`: the pier's blocked edges too), not only the walkable ones, so no
-    cell of the pier is left to the game's own grass; `bed` (the harbour sea's level) makes land lying under it the sea's bed (sea_00's grass floor
+    E4 (the S.S. ANNE dock, BUG-f1e51c63): `dry` takes every dry cell (`dry_cells`: the pier's blocked edges too), not only the walkable ones, and
+    each takes the nearest walk surface at any distance, never grass: no cell of the pier is left to the game's own grass (the path to the truck,
+    whose nearest Let's Go land is Vermilion's lawn, was a strip of grass on the sea); `bed` (the harbour sea's level) makes land lying under it the sea's bed (sea_00's grass floor
     at -2, seen where the sea is cut for Let's Go's own pier), not the ground of the cell over it."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
@@ -311,8 +312,10 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     for (x, z) in sorted(needs):
         best = None
         for (sx, sz), mat in surface.items():
+            if dry and mat is None:
+                continue                      # E4: the dock is pier everywhere: no cell of it is left to the kit's grass
             d = math.hypot(sx - x, sz - z)
-            if (cave or d <= REACH) and (best is None or d < best[0]):
+            if (cave or dry or d <= REACH) and (best is None or d < best[0]):
                 best = (d, mat)
         if best is None or best[1] is None:
             grass.append((x, z))
