@@ -44,5 +44,9 @@
  },
  "no_row_tilesets": ["primary/general"],
  "drawn_first": ["PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance"],
- "drawn_first_shipped": ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"]
+ "drawn_first_shipped": ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"],
+ "stairs_cut_to_cells": {
+  "_comment": "D-1023, D-1104: room -> the stairs kinds whose piece is the room's own flight of the kind's way on the plan's cells, never scaled: whole where it fits them, else cut to them from its entry (import_letsgo_rooms.cut_to_cells).",
+  "SSAnne_2F_Corridor": ["stairs down"]
+ }
 }

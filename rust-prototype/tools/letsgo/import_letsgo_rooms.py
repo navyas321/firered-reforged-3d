@@ -390,6 +390,10 @@ def fit(e, quarter, want):
 _RULES = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "room_rules.json"), encoding="utf-8"))
 DRAWN_FIRST = tuple(_RULES["drawn_first"])
 DRAWN_FIRST_SHIPPED = tuple(_RULES["drawn_first_shipped"])
+# D-1023 (the room's own flight, the single one that fits; no scaling) and D-1104 (a plane-cut piece is allowed): the stairs kinds, by room, whose piece is
+# the room's OWN flight of the kind's way laid on the plan's cells unscaled (`cut_to_cells`): whole when it fits them, else cut by vertical planes to
+# them from the side one steps on from, the rest dropped, the cut faces capped. BUG-7f8e15da: the S.S. Anne 2F corridor's way down to 1F, (3..4, 2..3).
+STAIRS_CUT = {room: tuple(kinds) for room, kinds in _RULES["stairs_cut_to_cells"].items() if not room.startswith("_")}
 
 
 def is_drawn_first(name, way_ok, drawn):
@@ -1451,6 +1455,220 @@ def turned(tris, quarter, centre):
         c2, nn = memo[key]
         out.append((mi, f, c2, nn))
     return out
+
+
+class CutColumns(Mapping):
+    """The vertex columns of the triangles a cut made (`clip_to_window`): {kind: [one tuple a vertex]}, positions under 0, and only the
+    columns a piece is written with besides its normals (piece_from_tris: UVs 3 and 4, colours 7). `moved` as Columns' (`turned`)."""
+
+    def __init__(self, cols):
+        self.cols = cols
+
+    def __getitem__(self, kind):
+        return self.cols[kind]
+
+    def __iter__(self):
+        return iter(self.cols)
+
+    def __len__(self):
+        return len(self.cols)
+
+    def moved(self, positions):
+        return CutColumns({**self.cols, 0: positions})
+
+
+CUT_KINDS = (3, 4, 7)
+
+
+def clip_to_window(tris, window):
+    """D-1104: triangles cut by four vertical planes to `window` ((x0, x1), (z0, z1), the model's units; height is never cut). A triangle wholly
+    inside is kept as it is, its own vertices untouched; one wholly outside is dropped; one that crosses a plane is clipped (room_cover._clip_poly,
+    Sutherland-Hodgman) and fanned into triangles, whose new vertices lie on the plane, each column (position, normal, UVs, colour) interpolated
+    along the triangle's own edge: no vertex is moved or scaled.
+    The cut faces are capped, so the inside of the steps never shows: each edge a clipped face leaves on a plane (the steps' outline in that plane:
+    tread tops, nosings, risers) is closed by an upright quad in the plane down to the piece's lowest point, in that face's own material, its
+    colours and UVs those of the edge (carried straight down), facing out of the window.
+    Returns the triangles (caps included), how many were clipped and how many cap quads were made."""
+    (x0, x1), (z0, z1) = window
+    planes = ((0, x0, False), (0, x1, True), (2, z0, False), (2, z1, True))
+    outward = ((-1.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 0.0, 1.0))
+    out, clipped, made_cols, edges = [], 0, {}, []
+
+    def columns_for(cols, kinds):
+        if id(cols) not in made_cols:
+            made_cols[id(cols)] = (CutColumns({0: [], **{k: [] for k in kinds}}), [])
+        return made_cols[id(cols)]
+
+    def add(cut, normals, kinds, widths, recs, normal=None):
+        first = len(normals)
+        for r in recs:
+            cut.cols[0].append(r[0:3])
+            n = normal or r[3:6]
+            length = math.sqrt(sum(c * c for c in n)) or 1.0
+            normals.append(tuple(c / length for c in n))
+            at = 6
+            for k, wdt in zip(kinds, widths):
+                cut.cols[k].append(r[at:at + wdt])
+                at += wdt
+        return first
+
+    def area(poly):
+        n = [0.0, 0.0, 0.0]
+        for i in range(1, len(poly) - 1):
+            u = [poly[i][k] - poly[0][k] for k in range(3)]
+            w = [poly[i + 1][k] - poly[0][k] for k in range(3)]
+            n = [n[0] + u[1] * w[2] - u[2] * w[1], n[1] + u[2] * w[0] - u[0] * w[2], n[2] + u[0] * w[1] - u[1] * w[0]]
+        return math.sqrt(sum(c * c for c in n)) / 2
+    for mi, f, cols, nr in tris:
+        ps = [cols[0][v] for v in f]
+        if all(x0 <= p[0] <= x1 and z0 <= p[2] <= z1 for p in ps):
+            out.append((mi, f, cols, nr))
+            continue
+        kinds = [k for k in CUT_KINDS if k in cols]
+        widths = [len(cols[k][f[0]]) for k in kinds]
+        poly = [tuple(cols[0][v][:3]) + tuple(nr[v]) + tuple(float(x) for k in kinds for x in cols[k][v]) for v in f]
+        for axis, bound, below in planes:
+            poly = room_cover._clip_poly(poly, axis, bound, below)
+            if len(poly) < 3:
+                break
+        if len(poly) < 3 or area(poly) < 1e-6:
+            continue   # wholly outside, or only an edge or a point of it on a plane
+        clipped += 1
+        cut, normals = columns_for(cols, kinds)
+        first = add(cut, normals, kinds, widths, poly)
+        for i in range(1, len(poly) - 1):
+            out.append((mi, (first, first + i, first + i + 1), cut, normals))
+        for i, a in enumerate(poly):
+            b = poly[(i + 1) % len(poly)]
+            for pl, (axis, bound, _) in enumerate(planes):
+                if abs(a[axis] - bound) < 1e-3 and abs(b[axis] - bound) < 1e-3 and (abs(a[0] - b[0]) + abs(a[2] - b[2])) > 1e-6:
+                    edges.append((pl, a, b, mi, cols, kinds, widths))
+    capped = 0
+    if edges:
+        floor = min(t[2][0][v][1] for t in out for v in t[1])
+        for pl, a, b, mi, cols, kinds, widths in edges:
+            if a[1] - floor < 1e-6 and b[1] - floor < 1e-6:
+                continue   # an edge on the floor closes nothing
+            down = [r[:1] + (floor,) + r[2:] for r in (b, a)]
+            quad = [a, b] + down
+            # wound to face out of the window as its normal does (room_cover.open_low_end reads a face's way from its winding)
+            u = [down[0][k] - a[k] for k in range(3)]    # the quad's two diagonals: its facing even where one corner is on the floor
+            w = [down[1][k] - b[k] for k in range(3)]
+            facing = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+            if sum(f * o for f, o in zip(facing, outward[pl])) < 0:
+                quad.reverse()
+            cut, normals = columns_for(cols, kinds)
+            first = add(cut, normals, kinds, widths, quad, outward[pl])
+            for i, j, k in ((0, 1, 2), (0, 2, 3)):
+                if area([quad[i], quad[j], quad[k]]) > 1e-6:   # (an edge with one end on the floor closes a triangle, not a quad)
+                    out.append((mi, (first + i, first + j, first + k), cut, normals))
+            capped += 1
+    return out, clipped, capped
+
+
+def treads_of(tris):
+    """The up-facing faces of a flight (its tread tops, a landing, a rail's top): [(points, height)], a face whose normal is within about 25 degrees
+    of straight up."""
+    out = []
+    for t in tris:
+        p = [t[2][0][v] for v in t[1]]
+        u = [p[1][k] - p[0][k] for k in range(3)]
+        w = [p[2][k] - p[0][k] for k in range(3)]
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        length = math.sqrt(sum(c * c for c in n)) or 1.0
+        if n[1] / length > 0.9:
+            out.append((p, sum(q[1] for q in p) / 3))
+    return out
+
+
+def plan_cells(laid, kind):
+    """The cells the plan lays a kind's pieces on: each piece's box of cells in the frame of the side it is stepped on from (across, along), the
+    set of them. Its own cells only: the plan's `size` of a stairs also counts its first step (RC-31: the warp cell beside it), which the game
+    draws as floor or as a riser of its own, never as the piece (presentation.rs lays a stairs piece on its cells' box)."""
+    out = set()
+    for p in laid:
+        if p["kind"] == kind:
+            xs, zs = [c[0] for c in p["cells"]], [c[1] for c in p["cells"]]
+            w, d = max(xs) - min(xs) + 1, max(zs) - min(zs) + 1
+            out.add((w, d) if p["side"] in ("south", "north") else (d, w))
+    return out
+
+
+def cells_window(tris, e, entry, cells):
+    """D-1104: the floor window of a flight laid on `cells` (across, along: in cells) unscaled. `entry` is the side one steps on from, numbered as
+    edge_means numbers the sides (0 the +z side, 1 +x, 2 -z, 3 -x; `made`'s quarter for a stairs). Along the run: from the flight's own end at its
+    entry, as many cells in as the plan has (all of it where it is no longer). Across: as many cells as the plan has about the middle of its steps
+    (all of it where it is no wider): the median of the middles of its up-facing levels that reach into the run kept (the treads, each level once;
+    a rail beside them does not move it). ((x0, x1), (z0, z1)), the model's units."""
+    run = 2 if entry in (0, 2) else 0
+    across = 2 - run
+    lo, hi = e[run]
+    length = cells[1] * UNIT
+    span_run = (lo, hi) if hi - lo <= length + 1e-6 else (hi - length, hi) if entry in (0, 1) else (lo, lo + length)
+    a0, a1 = e[across]
+    width = cells[0] * UNIT
+    if a1 - a0 <= width + 1e-6:
+        span_across = (a0, a1)
+    else:
+        levels = {}
+        for p, y in treads_of(tris):
+            if max(q[run] for q in p) > span_run[0] + 1e-6 and min(q[run] for q in p) < span_run[1] - 1e-6:
+                lv = levels.setdefault(round(y, 1), [math.inf, -math.inf])
+                lv[0], lv[1] = min(lv[0], min(q[across] for q in p)), max(lv[1], max(q[across] for q in p))
+        if not levels:
+            raise ValueError("cells_window: a flight with no tread in the run it is cut to")
+        mids = sorted((a + b) / 2 for a, b in levels.values())
+        mid = (mids[(len(mids) - 1) // 2] + mids[len(mids) // 2]) / 2
+        span_across = (mid - width / 2, mid + width / 2)
+    return (span_run, span_across) if run == 0 else (span_across, span_run)
+
+
+def cut_to_cells(own, name, kind, laid, words):
+    """D-1023, D-1104: the piece of a stairs kind of STAIRS_CUT: the room's own flight of the kind's way (its one flight that goes that way: the
+    candidates of its stairs parts, `flight_way` of each) on the plan's cells (`plan_cells`), never scaled: whole where it fits them as made (its
+    entry looking south, `made`), else cut by vertical planes to them (`cells_window`, `clip_to_window`) from its entry and kept as a new object
+    of the model ('part#Ncut'), made with the flight's own quarter turns. It is checked to lie within its cells and to go the kind's way from
+    the side it is stepped on from. Stops by name when the plan lays the kind on cells of more than one size, or the room's model has no flight
+    of that way or more than one (D-1023: that row comes back with its parts). Returns the pick's `found` and the manifest's record of the cut
+    (None for a flight taken whole)."""
+    way = "down" if kind.endswith("down") else "up"
+    sizes = plan_cells(laid, kind)
+    if len(sizes) != 1:
+        raise SystemExit(f"rooms: {name}: {kind}: the plan lays it on cells of {len(sizes)} sizes {sorted(sizes)}: one cut cannot fit them all unscaled (D-1023)")
+    cells = sizes.pop()
+    found = [(o, own.extent([o])) for _, o, _ in own.candidates(words, True)]
+    flights = [o for o, e in found if e and flight_way(e) == way]
+    if len(flights) != 1:
+        parts = ", ".join(f"{own.name(o)} (a way {flight_way(e) if e else None})" for o, e in found)
+        raise SystemExit(f"rooms: {name}: {kind}: the room's own model {own.key} has {len(flights)} flights that go {way}, not one; its stairs parts: {parts} (D-1023)")
+    flight = flights[0]
+    tris, e, q, _ = made(own, [flight], True)
+    run = 2 if q in (0, 2) else 0
+    size = ((e[2 - run][1] - e[2 - run][0]) / UNIT, (e[1][1] - e[1][0]) / UNIT, (e[run][1] - e[run][0]) / UNIT)
+    record = {"flight": own.name(flight), "way": way, "flight_size": [round(v, 3) for v in size], "cells": [cells[0], cells[1]]}
+    if size[0] <= cells[0] + 1e-6 and size[2] <= cells[1] + 1e-6:
+        how = f"own room, D-1023: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) fits its {cells[0]} x {cells[1]} cells unscaled"
+        return (own, flight, own.extent([flight]), None, None, 1.0, how), None
+    window = cells_window(tris, e, q, cells)
+    kept, clipped, capped = clip_to_window(tris, window)
+    if not kept:
+        raise SystemExit(f"rooms: {name}: {kind}: {own.name(flight)} keeps no triangle in its cells' window {window} (D-1104)")
+    bone, _, k = own.objects[flight] if flight in own.objects else (flight, None, None)
+    obj = len(own.m["bones"]) + len(own.objects)
+    own.objects[obj] = (bone, kept, "cut" if k is None else f"{k}cut")
+    QUARTER[(name, own.key, own.name(obj))] = q
+    cut, e_c, q_c, _ = made(own, [obj], True)
+    w, d = (e_c[2 - run][1] - e_c[2 - run][0]) / UNIT, (e_c[run][1] - e_c[run][0]) / UNIT
+    if w > cells[0] + 1e-6 or d > cells[1] + 1e-6:
+        raise SystemExit(f"rooms: {name}: {kind}: the cut of {own.name(flight)} is {w:.3f} x {d:.3f} cells, more than its {cells[0]} x {cells[1]} (D-1104)")
+    placed = turned(cut, q_c, ((e_c[0][0] + e_c[0][1]) / 2, (e_c[2][0] + e_c[2][1]) / 2))
+    pts = [t[2][0][v] for t in placed for v in t[1]]
+    if placed_way(placed, tuple((min(p[i] for p in pts), max(p[i] for p in pts)) for i in range(3)), 0) != way:
+        raise SystemExit(f"rooms: {name}: {kind}: the cut of {own.name(flight)} does not go {way} from the side it is stepped on from (D-1104)")
+    record.update({"window": [[round(v / UNIT, 3) for v in window[0]], [round(v / UNIT, 3) for v in window[1]]], "entry": q, "clipped": clipped, "caps": capped})
+    how = (f"own room, D-1104: its flight {own.name(flight)} ({size[0]:.2f} wide, {size[2]:.2f} long, a way {way}) does not fit its {cells[0]} x {cells[1]} "
+           f"cells: cut to them from its entry, unscaled: {clipped} triangles clipped on the planes, {capped} cap quads close the cut faces")
+    return (own, obj, own.extent([obj]), None, None, 1.0, how), record
 
 
 def base_texture(model, texdir, bone, level=False, sampler=None):
@@ -2591,6 +2809,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
+        cuts = {}   # D-1104: kind -> the record of its own flight cut to the plan's cells (cut_to_cells), written with its piece
         made_here = {}
         left_why = None
         for kind, want in sorted(kinds.items()):
@@ -2690,6 +2909,11 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if info["class"] == "piece" and sc < 0.5:
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
+            elif kind in STAIRS_CUT.get(name, ()):
+                # D-1023, D-1104: the room's own flight of the kind's way on its cells, never scaled: whole where it fits, else cut to them.
+                found, cut = cut_to_cells(own, name, kind, laid, words)
+                if cut:
+                    cuts[kind] = cut
             else:
                 # RC-3: the room's own model, the same kind of building, then every room.
                 places = [[room["letsgo"]],
@@ -2973,6 +3197,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                     "y": [round(min(ys) / UNIT, 3), round(max(ys) / UNIT, 3)]}
             if mdl.grouped.get(bones[0]):
                 item["grouping"] = mdl.grouped[bones[0]]
+            if kind in cuts:
+                item["cut"] = cuts[kind]
             if info.get("stand"):
                 # FA-8: the height one stands at on it: its highest point over its middle.
                 mx, mz = (min(xs) + max(xs)) / 2, (min(zs) + max(zs)) / 2
