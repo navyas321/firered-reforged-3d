@@ -3,8 +3,9 @@
 //! laid it. A normal door turns 90 degrees inward about the vertical edge on its left as seen from outside; a sliding door slides its
 //! full width along the wall (`door_anim::pose`).
 //!
-//! A panel is found by the importer's record: the map's door scene (`LetsGoScene(map, scene)`) has the panels as its top nodes, in the
-//! order the record's `root` counts them, and a loader makes them the scene root's children in that order.
+//! A panel is found by the importer's record: the map's door scene (`LetsGoScene(map, scene)`) has the panels as its top nodes (each a
+//! `fill` node, glb_merge), in the order the record's `root` counts them. The loader puts them under one root entity of its own, the child
+//! of the scene entity (`top_nodes`). A record whose panel the scene does not have is skipped and said once: never a stop.
 use super::*;
 use crate::models::DoorRecord;
 use crate::presentation::LetsGoScene;
@@ -42,25 +43,72 @@ fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cells: 
     }
 }
 
+/// The name glb_merge gives every placed panel's node (`fill`): a node at a record's place that is not called so is not a panel.
+const PANEL_NODE: &str = "fill";
+
+/// The scene's top nodes as the game has them: the vendored glTF loader (vendor/bevy_gltf loader/mod.rs, `world_root_id`) spawns every top
+/// node of the file under ONE root entity of its own, and bevy_scene makes that root the child of the `SceneRoot` entity (the `LetsGoScene`).
+/// So the panels are the children of the scene entity's one child, in the file's order. None while the scene is not made yet; an error when
+/// the tree is not that shape.
+fn top_nodes<'a>(scene: Entity, children: &'a Query<&Children>) -> Result<Option<&'a Children>, String> {
+    let Ok(kids) = children.get(scene) else { return Ok(None) };
+    match &kids[..] {
+        [] => Ok(None),
+        [wrapper] => Ok(children.get(*wrapper).ok().filter(|k| !k.is_empty())),
+        more => Err(format!("the scene has {} roots, not the loader's one", more.len())),
+    }
+}
+
+/// The panel node of `record`: the record's `root`-th top node, called `fill`; why not, when the scene does not have it.
+fn panel_node(top: &Children, record: &DoorRecord, names: &Query<&Name>) -> Result<Entity, String> {
+    let &node = top.get(record.root).ok_or_else(|| format!("it has {} top nodes, no node {}", top.len(), record.root))?;
+    match names.get(node) {
+        Ok(n) if n.as_str() == PANEL_NODE => Ok(node),
+        Ok(n) => Err(format!("its top node {} is {:?}, not a panel ({PANEL_NODE:?})", record.root, n.as_str())),
+        Err(_) => Err(format!("its top node {} has no name, not a panel ({PANEL_NODE:?})", record.root)),
+    }
+}
+
 pub(super) fn animate(
     mut c: Commands,
     s: Res<Simulation>,
     shots: Res<crate::world_shots::WorldShots>,
     scenery: Res<models::Scenery>,
-    scenes: Query<(&LetsGoScene, &Children)>,
+    scenes: Query<(Entity, &LetsGoScene)>,
+    children: Query<&Children>,
+    names: Query<&Name>,
     mut nodes: Query<(&mut Transform, Option<&PanelBase>), Without<LetsGoScene>>,
+    mut told: Local<std::collections::HashSet<(String, usize, usize)>>,
 ) {
-    for (scene, children) in &scenes {
-        let Some(panels) = scenery.door_panels.get(scene.0.as_str()).filter(|p| p.scene == scene.1) else { continue };
-        if children.is_empty() {
-            continue;      // the scene's nodes are not made yet
+    // A door whose panel the scene does not have is skipped (its panel stands shut as the importer laid it), said once per door.
+    let mut skip = |scene: &LetsGoScene, root: usize, why: String| {
+        if told.insert((scene.0.clone(), scene.1, root)) {
+            bevy::log::warn!("door panels: {} scene {}: the door of record root {root} is skipped: {why}", scene.0, scene.1);
         }
+    };
+    for (entity, scene) in &scenes {
+        let Some(panels) = scenery.door_panels.get(scene.0.as_str()).filter(|p| p.scene == scene.1) else { continue };
+        let top = match top_nodes(entity, &children) {
+            Ok(Some(top)) => top,
+            Ok(None) => continue,      // the scene's nodes are not made yet
+            Err(why) => {
+                for record in &panels.records {
+                    skip(scene, record.root, why.clone());
+                }
+                continue;
+            }
+        };
         for record in &panels.records {
-            let Some(&node) = children.get(record.root) else {
-                panic!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cells);
+            let node = match panel_node(top, record, &names) {
+                Ok(node) => node,
+                Err(why) => {
+                    skip(scene, record.root, format!("{why} (its door at {:?})", record.cells));
+                    continue;
+                }
             };
             let Ok((mut t, base)) = nodes.get_mut(node) else {
-                panic!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cells);
+                skip(scene, record.root, format!("its node has no transform (its door at {:?})", record.cells));
+                continue;
             };
             let base = match base {
                 Some(b) => b.0,
@@ -108,28 +156,98 @@ mod tests {
         }
     }
 
+    /// A made door scene as the game has it: the `SceneRoot` entity (`LetsGoScene(map, scene)`), the vendored loader's one root entity under it
+    /// (Transform and Visibility, no name: loader/mod.rs `world_root_id`), and under that the file's top nodes in order, each a panel's `fill`
+    /// node (glb_merge) at its transform, with a mesh part below it as the loader spawns one. Returns (wrapper, top nodes).
+    fn door_scene(app: &mut App, map: &str, scene: usize, tops: &[(&str, Transform)]) -> (Entity, Vec<Entity>) {
+        let w = app.world_mut();
+        let root = w.spawn((LetsGoScene(map.to_string(), scene), Transform::default())).id();
+        let wrapper = w.spawn((Transform::default(), Visibility::default(), ChildOf(root))).id();
+        let nodes: Vec<Entity> = tops
+            .iter()
+            .map(|(name, t)| {
+                let node = w.spawn((*t, Visibility::default(), Name::new(name.to_string()), ChildOf(wrapper))).id();
+                w.spawn((Transform::default(), Visibility::default(), Name::new("door_mesh"), ChildOf(node)));
+                node
+            })
+            .collect();
+        (wrapper, nodes)
+    }
+
+    fn app_with(held: Option<(&str, Cell, u32)>, map: &str, panels: models::DoorPanels) -> App {
+        let mut app = App::new();
+        app.insert_resource(sim());
+        let mut shots = crate::world_shots::WorldShots::default();
+        shots.held_door = held.map(|(m, c, s)| (m.to_string(), c, s));
+        let mut scenery = models::Scenery::default();
+        scenery.door_panels.insert(map.to_string(), panels);
+        app.insert_resource(shots).insert_resource(scenery).add_systems(Update, animate);
+        app
+    }
+
     /// The system itself, on a scene the importer's record describes: the first frame keeps the panel's shut pose, the next poses it by the
     /// held step of a picture's door (the real `amount`), and a panel of another record stays as it was made.
     #[test]
     fn the_system_keeps_the_shut_pose_and_then_poses_the_panel_of_its_record_by_root() {
-        let mut app = App::new();
-        app.insert_resource(sim());
-        let mut shots = crate::world_shots::WorldShots::default();
-        shots.held_door = Some(("m".to_string(), Cell(3, 4), 3));
-        let mut scenery = models::Scenery::default();
-        scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1])] });
-        app.insert_resource(shots).insert_resource(scenery).add_systems(Update, animate);
+        let mut app = app_with(Some(("m", Cell(3, 4), 3)), "m", models::DoorPanels { scene: 2, records: vec![record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1])] });
         let shut = Transform::from_xyz(10.5, 0.5, 5.0);
         let other = Transform::from_xyz(1.0, 2.0, 3.0);
-        let panel = app.world_mut().spawn(shut).id();
-        let neighbour = app.world_mut().spawn(other).id();
-        app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel, neighbour]);
+        let (wrapper, nodes) = door_scene(&mut app, "m", 2, &[("fill", shut), ("fill", other)]);
+        let (panel, neighbour) = (nodes[0], nodes[1]);
         app.update();
         assert_eq!(*app.world().get::<Transform>(panel).unwrap(), shut, "the first frame only keeps the shut pose");
         app.update();
         // step 3 of 4 is the open door: a sliding door's full width to the west
         assert_eq!(*app.world().get::<Transform>(panel).unwrap(), Transform { translation: Vec3::new(9.5, 0.5, 5.0), ..shut });
         assert_eq!(*app.world().get::<Transform>(neighbour).unwrap(), other, "a node no record names stays as it was");
+        assert_eq!(*app.world().get::<Transform>(wrapper).unwrap(), Transform::default(), "the loader's root entity is never moved");
+    }
+
+    /// The review's case (12-14): a map with two door records, built as the real loader builds the scene (scene entity, the loader's one root,
+    /// then the panels). The door held open is record root 1's: only its panel moves; root 0's panel, the loader's root and the scene stay.
+    #[test]
+    fn with_two_records_under_the_loaders_root_only_the_asked_doors_panel_moves() {
+        let first = DoorRecord { cells: vec![(3, 4)], facing: (0, 1), sliding: true, root: 0, box_: DoorBox { lo: [2.5, 0.5, 4.9], hi: [3.5, 2.5, 5.1] } };
+        let second = DoorRecord { cells: vec![(8, 4)], facing: (0, 1), sliding: true, root: 1, box_: DoorBox { lo: [7.5, 0.5, 4.9], hi: [8.5, 2.5, 5.1] } };
+        let mut app = app_with(Some(("m", Cell(8, 4), 3)), "m", models::DoorPanels { scene: 1, records: vec![first, second] });
+        let (a, b) = (Transform::from_xyz(3.5, 0.5, 5.0), Transform::from_xyz(8.5, 0.5, 5.0));
+        let (wrapper, nodes) = door_scene(&mut app, "m", 1, &[("fill", a), ("fill", b)]);
+        let scene = app.world().get::<ChildOf>(wrapper).unwrap().parent();
+        app.update();
+        app.update();
+        assert_eq!(*app.world().get::<Transform>(nodes[0]).unwrap(), a, "root 0's door is not the one held: its panel stays shut");
+        assert_eq!(*app.world().get::<Transform>(nodes[1]).unwrap(), Transform { translation: Vec3::new(7.5, 0.5, 5.0), ..b }, "root 1's panel slides open");
+        assert_eq!(*app.world().get::<Transform>(wrapper).unwrap(), Transform::default(), "the loader's root entity stays");
+        assert_eq!(*app.world().get::<Transform>(scene).unwrap(), Transform::default(), "the scene entity stays");
+    }
+
+    /// A record whose panel the scene does not have (a root past its top nodes, a top node that is no `fill`, or a scene not of the loader's
+    /// shape) never stops the game: that door is skipped and its node left as it was, the scene's other door still opens.
+    #[test]
+    fn a_record_whose_panel_is_not_in_the_scene_is_skipped_and_the_other_door_still_opens() {
+        let mut missing = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        missing.root = 5;
+        let mut not_fill = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        not_fill.root = 1;
+        let good = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+        let mut app = app_with(Some(("m", Cell(3, 4), 3)), "m", models::DoorPanels { scene: 2, records: vec![missing, not_fill, good] });
+        let shut = Transform::from_xyz(10.5, 0.5, 5.0);
+        let other = Transform::from_xyz(1.0, 2.0, 3.0);
+        let (_, nodes) = door_scene(&mut app, "m", 2, &[("fill", shut), ("GltfNode7", other)]);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!(*app.world().get::<Transform>(nodes[1]).unwrap(), other, "a node that is no panel is never moved");
+        assert_eq!(app.world().get::<Transform>(nodes[0]).unwrap().translation, Vec3::new(9.5, 0.5, 5.0), "the record whose panel is there opens");
+        // The panels straight under the scene entity (two roots: not the loader's shape): nothing moves, nothing stops.
+        let mut app = app_with(Some(("m", Cell(3, 4), 3)), "m", models::DoorPanels { scene: 2, records: vec![record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1])] });
+        let panel = app.world_mut().spawn((shut, Name::new("fill"))).id();
+        let neighbour = app.world_mut().spawn((other, Name::new("fill"))).id();
+        app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel, neighbour]);
+        for _ in 0..3 {
+            app.update();
+        }
+        assert_eq!((*app.world().get::<Transform>(panel).unwrap(), *app.world().get::<Transform>(neighbour).unwrap()), (shut, other));
     }
 
     /// A gate's two cells are ONE record and one panel: the door sequence at either cell poses the panel, the sequence at a cell the record does not
@@ -138,17 +256,10 @@ mod tests {
     fn either_cell_of_a_gate_poses_its_one_panel_and_a_cell_it_does_not_have_leaves_it_shut() {
         let shut = Transform::from_xyz(10.5, 0.5, 5.0);
         for (held, want) in [(Cell(3, 4), Vec3::new(9.5, 0.5, 5.0)), (Cell(4, 4), Vec3::new(9.5, 0.5, 5.0)), (Cell(5, 4), shut.translation)] {
-            let mut app = App::new();
-            app.insert_resource(sim());
-            let mut shots = crate::world_shots::WorldShots::default();
-            shots.held_door = Some(("m".to_string(), held, 3));
-            let mut scenery = models::Scenery::default();
             let mut gate = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
             gate.cells = vec![(3, 4), (4, 4)];
-            scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![gate] });
-            app.insert_resource(shots).insert_resource(scenery).add_systems(Update, animate);
-            let panel = app.world_mut().spawn(shut).id();
-            app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel]);
+            let mut app = app_with(Some(("m", held, 3)), "m", models::DoorPanels { scene: 2, records: vec![gate] });
+            let panel = door_scene(&mut app, "m", 2, &[("fill", shut)]).1[0];
             app.update();
             app.update();
             assert_eq!(app.world().get::<Transform>(panel).unwrap().translation, want, "held at {held:?}");
@@ -189,20 +300,14 @@ mod tests {
         assert_eq!((t.translation.y, t.scale), (0.7, Vec3::splat(2.0)));
         assert!(t.rotation.angle_between(Quat::from_rotation_y(0.3 + std::f32::consts::FRAC_PI_2)) < 1e-5);
     }
-    /// A record whose top node the scene does not have stops the game, naming the scene, the node and the door.
+    /// The scene entity before the loader's nodes are under it (no child, or the loader's root with no node yet): nothing is posed, nothing stops.
     #[test]
-    #[should_panic(expected = "door panels: m has no top node 5 for its door at [(3, 4)]")]
-    fn a_record_whose_top_node_is_not_in_the_scene_stops_by_name() {
-        let mut app = App::new();
-        app.insert_resource(sim());
-        let mut scenery = models::Scenery::default();
-        let mut r = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
-        r.root = 5;
-        scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![r] });
-        app.insert_resource(crate::world_shots::WorldShots::default()).insert_resource(scenery).add_systems(Update, animate);
-        let panel = app.world_mut().spawn(Transform::default()).id();
-        app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel]);
+    fn a_scene_not_made_yet_is_waited_for() {
+        let mut app = app_with(Some(("m", Cell(3, 4), 3)), "m", models::DoorPanels { scene: 2, records: vec![record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1])] });
+        let root = app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).id();
         app.update();
+        let wrapper = app.world_mut().spawn((Transform::default(), ChildOf(root))).id();
+        app.update();
+        assert_eq!(*app.world().get::<Transform>(wrapper).unwrap(), Transform::default());
     }
-
 }
