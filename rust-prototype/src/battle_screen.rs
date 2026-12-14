@@ -3824,7 +3824,7 @@ mod tests {
         let (mut differ, mut compared) = (Vec::new(), 0usize);
         for modern in [false, true] {
             s.data.use_modern_numbers(modern);
-            let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().unwrap() } else { firered_native_prototype::battle::Data::source() };
+            let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().expect("the battle screen's Modern numbers load") } else { firered_native_prototype::battle::Data::source() };
             firered_native_prototype::engine::set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
             for (name, id) in s.data.ids.iter().filter(|(k, _)| k.starts_with("MOVE_") && k.as_str() != "MOVE_NONE") {
@@ -3839,6 +3839,8 @@ mod tests {
             }
         }
         s.data.use_modern_numbers(false);
+        // The engine's rules switch is this test thread's own (tests): put back as it starts, FireRed's.
+        firered_native_prototype::engine::set_modern(false);
         assert!(compared > 0, "no move was compared");
         assert!(differ.is_empty(), "{} moves differ: {differ:#?}", differ.len());
     }
