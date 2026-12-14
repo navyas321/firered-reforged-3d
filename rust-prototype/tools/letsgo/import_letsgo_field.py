@@ -2174,7 +2174,10 @@ def panel_jobs(placed):
         sk = SCALE * k
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
         why = 'its building is scaled along one axis' if (pl.get('axis') or (1.0, 1.0)) != (1.0, 1.0) else None
-        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why, tuple(e['at'])))
+        # the entry's tile is a whole cell (the world data indexes by it): a fraction is not rounded, the import stops naming it
+        if any(not (isinstance(c, (int, float)) and math.isfinite(c) and c == int(c)) for c in e['at']):
+            raise door_panels.DoorPanelError('the entry at %s of %s is not a whole cell' % (list(e['at']), rec['name']))
+        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why, tuple(int(c) for c in e['at'])))
     return jobs
 
 
@@ -3279,7 +3282,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                  fit=dict(doors=report['doors'], signs=report['signs'], unmatched_doors=report['unmatched_doors'],
                           unmatched_tiles=report['unmatched_tiles'], buildings_without_door=report['buildings_without_door'],
                           standins=report['standins'], buildings=report['buildings'],
-                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', [])),
+                          no_building=report.get('no_building', []), sunk_parts=report.get('sunk_parts', []),
+                          door_panels=report['door_panels']),
                  models=[dict(model=md['row']['model'], area=md['area'], root=md['row']['root'], band=md['row']['band'],
                               how=md['row']['how']) for md in md_list])
     if sea_edges:
