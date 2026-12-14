@@ -1004,7 +1004,9 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_HIDE_RUIN_VALLEY_SCIENTIST", "number": "0x08E", "note": "LORELEI's thanks hide him (FourIsland_IcefallCave_Back/scripts.inc 83); shown, he stands at (24, 25) of Ruin Valley (SixIsland_RuinValley/map.json), the one cell the Dotted Hole's door (24, 24) is read, cut and entered from: P04's way in"}
+          {"name": "FLAG_HIDE_RUIN_VALLEY_SCIENTIST", "number": "0x08E", "note": "LORELEI's thanks hide him (FourIsland_IcefallCave_Back/scripts.inc 83); shown, he stands at (24, 25) of Ruin Valley (SixIsland_RuinValley/map.json), the one cell the Dotted Hole's door (24, 24) is read, cut and entered from: P04's way in"},
+          {"name": "FLAG_HIDE_ICEFALL_CAVE_ROCKETS", "number": "0x08D", "note": "the scene's removeobject hides the three Rockets (FourIsland_IcefallCave_Back/scripts.inc 73-75; their object flag, map.json): shown, they stand at (11, 14), (13, 14) and (10, 15) of the cave's back, where P04 walks out of the Icefall Cave"},
+          {"name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C", "state": "clear", "note": "LORELEI's thanks send her home (FourIsland_IcefallCave_Back/scripts.inc 84): hidden, her Four Island house stands empty on every later visit"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1},
