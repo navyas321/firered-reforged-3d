@@ -92,15 +92,27 @@ def crown_owners(m, mesh, where=''):
     """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object."""
     if id(mesh) not in _OWNERS:
         slim = whole_standing(m, mesh)[1]
-        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(slim, decoded(mesh)[1], where) if slim else {})
+        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(slim, own_columns(mesh), where) if slim else {})
     return _OWNERS[id(mesh)][1]
+
+
+def own_columns(mesh):
+    """The mesh's decoded columns with the vertex places of the FILE: a model fitted to a lane (R17, lane_fit's `_pos`) is searched for its
+    trees where Let's Go put them, not where the lane fit moved them. The fit moves vertices apart that the copies of a tree share, so the
+    search could not tell its trees apart (Route 17, road017_00 mesh 5: TreeCrownAmbiguous stopped the 0.20.2 Setup candidate)."""
+    cols = decoded(mesh)[1]
+    if '_pos' not in mesh:
+        return cols
+    out = dict(cols)
+    out[0] = decode_column({k: v for k, v in mesh.items() if k != '_pos'}, 0)[1]
+    return out
 
 
 def tree_ids(m, mesh, where=''):
     """tree_crowns.trees of a mesh: {vertex: the least vertex of its tree's trunk} for the trunk and crown vertices of a batched tree mesh,
     from the file's own triangles and places (crown_owners); {} for any other mesh."""
     slim = whole_standing(m, mesh)[1]
-    return tree_crowns.trees(slim, decoded(mesh)[1], crown_owners(m, mesh, where)) if slim else {}
+    return tree_crowns.trees(slim, own_columns(mesh), crown_owners(m, mesh, where)) if slim else {}
 
 
 def owner_runs(owner):
