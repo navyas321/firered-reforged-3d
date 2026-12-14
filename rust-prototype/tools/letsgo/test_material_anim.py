@@ -143,7 +143,7 @@ def test_a_clip_that_ends_elsewhere_fails_and_is_named():
 def test_moving_tracks_the_game_does_not_play_are_listed():
     d = ma.decode(clip([('a', [track('Tex01_Rotate', 3, [0.0, 1.0, 0.0], [0, 50, 99]), track('Emissive_Intensity', 3, [0.5, 1.0, 0.5], [0, 50, 99])],
                          [track('RimColor', 3, [(0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)], [0, 50, 99])])]))
-    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'RimColor')]
+    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'Emissive_Intensity'), ('a', 'RimColor')]
 
 
 def test_a_file_that_is_not_in_the_layout_is_named_and_not_decoded():
@@ -234,21 +234,29 @@ def test_a_material_no_drawn_mesh_uses_is_dropped_from_the_sidecar_and_named():
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
 
-@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-@pytest.mark.parametrize('name,frames,materials,moving', [('t006r0306/t006r0306_00', 2401, 3, 11), ('t006pc01/t006pc01_00', 601, 1, 2),
-                                                          ('t002gym/t002gym01_00', 226, 6, 6)])
-def test_the_three_files_read_in_step_0(name, frames, materials, moving):
-    d = ma.decode(open(os.path.join(ROMFS, 'bin', 'field', 'model', name + '.gfbanm'), 'rb').read())
-    assert d['frames'] == frames and d['fps'] == 30
-    assert len(d['materials']) == materials
-    assert sum(len(t) for t in d['materials'].values()) == moving
-    assert ma.failing(d) == []
-
-
-@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-def test_the_deck_clip_moves_exactly_these_tracks():
-    d = ma.decode(open(os.path.join(ROMFS, 'bin', 'field', 'model', 't006r0306/t006r0306_00.gfbanm'), 'rb').read())
-    assert {m: sorted(t) for m, t in d['materials'].items()} == {
+FILES = {
+    't006r0306/t006r0306_00': (2401, {
         'wave_com': ['Tex01_Translate_U', 'Tex01_Translate_V', 'Tex02_Translate_U', 'Tex02_Translate_V'],
         'sea_com': ['tex01_U', 'tex01_V', 'tex02_U', 'tex02_V', 'tex03_U', 'tex03_V'],
-        'cafejuice01_t006r0306_anm': ['Tex01_Translate_V']}
+        'cafejuice01_t006r0306_anm': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+    't006pc01/t006pc01_00': (601, {'bubble01_com_pc': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+    't002gym/t002gym01_00': (226, {
+        'rump01_01_t002gym': ['Emissive_Intensity', 'Tex01_Translate_U', 'Tex01_Translate_V'],
+        'panel_green01_02_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V'],
+        'panel_blue01_02_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V'],
+        'bm_comlight01_03': ['Emissive_Intensity', 'Tex01_Translate_U', 'Tex01_Translate_V'],
+        'screan01_03_t002gym1': ['Tex01_Translate_U', 'Tex01_Translate_V', 'Transparent'],
+        'screan01_04_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+}
+
+
+@pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+@pytest.mark.parametrize('name', sorted(FILES))
+def test_the_three_files_read_exactly_these_materials_and_tracks(name):
+    """The deck, the PC room and the gym: each file's frames, and every material with every track the decoder keeps (a track that moves,
+    and the fixed slot-1 translate of a material that moves, kept as one key), by name."""
+    frames, tracks = FILES[name]
+    d = ma.decode(open(os.path.join(ROMFS, 'bin', 'field', 'model', name + '.gfbanm'), 'rb').read())
+    assert d['frames'] == frames and d['fps'] == 30
+    assert {m: sorted(t) for m, t in d['materials'].items()} == tracks
+    assert ma.failing(d) == []

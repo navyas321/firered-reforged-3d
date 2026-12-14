@@ -357,4 +357,30 @@ mod tests {
         let (mut world, _, _) = world_with(false, false, false);
         run_play(&mut world);
     }
+
+    /// `ready` as the game gets it: a real app with Bevy's scene spawner makes a scene whose meshes carry glTF material names; when the
+    /// spawner reports the instance ready, the root is bound to exactly the entities of the clip's material.
+    #[test]
+    fn ready_binds_the_meshes_of_a_scene_the_spawner_made() {
+        use bevy::scene::{Scene, SceneRoot, ScenePlugin};
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, AssetPlugin::default(), ScenePlugin));
+        app.register_type::<GltfMaterialName>();
+        let mut made = World::new();
+        made.spawn(GltfMaterialName("hull".into()));
+        made.spawn(GltfMaterialName("wave_com".into()));
+        made.spawn(GltfMaterialName("wave_com".into()));
+        let scene = app.world_mut().resource_mut::<Assets<Scene>>().add(Scene::new(made));
+        let root = app.world_mut().spawn((SceneRoot(scene), SceneAnimRoot { data: Arc::new(data()), bound: None })).observe(ready).id();
+        assert!(app.world().get::<SceneAnimRoot>(root).unwrap().bound.is_none(), "nothing is bound before the instance is ready");
+        app.update();
+        app.update();
+        let mut names = app.world_mut().query::<(Entity, &GltfMaterialName)>();
+        let mut want: Vec<(Entity, String)> = names.iter(app.world()).filter(|(_, n)| n.0 == "wave_com").map(|(e, n)| (e, n.0.clone())).collect();
+        want.sort();
+        let bound = app.world().get::<SceneAnimRoot>(root).unwrap().bound.as_ref().expect("the spawner reported the instance ready, so `ready` ran");
+        let mut got = bound.targets.clone();
+        got.sort();
+        assert_eq!(got, want);
+    }
 }
