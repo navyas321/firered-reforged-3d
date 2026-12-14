@@ -598,7 +598,23 @@ impl StorySmoke {
                 Err(e) => bad_after = Some(e),
             }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, stopped_at: bad_after, ..default() }
+        // ... and with the level its Train act trained to (FR3D_STORY_TRAIN_TO): a cut after a lost battle does not send the lead to the same
+        // fight at the level that lost.
+        let (mut goal_level, mut retrain) = (None, None);
+        if let (Some(_), Ok(raw)) = (&from, std::env::var("FR3D_STORY_TRAIN_TO")) {
+            match resume_training(beats.first().copied(), act, &raw) {
+                Ok((g, r)) => (goal_level, retrain) = (g, r),
+                Err(e) => bad_after = Some(e),
+            }
+        }
+        let mut sm = Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, goal_level, retrain, stopped_at: bad_after, ..default() };
+        if let Some(level) = goal_level {
+            sm.note(format!("training rule: the run the clock cut trained to level {level}: the lead plays on training to {level}"));
+        }
+        if let Some(Act::Train(map, Goal::Level(level), _)) = retrain {
+            sm.note(format!("training rule: the run the clock cut trained on {map} to level {level} after a lost battle: the lead plays on training there first"));
+        }
+        sm
     }
     /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
     /// The first fault of a run is the only one.
@@ -634,6 +650,12 @@ impl StorySmoke {
     }
     pub(super) fn act_index(&self) -> usize {
         self.act
+    }
+    /// The level the Train act in hand trains to, once its rule is read (a retraining after a loss included); None in any other act. The runner
+    /// keeps it with a cut leg and gives it back as FR3D_STORY_TRAIN_TO (`resume_training`).
+    pub(super) fn train_to(&self) -> Option<u8> {
+        let act = self.retrain.or_else(|| self.beats.get(self.beat).and_then(|b| b.acts.get(self.act)).copied());
+        self.goal_level.filter(|_| matches!(act, Some(Act::Train(..))))
     }
     /// The act in hand as the run's own notes name it (`Go("route2", None)`), "none" when the beat has no act left.
     pub(super) fn act_text(&self) -> String {
@@ -769,6 +791,16 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
         return None;
     }
     field.actors.actors.iter().filter(|a| a.present && a.object.script.ends_with(script)).map(|a| a.at).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs())
+}
+
+/// What the walk talks to when no way leads on: one thing a frame, as a player walks to one thing at a time. A Cut tree standing on this
+/// map comes first (`tree`), then the first item ball that shuts the way (`balls`, route::blocking_items, which reaches into other
+/// maps); once the tree is cut it no longer stands and the ball's turn comes. Both walked to in one frame press two arrows and the player
+/// stands still: K09 on 0.20.2 (BUG-8967bb0f) left the GAME CORNER into Celadon City, found the gym shut by the Cut trees
+/// (CeladonCity/map.json: CUT_TREE at (52, 22) and (40, 35), the gym's door at (11, 30)), walked east to the tree and north to Hideout
+/// B2F's TM12 ball in the same frames, and stood at (34, 22) until the watcher's 7200 frames ran out.
+fn way_opener(map: &str, tree: bool, balls: &[(String, String)]) -> Option<(String, String)> {
+    if tree { Some((map.to_string(), "CutTree".to_string())) } else { balls.first().cloned() }
 }
 
 /// The way a player faces to read a sign FireRed gives a side for ("north": facing north, from the cell below it).
@@ -1171,7 +1203,7 @@ pub(super) fn drive(
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
     // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
-    let lit_now = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white });
+    let lit_now = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: opening_white(&director.player) });
     let holds = lit_now && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
     // while a line prints is pictured when the box has finished it. `take_still` decides that after the box's own update of this frame (this
@@ -1402,10 +1434,7 @@ pub(super) fn drive(
         }
         // No Train act in this beat: the same fight at the same level is lost again, for ever. The lead trains where the story last
         // trained before this beat, two levels past his own, and then the act is played again.
-        let all = chain();
-        let before = all.iter().position(|b| b.name == beat.name).unwrap_or(all.len());
-        let last = all[..before].iter().rev().find_map(|b| b.acts.iter().rev().find_map(|a| if let Act::Train(map, _, center) = a { Some((*map, *center)) } else { None }));
-        if let Some((map, center)) = last {
+        if let Some((map, center)) = last_training(beat.name) {
             let lead = session.state.party.first().map_or(0, |m| m.level);
             sm.retrain = Some(Act::Train(map, Goal::Level(lead.saturating_add(2)), center));
             (sm.act_t, sm.goal_level, sm.no_way, sm.talk_spot) = (0, None, None, None);
@@ -1522,18 +1551,16 @@ pub(super) fn drive(
                     sm.note(format!("on this map alone {} cells are reached, x {:?}..{:?}, y {:?}..{:?}", seen.len(), xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()));
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
+                // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
                 // An item ball in a corridor shuts the way until it is taken: a player takes it (FireRed's Hideout B2F has them in its halls).
-                if let Some(ball) = firered_native_prototype::route::blocking_items(&s.world, &at).first() {
-                    let (here, script) = ball.clone();
-                    if sm.act_t % 600 == 1 {
+                // One of them a frame (way_opener): both walked to at once press two arrows and the player stands still.
+                let tree = person_now(&field, &at.map, "CutTree", at.cell).is_some();
+                let balls = if tree { Vec::new() } else { firered_native_prototype::route::blocking_items(&s.world, &at) };
+                if let Some((here, script)) = way_opener(&at.map, tree, &balls) {
+                    if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
                     talk(sm, &s, &at, &here, &script, &mut keys, &p);
-                }
-                // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
-                if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
-                    let here = at.map.clone();
-                    talk(sm, &s, &at, &here, "CutTree", &mut keys, &p);
                 }
             }
         },
@@ -2219,6 +2246,35 @@ fn teach(
     false
 }
 
+/// The last training place the chain names before the beat of this name: the map and the Center of the last Train act of the beats before it.
+fn last_training(beat: &str) -> Option<(&'static str, &'static str)> {
+    let all = chain();
+    let before = all.iter().position(|b| b.name == beat).unwrap_or(all.len());
+    all[..before].iter().rev().find_map(|b| b.acts.iter().rev().find_map(|a| if let Act::Train(map, _, center) = a { Some((*map, *center)) } else { None }))
+}
+
+/// The training a resumed run plays on with (FR3D_STORY_TRAIN_TO, the `train_to` of the cut run's story-progress.json): the level the Train act
+/// the clock cut trained to, which after a lost battle is two levels past the lead that lost. The rule's own level (the trainer's top) is not
+/// that: a run resumed without it fought again at the level that had lost (K02.2, 12-14: BULBASAUR lost to the Route 22 rival at Lv10 in K02.1,
+/// the cut came while it trained to 12, and K02.2 began by fighting him at Lv10 again). The level goes to the Train act the run resumes at
+/// (`goal_level`, read as given); a run resumed at an act that is no Train act was cut while it trained after a loss in a beat with no training
+/// of its own, and trains first at the last place the chain trained before that beat (`retrain`), as the loss had it. No value: no training given.
+fn resume_training(beat: Option<&Beat>, act: usize, raw: &str) -> Result<(Option<u8>, Option<Act>), String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok((None, None));
+    }
+    let Ok(level) = raw.parse::<u8>() else {
+        return Err(format!("FR3D_STORY_TRAIN_TO is no level ({raw:?}): the run could not be read"));
+    };
+    let Some(beat) = beat else { return Ok((None, None)) };
+    // A beat that trains (a loss in it goes back to its own Train act): the level is that act's alone, given when the run resumes at it.
+    if beat.acts.iter().any(|a| matches!(a, Act::Train(..))) {
+        return Ok((matches!(beat.acts.get(act), Some(Act::Train(..))).then_some(level), None));
+    }
+    Ok((None, last_training(beat.name).map(|(map, center)| Act::Train(map, Goal::Level(level), center))))
+}
+
 /// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
 /// ends the run with the words that say so, not a run from the wrong place.
 fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
@@ -2470,9 +2526,19 @@ fn lit(c: Covers) -> bool {
     c.fade == 0. && c.battle_black == 0. && c.script_fade == 0. && c.legendary_black == 0. && c.opening_white == 0.
 }
 
+/// The white a battle's opening lays over the field now: the white of the effect being drawn (`Player::fx_params`, what battle_start.rs draws),
+/// 0 when none is. Not `Player::white`: that copy is set only while an effect beat plays, so after a staged trainer's opening, whose last effect is
+/// the wipe (white 1), it stays 1 for the rest of the battle and after it (the player is no longer stepped once the field has faded in), until
+/// the next battle's first effect. On 0.20.2 that kept every screen after a trainer battle "dark" for the smoke: no beat met after one was reached
+/// (K02.3 Route 22's rival, K05.4 the Nugget Bridge rival, K06.1 the S.S. ANNE rival, 12-14, each with its scene variable set) and a way's
+/// picture waited for the next wild battle's rings.
+fn opening_white(player: &super::battle_director::Player) -> f32 {
+    player.fx_params().map_or(0., |p| p.white)
+}
+
 /// Everything that can lie over the field, each 0 (none) to 1: a way through's fade (fade.rs), a battle's return (Beat::Return), a script's
 /// fadescreen (script_music.rs `overlay`, black or white), a legendary battle's opening black (battle_blur.rs `Blur::alpha`) and a battle
-/// opening's white (`Player::white`).
+/// opening's white (`opening_white`).
 #[derive(Clone, Copy, Default)]
 struct Covers {
     fade: f32,
@@ -2584,12 +2650,79 @@ mod tests {
         assert!(super::lit(super::Covers::default()), "no cover: lit");
     }
 
+    /// BUG-0dbb2f2e, BUG-683c34d0, BUG-c5faf231 (0.20.2, 12-14): after a staged trainer's battle (its opening ends with the wipe, whose white is 1)
+    /// the field is lit once the battle's return is over: the opening's white is the effect being drawn, and none is. Read from `Player::white` it
+    /// was 1 until the next battle began, and no beat met after a trainer battle was ever reached.
+    #[test]
+    fn a_trainer_battle_leaves_no_white_over_the_field() {
+        use super::super::battle_director::{Beat, Cue, Fx, Player, opening_lines, start_beats_from};
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        let (mut secs, mut wiped, mut white_in_opening) = (0., false, false);
+        while !p.choosing() {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            secs += 1. / 60.;
+            assert!(secs < 20., "the opening reaches its buttons");
+            wiped |= matches!(p.fx, Some((Fx::Wipe, _)));
+            white_in_opening |= super::opening_white(&p) > 0.99;
+        }
+        assert!(wiped && white_in_opening, "a staged trainer's opening: its white covers the field, then the wipe");
+        assert_eq!(super::opening_white(&p), 0., "at the buttons no effect is drawn: no white over anything");
+        // The battle ends: its return played out (black, the LeaveBattle cue, the field fading in).
+        p.chosen(vec![Beat::Return]);
+        let (mut left, mut frames) = (false, 0);
+        while !(left && p.black == 0.) {
+            frames += 1;
+            assert!(frames < 600, "the return ends: black {}", p.black);
+            left |= p.step(1. / 60., false, false) == Some(Cue::LeaveBattle);
+        }
+        let covers = super::Covers { battle_black: p.black, opening_white: super::opening_white(&p), ..Default::default() };
+        assert!(super::lit(covers), "the field after a trainer battle is lit (opening white {}, the stale copy Player::white {})", covers.opening_white, p.white);
+    }
+
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
     #[test]
     fn a_resumed_run_starts_at_its_saved_act() {
         assert_eq!(resume_act("1", 4), Ok(1));
         assert_eq!(resume_act("", 4), Ok(0));
         assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+    }
+
+    /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
+    /// (the Route 22 rival's top, 9, which the Lv10 that had lost already met: it fought him again at Lv10). A cut in a beat with no training of
+    /// its own trains first where the chain last trained; no value gives no training; a word that is no level ends the run.
+    /// A shut way is opened one thing at a time (way_opener): the Cut tree on the map the player stands on first, the ball after it is cut.
+    #[test]
+    fn a_shut_way_is_opened_one_thing_at_a_time() {
+        let balls = vec![("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTM12".to_string())];
+        assert_eq!(way_opener("celadon", true, &balls), Some(("celadon".to_string(), "CutTree".to_string())), "the tree, not both");
+        assert_eq!(way_opener("celadon", false, &balls), Some(balls[0].clone()), "the ball once the tree is cut");
+        assert_eq!(way_opener("celadon", false, &[]), None, "nothing to open");
+    }
+
+    #[test]
+    fn a_resumed_run_plays_on_training_to_the_level_its_cut_run_trained_to() {
+        let all = chain();
+        let beat = |name: &str| all.iter().copied().find(|b| b.name == name).unwrap_or_else(|| panic!("no beat {name}"));
+        let rival = beat("Route 22's rival");
+        let train = rival.acts.iter().position(|a| matches!(a, Act::Train(..))).expect("the Route 22 rival's beat trains");
+        let (goal, retrain) = resume_training(Some(rival), train, "12").unwrap();
+        assert_eq!(goal, Some(12), "resumed in the Train act: the lead trains to 12, the level the cut run trained to");
+        assert!(retrain.is_none());
+        // A level at another act of a beat that trains (the walk to the fight): the level is its Train act's alone, nothing is given.
+        let walk = rival.acts.iter().position(|a| matches!(a, Act::Go(..))).expect("the beat walks to the rival");
+        assert!(matches!(resume_training(Some(rival), walk, "12"), Ok((None, None))));
+        // A beat with no Train act of its own: the last training place before it (the Route 22 rival's, Route 1 from Viridian's Center).
+        let old_man = beat("The old man lets you pass");
+        assert!(!old_man.acts.iter().any(|a| matches!(a, Act::Train(..))));
+        let (goal, retrain) = resume_training(Some(old_man), 0, "14").unwrap();
+        assert!(goal.is_none());
+        assert!(matches!(retrain, Some(Act::Train("route1", Goal::Level(14), "viridian_center"))), "{retrain:?}");
+        assert!(matches!(resume_training(Some(rival), train, ""), Ok((None, None))), "no value: no training given");
+        assert!(matches!(resume_training(None, 0, "12"), Ok((None, None))), "no beat left: nothing to train for");
+        assert!(resume_training(Some(rival), train, "twelve").is_err() && resume_training(Some(rival), train, "300").is_err());
     }
 
     /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).

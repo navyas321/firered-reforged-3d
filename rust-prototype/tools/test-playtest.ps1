@@ -54,7 +54,7 @@ if ($args -contains '--make-state') {
     Set-Content -Encoding ascii ($out + '.made.json') '{"made_by":"state-maker"}'
     exit 0
 }
-("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
+("from=$($env:FR3D_STORY_FROM);after=$($env:FR3D_STORY_AFTER);act=$($env:FR3D_STORY_ACT);train=$($env:FR3D_STORY_TRAIN_TO);stop=$($env:FR3D_STORY_STOP_AFTER);bt=$($env:RUST_BACKTRACE)") | Set-Content -Encoding ascii (Join-Path $dir 'story-env.txt')
 if ($env:FR3D_TEST_GPU_LOST) {
     # The graphics device lost under the game, then the swap chain's panic: the game's watch writes its minute line, the loss and the memory at
     # the loss to its error stream (gpu_watch.rs eprintln), which run-smoke keeps as story-smoke-errors.log.
@@ -79,13 +79,16 @@ if ($env:FR3D_PLAYTEST_PROBE) { Set-Content -Encoding ascii (Join-Path $dir 'sto
 if ($env:FR3D_TEST_CUT) {
     # A leg cut by the clock before any beat, in act 2 on cell (4, 4): the first run began on (1, 1) and moved, the second began on the saved cell (4, 4) and did not.
     $actText = 'Go'
+    $trainTo = 'null'
     if ($env:FR3D_TEST_TRAIN) {
         # The walker's Train act: the stand-in writes what the walker writes (story_smoke.rs), one "the lead is level N" line per level it reports, in the
         # error stream the run keeps as story-smoke-errors.log. FR3D_TEST_TRAIN = the levels, comma apart (K04's real rounds: 16,17 / 17,18,19 / 19,20 / 20).
         $actText = 'Train(\"route4\", Leader(\"TRAINER_LEADER_MISTY\"), \"cerulean_center\")'
         foreach ($lv in ($env:FR3D_TEST_TRAIN -split ',')) { [Console]::Error.WriteLine("[story-smoke] training on route4: the lead is level $lv") }
+        # The level the Train act trains to, as the walker's progress names it (story_watch.rs train_to): MISTY's top, 21.
+        $trainTo = '21'
     }
-    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"' + $actText + '","map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
+    Set-Content -Encoding ascii (Join-Path $dir 'story-progress.json') ('{"act":2,"act_text":"' + $actText + '","train_to":' + $trainTo + ',"map":"m1","cell":[4,4],"beat":"F1","script_label":"' + $env:FR3D_TEST_LABEL + '"}')
     Set-Content -Encoding ascii (Join-Path $dir 'story-state-leg.json') '{"state":{"map":"m1","position":[4,4]}}'
     $cut = [ordered]@{ passed = $true; picture_run = $false; leg = $true; beats = @('F1'); reached = @(); stopped_at = $null; pictures = @(); frames = 500; error = $null; log = @('cut'); commit = $commit; started = $started }
     (ConvertTo-Json -InputObject $cut -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -229,7 +232,7 @@ try {
     Check ($stuck.signature -eq 'stuck|m1|OWN_SIG' -and $stuck.beat -eq 'C1' -and $stuck.next_beat -eq 'C2' -and $stuck.leg -eq 'K02') "the stuck record has its signature, beat, next beat and leg ($($stuck.signature))"
     Check ((Test-Path ([string]$stuck.state_before)) -and $stuck.start_made -eq $false -and $stuck.after -eq 'B2') 'the record keeps the leg''s start state beside it'
     $env0 = Get-Content -Raw (Join-Path (Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Directory | Select-Object -First 1).FullName 'K02_1\story-env.txt')
-    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;act=;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
+    Check ($env0 -match 'from=.*K01\.end\.json;after=B2;act=;train=;stop=C2;bt=1') "the game was given K01's end state, the beat it stands after, the end beat and a backtrace ($env0)"
     Check ($k2.end_made -eq $true -and (Test-Path ([string]$k2.end_state))) 'the skip made the state after K02 (made.json beside it)'
     $mk = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Filter 'make-args.txt' | Select-Object -First 1
     Check ($mk -and (Get-Content -Raw $mk.FullName) -match '--make-state .*playtest-route\.json#K02 --out .* --from .* --skipped-leg K02 --bug BUG-') 'the skip calls the state-maker with route#leg, --out, --from, --skipped-leg and --bug (no recipe file)'
@@ -576,11 +579,19 @@ try {
     # The walker's Train act: a round in which the lead's level rose is progress (K04's real rounds 16 to 17, 17 to 19, 19 to 20); one in which it did not
     # (20 to 20) is the bug, named as a Train round that gained no level. The act, cell and label are the ones the row's last round left.
     $env:FR3D_TEST_CUT = 'label'
+    $trainRound = 0
     foreach ($tr in @('16,17', '17,18,19', '19,20')) {
         $env:FR3D_TEST_TRAIN = $tr
         [void](Run-Playtest @('-Round', '-Only', 'K05'))
         $rowT = @((Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K05' }
         Check ($rowT.state -eq 'partial') "a Train round in which the lead went $($tr -replace ',', ' to ') is progress, the leg goes on (row $($rowT.state))"
+        # K02.2 (12-14): a leg cut in its Train act plays on training to the level the cut run trained to (its progress's train_to), not the rule's own
+        # level again (which sent a lead that had lost back to the same fight at the same level). The first Train round resumes a Go cut: none given.
+        $trRun = Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'runs') -Recurse -Directory -Filter 'K05_*' | Sort-Object LastWriteTime | Select-Object -Last 1
+        $trEnv = Get-Content -Raw (Join-Path $trRun.FullName 'story-env.txt')
+        $wantTrain = if ($trainRound -eq 0) { 'train=;' } else { 'train=21;' }
+        Check ($trEnv -match [regex]::Escape($wantTrain)) "a leg resumed after a $(if ($trainRound -eq 0) { 'Go' } else { 'Train' }) cut is played on with $wantTrain ($($trEnv.Trim()))"
+        $trainRound++
     }
     $env:FR3D_TEST_TRAIN = '20'
     [void](Run-Playtest @('-Round', '-Only', 'K05'))
