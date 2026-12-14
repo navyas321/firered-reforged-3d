@@ -4,6 +4,7 @@ of Pallet Town's three and Viridian City's five doors read from the game's own p
 usage: python test_door_panels.py   (or pytest)
 """
 import os
+import pytest
 import struct
 import sys
 
@@ -90,11 +91,12 @@ def placement(zones):
         return make
 
     def zone(h, doors, collision=None):
-        """h None: a zone with no name row; doors None: a zone with no warps; collision: the path of the zone's collision file."""
+        """h None: a zone whose row has no name hash (no row at all when there is no collision file either); doors None: a zone with no warps;
+        collision: the path of the zone's collision file."""
         def make():
             fields = {}
-            if h is not None:
-                row = {1: ('q', h)}
+            if h is not None or collision is not None:
+                row = {} if h is None else {1: ('q', h)}
                 if collision is not None:
                     row[3] = ('ref', lambda: f.string(collision))
                 fields[0] = ('ref', lambda: f.table(row))
@@ -209,6 +211,18 @@ def test_an_area_model_is_tied_to_the_zone_whose_row_names_its_collision_file():
     dp.zone_names = lambda romfs: {11: 'town001', 22: 'gogo_park01', 33: 'outdoor', 44: 'road012'}
     try:
         assert dp.zone_models('romfs') == {'town001_00': 'town001', 'gogo_park_00': 'gogo_park01'}     # road012's row names no area model: road012_3_00 has no zone
+    finally:
+        dp.gfpak.read, dp.zone_names = real_read, real_names
+
+
+def test_a_zone_row_that_names_a_collision_file_but_has_no_name_hash_stops_the_import_by_name():
+    data = placement([(None, None, 'bin/field/model/area02/town001_00_zone.gfbcol')])
+    real_read, real_names = dp.gfpak.read, dp.zone_names
+    dp.gfpak.read = lambda path: [(0, data)]
+    dp.zone_names = lambda romfs: {}
+    try:
+        with pytest.raises(dp.DoorPanelError, match='the placement zone of town001_00_zone.gfbcol has no name hash'):
+            dp.zone_models('romfs')
     finally:
         dp.gfpak.read, dp.zone_names = real_read, real_names
 
