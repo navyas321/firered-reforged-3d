@@ -321,4 +321,16 @@ mod tests {
         let by_sea = route_surfing(&w, &start, "cinnabar_island", None).expect("Route 21 joins Pallet Town to Cinnabar Island by sea");
         assert!(by_land.is_none() && !by_sea.is_empty(), "the sea is the only way, and it is a way only with SURF");
     }
+
+    /// K15 (story_smoke_marsh.rs): the Power Plant's two doors stand on Route 10's far bank, so a walk from Route 10's Center finds no way to it
+    /// (`Act::Go` stood at "no way" for ever), and with SURF a way over the water exists (`Act::Sail`, as the P15 beat of story_smoke_after.rs does).
+    #[test]
+    fn the_power_plant_is_reached_from_route_10_by_sea_and_not_on_foot() {
+        let w = world();
+        let door = w.map("route10").warps.iter().find(|x| x.map == "route10_center").expect("Route 10's Center door").at;
+        let start = At { map: "route10".into(), cell: door, elevation: w.map("route10").elevation(door) };
+        let by_land = route(&w, &start, "power_plant", None);
+        let by_sea = route_surfing(&w, &start, "power_plant", None).expect("the plant's door is a way over Route 10's water");
+        assert!(by_land.is_none() && !by_sea.is_empty(), "the plant is reached over the water only, so the K15 beat sails");
+    }
 }
