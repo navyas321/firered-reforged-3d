@@ -1013,6 +1013,22 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
+def area_sea_lift(offset, laid=False):
+    """SF-9e (BUG-588436be): how far (tiles) an area's water file (SF-9: `sea_*`, `river_*` of the model's area folder) moves with the model it
+    is the water of, given how far the map moved that model's bridges (CE-3: the map's offset, S-1 / WR-7's level to its neighbours). The
+    sea, a file of its own, stayed at Let's Go's level while its model went down: Route 13's road013_00 went down 2.15, and its sea lay 1.15
+    over its shores and over its own bridge, the walkway one walks at the seam with Route 12 (RED seen through the water, his cap above it);
+    Cinnabar's (2.69) and Route 20's (2.19) the same. Down, the sea goes down with it. Up, it stays where it was, under the model's ground
+    (raised with the model it would lie on the model's own water). A laid sea (SV-8: stand_in.SEAS, a Sevii stand-in's) keeps its own level."""
+    return 0.0 if laid else min(0.0, offset)
+
+
+def sea_cells(cells, model_wet, down):
+    """SF-9e: the cells an area's water file is cut to (`water_cut`): `cells`, and where the sea went down with its model (`down`, area_sea_lift)
+    not the cells the model's own water covers: that water went down with the model too, and two waters at one level flicker."""
+    return set(cells) - set(model_wet) if down else set(cells)
+
+
 def water_on_tiles(tri, wet):
     """SF-9 as water_on judges it, for a triangle given by its three corners (x, z) in tiles."""
     mx, mz = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
@@ -3191,7 +3207,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 houses.setdefault(p['group'], []).append(p)
         kept = kept + [dict(kind='building', parts=ps, centre=ps[0]['centre']) for ps in houses.values()]
         things_by_model.append((md['row']['model'], kept))
-        rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts)))
+        rocks_by_model.append((md['row']['model'], area_rules.boulders(aparts, cave=md['cave'])))      # MC-11: a cave's rock is the whole stone
         if not md['cave'] and not md['rec'].get('lane'):        # R17: a fitted model's things stand at fitted places: another map's fill would convert them from the unfitted file. MC-8: a cave's things are never a fill for another map (Route 4's file changed when they were)
             # Only the kinds a fill takes (area_rules.fill: trees, signs, fences; rocks come from the boulders): a building's or a prop's
             # parts and triangles were most of what the whole run kept (5 GB by Mt. Moon, 6 GB by Cerulean).
@@ -3337,9 +3353,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+                # SF-9e (BUG-588436be): the sea goes down with its model, as the model's bridges do (CE-3); a laid sea keeps its own level (SV-8)
+                down = area_sea_lift(bridge_o if firered else md.get('offset', 0.0) + map_offset, laid=bool(stand) or 'sea_root' in md)
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
-                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut)
+                cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
@@ -4017,11 +4035,20 @@ def make_exterior(mid, models, out):
     side = harbour_rules.town_side(fm, spec['like'])
     backdrop = harbour_rules.town_backdrop(fm, side)
     walking = harbour_rules.walk_cells(fm)
-    census = dict(kept=0, off_walk=0)
+    census = dict(kept=0, off_walk=0, rocks=0)
+    # E5 (BUG-f1e51c63): R1's one sea drops the town's water, but not the town's sea rocks (water by their name): the harbour sea's foam rings round
+    # them stay, so the rocks stand in the dock's sea where Let's Go stands them, as in the town's own map; a rock piece over the pier goes whole.
+    sea_names = harbour_rules.material_names(os.path.join(out, '%s_sea.glb' % mid))
+    rocks = harbour_rules.sea_rocks(town['wparts'], sea_names, sea_y)
+    dry = harbour_rules.dry_cells(fm)
+    rocks_off = harbour_rules.pieces_on(town['wparts'], rocks, dry)
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
-            return True
+            if harbour_rules.drops_town_water(name, area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1]), rocks, dry):
+                return True
+            census['rocks'] += 1
+            return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
@@ -4048,23 +4075,36 @@ def make_exterior(mid, models, out):
     def heights_holes_at(j, i2):
         return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
     town_dst = os.path.join(out, '%s_town.glb' % mid)
-    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=rocks_off or None)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # E6 (BUG-f1e51c63): the harbour sea's foam rings are drawn only round what the dock draws in the water (its rocks, its posts, the quay): the
+    # rings round Vermilion's jetty posts, which the dock leaves out, are left out with them. The sea is made again without them.
+    sea_rec = models.get(SHIPS[mid]['sea'][0], SHIPS[mid]['sea'][1], root)
+    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
+    lone = harbour_rules.lone_foam(sea_rec['wparts'], harbour_rules.in_the_water([os.path.join(out, '%s_pier.glb' % mid), town_dst], sea_y, sea_names), sea_y)
+    if lone:
+        gf2glb.convert(sea_rec['tmp'], sea_rec['texdir'], sea_dst, root=root, skip_parts=lone)
+        for e in extra:
+            if e['path'].endswith('/%s_sea.glb' % mid):
+                e['sha256'] = hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest()
+    print(f'{mid}: foam rings of the sea round nothing the dock draws, left out: {len(lone)}', flush=True)
     # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
+    # E4 (BUG-f1e51c63): every dry cell of the dock is pier (FireRed draws its edges and the gangway's top rows as pier, never grass): it takes the
+    # walk surface too, and land under the sea's level is the sea's bed, not ground (the game drew its own grass on those cells, squares on the sea).
     files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
-    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, dry=True, bed=sea_y)
     walk_dst = os.path.join(out, '%s_walk.glb' % mid)
     winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
     if winfo:
-        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the walkable cells with no ground or with water over it (R2)",
+        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the dock's dry cells with no ground or with water over it (R2, E4)",
                           sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
         for (cx, cz), _ in quads:
             for dj in range(res):
                 for di in range(res):
                     holes[cz * res + dj][cx * res + di] = False
         heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
-    print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    print('%s: R2 ground quads on %d dry cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
     # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
     # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
     # with the ship and sails with her (`rides_ship`).
@@ -4072,7 +4112,7 @@ def make_exterior(mid, models, out):
     if door:
         door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
         extra.append(door)
-    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea edges 4", flush=True)
+    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea rock triangles kept {census['rocks']}, rock pieces over the pier left out {len(rocks_off)}; sea edges 4", flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))

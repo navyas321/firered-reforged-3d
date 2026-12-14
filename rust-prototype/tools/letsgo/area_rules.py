@@ -1396,14 +1396,14 @@ def fill(fm, cover, things_by_model, rocks_by_model, ground=None, min_rock=0.0, 
 def _pool(kind, things_by_model, rocks_by_model, min_rock):
     """The things of a kind a fill can take from these models, in their order: [(model name, thing)]."""
     if kind == 'rock':
-        pool = [(n, dict(kind='rock', parts=[p], centre=p['centre'])) for n, ps in rocks_by_model for p in ps]
+        # MC-11: a cave's stone (boulders(cave=True)) is one thing of all its parts, judged and placed by the whole stone
+        rocks = [(n, p) for n, ps in rocks_by_model for p in ps]
         if min_rock:
             # R24: the pieces a cell's rock can be: whole rocks (at least `min_rock` across, with a body), when the models have any
-            whole = [s for s in pool if max(s[1]['parts'][0]['bbox'][1] - s[1]['parts'][0]['bbox'][0],
-                                            s[1]['parts'][0]['bbox'][3] - s[1]['parts'][0]['bbox'][2]) >= min_rock
-                     and has_a_body(s[1]['parts'][0]) and not is_cliff_face(s[1]['parts'][0])]
-            pool = whole or pool
-        return pool
+            whole = [s for s in rocks if max(s[1]['bbox'][1] - s[1]['bbox'][0], s[1]['bbox'][3] - s[1]['bbox'][2]) >= min_rock
+                     and has_a_body(s[1]) and not is_cliff_face(s[1])]
+            rocks = whole or rocks
+        return [(n, dict(kind='rock', parts=p.get('stone') or [p], centre=p['centre'])) for n, p in rocks]
     return [s for s in sources(things_by_model, kind) if kind != 'tree' or is_tree_sized(s[1])]
 
 
@@ -1506,7 +1506,54 @@ def is_tree_sized(t):
     return max(x1 - x0, z1 - z0) >= TREE_MIN
 
 
-def boulders(parts):
-    """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell)."""
-    return [p for p in parts if p['kind'] in ('rock', 'wall') and p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
+def stones(parts):
+    """MC-11 (BUG-cc0edacb): the parts of one mesh that meet at a corner's place are one stone, as gf2glb's standing pieces are (a piece is the
+    triangles joined by a shared vertex or a shared place). Victory Road's rubble (its column blocks and column drums) is drawn flat-shaded: each
+    face, or two or three faces, has corners of its own, so a part (joined by a shared vertex) is a face of a stone, not the stone. [[part]] in
+    the parts' order, each stone's parts in theirs."""
+    stones_, at = [], {}
+    parent = list(range(len(parts)))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for i, p in enumerate(parts):
+        for _, tri in p['tris']:
+            for v in tri:
+                k = (p['key'][0], round(v[0], 3), round(v[1], 3), round(v[2], 3))
+                if k in at:
+                    parent[find(i)] = find(at[k])
+                else:
+                    at[k] = i
+    index = {}
+    for i, p in enumerate(parts):
+        r = find(i)
+        if r not in index:
+            index[r] = len(stones_)
+            stones_.append([])
+        stones_[index[r]].append(p)
+    return stones_
+
+
+def stone(ps):
+    """One stone (`stones`) as one part, for the rules that read a part (has_a_body, is_cliff_face, the fill's box and middle): its first part's
+    key, all its triangles and box, and `stone`, its parts (what a fill of it draws)."""
+    tris = [t for p in ps for t in p['tris']]
+    xs = [v[0] for _, tri in tris for v in tri]
+    zs = [v[2] for _, tri in tris for v in tri]
+    bbox = (min(xs), max(xs), min(zs), max(zs))
+    return dict(ps[0], tris=tris, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2), low=min(p['low'] for p in ps), stone=list(ps))
+
+
+def boulders(parts, cave=False):
+    """Rock parts small enough to stand as a thing of their own (SF-6's rock for a rock cell). MC-11: a cave model's rock is the whole stone
+    (`stones`, its parts in `stone`), judged whole: a stone's face alone is no rock (stood on a blocked cell it was a thin dark slab tilted in
+    Victory Road's floor, BUG-cc0edacb). A cave model's rocks are read only by its own map's fills (MC-8: a cave's things are never a fill
+    for another map), so the rule reaches no other map."""
+    rocky = [p for p in parts if p['kind'] in ('rock', 'wall')]
+    if cave:
+        rocky = [stone(ps) if len(ps) > 1 else ps[0] for ps in stones(rocky)]
+    return [p for p in rocky if p['bbox'][1] - p['bbox'][0] <= BOULDER and p['bbox'][3] - p['bbox'][2] <= BOULDER
             and not is_cliff_face(p) and has_a_body(p)]
