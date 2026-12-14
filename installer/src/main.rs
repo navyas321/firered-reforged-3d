@@ -119,6 +119,32 @@ fn main() {
 
 /// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns
 /// the exit code (0 only when every requested part worked).
+/// What `--no-shortcuts` asks of a window-less run: (start menu, desktop, leave the existing shortcuts alone).
+/// With the flag Setup adds none and leaves the existing ones alone (it used to delete its own, as an unticked box does).
+fn shortcut_choice(args: &[String]) -> (bool, bool, bool) {
+    let shortcuts = !args.iter().any(|a| a == "--no-shortcuts");
+    (shortcuts, shortcuts, !shortcuts)
+}
+
+#[cfg(test)]
+mod shortcut_choice_tests {
+    use super::shortcut_choice;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn no_shortcuts_on_the_command_line_leaves_the_existing_ones_alone() {
+        assert_eq!(shortcut_choice(&args(&["setup.exe", "--unattended", "--no-shortcuts"])), (false, false, true));
+    }
+
+    #[test]
+    fn without_the_flag_setup_makes_both_shortcuts() {
+        assert_eq!(shortcut_choice(&args(&["setup.exe", "--unattended"])), (true, true, false));
+    }
+}
+
 fn unattended(args: &[String], source: payload::Source) -> i32 {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let dir = arg_value(args, "--dir").map(PathBuf::from).unwrap_or_else(system::default_install_dir);
@@ -205,13 +231,12 @@ fn unattended(args: &[String], source: payload::Source) -> i32 {
     if bdsp.is_some() && letsgo.is_none() && !dir.join("assets/models/slice-models.json").is_file() {
         return write(false, vec![("Brilliant Diamond files".into(), "Failed".into(), "Brilliant Diamond adds to Let's Go's models: add Let's Go too (or first)".into())]);
     }
-    let shortcuts = !flag("--no-shortcuts");
+    let (start_menu, desktop, leave_shortcuts) = shortcut_choice(args);
     let plan = install::Plan {
         dir: dir.clone(),
-        start_menu: shortcuts,
-        desktop: shortcuts,
-        // --no-shortcuts: Setup adds none and leaves the existing ones alone (it used to delete its own, as an unticked box does).
-        leave_shortcuts: !shortcuts,
+        start_menu,
+        desktop,
+        leave_shortcuts,
         // A test or proof run never writes the player's own Add/Remove Programs entry.
         register: !flag("--no-register"),
         registry: system::Registry::real(),
