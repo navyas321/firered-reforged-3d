@@ -14,6 +14,10 @@ sys.path.insert(0, HERE)
 import register_areas  # noqa: E402
 
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
+# D-895 (#849): a cave's root is now on the model's own cell grid, a whole cell plus a half (register_areas.search), but the shipped cave
+# floors keep the quarter-cell roots they were placed with until cave-floors-shipped-roots-by-arrival-rule registers them again. The tool's
+# root for each (the table's is the row's own): named, never skipped silently; any other root that moves still fails.
+SHIPPED_CAVE_ROOTS = {('digletts_cave_b1f', 'r011d0101_00'): [-0.5, -0.5], ('victory_road_1f', 'r023d0101_00'): [-0.5, -0.5]}
 
 
 def skip(why):
@@ -229,17 +233,25 @@ def test_the_tool_gives_the_table():
     import import_letsgo_field as f
     t = table()
     row = lambda r: dict(map=r['map'], area=r['area'], model=r['model'])
-    shipped = [r for r in t['models'] if r['map'] not in f.S45_MAPS and r['map'] not in f.S8_MAPS]
-    later = [r for r in t['models'] if r['map'] in f.S45_MAPS]
-    last = [r for r in t['models'] if r['map'] in f.S8_MAPS]
-    have = register_areas.register(ROMFS, [row(r) for r in shipped], log=lambda *a: None, released=t.get('released'))
-    bad = register_areas.compare(shipped, have)
-    # S45's rows were placed beside the shipped ones, which stay where they are (main(): fixed=the shipped rows).
-    have = register_areas.register(ROMFS, [row(r) for r in later], log=lambda *a: None, released=t.get('released'), fixed=shipped)
-    bad += register_areas.compare(later, have)
-    # S8's rows were placed beside the shipped rows and S45's (main(): fixed=every row before them).
-    have = register_areas.register(ROMFS, [row(r) for r in last], log=lambda *a: None, released=t.get('released'), fixed=shipped + later)
-    bad += register_areas.compare(last, have)
+    # Each batch was placed by main() beside every row before it (`pending`, fixed=those rows), which stay where they are: the shipped rows,
+    # then S45's, S8's, maps batch 1's (K1_MAPS, #588) and scenery-kanto-rest's (K2_MAPS, #773). Registered again the same way, batch by batch.
+    # (Maps batch 1's and kanto-rest's rows registered with the shipped rows as one batch take other frames: Route 20 and Cinnabar move.)
+    later = set(f.S45_MAPS) | set(f.S8_MAPS) | set(f.K1_MAPS) | set(f.K2_MAPS)
+    batches = [[r for r in t['models'] if r['map'] not in later]] + [[r for r in t['models'] if r['map'] in maps]
+                                                                     for maps in (f.S45_MAPS, f.S8_MAPS, f.K1_MAPS, f.K2_MAPS)]
+    assert sum(len(b) for b in batches) == len(t['models'])
+    fixed, bad = [], []
+    for rows in batches:
+        have = register_areas.register(ROMFS, [row(r) for r in rows], log=lambda *a: None, released=t.get('released'), fixed=list(fixed) or None)
+        got = {(h['map'], h['model']): h for h in have}
+        want = {(r['map'], r['model']): r for r in rows}
+        for b in register_areas.compare(rows, have):
+            # D-895: the tool's root of a shipped cave floor kept by the table is the one named for it, to the hundredth, and its band is the table's.
+            if b[3] is not None and SHIPPED_CAVE_ROOTS.get(b[:2]) == [round(float(v), 2) for v in b[3]] and got[b[:2]]['band'] == want[b[:2]]['band']:
+                print('known (D-895): %s %s keeps %s; the tool gives %s' % (b[0], b[1], b[2], SHIPPED_CAVE_ROOTS[b[:2]]))
+                continue
+            bad.append(b)
+        fixed += rows
     assert not bad, bad
 
 
