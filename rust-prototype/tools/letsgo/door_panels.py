@@ -107,11 +107,13 @@ def zone_models(romfs):
             if 0 not in zt:
                 continue
             t = _tab(b, _ref(b, zt[0]))
-            if 3 not in t or 1 not in t:
+            if 3 not in t:
                 continue
             v = _ref(b, t[3])
             m = re.fullmatch(r'bin/field/model/[a-z0-9_]+/([a-z0-9_]+)_zone\.gfbcol', b[v + 4:v + 4 + _u32(b, v)].decode())
             if m:
+                if 1 not in t:
+                    raise DoorPanelError('the placement zone of %s.gfbcol has no name hash' % m.group(1))
                 if _q(b, t, 1) not in names:
                     raise DoorPanelError('a placement zone with the name hash %s is in no ZoneNameHashTable.tbl row' % _q(b, t, 1))
                 out[m.group(1)] = names[_q(b, t, 1)]
