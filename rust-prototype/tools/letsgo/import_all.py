@@ -120,6 +120,29 @@ AFTER = {
 RELEASED_MARK = os.path.join(HERE, 'work', 'field-released.done')    # made by import_letsgo_field.py in its work folder
 # The share of the memory free at the start each stage's workers may hold (the scenery's parts are the biggest; par.workers reads it).
 MEMORY_SHARE = {'import_letsgo_field.py': 0.65, 'import_letsgo_rooms.py': 0.3}
+# The two shares split the PC between the scenery and the rooms because both run in a whole import. When only one of them runs (an
+# update that remakes only named rooms, or only maps), it takes at least this share: the 0.3 share made the rooms one at a time on a
+# 32 GB PC, about four at once without it (speed review 12-14, the owner's OK). Not 0.9: a measured rooms run under 0.9 on a busy PC
+# (12-14 15:23, six heavy jobs at once) ran out of memory; 0.6 doubles the rooms' share and leaves the scenery its own 0.65.
+# par.MemoryGate still checks the PC's free commit at every start.
+ALONE_SHARE = 0.6
+
+
+def share_of(script, scripts):
+    """The share of the memory free at the start that `script`'s workers may hold, when the stages `scripts` run together."""
+    heavy = [s for s in MEMORY_SHARE if s in scripts]
+    if script in MEMORY_SHARE and len(heavy) == 1:
+        return max(MEMORY_SHARE[script], ALONE_SHARE)
+    return MEMORY_SHARE.get(script, 0.25)
+
+
+def figure_file(script, arguments):
+    """The file in a stage's own assets folder that keeps the most one of its units has held (par.MemoryGate: the next run starts from it
+    instead of running its first unit alone), or None for a stage that takes no folder."""
+    folder = arguments[1] if len(arguments) > 1 else None
+    if not folder:
+        return None
+    return os.path.join(folder, '.import-memory-%s.txt' % script[:-len('.py')])
 
 
 def chosen(only):
@@ -230,7 +253,7 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     free = par.free_memory()
     # The scenery step's biggest map needs more than its share of this PC's free memory: say so in plain words and go on (par.memory_note).
     if 'import_letsgo_field.py' in scripts:
-        note = par.memory_note(free, MEMORY_SHARE['import_letsgo_field.py'])
+        note = par.memory_note(free, share_of('import_letsgo_field.py', scripts))
         if note:
             print(note, flush=True)
     finished = {s: threading.Event() for s in scripts}
@@ -239,7 +262,10 @@ def run_together(scripts, arguments, runner=None, mark=RELEASED_MARK):
     def work(script):
         env = dict(os.environ)
         if free:
-            env['FR3D_IMPORT_MEMORY'] = str(int(free * MEMORY_SHARE.get(script, 0.25)))
+            env['FR3D_IMPORT_MEMORY'] = str(int(free * share_of(script, scripts)))
+        kept = figure_file(script, arguments[script])
+        if kept:
+            env[par.FIGURE_FILE_ENV] = kept
         need = AFTER.get(script)
         if need in finished:
             # the kit needs only what the scenery importer makes first: wait for that, or for the whole stage
