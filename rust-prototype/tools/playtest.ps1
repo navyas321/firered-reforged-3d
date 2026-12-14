@@ -73,10 +73,10 @@
 # Formats this tool reads from the other pieces (the design fixes them; a name that differs is read by its alias):
 #   rust-prototype\playtest-route.json   {"legs":[{"id","start","after","end","proofs","makes"}], "checks":[...]} (a bare
 #       array of legs is read too); start = the leg whose end state starts this one, "" or "NEW GAME" = a new game.
-#   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn}
+#   story-progress.json  {build, leg, beat, act, frame, map, cell, last_line, script_label, battle_turn, train_to}
 #   story-fault.json     {kind, text, map, cell, script_label, beat, act, picture, state_at, ...} or {"faults":[...]}
 #       with kind one of panic, script-error, stuck, battle-endless, warp-unwalkable, flag-not-set, beat-timeout, spike.
-#   The game gets FR3D_STORY_FROM, _AFTER, _ACT (the act a cut leg plays on at), _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
+#   The game gets FR3D_STORY_FROM, _AFTER, _ACT (the act a cut leg plays on at), _TRAIN_TO (the level its Train act trained to), _STOP_AFTER, _LEG_SECONDS and RUST_BACKTRACE=1, and FR3D_STORY_LEG (the watcher's name for the leg).
 #
 # The machine: one heavy hold per round (tools\pc-lock.ps1), at most two games in it, none over 20 minutes
 # (run-smoke -TimeoutSeconds 1140 with the game's own clock at 840 s); every game goes through tools\run-smoke.ps1.
@@ -1122,6 +1122,9 @@ function Get-JobEnv($Job) {
     if ($Job.start_state -and $Job.after) { $e['FR3D_STORY_AFTER'] = "$($Job.after)" } else { $e['FR3D_STORY_AFTER'] = '' }
     $e['FR3D_STORY_STOP_AFTER'] = "$($Job.end)"
     if ($Job.start_state -and $Job.PSObject.Properties['start_act'] -and "$($Job.start_act)" -ne '') { $e['FR3D_STORY_ACT'] = "$($Job.start_act)" } else { $e['FR3D_STORY_ACT'] = '' }
+    # ... and with the level its Train act trained to (the `train_to` of that progress): a cut after a lost battle does not send the lead back to the
+    # same fight at the level that lost (K02.2, 12-14). A build whose walker writes no train_to gets none.
+    if ($Job.start_state -and $Job.PSObject.Properties['start_train'] -and "$($Job.start_train)" -ne '') { $e['FR3D_STORY_TRAIN_TO'] = "$($Job.start_train)" } else { $e['FR3D_STORY_TRAIN_TO'] = '' }
     if ($Job.probe_seconds) { $e['FR3D_PLAYTEST_PROBE'] = '1' }
     return $e
 }
@@ -1167,8 +1170,10 @@ function Select-Jobs($T, $Route, [int]$Places) {
             $start = ''
             $after = ''
             $startAct = ''
-            # A leg the clock cut plays on at the act it was cut in (the `act` of the progress the cut left): a cut mid-Train does not redo the Heal trip.
-            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if ($r.PSObject.Properties['resume_progress'] -and $r.resume_progress) { $startAct = "$($r.resume_progress.act)" }; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
+            $startTrain = ''
+            # A leg the clock cut plays on at the act it was cut in (the `act` of the progress the cut left): a cut mid-Train does not redo the Heal trip,
+            # and trains to the level the cut run trained to (its `train_to`).
+            if ($r.state -eq 'partial') { $start = "$($r.resume_state)"; $after = "$($r.resume_after)"; if ($r.PSObject.Properties['resume_progress'] -and $r.resume_progress) { $startAct = "$($r.resume_progress.act)"; if ($r.resume_progress.PSObject.Properties['train_to']) { $startTrain = "$($r.resume_progress.train_to)" } }; if (-not $start -or -not (Test-Path -LiteralPath $start)) { continue } }
             elseif ($r.start_leg) {
                 if (-not $r.start_state -or -not (Test-Path -LiteralPath $r.start_state)) { continue }
                 $start = "$($r.start_state)"; $after = "$($r.start_after)"
@@ -1184,7 +1189,7 @@ function Select-Jobs($T, $Route, [int]$Places) {
                 if ($haveMap -ne $wantMap) { Say "$($r.id): REFUSED, its start state $start stands on map $haveMap but its first act stands on $wantMap (the end of $($srcRow.id)); not played"; continue }
             }
             $n = [int]$r.runs + 1
-            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; after = $after; end = $rr.end
+            $jobs += (New-Job @{ kind = 'leg'; leg = $r.id; record = ''; name = "$($r.id).$n"; run_id = "$($r.id).$n"; start_state = $start; start_act = $startAct; start_train = $startTrain; after = $after; end = $rr.end
                 start_made = [bool]$r.start_made; next_beat = ''; probe_seconds = 0; wait_file = ''; reached_before = @(); pr = '' })
         }
     }
@@ -1574,7 +1579,7 @@ function Apply-LegRow($T, $Row, $Oc, $Job, [string]$EndId) {
         $startProg = $null
         if ($Row.PSObject.Properties['resume_progress'] -and $Row.resume_progress -and "$($Job.start_state)" -eq "$($Row.resume_state)") { $startProg = $Row.resume_progress }
         else { $sp = Get-StartPosition $Job.start_state; $startProg = [pscustomobject]@{ map = $sp.map; cell = $sp.cell; act = '0'; label = '' } }
-        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')" }
+        $endProg = [pscustomobject]@{ map = "$(Pick $Oc.progress @('map') '')"; cell = (Get-CellText (Pick $Oc.progress @('cell'))); act = "$(Pick $Oc.progress @('act') '0')"; label = "$(Pick $Oc.progress @('script_label', 'label') '')"; train_to = "$(Pick $Oc.progress @('train_to') '')" }
         Set-Prop $Row 'resume_progress' $endProg
         $moved = ($endProg.map -ne $startProg.map) -or ($endProg.cell -ne $startProg.cell) -or ($endProg.act -ne $startProg.act) -or ($endProg.label -ne $startProg.label)
         # A round inside the walker's Train act (its act text is Train(...)) moves by level: the lead's level at the round's end above the one it began

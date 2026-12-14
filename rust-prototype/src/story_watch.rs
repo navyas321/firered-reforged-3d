@@ -3,7 +3,7 @@
 //! and the builders waiting for work never wait for a run to end on its own.
 //!
 //! - `story-progress.json`, written whole and then renamed every two seconds and at every beat: the build, the leg, the beat, the act, the
-//!   frame, the map and cell, the last line said, the script's label, the battle's turn.
+//!   frame, the map and cell, the last line said, the script's label, the battle's turn, the level a Train act in hand trains to.
 //! - `story-fault.json`, written at once by the first of: a `panic` (the panic hook), a `script-error`, `stuck` (7200 frames in which nothing
 //!   of the map, the cell, the last line, the script's label, the battle's turn and the act changed), `battle-endless` (one battle past
 //!   150 turns), `warp-unwalkable` (after a map change or a load the player stands where the game's own rule lets nobody walk),
@@ -256,6 +256,8 @@ pub(super) fn watch(
             "reached": sm.reached_count(),
             "act": sm.act_index(),
             "act_text": sm.act_text(),
+            // The level the Train act in hand trains to (null in any other act): a leg the clock cuts plays on with it (FR3D_STORY_TRAIN_TO).
+            "train_to": sm.train_to(),
             "frame": sm.frames(),
             "map": &map,
             "cell": [cell.0, cell.1],

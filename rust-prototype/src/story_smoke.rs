@@ -598,7 +598,23 @@ impl StorySmoke {
                 Err(e) => bad_after = Some(e),
             }
         }
-        Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, stopped_at: bad_after, ..default() }
+        // ... and with the level its Train act trained to (FR3D_STORY_TRAIN_TO): a cut after a lost battle does not send the lead to the same
+        // fight at the level that lost.
+        let (mut goal_level, mut retrain) = (None, None);
+        if let (Some(_), Ok(raw)) = (&from, std::env::var("FR3D_STORY_TRAIN_TO")) {
+            match resume_training(beats.first().copied(), act, &raw) {
+                Ok((g, r)) => (goal_level, retrain) = (g, r),
+                Err(e) => bad_after = Some(e),
+            }
+        }
+        let mut sm = Self { result: enabled.then_some(result), saves, beats, from, chain_start, act, goal_level, retrain, stopped_at: bad_after, ..default() };
+        if let Some(level) = goal_level {
+            sm.note(format!("training rule: the run the clock cut trained to level {level}: the lead plays on training to {level}"));
+        }
+        if let Some(Act::Train(map, Goal::Level(level), _)) = retrain {
+            sm.note(format!("training rule: the run the clock cut trained on {map} to level {level} after a lost battle: the lead plays on training there first"));
+        }
+        sm
     }
     /// A fault found: the run ends (the result says it did not pass) and the watcher writes the record with the picture and the state at it.
     /// The first fault of a run is the only one.
@@ -634,6 +650,12 @@ impl StorySmoke {
     }
     pub(super) fn act_index(&self) -> usize {
         self.act
+    }
+    /// The level the Train act in hand trains to, once its rule is read (a retraining after a loss included); None in any other act. The runner
+    /// keeps it with a cut leg and gives it back as FR3D_STORY_TRAIN_TO (`resume_training`).
+    pub(super) fn train_to(&self) -> Option<u8> {
+        let act = self.retrain.or_else(|| self.beats.get(self.beat).and_then(|b| b.acts.get(self.act)).copied());
+        self.goal_level.filter(|_| matches!(act, Some(Act::Train(..))))
     }
     /// The act in hand as the run's own notes name it (`Go("route2", None)`), "none" when the beat has no act left.
     pub(super) fn act_text(&self) -> String {
@@ -1402,10 +1424,7 @@ pub(super) fn drive(
         }
         // No Train act in this beat: the same fight at the same level is lost again, for ever. The lead trains where the story last
         // trained before this beat, two levels past his own, and then the act is played again.
-        let all = chain();
-        let before = all.iter().position(|b| b.name == beat.name).unwrap_or(all.len());
-        let last = all[..before].iter().rev().find_map(|b| b.acts.iter().rev().find_map(|a| if let Act::Train(map, _, center) = a { Some((*map, *center)) } else { None }));
-        if let Some((map, center)) = last {
+        if let Some((map, center)) = last_training(beat.name) {
             let lead = session.state.party.first().map_or(0, |m| m.level);
             sm.retrain = Some(Act::Train(map, Goal::Level(lead.saturating_add(2)), center));
             (sm.act_t, sm.goal_level, sm.no_way, sm.talk_spot) = (0, None, None, None);
@@ -2219,6 +2238,35 @@ fn teach(
     false
 }
 
+/// The last training place the chain names before the beat of this name: the map and the Center of the last Train act of the beats before it.
+fn last_training(beat: &str) -> Option<(&'static str, &'static str)> {
+    let all = chain();
+    let before = all.iter().position(|b| b.name == beat).unwrap_or(all.len());
+    all[..before].iter().rev().find_map(|b| b.acts.iter().rev().find_map(|a| if let Act::Train(map, _, center) = a { Some((*map, *center)) } else { None }))
+}
+
+/// The training a resumed run plays on with (FR3D_STORY_TRAIN_TO, the `train_to` of the cut run's story-progress.json): the level the Train act
+/// the clock cut trained to, which after a lost battle is two levels past the lead that lost. The rule's own level (the trainer's top) is not
+/// that: a run resumed without it fought again at the level that had lost (K02.2, 12-14: BULBASAUR lost to the Route 22 rival at Lv10 in K02.1,
+/// the cut came while it trained to 12, and K02.2 began by fighting him at Lv10 again). The level goes to the Train act the run resumes at
+/// (`goal_level`, read as given); a run resumed at an act that is no Train act was cut while it trained after a loss in a beat with no training
+/// of its own, and trains first at the last place the chain trained before that beat (`retrain`), as the loss had it. No value: no training given.
+fn resume_training(beat: Option<&Beat>, act: usize, raw: &str) -> Result<(Option<u8>, Option<Act>), String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Ok((None, None));
+    }
+    let Ok(level) = raw.parse::<u8>() else {
+        return Err(format!("FR3D_STORY_TRAIN_TO is no level ({raw:?}): the run could not be read"));
+    };
+    let Some(beat) = beat else { return Ok((None, None)) };
+    // A beat that trains (a loss in it goes back to its own Train act): the level is that act's alone, given when the run resumes at it.
+    if beat.acts.iter().any(|a| matches!(a, Act::Train(..))) {
+        return Ok((matches!(beat.acts.get(act), Some(Act::Train(..))).then_some(level), None));
+    }
+    Ok((None, last_training(beat.name).map(|(map, center)| Act::Train(map, Goal::Level(level), center))))
+}
+
 /// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
 /// ends the run with the words that say so, not a run from the wrong place.
 fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
@@ -2632,6 +2680,32 @@ mod tests {
         assert_eq!(resume_act("1", 4), Ok(1));
         assert_eq!(resume_act("", 4), Ok(0));
         assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+    }
+
+    /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
+    /// (the Route 22 rival's top, 9, which the Lv10 that had lost already met: it fought him again at Lv10). A cut in a beat with no training of
+    /// its own trains first where the chain last trained; no value gives no training; a word that is no level ends the run.
+    #[test]
+    fn a_resumed_run_plays_on_training_to_the_level_its_cut_run_trained_to() {
+        let all = chain();
+        let beat = |name: &str| all.iter().copied().find(|b| b.name == name).unwrap_or_else(|| panic!("no beat {name}"));
+        let rival = beat("Route 22's rival");
+        let train = rival.acts.iter().position(|a| matches!(a, Act::Train(..))).expect("the Route 22 rival's beat trains");
+        let (goal, retrain) = resume_training(Some(rival), train, "12").unwrap();
+        assert_eq!(goal, Some(12), "resumed in the Train act: the lead trains to 12, the level the cut run trained to");
+        assert!(retrain.is_none());
+        // A level at another act of a beat that trains (the walk to the fight): the level is its Train act's alone, nothing is given.
+        let walk = rival.acts.iter().position(|a| matches!(a, Act::Go(..))).expect("the beat walks to the rival");
+        assert!(matches!(resume_training(Some(rival), walk, "12"), Ok((None, None))));
+        // A beat with no Train act of its own: the last training place before it (the Route 22 rival's, Route 1 from Viridian's Center).
+        let old_man = beat("The old man lets you pass");
+        assert!(!old_man.acts.iter().any(|a| matches!(a, Act::Train(..))));
+        let (goal, retrain) = resume_training(Some(old_man), 0, "14").unwrap();
+        assert!(goal.is_none());
+        assert!(matches!(retrain, Some(Act::Train("route1", Goal::Level(14), "viridian_center"))), "{retrain:?}");
+        assert!(matches!(resume_training(Some(rival), train, ""), Ok((None, None))), "no value: no training given");
+        assert!(matches!(resume_training(None, 0, "12"), Ok((None, None))), "no beat left: nothing to train for");
+        assert!(resume_training(Some(rival), train, "twelve").is_err() && resume_training(Some(rival), train, "300").is_err());
     }
 
     /// A beat waits for every screen the player opened, the town map included (BUG-c2b79893).
