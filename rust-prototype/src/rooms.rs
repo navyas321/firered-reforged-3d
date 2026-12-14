@@ -196,7 +196,7 @@ pub fn sealed(map: &Map, c: Cell) -> bool {
 /// MB_NORMAL or its collision bits are set.
 pub fn is_fixture(map: &Map, c: Cell) -> bool {
     // Read as shipped: a gate a script opens (setmetatile) is still the room's fixture, so the room keeps its Let's Go look.
-    map.in_bounds(c) && (map.behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
+    map.in_bounds(c) && (map.shipped_behavior(c) != 0 || (map.shipped_cell(c) >> 10) & 3 != 0)
 }
 
 /// The metatile of a cell and its tileset's folder.
@@ -229,7 +229,7 @@ pub fn cell_kind(map: &Map, c: Cell) -> CellKind {
     // across (field_control_avatar.c:432-446 GetInteractedObjectEventScript: on MetatileBehavior_IsCounter, metatile_behavior.c:390-396, it
     // takes the person one cell beyond). The Saffron gates' long side counters are
     // metatile 28d of generic_building_2, which the kind table, by its picture, calls a gatehouse wall.
-    if map.behavior(c) == crate::MB_COUNTER {
+    if map.shipped_behavior(c) == crate::MB_COUNTER {
         return CellKind::Kind("counter".to_string());
     }
     let key = metatile(map, c);
@@ -757,6 +757,11 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
 pub fn ways_out(map: &Map) -> Vec<Cell> {
     map.warps.iter().filter(|w| w.source_index != LANE && map.fires(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
 }
+/// `ways_out` on the map as it shipped (`Map::fires_as_shipped`): the ways out the room's plan marks, whatever a script's `setmetatile` made of a
+/// warp's cell since (the Game Corner's stairs, hidden until the poster's switch, are still the room's stairs).
+fn ways_out_as_shipped(map: &Map) -> Vec<Cell> {
+    map.warps.iter().filter(|w| w.source_index != LANE && map.fires_as_shipped(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
+}
 
 /// D-563: whether the way out at `c` of room `m` shows a FireRed marker in its plan `p` (`steps`: `stair_steps(m, p)`): it lies in an opening,
 /// a door or on a mat, on a cell the room marks, on a stairs step, in the hole of a broken wall (`is_broken_wall`: the hole is drawn), or
@@ -901,7 +906,7 @@ pub fn stairs_warp_leads_onto(at: Cell, b: u16) -> Vec<Cell> {
 /// The FireRed stairs warps that decide a stairs piece standing on `cells`: each warp whose own way (`stairs_warp_leads_onto`) leads onto
 /// one of them. The one rule `plan` and `stair_steps` share (both on the piece's own cells).
 pub fn stairs_warps_of<'a>(map: &'a Map, cells: &[Cell]) -> Vec<&'a Warp> {
-    map.warps.iter().filter(|w| w.source_index != LANE && stairs_warp_leads_onto(w.at, map.behavior(w.at)).iter().any(|c| cells.contains(c))).collect()
+    map.warps.iter().filter(|w| w.source_index != LANE && stairs_warp_leads_onto(w.at, map.shipped_behavior(w.at)).iter().any(|c| cells.contains(c))).collect()
 }
 
 /// `plan` stops with a named error only for a stairs whose FireRed warps say both up and down (no room of FireRed's has one: the census test
@@ -954,7 +959,7 @@ pub fn plan(map: &Map) -> Plan {
             }
             let group: HashSet<Cell> = group.into_iter().collect();
             let side = map.warps.iter().filter(|w| w.source_index != LANE).find_map(|w| {
-                let dx = match map.behavior(w.at) {
+                let dx = match map.shipped_behavior(w.at) {
                     0x6D | 0x6F => -1,
                     0x6C | 0x6E => 1,
                     _ => return None,
@@ -1214,14 +1219,14 @@ pub fn plan(map: &Map) -> Plan {
                     map.warps
                         .iter()
                         .filter(|_| map.source.starts_with("SSAnne_"))
-                        .filter(|w| w.source_index != LANE && matches!(map.behavior(w.at), 0x6C..=0x6F))
+                        .filter(|w| w.source_index != LANE && matches!(map.shipped_behavior(w.at), 0x6C..=0x6F))
                         .find(|w| feet.iter().any(|c| (c.0 - w.at.0).abs() + (c.1 - w.at.1).abs() == 1))
                         .map(|w| w.at)
                 });
                 // Stairs go the way FireRed's own stairs warps that lead onto them go (`stairs_warps_of`): up for 0x6A, 0x6C and 0x6D, down for 0x6B,
                 // 0x6E and 0x6F. Never the piece's name or the floor numbers of the map ids. With no such warp it is set dressing (the census test
                 // names which).
-                let ups: Vec<bool> = stairs_warps_of(map, &feet).iter().map(|w| matches!(map.behavior(w.at), 0x6A | 0x6C | 0x6D)).collect();
+                let ups: Vec<bool> = stairs_warps_of(map, &feet).iter().map(|w| matches!(map.shipped_behavior(w.at), 0x6A | 0x6C | 0x6D)).collect();
                 // A side stairs is stepped on from its warp's side: east of the steps for a LEFT warp, west for a RIGHT one (above).
                 let by_warp = side.map(|(_, dx)| if dx < 0 { Side::East } else { Side::West });
                 let entry = by_warp
@@ -1307,7 +1312,7 @@ pub fn plan(map: &Map) -> Plan {
         }
     }
     // A way out through a broken wall (`is_broken_wall`: the burgled house's back) is its hole, drawn round the warp's cell.
-    for c in ways_out(map).into_iter().filter(|c| is_broken_wall(map, *c)) {
+    for c in ways_out_as_shipped(map).into_iter().filter(|c| is_broken_wall(map, *c)) {
         broken_wall(&mut out, c);
     }
     out.marked = cells.iter().copied().filter(|&c| matches!(name(c), Some("spin arrow" | "stop pad" | "warp pad"))).collect();
@@ -1321,7 +1326,7 @@ pub fn plan(map: &Map) -> Plan {
     let steps = stair_steps(map, &out);
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
-    for c in ways_out(map) {
+    for c in ways_out_as_shipped(map) {
         if dead_warps.contains(&c) || !map.in_bounds(c) || shows_marker(map, &out, &steps, c) {
             continue;
         }
@@ -1381,7 +1386,7 @@ fn ship_doors(map: &Map, out: &mut Plan) -> Vec<Cell> {
     let mut open: Vec<(Cell, Cell, Cell)> = Vec::new();
     let mut hung_away: Vec<Cell> = Vec::new();
     for w in map.warps.iter().filter(|w| w.source_index != LANE) {
-        let behavior = map.behavior(w.at);
+        let behavior = map.shipped_behavior(w.at);
         let (wall, room) = match behavior {
             0x69 => {
                 let Some(f) = near.iter().map(|d| w.at.offset(*d)).find(|f| reach.contains(f)) else { continue };

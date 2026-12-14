@@ -43,6 +43,31 @@ def test_the_design_rows():
     assert k('no such thing') is None
 
 
+def test_the_maps_batch_1_and_kanto_rest_materials_take_the_kind_of_what_they_copy():
+    """The 24 materials of maps batch 1 (Saffron) and scenery-kanto-rest (Cinnabar, Seafoam, Cerulean Cave) that no row covered: each takes
+    the kind of the material it is drawn like, never a kind for all that are left."""
+    k = scenery_kinds.kind
+    # Saffron's houses wear the pictures of its house_ materials; its four gates Route 2's gate01 pictures; Silph Co.'s logo hangs on its wall.
+    assert k('area07_minka01_wall01_01_area010') == k('house_area07_minka01_wall01_01_area010') == 'building'
+    assert k('combldg_gate01_gate01_01_com') == k('gate01_01_com') == 'building'
+    for n in ('area07_minka01_roof01_01_area07', 'area07_minka01_wall01_02_area08', 'area07_minka01_wall01_03_area07', 'area07_minka01_win01_01_area08',
+              'combldg_gate01_gate01_03_com', 'combldg_gate01_gate01_04_com', 'combldg_gate01_gate01_05_com', 'combldg_gate01_window01_com',
+              'rogo01_01_area07_2', 'base01_area02', 'base02_area02', 'brick01_area02'):
+        assert k(n) == 'building', n
+    # A litter bin and a mailbox stand on the street as a drum can does; a manhole cover, a road's white line and a doormat lie flat on the
+    # paving and are walked over, as Victory Road's floor switch is.
+    assert k('dustbox01_area07_2') == k('post01_01_area07_2') == k('drumcan01_t006gym01') == 'prop'
+    assert k('manhole01_01_area07_2') == k('whiteline01_area07_2') == k('mat01_01_area07') == k('switch01_r023d01') == 'walk'
+    assert k('poster01_area06') == 'building', 'a post is no poster'
+    # Cinnabar's ground plane and blend group are every route's roadstone and rockmask under the library's name.
+    assert k('common_land_komono_roadstone01_com') == k('roadstone01_com') == 'paving'
+    assert k('common_land_komono_rockmask01_com') == k('rockmask01_com') == 'rock'
+    # Seafoam's ceiling is drawn as Mt. Moon's is (rock); Cerulean Cave's crystals grow out of its walls and floor as Rock Tunnel's do (rock).
+    for n in ('tenjo_01_r020d01_01', 'crystal_t004d01_02', 'crystal_t004d01_03'):
+        assert k(n, cave=True) == k('cliff002_01_r020d01_grd003', cave=True) == 'rock', n
+        assert scenery_kinds.is_standing(n, cave=True)
+
+
 def test_door_nodes_and_kinds():
     assert scenery_kinds.is_door_node('root/town001/inndoor')
     assert scenery_kinds.is_door_node('root/doorway_01_pc') and scenery_kinds.door_kind('doorway_01_pc') == 'pc'
@@ -139,6 +164,7 @@ def test_no_material_of_the_ten_areas_is_unclassified():
 
 if __name__ == '__main__':
     test_the_design_rows()
+    test_the_maps_batch_1_and_kanto_rest_materials_take_the_kind_of_what_they_copy()
     test_door_nodes_and_kinds()
     test_an_older_import_is_named_in_one_line()
     test_the_rows_are_setups()

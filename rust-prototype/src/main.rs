@@ -347,10 +347,16 @@ fn main() {
         if firered_native_prototype::surface_guard::is_surface_panic(&text) {
             gpu_surface::end(&format!("the surface failed: {text}"));
         }
-        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report.
+        // An entry in crash-log.txt first (a windowed game's standard error is seen by nobody), then the default report, after the
+        // lines the game gave before the panic (log_out.rs).
         firered_native_prototype::crash_log::record_panic(info);
+        firered_native_prototype::log_out::flush();
         default_hook(info);
     }));
+    // The game's log lines are written by a thread of their own (log_out.rs): no system waits for the disk. Every way out of main, the
+    // panic hook and every exit write the lines given before them first.
+    firered_native_prototype::log_out::start();
+    let _log = firered_native_prototype::log_out::FlushOnDrop;
     // BL-3081: the start's moment and kind, for a device lost in a test's first seconds; and no panic text from
     // other threads while that ends the game.
     gpu_watch::mark_start(test_run(&args));
@@ -363,12 +369,12 @@ fn main() {
     let long_dir = args.iter().position(|a| a == "--long-run").and_then(|i| args.get(i + 1)).map(PathBuf::from);
     if args.iter().any(|a| a == "--long-run") && long_dir.as_ref().is_none_or(|d| d.to_string_lossy().starts_with("--")) {
         eprintln!("long-run: --long-run wants a folder");
-        std::process::exit(2);
+        firered_native_prototype::log_out::exit(2);
     }
     if let Some(d) = &long_dir {
         if let Err(e) = std::fs::create_dir_all(d) {
             eprintln!("long-run: {}: {e}", d.display());
-            std::process::exit(2);
+            firered_native_prototype::log_out::exit(2);
         }
     }
     firered_native_prototype::crash_log::set_dir(long_dir.as_deref().unwrap_or(&base));
@@ -388,7 +394,7 @@ fn main() {
         Ok(w) => w,
         Err(e) => {
             eprintln!("World data error: {e}");
-            std::process::exit(1)
+            firered_native_prototype::log_out::exit(1)
         }
     };
     let world_ms = data_from.elapsed().as_millis();
@@ -399,7 +405,7 @@ fn main() {
         Ok(all) => firered_native_prototype::engine::enable(all),
         Err(e) => {
             eprintln!("Battle data error: {e}");
-            std::process::exit(1)
+            firered_native_prototype::log_out::exit(1)
         }
     }
     let battle_ms = battle_from.elapsed().as_millis();
@@ -409,7 +415,7 @@ fn main() {
         Ok(i) => i,
         Err(e) => {
             eprintln!("Intro data error: {e}");
-            std::process::exit(1)
+            firered_native_prototype::log_out::exit(1)
         }
     };
     let intro_ms = intro_from.elapsed().as_millis();
@@ -419,7 +425,7 @@ fn main() {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Shop data error: {e}");
-            std::process::exit(1)
+            firered_native_prototype::log_out::exit(1)
         }
     };
     title_gate::note(format!(
@@ -429,7 +435,7 @@ fn main() {
     ));
     // 0.18.0 (the play test): `--make-state <route file>#<leg> --out <path>` makes a state a leg starts from, and ends, before any window.
     if let Some(code) = state_maker::run(&args, &world, &intro) {
-        std::process::exit(code);
+        firered_native_prototype::log_out::exit(code);
     }
     let asset_root = if base.join("assets").is_dir() {
         base.join("assets")
@@ -532,7 +538,7 @@ fn main() {
         Ok(dir) => dir,
         Err(e) => {
             eprintln!("--promo: {e}");
-            std::process::exit(1)
+            firered_native_prototype::log_out::exit(1)
         }
     };
     // The Center's PC, see pc_smoke.
@@ -1113,7 +1119,7 @@ fn main() {
         })
         .add_plugins(
             DefaultPlugins
-                .set(bevy::log::LogPlugin { custom_layer: report::log_layer, ..default() })
+                .set(bevy::log::LogPlugin { custom_layer: report::log_layer, fmt_layer: report::fmt_layer, ..default() })
                 // GPU PREPROCESSING (BL-3098): decided above, before the window is made.
                 .set(bevy::pbr::PbrPlugin { use_gpu_instance_buffer_builder: gpu_preprocessing, ..default() })
                 .set(AssetPlugin {
@@ -1317,7 +1323,7 @@ fn main() {
         .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
         .add_systems(Update, battle_stage::track_safe_bottom)
-        .add_systems(Update, fade::update.after(advance))
+        .add_systems(Update, fade::update_after_every_warp())
         .add_systems(Update, (field_screen::sweet_tint, field_screen::sweet_tint_plain, field_screen::sweet_keep_player))
         .add_systems(Update, battle_blur::update)
         .add_systems(Update, script_music::draw.after(field_screen::update))

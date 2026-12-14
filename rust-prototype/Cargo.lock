@@ -2055,7 +2055,7 @@ checksum = "aedcfb3409746eddb02b9e19ebda1c3394f759a152e48ee875a0844d1b955484"
 
 [[package]]
 name = "firered-native-prototype"
-version = "0.20.3"
+version = "0.20.4"
 dependencies = [
  "bevy",
  "bevy_hanabi",
@@ -2065,6 +2065,7 @@ dependencies = [
  "serde",
  "serde_json",
  "ttf-parser 0.21.1",
+ "wgpu-hal",
 ]
 
 [[package]]
@@ -2163,7 +2164,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "fr3d-app-base"
-version = "0.20.3"
+version = "0.20.4"
 dependencies = [
  "bevy",
  "fr3d-core",
@@ -2173,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "fr3d-core"
-version = "0.20.3"
+version = "0.20.4"
 dependencies = [
  "serde",
  "serde_json",
@@ -4450,8 +4451,6 @@ dependencies = [
 [[package]]
 name = "wgpu-hal"
 version = "26.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8d0e67224cc7305b3b4eb2cc57ca4c4c3afc665c1d1bee162ea806e19c47bdd"
 dependencies = [
  "android_system_properties",
  "arrayvec",

@@ -2,7 +2,7 @@
 //! out of sight before the warp and down in the new map after it, `warpspinenter` warps at once and spins him down, `warphole` drops
 //! him out of the ceiling and shakes the screen as he lands. One test for each (field_fadetransition.c, field_effect.c, warp_fx.rs).
 use super::*;
-use super::tower_tests::{frame, idle, rig, start};
+use super::tower_tests::{frame, idle, quiet, rig, rig_unentered, start};
 use firered_native_prototype::Cell;
 
 /// Puts a script of one command (and its operands) in the game's script data under `label`.
@@ -120,4 +120,104 @@ fn warphole_drops_him_out_of_the_ceiling_and_shakes_the_screen_as_he_lands() {
     assert!(shakes.len() >= 8 && shakes[0].abs() >= 4., "the screen shakes as he lands: {shakes:?}");
     assert_eq!(below.last().unwrap().at, Cell(2, 4), "on the tile he fell from");
     assert_eq!(below.last().unwrap().shake, 0.);
+}
+
+/// BUG-80b43610 (the play test's K06.4, way-008): the S.S. ANNE's exit into Vermilion City is a script's `warp` (SSAnne_Exterior_ExitSSAnne), made
+/// in the field's own update, and its way picture was all black, 0 ground parts drawn (the same way on K06.3 showed the city). The fade's `update`
+/// was ordered after the step's warps (`advance`) alone, so on the frames the scheduler ran it before the field's update the warp's own frame was
+/// drawn with no darkness and the new map not built, and the darkness began a frame late; the play test's look on the next frame saw a lit
+/// screen and asked for the picture, which was then taken in the darkness. Over many warps through the field's own path, from the S.S. ANNE's
+/// dock to Vermilion City, then between Vermilion City (outdoors) and Oak's lab (a room), counted by the kind of map arrived in:
+/// - in that order (the fault, kept as the proof of the test) every warp's own frame ends lit, the way through not taken up, outdoors and in;
+/// - in the game's order (`fade::update_after_every_warp`, as main.rs adds it) every warp's own frame ends dark, outdoors and in;
+/// - into Vermilion City, whose ground (its Let's Go scenes) is not ready here (none is even chosen, `SceneResidency::pending`), the darkness
+///   is full every frame until its bound, `MODELS_HOLD_MAX` (2 s from the arrival), and lifts there: a map that never loads cannot keep the
+///   screen black.
+#[test]
+fn a_script_warp_is_dark_from_its_own_frame_and_stays_dark_until_the_arriving_ground_is_ready() {
+    use super::super::fade;
+    const WARPS: usize = 24;
+    const TOWN: &str = "vermilion";
+    const LAB: &str = "lab";
+    const DOCK: &str = "ssanne_exterior";
+    let dt = std::time::Duration::from_micros(16_667);
+    // One frame at 60 a second: the field's clock and the real one the fade reads.
+    let tick = |app: &mut App, press: bool| {
+        app.world_mut().resource_mut::<Time<Real>>().update_with_duration(dt);
+        frame(app, press);
+    };
+    // Frames until the map's entry is over and no darkness is left.
+    let settle = |app: &mut App, what: &str| {
+        for _ in 0..6000u32 {
+            let on_message = matches!(app.world().resource::<Field>().waiting, Some(Host::WaitMessage | Host::WaitButton));
+            tick(app, on_message);
+            if quiet(app) && app.world().resource::<fade::Fade>().lifted() {
+                return;
+            }
+        }
+        panic!("{what}: the entry or the darkness never ended, waiting on {}", app.world().resource::<Field>().waiting_on());
+    };
+    // The game on the S.S. ANNE's dock, warped WARPS times; the warps whose own frame ended lit, (outdoors, in a room).
+    let play = |fault: bool| -> (usize, usize) {
+        let (mut app, dir) = rig_unentered(DOCK, Cell(32, 13), false, &[]);
+        app.add_plugins((bevy::app::TaskPoolPlugin::default(), bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }))
+            .init_resource::<fade::Fade>()
+            .insert_resource(Time::<Real>::new(std::time::Instant::now()))
+            .init_resource::<super::super::models::SceneResidency>()
+            .init_resource::<super::super::models::MeshHandover>()
+            .init_resource::<super::super::gpu_uploads::GpuUploads>()
+            .init_resource::<bevy::scene::SceneSpawner>();
+        if fault {
+            app.add_systems(Update, fade::update.before(update));
+        } else {
+            app.add_systems(Update, fade::update_after_every_warp());
+        }
+        app.world_mut().resource_mut::<Preferences>().letsgo_scenery = true;
+        let (town, lab) = (number_of(&app, TOWN), number_of(&app, LAB));
+        script(&mut app, "TestWarpToTown", "warp", &operands(town, 23, 34));
+        script(&mut app, "TestWarpToLab", "warp", &operands(lab, 6, 11));
+        settle(&mut app, DOCK);
+        let (mut outdoors, mut indoors) = (0, 0);
+        for n in 0..WARPS {
+            let (label, to) = if n % 2 == 0 { ("TestWarpToTown", TOWN) } else { ("TestWarpToLab", LAB) };
+            start(&mut app, label);
+            let mut frames = 0;
+            while app.world().resource::<Simulation>().game.map != to {
+                tick(&mut app, false);
+                frames += 1;
+                assert!(frames < 600, "warp {n}: the script never warped to {to}");
+            }
+            // The end of the warp's own frame: what the play test's look (story_smoke::drive, PreUpdate) sees first on the next one.
+            if app.world().resource::<fade::Fade>().alpha() < 1. {
+                assert!(app.world().resource::<Simulation>().went_through, "warp {n}: lit, and the way through already taken up");
+                if app.world().resource::<Simulation>().world.map(to).indoor {
+                    indoors += 1;
+                } else {
+                    outdoors += 1;
+                }
+            }
+            if to == TOWN {
+                // The town's ground is not ready: full darkness every frame until the bound.
+                let mut dark = 0u32;
+                loop {
+                    tick(&mut app, false);
+                    if app.world().resource::<fade::Fade>().alpha() < 1. {
+                        break;
+                    }
+                    dark += 1;
+                    assert!(dark < 1000, "warp {n}: never lifted with the ground not ready");
+                }
+                let held = dark as f32 * dt.as_secs_f32();
+                assert!(
+                    held >= fade::MODELS_HOLD_MAX - dt.as_secs_f32() / 2. && held <= fade::MODELS_HOLD_MAX + 2. * dt.as_secs_f32(),
+                    "warp {n}: dark {held} s with the arriving ground not ready, the bound is {} s",
+                    fade::MODELS_HOLD_MAX
+                );
+            }
+            settle(&mut app, to);
+        }
+        (outdoors, indoors)
+    };
+    assert_eq!(play(true), (WARPS / 2, WARPS / 2), "the fault's order: every script warp's own frame was drawn with no darkness, outdoors and in a room");
+    assert_eq!(play(false), (0, 0), "the game's order: the darkness is up on every script warp's own frame, outdoors and in a room");
 }
