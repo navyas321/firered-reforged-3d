@@ -132,14 +132,24 @@ mod boulder_tests {
     use super::*;
 
     /// Victory Road (data/maps/VictoryRoad_1F, _2F, _3F: boulders and MB_STRENGTH_BUTTON switches): a boulder can be pushed onto every switch of each floor.
+    /// A search over all of a floor's boulders at once is beyond the solver's limit on 3F (its rooms are large, and the game's step_elevation lets the player
+    /// over its elevation-0 cells between levels 3 and 4), so each switch is asked of one boulder at a time, as the Tanoby Key test does
+    /// (`Floor::one_boulder_reaches`: the other boulders are walls that stay where they are), from every way in of the floor.
     #[test]
     fn every_victory_road_switch_can_be_pressed_by_a_boulder() {
         let world = world();
         for floor in ["victory_road_1f", "victory_road_2f", "victory_road_3f"] {
             let f = Floor::new(&world, floor);
+            let mut ways: Vec<Cell> = Vec::new();
+            for w in &f.map().warps {
+                let from = entrance(&world, floor, w.at);
+                if !ways.contains(&from) {
+                    ways.push(from);
+                }
+            }
             for b in buttons(f.map()) {
-                let pushes = f.solve_from_any_way_in(&world, &|_, boulders, _| boulders.contains(&b));
-                assert!(pushes.is_some(), "{floor}: no boulder can be pushed onto the switch at {b:?}");
+                let pressed = ways.iter().any(|from| f.one_boulder_reaches(*from, b));
+                assert!(pressed, "{floor}: no boulder alone can be pushed onto the switch at {b:?} from any way in (tried {ways:?})");
             }
         }
     }

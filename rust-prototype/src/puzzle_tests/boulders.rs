@@ -172,9 +172,12 @@ impl Floor {
     /// One boulder alone, pushed to `target`: the player (at `p` on level `e`) walks and pushes, every other boulder (`boulders` but index `i`) is a
     /// wall that stays where it is. A breadth-first search over the boulder's cell and the region the player can reach, so it is small whatever the
     /// number of boulders. Returns the pushes made and where the player stands after the last one (the cell the boulder left, and his level).
-    fn push_one(&self, boulders: &[Cell], i: usize, p: Cell, e: u8, target: Cell) -> Option<(usize, Cell, u8)> {
+    /// `fixed` are more walls that stay where they are (the rocks, trees and items he has not cleared). The boulder is never pushed onto a hole
+    /// (MB_FALL_WARP): it would fall through (HandleBoulderFallThroughHole).
+    fn push_one(&self, boulders: &[Cell], fixed: &[Cell], i: usize, p: Cell, e: u8, target: Cell) -> Option<(usize, Cell, u8)> {
         let m = self.map();
-        let others: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        let mut others: Vec<Cell> = boulders.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, c)| *c).collect();
+        others.extend_from_slice(fixed);
         let mut seen: HashSet<(Cell, (Cell, u8))> = HashSet::new();
         let mut queue: VecDeque<(Cell, Cell, u8, usize)> = VecDeque::new();
         queue.push_back((boulders[i], p, e, 0));
@@ -196,7 +199,7 @@ impl Floor {
                 let from = b.offset(Cell(-d.0, -d.1));
                 let to = b.offset(d);
                 let Some(&(_, se)) = reach.iter().find(|(c, _)| *c == from) else { continue };
-                if others.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || !m.in_bounds(to) {
+                if others.contains(&to) || self.forbid.contains(&to) || m.behavior(to) == 0x60 || m.behavior(to) == MB_FALL_WARP || !m.in_bounds(to) {
                     continue;
                 }
                 if collision(&self.world, &self.id, b, se, d) != Collision::None {
@@ -207,6 +210,16 @@ impl Floor {
             }
         }
         None
+    }
+    /// Whether one boulder alone can be pushed onto `target` by the player who comes in at `from` (`push_one`: every other boulder a wall that stays
+    /// where it is). The rocks, trees and items he can clear before the first push are gone (`reach_clearing`), and the rest stay where they stand.
+    /// Such a plan is a plan of the floor's own rules, so a switch this reaches can be pressed; the search is small whatever the number of boulders.
+    pub fn one_boulder_reaches(&self, from: Cell, target: Cell) -> bool {
+        let (boulders, p, e) = self.start(from);
+        let mut cleared = Vec::new();
+        self.reach_clearing(&boulders, &mut cleared, p, e);
+        let standing: Vec<Cell> = self.breakable.iter().map(|b| b.0).filter(|c| !cleared.contains(c)).collect();
+        (0..boulders.len()).any(|i| self.push_one(&boulders, &standing, i, p, e, target).is_some())
     }
     /// Every boulder onto its own floor switch (MB_STRENGTH_BUTTON), by this rule: the boulders are pushed one at a time, each to a switch, the others
     /// being walls, and a boulder that rests on a switch is not moved again. Which boulder goes to which switch, and in what order, is found by trying
@@ -231,7 +244,7 @@ impl Floor {
                 continue;
             }
             for (k, &target) in free.iter().enumerate() {
-                let Some((n, stand, se)) = self.push_one(boulders, i, p, e, target) else { continue };
+                let Some((n, stand, se)) = self.push_one(boulders, &[], i, p, e, target) else { continue };
                 let mut next = boulders.to_vec();
                 next[i] = target;
                 let rest: Vec<Cell> = free.iter().enumerate().filter(|(j, _)| *j != k).map(|(_, c)| *c).collect();
