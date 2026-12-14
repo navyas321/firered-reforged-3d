@@ -692,6 +692,29 @@ use fr3d_app_base::log_line;
 pub(super) fn log_layer(_app: &mut App) -> Option<bevy::log::BoxedLayer> {
     Some(Box::new(Tee))
 }
+/// The engine's log as Bevy's own formatter writes it (its default layer, unchanged), handed to the game's log writer instead of written
+/// in the system that logged (log_out.rs): a write to standard error never waits in a frame.
+pub(super) fn fmt_layer(_app: &mut App) -> Option<bevy::log::BoxedFmtLayer> {
+    Some(Box::new(bevy::log::tracing_subscriber::fmt::Layer::default().with_writer(|| EventText(Vec::new()))))
+}
+/// One formatted event, given to the log writer whole when the formatter is done with it.
+struct EventText(Vec<u8>);
+impl std::io::Write for EventText {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+impl Drop for EventText {
+    fn drop(&mut self) {
+        if !self.0.is_empty() {
+            firered_native_prototype::log_out::text(String::from_utf8_lossy(&self.0).into_owned());
+        }
+    }
+}
 struct Tee;
 struct Message(String);
 impl bevy::log::tracing::field::Visit for Message {

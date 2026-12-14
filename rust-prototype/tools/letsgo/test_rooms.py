@@ -928,7 +928,8 @@ class Rules(unittest.TestCase):
         """A hand row (rooms.json corrections with a "piece") applies to the kind of its cell as the import reads it (`fr_kind_at`, the table's kind or a
         row's) when its room's plan lays that kind: a row on a cell of a kind the plan does not lay is never read. The S.S. Anne 1F corridor's row at
         (1, 7) named its stairs by the table's kind "stairs", which the plan names "stairs up" since D-965: it never applied and is gone (the stairs
-        rule, #1104, draws the very flight it named, cut to its cells). Census over every row: 84 rows, each applies."""
+        rule, #1104, draws the very flight it named, cut to its cells). Census over every row: 85 rows (#1109 added the Celadon Department Store
+        1F's telephone), each applies."""
         import game_data
         world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         table = load("room-kinds.json")
@@ -938,7 +939,7 @@ class Rules(unittest.TestCase):
         dead = [(c["map"], c["at"], self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"])) for c in rows
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
-        self.assertEqual(len(rows), 84)
+        self.assertEqual(len(rows), 85)
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):

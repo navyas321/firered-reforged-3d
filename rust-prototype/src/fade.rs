@@ -121,6 +121,16 @@ pub(super) fn update(mut c: Commands, mut fade: ResMut<Fade>, mut s: ResMut<supe
     }
 }
 
+/// `update`'s place in the frame (BUG-80b43610): after every system that can start a way through, so the darkness is up from the warp's own
+/// frame. A step onto a door or a stair warps in `advance`; a script's `warp` (the S.S. ANNE's exit into Vermilion City), its `setwarp` and a
+/// teleport warp in `field_screen::update`. Ordered after `advance` alone, `update` and the field's update (both change the game's state, so one
+/// runs before the other, and nothing said which) ran in the order the scheduler picked each frame: when `update` went first, a script's warp
+/// frame was drawn with no darkness and the new map not built, and the darkness began a frame late. The play test's look on the next frame saw
+/// that lit screen and asked for its way picture, which was then taken in the darkness: K06.4's way-008 came out black, 0 ground parts drawn.
+pub(super) fn update_after_every_warp() -> bevy::ecs::schedule::ScheduleConfigs<bevy::ecs::system::ScheduleSystem> {
+    update.after(super::advance).after(super::field_screen::update)
+}
+
 /// No upload limit while a way through's darkness is full (`RenderAssetBytesPerFrame`, the soft limit of every mesh and picture a frame,
 /// main.rs `RENDER_ASSET_BYTES_PER_FRAME`): a long frame in the dark is not seen, and the meshes handed over in it are on the GPU before
 /// the light comes back (`MeshHandover::on_the_way`). Kept to that limit, a map's meshes took the 2 s hold to prepare (hms-stutter6, 12-09).

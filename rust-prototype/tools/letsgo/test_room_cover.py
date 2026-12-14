@@ -73,7 +73,9 @@ class NoInvisibleWalls(unittest.TestCase):
         game stood flat blocks on the cells of a kind with no piece): 17 rooms. FireRed's telephone is two cells (a phone on its table); a
         phone found with a table under it that fits is drawn. Where none fits its cells within the bound (RC-19) the piece is left out
         (`unbound`) and its cells show blocks, as every unbound piece's do, until a corrections row (FA-9) names one: a Silph Co. floor's own
-        phones stand on desks the importer does not take as their base, and RC-3 offers no other Silph Co. floor's (one Let's Go folder)."""
+        phones stand on desks the importer does not take as their base, and RC-3 offers no other Silph Co. floor's (one Let's Go folder).
+        The Rocket Hideout's four floors and the Celadon Department Store 1F take a phone alone by corrections row (the store's two by two
+        telephone: a phone on a table would stand against the wall and leave its south row open)."""
         folder = import_folder()
         rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
         plans = load("room-plans.json")["rooms"]

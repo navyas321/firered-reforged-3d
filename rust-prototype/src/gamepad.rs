@@ -2096,7 +2096,7 @@ pub(super) fn pad_smoke(
             t.enabled = false;
             if !passed {
                 // main() drops App::run()'s exit code, so fail the process explicitly for build.ps1.
-                std::process::exit(1);
+                firered_native_prototype::log_out::exit(1);
             }
         }
     }

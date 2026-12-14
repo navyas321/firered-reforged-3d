@@ -91,7 +91,7 @@ fn on_loss(reason: &str) {
 fn end(line: &str) {
     ENDING.store(true, Ordering::SeqCst);
     eprintln!("{line}");
-    std::process::exit(EXIT_LOST);
+    firered_native_prototype::log_out::exit(EXIT_LOST);
 }
 
 /// The adapter the game draws with (PCI vendor and device ids, wgpu's AdapterInfo): the one whose memory is read.
