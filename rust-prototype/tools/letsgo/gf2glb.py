@@ -33,6 +33,17 @@ def quat_xyz(rx, ry, rz):
 _FILES, _MODELS, _DECODED, _COMPS, _CANOPY = {}, {}, {}, {}, {}   # S-9: a run reads each picture, model, mesh and part list once
 
 
+_PICTURES = {}      # path -> the KTX2 bytes `mips.picture` made of it, once per map: every fill thing of a map is a convert of its own
+                    # and wrote the same pictures again (Viridian City: 418 encodes, 22 s of 266 s)
+
+
+def picture(path, name):
+    """mips.picture of the file at `path`, made once (the file's bytes are read once by `read_file`, so the picture is the same each time)."""
+    if path not in _PICTURES:
+        _PICTURES[path] = mips.picture(read_file(path), name)
+    return _PICTURES[path]
+
+
 def read_file(path):
     """A file's bytes, read once in a run (a texture is written into every scene that uses it)."""
     if path not in _FILES:
@@ -51,6 +62,7 @@ def load_model(mdl_path):
     key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
         _MODELS[key] = gfbmdl.load(d)
+        prefetch_owners(_MODELS[key])
     return _MODELS[key]
 
 
@@ -83,16 +95,181 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
-    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS):
+    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES, _PENDING):
         cache.clear()
     _WHOLE.clear()
+    stop_prefetch()
 
 
-def crown_owners(m, mesh, where=''):
-    """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object."""
+def owners_name(slim, cols):
+    """A name for everything tree_crowns.owners reads of a mesh: its standing triangles (material, shader, corners, in order), the columns of
+    its vertices the search reads (place, uv0, uv1, colour) number for number, and the search's own code and table (tree_crowns.py,
+    scenery_kinds.py and the kinds table it reads, letsgo_kinds.json). Two meshes with one name have the same owners; a change to any of it
+    is another name."""
+    import numpy as np
+    h = hashlib.blake2b(digest_size=20)
+    for path in (tree_crowns.__file__, scenery_kinds.__file__, scenery_kinds.TABLE):
+        with open(path, 'rb') as f:
+            h.update(hashlib.blake2b(f.read().replace(b'\r\n', b'\n'), digest_size=20).digest())
+    runs = []
+    for name, shader, _ in slim:
+        if runs and runs[-1][0] == name and runs[-1][1] == shader:
+            runs[-1][2] += 1
+        else:
+            runs.append([name, shader, 1])
+    h.update(json.dumps(runs).encode('utf-8'))
+    h.update(np.asarray([t for _, _, t in slim], dtype='<i8').tobytes())
+    for typ in (0, tree_crowns.UV0, tree_crowns.UV1, tree_crowns.COLOUR):
+        if typ in cols:
+            a = np.asarray(cols[typ], dtype='<f8')
+            h.update(('%d:%s;' % (typ, a.shape)).encode('ascii'))
+            h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def kept_owners(slim, cols, where=''):
+    """tree_crowns.owners(slim, cols), read from the work folder when a mesh of this name (`owners_name`) was searched before, else searched and
+    kept there. A field import reads the same forest meshes for map after map (an area's other models, for the fills; each map is a process of
+    its own in Setup), and the search was more than half of a map's time (Viridian City: 414 of 850 seconds, 123 meshes). What stops the search
+    (TreeCrownError) is never kept. FR3D_CROWN_OWNERS names the folder, one for every process of an import (import_letsgo_field.main sets it
+    beside its work folder; each map's process has a work folder of its own); without it the search is not kept."""
+    kept = os.environ.get('FR3D_CROWN_OWNERS')
+    try:
+        name = owners_name(slim, cols) if kept else None
+    except Exception:
+        name = None      # a mesh the name cannot be made for is searched, never stops the import (the keeping is only a saving)
+    if not name:
+        return tree_crowns.owners(slim, cols, where)
+    path = os.path.join(kept, name + '.json')
+    try:
+        with open(path, encoding='ascii') as f:
+            pairs = json.load(f)
+        return {int(v): int(t) for v, t in pairs}
+    except (OSError, ValueError, TypeError):
+        pass      # not kept yet, or a file another process is still writing: searched here
+    owner = tree_crowns.owners(slim, cols, where)
+    _keep(path, owner)
+    return owner
+
+
+def _keep(path, owner):
+    """The owners of a searched mesh written to `path` (kept_owners' file), whole or not at all."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = '%s.%d.tmp' % (path, os.getpid())
+        with open(tmp, 'w', encoding='ascii') as f:
+            json.dump([(int(v), int(t)) for v, t in owner.items()], f)      # in the search's own order: a reader that walks the owners walks them as it did
+        os.replace(tmp, path)
+    except OSError:
+        pass      # a folder that cannot be written keeps nothing; the owners are the same
+
+
+# The crown search of a model's meshes, started in helper processes as soon as the model is read (prefetch_owners), while this process goes on
+# converting: each helper keeps what it finds in the kept-owners folder, and `crown_owners`, when it comes to a mesh, waits for that mesh's
+# search and then reads the file as `kept_owners` reads any kept mesh. The search was one process's work, one mesh after another (Viridian City:
+# 414 s of a cold map, 123 meshes), while Setup runs only two or three maps at once (each needs gigabytes) on a PC with many more cores.
+# FR3D_CROWN_WORKERS: how many helpers each map's process has (import_letsgo_field.main sets it); 0 or unset: none, the search is done here.
+_PENDING = {}      # id(mesh) -> the future of the search a helper was given for that mesh. The mesh itself is NOT held (a record the import lightens
+                   # lets go of its model): a later mesh given the same id only waits for a search that ends, then reads its own name or searches.
+_POOL = []         # [the helpers' pool, or None when it could not be made], made on first use, stopped after each map (clear_caches)
+
+
+def _search_and_keep(materials, mesh, kept):
+    """In a helper: tree_crowns.owners of one mesh, kept under its name in `kept` exactly as kept_owners keeps it. It never raises: a mesh the
+    search stops on is not kept, and the import's own process searches it when it asks (and stops there, as it did)."""
+    try:
+        slim = [x[:3] for x in standing_tris({'materials': materials}, mesh, lambda pi, t: True)]
+        if not slim:
+            return False
+        cols = decode_vertices(mesh)[1]
+        path = os.path.join(kept, owners_name(slim, cols) + '.json')
+        if os.path.exists(path):
+            return True
+        _keep(path, tree_crowns.owners(slim, cols))
+        return True
+    except Exception:
+        return False
+
+
+def _prefetch_pool():
+    if not _POOL:
+        try:
+            n = int(os.environ.get('FR3D_CROWN_WORKERS') or 0)
+        except ValueError:
+            n = 0
+        made = None
+        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS'):
+            try:
+                import concurrent.futures, multiprocessing
+                made = concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
+            except Exception:
+                made = None
+        _POOL.append(made)
+    return _POOL[0]
+
+
+def prefetch_owners(m):
+    """Every mesh of the model `m` that has standing triangles (trees, hedges, rocks) given to a helper to search (see _PENDING). Nothing when
+    there are no helpers. The meshes a map never asks for are searched for nothing: the helpers are stopped with the map (stop_prefetch)."""
+    pool = _prefetch_pool()
+    if pool is None:
+        return
+    kept = os.environ.get('FR3D_CROWN_OWNERS')
+    materials = [{'name': mt['name'], 'shader': mt['shader']} for mt in m['materials']]
+    standing = [(mt['shader'] or '') not in SKIP_SHADERS and scenery_kinds.standing_piece(mt['name'] or '') is not None for mt in materials]
+    for mesh in m['meshes']:
+        if id(mesh) in _PENDING or not any(standing[poly['material']] for poly in mesh['polys']):
+            continue
+        light = {k: mesh[k] for k in ('attrs', 'data', 'polys') if k in mesh}      # the file's own places, as crown_owners reads them (own_columns): never a lane fit's `_pos`
+        try:
+            _PENDING[id(mesh)] = pool.submit(_search_and_keep, materials, light, kept)
+        except Exception:
+            return      # a pool that cannot take work: the rest are searched here, when asked
+
+
+def stop_prefetch():
+    """The helpers stopped, what they are searching dropped (a map's end: nothing of it is waited for)."""
+    _PENDING.clear()
+    while _POOL:
+        pool = _POOL.pop()
+        if pool is None:
+            continue
+        procs = list((getattr(pool, '_processes', None) or {}).values())
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        for proc in procs:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+
+def _columns(mesh):
+    """A mesh's decoded columns, from `decoded`'s cache when convert has them there, else decoded here and NOT kept: the tree code reads every
+    mesh of every model of an area (an area's twelve other models, for its fills), and keeping each one's columns held 1.2 GB at a map's end
+    (Viridian City, 322 meshes, 12-14) and drove the map's peak from 2.1 to 4.0 GB."""
+    got = _DECODED.get(id(mesh))
+    cols = got[2] if got is not None and got[0] is mesh else decode_vertices(mesh)[1]
+    if '_pos' in mesh:      # the file's own vertex places, never a lane fit's (own_columns)
+        cols = dict(cols)
+        cols[0] = decode_column({k: v for k, v in mesh.items() if k != '_pos'}, 0)[1]
+    return cols
+
+
+def crown_owners(m, mesh, where='', cols=None):
+    """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object, and
+    once per work folder for a mesh of the same triangles and vertices (`kept_owners`). `cols`: the mesh's columns when the caller has them."""
     if id(mesh) not in _OWNERS:
+        pending = _PENDING.pop(id(mesh), None)
+        if pending is not None:
+            try:
+                pending.result()      # its helper's search ended (kept, or not: then it is searched here)
+            except Exception:
+                pass
         slim = whole_standing(m, mesh)[1]
-        _OWNERS[id(mesh)] = (mesh, tree_crowns.owners(slim, own_columns(mesh), where) if slim else {})
+        _OWNERS[id(mesh)] = (mesh, kept_owners(slim, cols if cols is not None else _columns(mesh), where) if slim else {})
     return _OWNERS[id(mesh)][1]
 
 
@@ -100,19 +277,17 @@ def own_columns(mesh):
     """The mesh's decoded columns with the vertex places of the FILE: a model fitted to a lane (R17, lane_fit's `_pos`) is searched for its
     trees where Let's Go put them, not where the lane fit moved them. The fit moves vertices apart that the copies of a tree share, so the
     search could not tell its trees apart (Route 17, road017_00 mesh 5: TreeCrownAmbiguous stopped the 0.20.2 Setup candidate)."""
-    cols = decoded(mesh)[1]
-    if '_pos' not in mesh:
-        return cols
-    out = dict(cols)
-    out[0] = decode_column({k: v for k, v in mesh.items() if k != '_pos'}, 0)[1]
-    return out
+    return _columns(mesh)
 
 
 def tree_ids(m, mesh, where=''):
     """tree_crowns.trees of a mesh: {vertex: the least vertex of its tree's trunk} for the trunk and crown vertices of a batched tree mesh,
-    from the file's own triangles and places (crown_owners); {} for any other mesh."""
+    from the file's own triangles and places (crown_owners); {} for any other mesh. The columns are decoded once here and not kept."""
     slim = whole_standing(m, mesh)[1]
-    return tree_crowns.trees(slim, own_columns(mesh), crown_owners(m, mesh, where)) if slim else {}
+    if not slim:
+        return {}
+    cols = _columns(mesh)
+    return tree_crowns.trees(slim, cols, crown_owners(m, mesh, where, cols))
 
 
 def owner_runs(owner):
@@ -258,7 +433,7 @@ class GLB:
         """The texture index of the picture at `path`, written once per file as a KTX2 file with its whole mip chain (mips.py)."""
         if path not in self.img_index:
             name = os.path.splitext(os.path.basename(path))[0]
-            iv = self.view(mips.picture(read_file(path), name))
+            iv = self.view(picture(path, name))
             self.j['images'].append(dict(bufferView=iv, mimeType=mips.MIME, name=name))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
@@ -936,7 +1111,7 @@ def band_positions(pos, polys, material_names, band, band_ground):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -995,6 +1170,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             continue
         mesh = m['meshes'][grp['mesh']]
         n, cols = decoded(mesh)
+        # A group every part of which is taken away (a fill keeps a few parts of a whole Let's Go model: SF-4, SF-5) draws nothing: it is
+        # passed over here instead of being worked through to an empty mesh (the fills' converts were most of a map's time).
+        if skip_parts and any(k[0] == gi for k in skip_parts) and all((gi, min(c)) in skip_parts for c in mesh_parts(mesh, len(cols[0]))):
+            continue
         pos = [tuple(v[:3]) for v in cols[0]]
         if clip:
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]
@@ -1416,7 +1595,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
         if not primitives:
             continue
         g.j['meshes'].append(dict(name=bone['name'] if bone else 'mesh%d' % grp['mesh'], primitives=primitives))
-        owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}')
+        # `crowns` False (a battle arena): no fill and no census reads this file's trees, and an arena's trees are not laid out as a field's batched
+        # forest is (btl_N_grass mesh 18 has crown parts with no trunk of their class): asking would stop the import for nothing.
+        owner = crown_owners(m, mesh, f'{os.path.basename(mdl_path)} mesh {grp["mesh"]}') if crowns else {}
         if owner:
             # standing_glb reads the owners back (a fill's seat, the census): the POSITION accessor every primitive shares keeps the file's
             # vertex numbers.
