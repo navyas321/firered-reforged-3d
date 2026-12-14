@@ -45,6 +45,10 @@ const ACTIONS: &[(&str, &str, &[K], Route)] = &[
     ("team_screen.rs", "open the team; party order", &[K::KeyT], Key(FIELD, b(B::West))),
     ("team_screen.rs", "open the boxes", &[K::KeyX], Key(FIELD, b(B::North))),
     ("team_screen.rs", "nickname the highlighted Pokemon", &[K::KeyF], Key(FIELD, b(B::RightTrigger2))),
+    // The POKéMON screen a script opened and waits on (its chooser, the move lists): its own buttons, not a line of words.
+    ("team_screen.rs", "a script's chooser: choose", &[K::Space], Key(Ctx::Chooser, b(B::South))),
+    ("team_screen.rs", "a script's chooser: nothing chosen", &[K::ShiftLeft, K::Backspace], Key(Ctx::Chooser, b(B::East))),
+    ("team_screen.rs", "a trade's chooser: the boxes", &[K::KeyX], Key(Ctx::Chooser, b(B::North))),
     ("pokedex_screen.rs", "show the kind's next form (FV-8)", &[K::KeyX], Key(FIELD, b(B::North))),
     // The boxes.
     ("boxes_screen.rs", "move the cursor; the action buttons", &MOVE, Key(FIELD, b(B::DPadLeft))),

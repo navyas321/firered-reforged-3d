@@ -552,6 +552,11 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
             let slot = team.cursor;
             return choose_mon(team, state, data, runnable, slot);
         }
+        // B at a move tutor's chooser: HandleChooseMonCancel (party_menu.c 1229) puts SLOT_CANCEL in VAR_0x8004 too; VAR_RESULT stays FALSE.
+        (Mode::UseItem, Press::Back | Press::Close) if team.item == Some(super::team_screen::TUTOR_ITEM) => {
+            let _ = state.events.var_set(0x8004, super::team_screen::CHOOSE_CANCEL);
+            return finish(team);
+        }
         (Mode::UseItem, Press::Back | Press::Close) | (Mode::UseMove(_), Press::Close) => return finish(team),
         // "Would you like to switch the two items?": YES and NO side by side; NO or B keeps both as they were.
         (Mode::SwitchAsk(_), Press::Up | Press::Down) => {}
@@ -1229,10 +1234,12 @@ forgotten now.".to_string()]);
             left = press(&mut team, Press::Confirm, &mut state, &data, &run);
         }
         assert_eq!((left, state.events.var_get(0x800d).unwrap(), team.tutor), (Then::Left, 0, None));
-        // B at the chooser: nothing taught, FALSE.
+        // B at the chooser: nothing taught, FALSE, and SLOT_CANCEL in VAR_0x8004 (HandleChooseMonCancel).
         open(&mut team, &mut state, slot);
+        state.events.var_set(0x8004, 0).unwrap();
         assert_eq!(press(&mut team, Press::Back, &mut state, &data, &run), Then::Left);
         assert_eq!(state.events.var_get(0x800d).unwrap(), 0);
+        assert_eq!(state.events.var_get(0x8004).unwrap(), crate::team_screen::CHOOSE_CANCEL);
         // CHANSEY learns it: no friendship change, the answer TRUE, the screen closes after the line.
         open(&mut team, &mut state, slot);
         press(&mut team, Press::Confirm, &mut state, &data, &run);

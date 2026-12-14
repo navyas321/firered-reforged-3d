@@ -10891,6 +10891,7 @@ mod no_save_tests {
                 w.resource::<super::super::start_menu::StartMenu>(),
                 w.resource::<super::super::launcher::Launcher>(),
                 w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                w.resource::<super::super::team_screen::Team>(),
                 false,
             )
         };
@@ -11886,6 +11887,7 @@ mod pc_back_out_tests {
                 &w.resource::<super::super::start_menu::StartMenu>(),
                 &w.resource::<super::super::launcher::Launcher>(),
                 &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                &w.resource::<super::super::team_screen::Team>(),
                 false,
             );
             super::super::gamepad::button_keys(ctx, button)
@@ -12019,6 +12021,7 @@ mod pc_back_out_tests {
             &w.resource::<super::super::start_menu::StartMenu>(),
             &w.resource::<super::super::launcher::Launcher>(),
             &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+            &w.resource::<super::super::team_screen::Team>(),
             false,
         )
     }
@@ -12290,6 +12293,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
 
