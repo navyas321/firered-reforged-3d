@@ -24,19 +24,20 @@ pub(super) fn posed(base: &Transform, record: &DoorRecord, amount: f32) -> Trans
     }
 }
 
-/// How far open the door at `cell` of `map` is now: the sequence under way is the one door of the map that is moving.
-fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cell: (i32, i32)) -> f32 {
-    let at = Cell(cell.0, cell.1);
+/// How far open the door that has `cells` (every cell of its record) of `map` is now: the sequence under way is the one door of the map that is
+/// moving, and it moves the panel of the record that has the cell it is at (a gate's two cells are one panel).
+fn amount(s: &Simulation, held: &Option<(String, Cell, u32)>, map: &str, cells: &[(i32, i32)]) -> f32 {
+    let has = |c: &Cell| cells.contains(&(c.0, c.1));
     if let Some((m, c, step)) = held {
         // A picture's door (world_shots `door`): held at its step.
-        if m == map && *c == at {
+        if m == map && has(c) {
             let door = if *step + 1 == door_anim::STEPS { door_anim::Door::Open } else { door_anim::Door::Opening(step * door_anim::STEP_FRAMES) };
             return door.open_amount();
         }
     }
     match (&s.game.door_warp, &s.game.door_exit) {
-        (Some(w), _) if s.game.map == map && w.cell == at => w.entering.door.open_amount(),
-        (_, Some(x)) if x.map == map && x.cell == at => x.exiting.door.open_amount(),
+        (Some(w), _) if s.game.map == map && has(&w.cell) => w.entering.door.open_amount(),
+        (_, Some(x)) if x.map == map && has(&x.cell) => x.exiting.door.open_amount(),
         _ => 0.0,
     }
 }
@@ -56,10 +57,10 @@ pub(super) fn animate(
         }
         for record in &panels.records {
             let Some(&node) = children.get(record.root) else {
-                panic!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cell);
+                panic!("door panels: {} has no top node {} for its door at {:?}", scene.0, record.root, record.cells);
             };
             let Ok((mut t, base)) = nodes.get_mut(node) else {
-                panic!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cell);
+                panic!("door panels: {}'s top node {} for its door at {:?} has no transform", scene.0, record.root, record.cells);
             };
             let base = match base {
                 Some(b) => b.0,
@@ -68,7 +69,7 @@ pub(super) fn animate(
                     continue;      // posed from the next frame, when the base is on the node
                 }
             };
-            let want = posed(&base, record, amount(&s, &shots.held_door, &scene.0, record.cell));
+            let want = posed(&base, record, amount(&s, &shots.held_door, &scene.0, &record.cells));
             if *t != want {
                 *t = want;
             }
@@ -82,7 +83,7 @@ mod tests {
     use crate::models::DoorBox;
 
     fn record(sliding: bool, facing: (i32, i32), lo: [f32; 3], hi: [f32; 3]) -> DoorRecord {
-        DoorRecord { cell: (3, 4), facing, sliding, root: 0, box_: DoorBox { lo, hi } }
+        DoorRecord { cells: vec![(3, 4)], facing, sliding, root: 0, box_: DoorBox { lo, hi } }
     }
 
     /// The game's own Pallet Town simulation, as `animate` reads it.
@@ -131,6 +132,29 @@ mod tests {
         assert_eq!(*app.world().get::<Transform>(neighbour).unwrap(), other, "a node no record names stays as it was");
     }
 
+    /// A gate's two cells are ONE record and one panel: the door sequence at either cell poses the panel, the sequence at a cell the record does not
+    /// have leaves it shut, and the panel is posed once a frame (one record, so no second record resets it).
+    #[test]
+    fn either_cell_of_a_gate_poses_its_one_panel_and_a_cell_it_does_not_have_leaves_it_shut() {
+        let shut = Transform::from_xyz(10.5, 0.5, 5.0);
+        for (held, want) in [(Cell(3, 4), Vec3::new(9.5, 0.5, 5.0)), (Cell(4, 4), Vec3::new(9.5, 0.5, 5.0)), (Cell(5, 4), shut.translation)] {
+            let mut app = App::new();
+            app.insert_resource(sim());
+            let mut shots = crate::world_shots::WorldShots::default();
+            shots.held_door = Some(("m".to_string(), held, 3));
+            let mut scenery = models::Scenery::default();
+            let mut gate = record(true, (0, 1), [9.5, 0.5, 4.9], [10.5, 2.5, 5.1]);
+            gate.cells = vec![(3, 4), (4, 4)];
+            scenery.door_panels.insert("m".to_string(), models::DoorPanels { scene: 2, records: vec![gate] });
+            app.insert_resource(shots).insert_resource(scenery).add_systems(Update, animate);
+            let panel = app.world_mut().spawn(shut).id();
+            app.world_mut().spawn((LetsGoScene("m".to_string(), 2), Transform::default())).add_children(&[panel]);
+            app.update();
+            app.update();
+            assert_eq!(app.world().get::<Transform>(panel).unwrap().translation, want, "held at {held:?}");
+        }
+    }
+
     fn near(a: Vec3, b: Vec3) {
         assert!(a.distance(b) < 1e-5, "{a:?} is not {b:?}");
     }
@@ -167,7 +191,7 @@ mod tests {
     }
     /// A record whose top node the scene does not have stops the game, naming the scene, the node and the door.
     #[test]
-    #[should_panic(expected = "door panels: m has no top node 5 for its door at Cell(3, 4)")]
+    #[should_panic(expected = "door panels: m has no top node 5 for its door at [(3, 4)]")]
     fn a_record_whose_top_node_is_not_in_the_scene_stops_by_name() {
         let mut app = App::new();
         app.insert_resource(sim());

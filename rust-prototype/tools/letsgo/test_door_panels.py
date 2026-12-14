@@ -314,7 +314,7 @@ def run_entry(name, frames, doors, monkeypatch_log):
         import tempfile
         with tempfile.TemporaryDirectory() as out:
             cells = [(3 + 2 * i, 4) for i in range(len(rec['doors']))]
-            jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, cells[i]) for i, d in enumerate(rec['doors'])]
+            jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, (cells[i],)) for i, d in enumerate(rec['doors'])]
             return field.door_panel_entry('town', jobs, FakeModels(doors), out, monkeypatch_log.append, door_fm(normal=cells)), seen
 
 
@@ -336,8 +336,8 @@ def test_an_entry_on_a_building_placed_for_another_gets_its_own_panel_and_every_
     takes shared_panel_job; panel_jobs(meet_jobs + shared) gives one job per entry's door, and door_panel_entry sets one panel each."""
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0, keep={(1, 0), (2, 0)})
-    first = dict(at=(3, 4), kind='house')
-    second = dict(at=(5, 4), kind='house')
+    first = dict(at=(3, 4), cells=[(3, 4)], kind='house')
+    second = dict(at=(5, 4), cells=[(5, 4)], kind='house')
     meet_jobs = [(pl, rec, first, rec['doors'][0])]
     shared = [field.shared_panel_job(meet_jobs, (rec, rec['doors'][1]), {(2, 0)}, 'town', second)]
     jobs = field.panel_jobs(meet_jobs + shared)
@@ -357,7 +357,7 @@ def test_a_door_given_two_panels_at_one_place_stops_the_import_by_name():
     import pytest
     import tempfile
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
-    job = (rec, rec['doors'][0], (11.0, 22.0, 1.0), 0.0, None, (3, 4))
+    job = (rec, rec['doors'][0], (11.0, 22.0, 1.0), 0.0, None, ((3, 4),))
     with tempfile.TemporaryDirectory() as out:
         with pytest.raises(field.door_panels.DoorPanelError, match=r'town: the door door0 of town001_00 is given two panels'):
             field.door_panel_entry('town', [job, job], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)]))
@@ -367,27 +367,27 @@ def test_an_entry_on_a_shared_building_with_no_placement_stops_the_import_by_nam
     import pytest
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     with pytest.raises(field.door_panels.DoorPanelError, match=r'town001_00.*\(entry \[5, 4\]\).*no placement'):
-        field.shared_panel_job([], (rec, rec['doors'][1]), {(2, 0)}, 'town', dict(at=(5, 4), kind='house'))
+        field.shared_panel_job([], (rec, rec['doors'][1]), {(2, 0)}, 'town', dict(at=(5, 4), cells=[(5, 4)], kind='house'))
 
 
 def test_an_entry_given_in_whole_number_floats_is_a_whole_cell_and_a_fraction_stops_the_import():
     import pytest
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
-    jobs = field.panel_jobs([(pl, rec, dict(at=(3.0, 4.0), kind='house'), rec['doors'][0])])
-    assert jobs[0][5] == (3, 4) and all(type(c) is int for c in jobs[0][5])
+    jobs = field.panel_jobs([(pl, rec, dict(at=(3.0, 4.0), cells=[(3.0, 4.0)], kind='house'), rec['doors'][0])])
+    assert jobs[0][5] == ((3, 4),) and all(type(c) is int for c in jobs[0][5][0])
     with pytest.raises(field.door_panels.DoorPanelError, match=r'\[3.5, 4.0\].*town001_00.*not a whole cell'):
-        field.panel_jobs([(pl, rec, dict(at=(3.5, 4.0), kind='house'), rec['doors'][0])])
+        field.panel_jobs([(pl, rec, dict(at=(3.5, 4.0), cells=[(3.5, 4.0)], kind='house'), rec['doors'][0])])
     with pytest.raises(field.door_panels.DoorPanelError, match=r'nan.*town001_00.*not a whole cell'):
-        field.panel_jobs([(pl, rec, dict(at=(float('nan'), 4.0), kind='house'), rec['doors'][0])])
+        field.panel_jobs([(pl, rec, dict(at=(float('nan'), 4.0), cells=[(float('nan'), 4.0)], kind='house'), rec['doors'][0])])
 
 
 def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     # the building's model unit (50, 50) from its root stands at (11, 22) in a map: scale 2, so cell = groot + 0.02 * unit
-    placed = [(dict(scale=2.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.25), rec, dict(at=(3, 4), kind='house'), rec['doors'][0])]
+    placed = [(dict(scale=2.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.25), rec, dict(at=(3, 4), cells=[(3, 4)], kind='house'), rec['doors'][0])]
     jobs = field.panel_jobs(placed)
-    assert len(jobs) == 1 and jobs[0][0] is rec and jobs[0][1] is rec['doors'][0] and jobs[0][3] == 0.25 and jobs[0][4] is None and jobs[0][5] == (3, 4)
+    assert len(jobs) == 1 and jobs[0][0] is rec and jobs[0][1] is rec['doors'][0] and jobs[0][3] == 0.25 and jobs[0][4] is None and jobs[0][5] == ((3, 4),)
     assert [round(v, 6) for v in jobs[0][2]] == [10.0, 21.0, 0.02]
     log, seen = [], {}
     with merging(seen):
@@ -422,7 +422,7 @@ def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
             field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', door_fm(normal=[tile]), log=lambda *a: None)
         entry = json.load(open(os.path.join(out, 'scenery.json')))['pallet']
         assert [sc.get('doors') for sc in entry['scenes']] == [True] and entry['fit']['door_panels']['paired'] == 1
-        assert [(r['cell'], r['facing'], r['sliding'], r['node'], r['root']) for r in entry['fit']['door_panels']['doors']] == [([3, 4], [0, 1], False, 1, 0)], 'the record is written with the scene'
+        assert [(r['cells'], r['facing'], r['sliding'], r['node'], r['root']) for r in entry['fit']['door_panels']['doors']] == [([[3, 4]], [0, 1], False, 1, 0)], 'the record is written with the scene'
         (path, pts), = seen['sources']
         assert path == 'town001_door01.glb'
         assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(move[0] + 0.01 * 2386.0, 6), 0.0, round(move[1] + 0.01 * 595.0, 6), (1.0, 1.0, 1.0))]
@@ -465,7 +465,7 @@ def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
     import tempfile
     with tempfile.TemporaryDirectory() as out:
         try:
-            field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None, (3, 4))], FakeModels(PALLET_DOORS), out, print, door_fm(normal=[(3, 4)]))
+            field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None, ((3, 4),))], FakeModels(PALLET_DOORS), out, print, door_fm(normal=[(3, 4)]))
         except dp.DoorPanelError as e:
             assert 'town001_00' in str(e)
         else:
@@ -497,13 +497,13 @@ def test_each_panel_at_a_door_firered_animates_has_its_record_hinged_or_sliding_
     with merging(seen):
         import tempfile
         with tempfile.TemporaryDirectory() as out:
-            jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, cells[i]) for i, d in enumerate(rec['doors'])]
+            jobs = [(rec, d, (10.0, 20.0, 0.01), 0.5, None, (cells[i],)) for i, d in enumerate(rec['doors'])]
             _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, fm)
     assert rep['paired'] == 3 and rep['not_animated'] == [[7, 4]]
     # door01's file holds the first two points (nodes 1 and 3 of the merged scene), door02's the third (node 5)
     assert rep['doors'] == [
-        dict(cell=[3, 4], facing=[0, 1], sliding=False, node=1, root=0, box=dict(lo=[24.88, 0.5, 25.9], hi=[25.88, 2.5, 26.0])),
-        dict(cell=[5, 4], facing=[0, 1], sliding=True, node=3, root=1, box=dict(lo=[32.86, 0.5, 25.9], hi=[33.86, 2.5, 26.0])),
+        dict(cells=[[3, 4]], facing=[0, 1], sliding=False, node=1, root=0, box=dict(lo=[24.88, 0.5, 25.9], hi=[25.88, 2.5, 26.0])),
+        dict(cells=[[5, 4]], facing=[0, 1], sliding=True, node=3, root=1, box=dict(lo=[32.86, 0.5, 25.9], hi=[33.86, 2.5, 26.0])),
     ]
 
 
@@ -513,3 +513,87 @@ def test_a_door_cells_metatile_is_read_from_the_cell_alone_and_the_table_stops_t
     assert dp.door_sound(fm, (3, 4)) == 'normal' and dp.door_sound(fm, (5, 4)) == 'sliding' and dp.door_sound(fm, (6, 4)) is None
     with pytest.raises(dp.DoorPanelError, match='no door table'):
         dp.door_sound(door_fm(table=False), (3, 4))
+
+
+def real_half_cell_entries():
+    """The entries of FireRed's own maps (world.json, the data the importer reads) whose mean cell is a half cell, as world_fit.entries gives
+    them to the importer: [(map, the entry's target map, its cells)], outdoor maps only (as the import's own loop). `real_half_cell_entries.fms`
+    holds each map's world data."""
+    import json
+    import game_data
+    proto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    with open(game_data.data_file('world.json', proto), encoding='utf-8') as f:
+        maps = {m['id']: m for m in json.load(f)['maps']}
+    out = []
+    real_half_cell_entries.fms = maps
+    for mid, fm in maps.items():
+        if fm.get('indoor'):
+            continue
+        for e in field.world_fit.entries(fm, maps):
+            if any(c != int(c) for c in e['at']):
+                out.append((mid, e['map'], [tuple(c) for c in e['cells']]))
+    return out
+
+
+def test_the_seventeen_two_cell_entries_of_the_real_maps_all_pass_panel_jobs_with_every_cell_kept():
+    """#964 stopped the import at each of these ('the entry at [8.5, 5.0] ... is not a whole cell'): the mean of a gate's two cells is a half cell.
+    The 17 entries on 9 outdoor maps (the maps the Let's Go field import draws) now give each job both cells, as the world data has them."""
+    want = [
+        ('route22', 'route22_gate_north', [(8, 5), (9, 5)]),
+        ('route2', 'route2_gate_north', [(5, 13), (6, 13)]), ('route2', 'route2_gate_south', [(5, 51), (6, 51)]),
+        ('route2', 'route2_gate_east', [(18, 46), (19, 46)]), ('route2', 'route2_gate_east', [(18, 41), (19, 41)]),
+        ('cerulean', 'cerulean_bike_shop', [(13, 28), (14, 28)]), ('cerulean', 'cerulean_house2', [(31, 8), (31, 9)]),
+        ('route5', 'route5_gate_south', [(24, 32), (25, 32)]), ('route6', 'route6_gate_north', [(12, 5), (13, 5)]),
+        ('route12', 'route12_gate_1f', [(14, 15), (15, 15)]), ('fuchsia', 'fuchsia_house2', [(39, 28), (39, 29)]),
+        ('saffron', 'route5_gate_south', [(34, 5), (35, 5)]), ('saffron', 'route6_gate_north', [(34, 46), (35, 46)]),
+        ('kindle_road', 'mt_ember_exterior', [(11, 6), (12, 6)]), ('bond_bridge', 'berry_forest', [(12, 6), (13, 6)]),
+        ('green_path', 'pattern_bush', [(63, 10), (64, 10)]), ('green_path', 'pattern_bush', [(45, 10), (46, 10)]),
+    ]
+    got = real_half_cell_entries()
+    assert sorted(got) == sorted(want), 'the 17 entries on 9 maps'
+    assert len({m for m, _, _ in got}) == 11
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
+    for mid, target, cells in got:
+        e = dict(at=(sum(c[0] for c in cells) / len(cells), sum(c[1] for c in cells) / len(cells)), cells=cells, kind='house')
+        (job,) = field.panel_jobs([(pl, rec, e, rec['doors'][0])])
+        assert job[5] == tuple(cells), (mid, target)
+    # FireRed's own door table (sDoorGraphics, the numbers the test of the table above reads from the data): what the door step makes of each, no stop
+    table = dict(normal=[61, 641, 644, 663, 664, 665, 666, 670, 674, 675, 684, 685, 687, 697, 703, 718, 737, 747, 780],
+                 sliding=[98, 347, 653, 660, 662, 667, 683, 700, 707, 722, 734, 738, 854])
+    sounds = {(mid, target, tuple(cells)): dp.entry_door_sound(dict(real_half_cell_entries.fms[mid], door_metatiles=table), cells) for mid, target, cells in got}
+    doors = {k: v for k, v in sounds.items() if v[0] is not None}
+    assert doors == {
+        ('route22', 'route22_gate_north', ((8, 5), (9, 5))): ('sliding', [(8, 5)], [(9, 5)]),
+        ('cerulean', 'cerulean_bike_shop', ((13, 28), (14, 28))): ('sliding', [(13, 28), (14, 28)], []),
+        ('cerulean', 'cerulean_house2', ((31, 8), (31, 9))): ('normal', [(31, 8)], [(31, 9)]),
+    }, 'the other 14 entries have no door metatile on any cell: no record, no stop'
+
+
+def test_a_gate_of_two_cells_is_one_record_with_both_cells_and_a_cell_that_is_no_door_is_left_out_by_name():
+    """Route 22's gate: (8, 5) is the sliding door metatile 347, (9, 5) is metatile 711 (no door in the table): one panel, one record, cells [(8, 5)]
+    and (9, 5) listed in not_animated. A gate whose two cells are both doors is one record with both."""
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    import tempfile
+    for cells, fm, want_cells, want_not in (
+            ([(3, 4), (4, 4)], door_fm(normal=[(3, 4), (4, 4)]), [[3, 4], [4, 4]], []),
+            ([(3, 4), (4, 4)], door_fm(normal=[(3, 4)]), [[3, 4]], [[4, 4]]),
+            ([(3, 4), (3, 5)], door_fm(sliding=[(3, 4), (3, 5)]), [[3, 4], [3, 5]], [])):
+        with merging({}):
+            with tempfile.TemporaryDirectory() as out:
+                job = (rec, rec['doors'][0], (10.0, 20.0, 0.01), 0.5, None, tuple(cells))
+                _, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, fm)
+        assert [d['cells'] for d in rep['doors']] == [want_cells] and rep['not_animated'] == want_not and len(rep['doors']) == 1
+
+
+def test_a_gate_with_no_door_cell_has_no_record_and_a_sliding_and_a_normal_door_in_one_entry_stops_the_import():
+    import pytest
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    job = (rec, rec['doors'][0], (10.0, 20.0, 0.01), 0.5, None, ((3, 4), (4, 4)))
+    with merging({}):
+        with tempfile.TemporaryDirectory() as out:
+            _, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm())
+            assert rep['doors'] == [] and rep['not_animated'] == [[3, 4], [4, 4]]
+            with pytest.raises(dp.DoorPanelError, match=r'town: the warp cells of one entry are a sliding and a normal door.*\[3, 4\], .normal.*\[4, 4\], .sliding'):
+                field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)], sliding=[(4, 4)]))

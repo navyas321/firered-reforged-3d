@@ -1283,11 +1283,12 @@ pub(super) struct RoomDoor {
     pub lo: Vec3,
     pub hi: Vec3,
 }
-/// One door panel as the importer wrote it (door_panels.py door_panel_entry): the door's cell, the step out of it, whether it slides, the
-/// panel's place among its scene's top nodes (`root`) and its box on the map (`lo`, `hi`: x, height, z in cells).
+/// One door panel as the importer wrote it (import_letsgo_field.py door_panel_entry): the cells of its entry at which FireRed animates the door
+/// (a gate's two cells side by side are one panel: every cell, none averaged), the step out of it, whether it slides, the panel's place among
+/// its scene's top nodes (`root`) and its box on the map (`lo`, `hi`: x, height, z in cells).
 #[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 pub struct DoorRecord {
-    pub cell: (i32, i32),
+    pub cells: Vec<(i32, i32)>,
     pub facing: (i32, i32),
     pub sliding: bool,
     pub root: usize,
@@ -1313,14 +1314,14 @@ impl DoorRecord {
     }
 }
 impl Scenery {
-    /// The doors that open before the step into them, by map (`Game::door_cells`): one per record, with the sound its door table row gives.
+    /// The doors that open before the step into them, by map (`Game::door_cells`): one per cell of each record, with the sound its door table row gives.
     pub fn door_cells(&self) -> HashMap<String, Vec<(firered_native_prototype::Cell, firered_native_prototype::door_anim::DoorSound)>> {
         self.door_panels
             .iter()
             .map(|(m, d)| {
-                let cells = d.records.iter().map(|r| {
+                let cells = d.records.iter().flat_map(|r| {
                     let sound = if r.sliding { firered_native_prototype::door_anim::DoorSound::Sliding } else { firered_native_prototype::door_anim::DoorSound::Normal };
-                    (firered_native_prototype::Cell(r.cell.0, r.cell.1), sound)
+                    r.cells.iter().map(move |c| (firered_native_prototype::Cell(c.0, c.1), sound))
                 });
                 (m.clone(), cells.collect())
             })
@@ -4380,23 +4381,23 @@ mod tests {
         for f in ["a_0.glb", "a_doors.glb", "b_0.glb", "b_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
         }
-        let record = |cell: [i32; 2], sliding: bool, root: usize| serde_json::json!({"cell": cell, "facing": [0, 1], "sliding": sliding, "node": 2 * root + 1, "root": root,
+        let record = |cells: &[[i32; 2]], sliding: bool, root: usize| serde_json::json!({"cells": cells, "facing": [0, 1], "sliding": sliding, "node": 2 * root + 1, "root": root,
             "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
         let manifest = serde_json::json!({
             "a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}],
-                  "fit": {"door_panels": {"paired": 2, "doors": [record([3, 4], false, 0), record([8, 4], true, 1)]}}},
+                  "fit": {"door_panels": {"paired": 2, "doors": [record(&[[3, 4]], false, 0), record(&[[8, 4], [9, 4]], true, 1)]}}},
             "b": {"scenes": [{"path": "letsgo/b_0.glb"}, {"path": "letsgo/b_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": []}}},
         });
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         let sc = scenery_from(&dir.join("letsgo/scenery.json"));
         let a = &sc.door_panels["a"];
         assert_eq!(a.scene, 1, "the scene the manifest marks `doors`");
-        assert_eq!(a.records.iter().map(|r| (r.cell, r.facing, r.sliding, r.root)).collect::<Vec<_>>(), [((3, 4), (0, 1), false, 0), ((8, 4), (0, 1), true, 1)]);
+        assert_eq!(a.records.iter().map(|r| (r.cells.clone(), r.facing, r.sliding, r.root)).collect::<Vec<_>>(), [(vec![(3, 4)], (0, 1), false, 0), (vec![(8, 4), (9, 4)], (0, 1), true, 1)]);
         let pb = a.records[0].panel_box();
         assert_eq!((pb.centre, pb.half), ((10.0, 5.0), (0.5, 0.25)), "the box's middle and half size along x and z");
         assert!(!sc.door_panels.contains_key("b"), "records of b are empty: its doors stay as they were");
         let cells = sc.door_cells();
-        assert_eq!(cells["a"], [(Cell(3, 4), DoorSound::Normal), (Cell(8, 4), DoorSound::Sliding)]);
+        assert_eq!(cells["a"], [(Cell(3, 4), DoorSound::Normal), (Cell(8, 4), DoorSound::Sliding), (Cell(9, 4), DoorSound::Sliding)], "a gate's two cells are one record, each cell opens it");
         assert!(!cells.contains_key("b"));
     }
     /// A manifest with door records and no scene of door panels, or a door record the game cannot read, stops the game naming the map.
@@ -4406,7 +4407,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("fr3d-doors-none-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         std::fs::write(dir.join("letsgo/a_0.glb"), b"glb").unwrap();
-        let record = serde_json::json!({"cell": [3, 4], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
+        let record = serde_json::json!({"cells": [[3, 4]], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
         let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}], "fit": {"door_panels": {"paired": 1, "doors": [record]}}}});
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         super::scenery_from(&dir.join("letsgo/scenery.json"));
@@ -4420,7 +4421,7 @@ mod tests {
         for f in ["a_0.glb", "a_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
         }
-        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [{"cell": [3, 4]}]}}}});
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": [{"cells": [[3, 4]]}]}}}});
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         super::scenery_from(&dir.join("letsgo/scenery.json"));
     }
@@ -4432,7 +4433,7 @@ mod tests {
         for f in ["a_0.glb", "a_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
         }
-        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": {"cell": [3, 4]}}}}});
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": {"cells": [[3, 4]]}}}}});
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         super::scenery_from(&dir.join("letsgo/scenery.json"));
     }

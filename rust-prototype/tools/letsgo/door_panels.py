@@ -140,6 +140,22 @@ def door_sound(fm, cell):
     return kinds[0] if kinds else None
 
 
+def entry_door_sound(fm, cells):
+    """The door of an entry that has `cells` (every warp cell of the entry: a gate's two cells side by side are one entry and one panel): returns
+    (the sound, the cells FireRed animates, the cells it does not). FireRed keys the animation by the metatile of the cell walked through
+    (`door_sound`), so a gate's cell that is no door metatile (Route 22's (9, 5): the gate's other half) shows no animation and the one that is
+    one does. The panel is posed once a frame, so the animated cells must agree on the sound: if a sliding and a normal door are in one entry the import stops, naming
+    the cells. No animated cell: sound None."""
+    if not cells:
+        raise DoorPanelError('%s: an entry with no warp cell has a door panel' % fm.get('id'))
+    sounds = [(tuple(c), door_sound(fm, c)) for c in cells]
+    animated = [c for c, k in sounds if k is not None]
+    kinds = {k for _, k in sounds if k is not None}
+    if len(kinds) > 1:
+        raise DoorPanelError('%s: the warp cells of one entry are a sliding and a normal door in the door table of FireRed: %s' % (fm.get('id'), [(list(c), k) for c, k in sounds]))
+    return (kinds.pop() if kinds else None), animated, [c for c, k in sounds if k is None]
+
+
 def model_file(files, name):
     """The data of the buildmodel entry called `name`: keyed by the hash of its path `bin/field/model/buildmodel/<name>.gfbmdl` (the form the
     placement file names it by; checked on the 35 door models of the game's own files: all 35 are found by this key and by no other)."""
