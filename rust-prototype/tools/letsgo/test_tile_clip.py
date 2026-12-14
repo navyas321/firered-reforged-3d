@@ -109,7 +109,8 @@ def test_the_cut_is_a_hook_of_convert_and_of_the_sea_kept_by_triangle_on_every_m
     pieces = cut('sea_com', [(-500.0, -500.0), (1500.0, -500.0), (-500.0, 1500.0)])
     assert pieces and len(pieces) == 1 + 2 * (2 + 5) + 2 * 5, 'the water cell and the strips beyond the map (a 5 x 5 map)'
     src = inspect.getsource(imp)
-    assert 'cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))' in src and 'if mid in HARBOUR_MAPS else None' not in src
+    # SF-9e: a sea that went down with its model leaves the model's own water to it (sea_cells); the cells are FireRed's water, its bridges and its wet cells
+    assert 'cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))' in src and 'if mid in HARBOUR_MAPS else None' not in src
 
 
 def test_waterfall_and_shallow_water_cells_keep_their_sea():
