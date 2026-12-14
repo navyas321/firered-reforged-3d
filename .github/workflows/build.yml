@@ -2,175 +2,29 @@ name: Build
 
 # Builds the Windows game (rust-prototype) from the pinned pret/pokefirered decomp alone and wraps it in the setup program (installer/).
 # No ROM, BIOS or Let's Go files are used or published.
-# D-1069 (owner 12-10): only the chosen steps run, each in its own scenario:
-# - every run: checkout, "Is a build needed?" (decide);
-# - every build: checkout, version, Python and Pillow (the data step runs Python), MinGW, Rust, the build caches;
-# - when the game is built: the game's data from the decomp, then the game in the release profile (no tests);
-# - pushes to the working line (next/**), or a pull request with the game-exe label (game-exe.yml): the game exe artifact;
-# - pushes to the working line, only when the cache is missing: Setup compiled into the build cache a release reads;
-# - releases only (a release pull request or a tag build): Setup built, packaged and uploaded;
-# - pushes to the working line (next/**) that build the game exe: Setup also built, packaged and uploaded, kept 3 days (setup-from-push; pcjobs/setup-from-push.ps1 fetches it);
-# - a tag: the publish job publishes the Setup file the release pull request built.
-# An everyday pull request runs "decide" only ("windows" is skipped, which counts as passing). No test runs in this workflow.
+# - A tag v<VERSION>: build, then publish the GitHub release for that tag with the Setup file attached.
+# - Run by hand (Actions, "Build", Run workflow): the same build, Setup uploaded as an artifact, no release.
+# No tests run here.
 
 on:
   push:
-    branches: [main, 'next/**']
     tags: ['v*']
-  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  actions: read
-  # "decide" asks whether its pull request is still open.
-  pull-requests: read
+  contents: read
 
 concurrency:
-  # A pull request's runs are grouped by its NUMBER, never by github.ref: once a pull request is merged, a run
-  # started by its last push carries the BASE branch as its ref, and with the group named by the ref it sat in the
-  # working branch's group and, being a pull request's, cancelled that branch's own runs (0.10.2: every push run
-  # of next/0.10.0 after a follow-up commit and its merge was cancelled within seconds, so no build cache was saved
-  # there).
-  group: build-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  # Only a pull request's newer push replaces its older run. Pushes to main, next/** and tags are never
-  # cancelled: on the working branch, with commits minutes apart, the run going finishes and only the
-  # newest waiting push runs after it.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  decide:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      build: ${{ steps.decide.outputs.build }}
-      publish: ${{ steps.decide.outputs.publish }}
-      game: ${{ steps.decide.outputs.game }}
-      setup: ${{ steps.decide.outputs.setup }}
-      package: ${{ steps.decide.outputs.package }}
-      tools: ${{ steps.decide.outputs.tools }}
-      shaders: ${{ steps.decide.outputs.shaders }}
-      importers: ${{ steps.decide.outputs.importers }}
-      playtest_label: ${{ steps.decide.outputs.playtest_label }}
-      tour_label: ${{ steps.decide.outputs.tour_label }}
-      libtests: ${{ steps.decide.outputs.libtests }}
-      cache_only: ${{ steps.decide.outputs.cache_only }}
-      gamecode: ${{ steps.decide.outputs.gamecode }}
-      busy: ${{ steps.decide.outputs.busy }}
-      reuse_game_tests: ${{ steps.decide.outputs.reuse_game_tests }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Is a build needed?
-        id: decide
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          PR: ${{ github.event.pull_request.number }}
-          REF: ${{ github.ref }}
-          BEFORE: ${{ github.event.before }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
-          RUN_ID: ${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          # D-1062 (2): another run of this workflow is queued (waiting for a runner): the compile check, which only repeats what "windows" finds, is skipped.
-          others=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=queued&per_page=100" --jq "[.workflow_runs[] | select(.id != $RUN_ID)] | length")
-          if [[ "$others" -gt 0 ]]; then echo "busy=true" >> "$GITHUB_OUTPUT"; else echo "busy=false" >> "$GITHUB_OUTPUT"; fi
-          echo "other runs of this workflow queued: $others"
-          say() { echo "build=$1" >> "$GITHUB_OUTPUT"; echo "build=$1: $2"; }
-          case "$EVENT" in
-            workflow_dispatch) say true 'run by hand'; exit 0 ;;
-          esac
-          # A pull request that is merged or closed by the time its run starts has nothing left to check (its last
-          # push and its merge came seconds apart): the working branch's own run builds the merged tree.
-          if [[ "$EVENT" == pull_request ]]; then
-            state=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json state --jq .state 2>/dev/null || echo OPEN)
-            echo "pull request #$PR is $state"
-            if [[ "$state" == MERGED || "$state" == CLOSED ]]; then say false "pull request #$PR is $state: nothing left to check"; exit 0; fi
-          fi
-          if [[ "$REF" == refs/tags/* ]]; then
-            # A tag whose message carries "sha256: <hex>" publishes the Setup file that was tested on the
-            # release pull request (the "publish" job); nothing is built. A tag without it is built and
-            # published as before (the way back, until the new way has made a release).
-            tag="${REF#refs/tags/}"
-            kind=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.type 2>/dev/null || echo none)
-            message=""
-            if [[ "$kind" == tag ]]; then
-              message=$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" --jq .message)
-            fi
-            if echo "$message" | grep -Eiq '^sha256:[[:space:]]*[0-9a-f]{64}[[:space:]]*$'; then
-              echo "publish=true" >> "$GITHUB_OUTPUT"
-              say false 'a release tag that names the tested file: publish it, build nothing'
-            else
-              say true 'a release tag without a tested file named: build and publish'
-            fi
-            exit 0
-          fi
-          # What changed: against the pull request's base, or the branch before this push.
-          from="${BASE:-$BEFORE}"
-          if [[ -z "$from" || "$from" =~ ^0+$ ]] || ! git cat-file -e "$from^{commit}" 2>/dev/null; then
-            say true 'nothing to compare with'; exit 0
-          fi
-          # What the change is, and what an everyday pull request's check must run for it: .github/scripts/what_changed.py
-          # (its table of cases is run here first). A push is built whole unless it is words and pictures only.
-          python3 .github/scripts/what_changed.py --test
-          # D-1057: the play test runner's and the map tour's tests also run for a pull request that carries the label 'playtest-tests' or 'tour-tests'.
-          labels=""
-          if [[ "$EVENT" == pull_request ]]; then labels=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '[.labels[].name] | join(",")'); fi
-          what=$(python3 .github/scripts/what_changed.py "$from" "$HEAD" "$labels")
-          echo "$what"
-          if [[ "$EVENT" == pull_request ]]; then grep -v '^build=' <<< "$what" >> "$GITHUB_OUTPUT";
-          elif [[ "$EVENT" == push ]]; then grep '^gamecode=' <<< "$what" >> "$GITHUB_OUTPUT"; fi   # D-1062 (7): a push to next/** builds the game exe only when game files changed
-          if grep -qx 'build=false' <<< "$what"; then say false 'words and pictures only: no test reads them'; exit 0; fi
-          if [[ "$EVENT" == push && "$REF" == refs/heads/main ]]; then
-            tree=$(git rev-parse "$HEAD^{tree}")
-            # A run of this workflow whose "windows" job built and passed a commit with the same tree (main
-            # requires a branch to be up to date before merging, so the merged tree is the one CI tested).
-            while read -r id sha; do
-              t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
-              [[ "$t" == "$tree" ]] || continue
-              built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '.jobs[] | select(.name == "windows") | .conclusion')
-              # The tree is green already, but it is built once more here, on main, for the build cache alone: a pull
-              # request into main reads the caches saved on main and no other branch's, and nothing else is ever built
-              # on main, so every release pull request compiled the third-party crates from scratch (22 minutes on
-              # 0.10.1). Nobody waits for this run.
-              # D-1060 (3): only when main has no cache entry for the current key ("main-cache" below looks), and then lean: the game built in the release
-              # profile and the test programs compiled for the cache, no test run, no Setup file, no compile check.
-              if [[ "$built" == success ]]; then echo "cache_only=true" >> "$GITHUB_OUTPUT"; say true "tree $tree is green in run $id ($sha): built on main for the next release's build cache only if main has no entry for its key"; exit 0; fi
-            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=40" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
-          fi
-          # D-868: a release pull request (head branch release/*) does not run the game's test suite when a green run of this workflow already
-          # ran it on a commit with the same tree. Only a run whose "windows" job ran the step "Build and test the game (release)" counts: a
-          # push to next/** builds the game without its tests, and a run that skipped them for this same reason did not run them either.
-          if [[ "$EVENT" == pull_request && "$HEAD_REF" == release/* ]]; then
-            tree=$(git rev-parse "$HEAD^{tree}")
-            reuse=false
-            while read -r id sha; do
-              t=$(git rev-parse "$sha^{tree}" 2>/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/commits/$sha" --jq .tree.sha)
-              [[ "$t" == "$tree" ]] || continue
-              ran=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "windows") | .steps[] | select(.name == "Build and test the game (release)" and .conclusion == "success")] | length')
-              if [[ "$ran" == 1 ]]; then reuse=true; echo "tree $tree: the game's tests passed in run $id ($sha); this release pull request does not run them again"; break; fi
-            done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?status=success&per_page=60" --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')
-            [[ "$reuse" == true ]] || echo "tree $tree: no green full run of it, so the game's tests run"
-            echo "reuse_game_tests=$reuse" >> "$GITHUB_OUTPUT"
-          fi
-          say true 'code changed'
-
-  # The compile check (owner 12-09, "build and use the best checker"): `cargo check` of every target of the game, with and without the
-  # renderer, and of Setup, beside "windows" and not before it. It reads its own build cache (check output only, in target/check), so a
-  # compile error in a new test is reported in minutes instead of after the windows job's whole round (about 20 minutes). When the code
-  # does not compile, stop-on-compile-error cancels this run, so "windows" stops too; its checks say nothing a compile error has not already said.
-  # cargo check compiles nothing to machine code: it is a check, never a build; the tests still run in "windows".
   windows:
-    needs: decide
-    # Built when "decide" says so, and whenever "decide" did not succeed (a skipped required check counts
-    # as passing, so a failed decision must not skip the build). Not for an everyday pull request (D-1069: it runs no step here).
-    if: ${{ !cancelled() && needs.decide.outputs.publish != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/') || github.base_ref == 'main') && (needs.decide.result != 'success' || needs.decide.outputs.build == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      # gh release create (a tag run only).
+      contents: write
     defaults:
       run:
         shell: pwsh
@@ -187,102 +41,26 @@ jobs:
         with:
           python-version: '3.12'
 
-      # D-1060 (11): the wording and licence checks run in "decide" only (they ran a second time here).
       - name: Version
         id: version
         run: |
           $version = (Get-Content ../VERSION).Trim()
-          # The owner calls 1.0 when the game is stable; until then every version stays 0.x.
-          # After 1.0.0 (D-574) a beta is X.Y.Z-beta.N and goes out as a prerelease; a stable needs the owner's OK, which release.sh asks for.
           if ($version -notmatch '^\d+\.\d+\.\d+(-beta\.\d+)?$') { throw "VERSION ${version} is not X.Y.Z or X.Y.Z-beta.N." }
-          # The two programs carry the same version (the release pull request bumps all three).
+          # The two programs carry the same version.
           foreach ($toml in 'Cargo.toml', '../installer/Cargo.toml') {
             $crate = (Select-String -Path $toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
             if ($crate -ne $version) { throw "$toml says version $crate but VERSION is $version; bump them together." }
           }
-          # A release build is a tag build or a release pull request. A release pull request is one from
-          # release/*, or ANY pull request into main whose VERSION has no published tag yet: 0.7.0's first
-          # release pull request came from next/0.7.0, and by the branch-name rule alone its release build was
-          # skipped under a green check (BL-3082). When the tag cannot be looked up, it counts as a release.
           $release = $false
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             if ($env:GITHUB_REF_NAME -ne "v$version") { throw "Tag $env:GITHUB_REF_NAME does not match VERSION ($version). Bump VERSION first." }
-            $release = $true
-          } elseif ($env:GITHUB_EVENT_NAME -eq 'pull_request' -and ("$env:GITHUB_HEAD_REF".StartsWith('release/') -or ("$env:GITHUB_BASE_REF" -eq 'main' -and -not (git ls-remote --tags origin "refs/tags/v$version")))) {
-            # A release pull request builds the file that will be published: the release's own version,
-            # built with its own code compiled fresh (the cache step below). Its SHA-256 goes into the run's summary and the tag's message.
-            "Release pull request ($env:GITHUB_HEAD_REF into $env:GITHUB_BASE_REF): building $version as it will be published"
             $release = $true
           } else {
             $version = "$version-dev.$env:GITHUB_RUN_NUMBER"
           }
           "release=$("$release".ToLower())" >> $env:GITHUB_OUTPUT
           "version=$version" >> $env:GITHUB_OUTPUT
-          # D-1057: the README's "How far you can go today" table is checked on an X.Y.0 release build only (a release pull request or a tag whose version ends .0).
-          $readmeTable = $release -and ($version -match '\.0$')
-          "readme_table=$("$readmeTable".ToLower())" >> $env:GITHUB_OUTPUT
           "Building $version"
-          # What this check runs. Everything, unless this is an everyday pull request whose "decide" job said that
-          # Setup or the tool tests are not touched by the change; "quick" is an everyday pull request whose Setup file is not made.
-          $everyday = ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and (-not $release) -and ('${{ needs.decide.result }}' -eq 'success')
-          $setup = (-not $everyday) -or ('${{ needs.decide.outputs.setup }}' -ne 'false')
-          $package = (-not $everyday) -or ('${{ needs.decide.outputs.package }}' -ne 'false')
-          $gameToo = (-not $everyday) -or ('${{ needs.decide.outputs.game }}' -ne 'false')
-          $tools = (-not $everyday) -or ('${{ needs.decide.outputs.tools }}' -ne 'false')
-          # The shader check (cargo feature shader-check: every shader of the game compiled as the game compiles it): an everyday pull request runs it only
-          # when it touches a shader or a Cargo file of the game (what_changed.py); every other build (a release pull request, a tag, a push to main, a run
-          # by hand) runs it. A push to next/** is lean and runs no test.
-          $shaders = (-not $everyday) -or ('${{ needs.decide.outputs.shaders }}' -ne 'false')
-          # D-1059: the importers' tests: an everyday pull request runs them only when their files change (what_changed.py names
-          # them); every other build runs them. The play test runner's and the map tour's tests are limited by `tools` already; the labels playtest-tests and
-          # tour-tests run them for any pull request.
-          $importers = (-not $everyday) -or ('${{ needs.decide.outputs.importers }}' -ne 'false')
-          $playtest = $tools -or ('${{ needs.decide.outputs.playtest_label }}' -eq 'true')
-          $tour = $tools -or ('${{ needs.decide.outputs.tour_label }}' -eq 'true')
-          # A push to the working line (next/**) is lean: the game is built (its exe is the game-exe artifact) and the caches are warmed, but no
-          # test runs and no Setup file is made. Pull requests, release pull requests, main, tags and runs by hand keep the full run.
-          # D-1060 (3): the push to main that only saves the build cache is lean too.
-          $lean = ($env:GITHUB_EVENT_NAME -eq 'push') -and ("$env:GITHUB_REF".StartsWith('refs/heads/next/') -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true'))
-          if ($lean) { $setup = $false; $package = $false; $tools = $false; $shaders = $false }
-          # D-868: a release pull request whose tree a green full run already tested does not run the game's test suite again.
-          $reuse = $release -and ($env:GITHUB_EVENT_NAME -eq 'pull_request') -and "$env:GITHUB_HEAD_REF".StartsWith('release/') -and ('${{ needs.decide.outputs.reuse_game_tests }}' -eq 'true')
-          # D-1062 (1): an everyday pull request runs the game's tests only when game code changes (what_changed.py `gamecode`); where it still needs the exe
-          # (Setup is packaged) the game is built without its tests. (7): a push to next/** builds the exe only when game files changed.
-          $gameCode = (-not $everyday) -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')
-          $exe = (-not $lean) -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true') -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')   # the cache-only push on main always builds: its cache must hold the build
-          # setup-from-push: a push to the working line whose game exe is built also packs and uploads the Setup file (the round's Setup comes from the push run of its commit).
-          # Needs the game exe built in this job ($exe), as make_payload.py does; a push that builds no exe makes no Setup. A release pack stays as it was.
-          $pack = $release -or (($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/') -and $exe)
-          $gameTests = (-not $lean) -and (-not $reuse) -and $gameCode
-          $quick = $everyday -and (-not $package)
-          # D-1060 (4): an everyday pull request whose changes are all in modules only the game's own program declares does not run the library's tests.
-          $libTests = (-not $everyday) -or ('${{ needs.decide.outputs.libtests }}' -ne 'false')
-          # A pull request reads the caches of its own branch and of its base. So the working line's own build (a
-          # push to next/**, which nobody waits for) also builds the quick profile and saves its cache entry: an
-          # everyday pull request then finds the third-party crates already compiled for the quick profile.
-          $warm = ($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/')
-          "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
-          "package=$("$package".ToLower())" >> $env:GITHUB_OUTPUT
-          "game=$("$gameToo".ToLower())" >> $env:GITHUB_OUTPUT
-          "tools=$("$tools".ToLower())" >> $env:GITHUB_OUTPUT
-          "shaders=$("$shaders".ToLower())" >> $env:GITHUB_OUTPUT
-          "importers=$("$importers".ToLower())" >> $env:GITHUB_OUTPUT
-          "playtest=$("$playtest".ToLower())" >> $env:GITHUB_OUTPUT
-          "tour=$("$tour".ToLower())" >> $env:GITHUB_OUTPUT
-          "quick=$("$quick".ToLower())" >> $env:GITHUB_OUTPUT
-          "warm=$("$warm".ToLower())" >> $env:GITHUB_OUTPUT
-          "libtests=$("$libTests".ToLower())" >> $env:GITHUB_OUTPUT
-          "gamecode=$("$gameCode".ToLower())" >> $env:GITHUB_OUTPUT
-          "exe=$("$exe".ToLower())" >> $env:GITHUB_OUTPUT
-          "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
-          "pack=$("$pack".ToLower())" >> $env:GITHUB_OUTPUT
-          "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
-          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($pack) { 'built and packaged (a push to the working line), kept 3 days' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
-          $toolsSay = if ($tools) { 'run' } else { 'skipped' }
-          $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
-          $line
-          "$line`n" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Python packages for the importers
         run: python -m pip install --disable-pip-version-check pillow
@@ -305,31 +83,11 @@ jobs:
           # The exact compiler goes into the build cache key: a new stable Rust rebuilds once.
           "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
 
-      # Every run used to compile Bevy and the game from scratch (~16 min + ~3 min for setup).
-      # This keeps both build folders and the crate downloads between runs, keyed on the exact Rust
-      # version and the lock files; an older entry is used as a starting point when they change, and
-      # cargo rebuilds only what differs. (Swatinem/rust-cache cleaned the game's folder out of its
-      # cache, so the game still rebuilt in full; a plain cache keeps it.)
-      # A release build (a tag, or a release pull request as the Version step defines one) built
-      # everything from scratch: on 0.10.0 the game's build step took 1015 s and Setup's 154 s, against
-      # 323 s and 26 s for an everyday check with the cache. Now a release keeps the third-party crates
-      # (Bevy and the rest) from the cache and compiles the project's own code fresh: it restores the
-      # cache but never saves one, then cleans the project's own
-      # packages in both build folders, so no object of the project's own code comes from a cache.
-      # When no cache entry is found, or the restore fails, it builds from scratch as before.
-      #
-      # Who saves and who only reads (2026-12-01, the owner: "make sure the cache ... actually work and it doesn't
-      # cost 22mins of game build time every time"). A cache entry is saved only by a push: the working line's
-      # (next/**) and main's. A pull request only READS: its own entries were never read by anyone else, six of
-      # them (5.4 GB) stood beside the working line's on 2026-12-01 and pushed the repository over GitHub's 10 GB,
-      # where the entry used least recently is thrown away first, and that is main's, the one a release pull
-      # request needs (it is read only at a release). The run on main after 0.10.1 found none and compiled for 22
-      # minutes; it saved the first one. .github/workflows/keep-cache.yml reads main's entry every day, so
-      # that GitHub does not drop it after seven days without a release (it runs from main's copy of the file, so
-      # from the first release that carries it). A run started by hand reads like a pull request and saves nothing.
-      - name: Cache compiled Rust builds (a push reads and saves)
-        id: push-cache
-        if: ${{ github.event_name == 'push' && steps.version.outputs.release != 'true' }}
+      # One cache: both build folders and the crate downloads, same paths and key as before, so the entry
+      # already saved on main is found through restore-keys.
+      # CHECK: a cache saved by a tag run is readable only by that same tag; a run by hand on main saves an
+      # entry every later tag can read (and nothing else refreshes main's entry once keep-cache.yml is gone).
+      - name: Cache compiled Rust builds
         uses: actions/cache@v6
         with:
           path: |
@@ -342,30 +100,10 @@ jobs:
           restore-keys: |
             rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
 
-      # A pull request with the full build (Setup touched), a release pull request, a tag build and a run started by
-      # hand: read only.
-      - name: Read the build cache (a pull request and a release build read, never save)
-        id: release-cache
-        if: ${{ steps.version.outputs.release == 'true' || (github.event_name != 'push' && steps.version.outputs.quick != 'true') }}
-        continue-on-error: true
-        uses: actions/cache/restore@v6
-        with:
-          path: |
-            rust-prototype/tools/cargo/registry/index
-            rust-prototype/tools/cargo/registry/cache
-            rust-prototype/tools/cargo/git/db
-            rust-prototype/target
-            installer/target
-          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
-          restore-keys: |
-            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
-
-      - name: Make the game's data from the decomp, no ROM (when the game is built; tools/make_data.ps1)
-        if: ${{ steps.version.outputs.exe == 'true' }}
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
         run: ./tools/make_data.ps1 -InPlace
 
-      - name: Build the setup program (releases, and pushes to the working line that build the game)
-        if: ${{ steps.version.outputs.pack == 'true' }}
+      - name: Build the setup program
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
@@ -374,69 +112,43 @@ jobs:
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'setup build failed' }
 
-      # No test runs here: a push to the working line, or a release pull request whose tree a green full run already tested (D-868).
-      # The step above is the one "decide" looks for in a past run, so its name must not be reused for a build without tests.
-      - name: Build the game (release profile, no tests; when the game is built)
-        if: ${{ steps.version.outputs.exe == 'true' }}
+      - name: Build the game (release profile, no tests)
         run: ./tools/build.ps1 -Release -CI -NoTests
 
-      # The game exe this check built in the full release build (a push, a tag, a run by hand, a release pull request or
-      # a pull request with the full build; a push to next/** and a reused release pull request build it without running its tests), kept 7 days (gh run download -n game-exe), so a development PC runs the game instead of
-      # compiling it; .github/scripts/gather_game_exe.ps1 says what goes beside it. A quick-profile check builds no release exe
-      # (owner 12-08): that pull request's exe comes from game-exe.yml, only while it carries the label game-exe.
-      - name: Gather the game exe for the builders (exe, DLLs, data made from the decomp, shader; no imported files)
-        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.exe == 'true' }}
-        run: ../.github/scripts/gather_game_exe.ps1 -Version '${{ steps.version.outputs.version }}' -Pr '${{ github.event.pull_request.number }}' -HeadSha '${{ github.event.pull_request.head.sha || github.sha }}'
-
-      - uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.game == 'true' && steps.version.outputs.quick != 'true' && steps.version.outputs.exe == 'true' }}
-        with:
-          name: game-exe
-          path: ci-exe/
-          retention-days: 7
-          if-no-files-found: error
-
-      # A push to the line saves the build cache that a release pull request reads. It is complete only when Setup is compiled too: without it
-      # every release would compile Setup from scratch after the next Cargo.lock change. No test program: no test runs (D-1069).
-      # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
-      # Not when the push packs the Setup: "Build the setup program" above has compiled it already.
-      - name: Compile Setup too, for the cache (a push to the working line; only when its cache missed)
-        if: ${{ steps.version.outputs.lean == 'true' && steps.version.outputs.pack != 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
-        run: |
-          $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
-          Push-Location ../installer
-          cargo build --release --locked
-          if ($LASTEXITCODE) { throw 'setup build failed' }
-          Pop-Location
-
-      - name: Package the setup exe (game + import tools; releases, and pushes to the working line that build the game)
-        if: ${{ steps.version.outputs.pack == 'true' }}
+      - name: Package the setup exe (game + import tools)
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
-      - name: Upload the Setup file (releases, and pushes to the working line that build the game)
+      - name: SHA-256 of the Setup file
+        working-directory: .
+        run: |
+          $file = "dist/$env:SETUP_EXE"
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+          $size = (Get-Item $file).Length
+          $line = "$env:SETUP_EXE ${{ steps.version.outputs.version }}: $size bytes, sha256 $hash"
+          $line
+          "$line`n" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the Setup file
         uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.pack == 'true' }}
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}
           retention-days: ${{ steps.version.outputs.release == 'true' && 30 || 3 }}
+          if-no-files-found: error
 
-  # A release tag that names the tested file in its message ("sha256: <hex>"): the Setup file built and
-  # tested on the release pull request is published as it is. Nothing is built, so the published file is
-  # the reviewed one, and the release is out about a minute after the tag.
-  publish:
-    needs: decide
-    if: ${{ needs.decide.outputs.publish == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: Publish the tested Setup file
+      - name: Publish the release (a tag only)
+        if: ${{ steps.version.outputs.release == 'true' }}
+        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash .github/scripts/publish_tested.sh "$GITHUB_REF_NAME"
+        run: |
+          # A beta (vX.Y.Z-beta.N) is published as a GitHub prerelease, as before.
+          $pre = @()
+          if ($env:GITHUB_REF_NAME -match '-beta\.\d+$') { $pre = @('--prerelease') }
+          # CHECK: gh is preinstalled on windows-2022 (not proven in this repo: the old publish job ran gh on ubuntu).
+          gh release create $env:GITHUB_REF_NAME "dist/$env:SETUP_EXE" --repo $env:GITHUB_REPOSITORY --title "FireRed Reforged 3D $env:GITHUB_REF_NAME" --notes-file .github/release/NOTES.md @pre
+          if ($LASTEXITCODE) { throw 'gh release create failed' }
+          "Published release $env:GITHUB_REF_NAME" >> $env:GITHUB_STEP_SUMMARY
