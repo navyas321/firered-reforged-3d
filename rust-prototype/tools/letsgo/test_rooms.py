@@ -1071,6 +1071,44 @@ class DrawnFirst(unittest.TestCase):
             self.assertNotIn(name, pinned, name)
 
 
+    def test_the_six_shipped_rooms_take_the_rule_and_a_flat_frame_is_never_the_way_up_it_draws(self):
+        """rooms-drawn-piece-first-changes-six-ship: the six shipped rooms whose picks the rule changes (job k1-r798-rooms2's PICKDIFF) are named, each a room of
+        rooms.json. Seven of the eight changes are right (a slot machine, a fountain, plants, boxes, a computer drawn at its own size instead of scaled to nothing);
+        the eighth, Silph Co's 2F stairs turning into the flat kaidan_frame1, is not: a candidate that is not a way up is never "drawn", whatever its scale."""
+        rooms = {r["map"] for r in load("rooms.json")["rooms"]}
+        import import_letsgo_rooms as R  # the importer needs its own packages: a missing one fails here, it is not skipped
+        six = ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"]
+        self.assertEqual(sorted(R.DRAWN_FIRST_SHIPPED), sorted(six))
+        for name in six:
+            self.assertIn(name, rooms, name)
+            self.assertNotIn(name, R.DRAWN_FIRST, name)
+        for name in six:
+            # a piece drawn at its own size (a plant, the slot machine, the boxes, the computer, the fountain) is drawn; one the room leaves out is not
+            self.assertTrue(R.is_drawn_first(name, True, True), name)
+            self.assertFalse(R.is_drawn_first(name, True, False), name)
+        # Silph Co 2F stairs: kaidan_frame1 (scale 1.0, so the room would draw it) is no way up; the way up the room keeps is not drawn either way
+        self.assertFalse(R.is_drawn_first("SilphCo_2F", False, True))
+        # a room that takes neither list keeps its nearest pick as shipped: no name outside both lists takes the rule
+        for name in R.DRAWN_FIRST:
+            self.assertTrue(R.takes_the_rule(name), name)
+        outside = sorted(rooms - set(R.DRAWN_FIRST) - set(R.DRAWN_FIRST_SHIPPED))
+        self.assertTrue(outside)
+        for name in outside:
+            self.assertFalse(R.takes_the_rule(name), name)
+            self.assertFalse(R.is_drawn_first(name, True, True), name)
+        # the pick loop's ordering (`takes_over`): in a room that takes the rule a drawn piece replaces a held piece that is not drawn, however
+        # much dearer it is; a held drawn piece is never replaced by one that is not drawn, however much nearer; of two alike the lower cost wins
+        room = six[0]
+        self.assertTrue(R.takes_over(room, 9.0, True, 1.0, False))
+        self.assertFalse(R.takes_over(room, 1.0, False, 9.0, True))
+        self.assertTrue(R.takes_over(room, 1.0, True, 9.0, True))
+        self.assertFalse(R.takes_over(room, 9.0, True, 1.0, True))
+        self.assertTrue(R.takes_over(room, 1.0, False, 9.0, False))
+        # every other room keeps the plain lower cost as shipped, whatever "drawn" says
+        self.assertTrue(R.takes_over(outside[0], 1.0, False, 9.0, True))
+        self.assertFalse(R.takes_over(outside[0], 9.0, True, 1.0, False))
+
+
 class RoomWater(unittest.TestCase):
     """stills10-cerulean-gym-no-pool: the room's own water is the largest part named water whose triangles are of a water material (Misty's pool:
     t004gym01_00's water_01 of water_com); a part named water of another material, or none, gives none."""
