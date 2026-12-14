@@ -81,6 +81,79 @@ def stands_on_walk(name, cell, walk):
     return cell in walk and scenery_kinds.kind(name) in scenery_kinds.STANDING + ('rock',)
 
 
+RISE = 0.5          # cells: how far a water-kind piece rises out of the harbour sea to be a thing standing in it (a sea rock 1.14; the sea's waves 0.28)
+
+
+def sea_rocks(parts, sea_names, sea_level, rise=RISE):
+    """E5 (BUG-f1e51c63): the materials of a model's pieces that stand in the sea though the kinds table files them as water by their name
+    (Let's Go's searock02_com, '^sea'): a water-kind material the harbour sea does not draw itself (`sea_names`: the short material names of
+    `<map>_sea.glb`) whose pieces rise out of the sea (`sea_level`) by more than `rise` cells. R1 (one sea) dropped the town's water and these
+    with it, while the sea's own foam rings round them (sea_00's wave_com) stayed: rings with nothing inside, all round the dock. They stand where
+    Let's Go stands them, as they do in the town's own map. `parts`: world_fit.parts of the model. None for a sea with no level."""
+    if sea_level is None:
+        return set()
+    top = {}
+    for p in parts:
+        y = max(v[1] for v in p['verts'])
+        for m in p['mats']:
+            if scenery_kinds.is_water(m) and m not in sea_names:
+                top[m] = max(top.get(m, y), y)
+    return {m for m, y in top.items() if y > sea_level + rise}
+
+
+FLAT = 0.01         # cells: a water part no higher than this over the sea's level is the sea's own surface, not its foam
+AT_SEA = 0.05       # cells: a drawn triangle this near the sea's level or under it stands in the water
+BESIDE = 1.0        # cells: a foam piece lies round or along its thing: what it foams is within its box grown by this
+
+
+def in_the_water(paths, level, sea_names=()):
+    """E6: the middles (x, z) of the triangles of the dock's scene files `paths` that reach down to the sea (`level`): rocks, posts, quay walls.
+    The materials of the sea itself (`sea_names`) are not things in it."""
+    out = []
+    for path in paths:
+        for name, tri, _ in triangles_uv(path):
+            if name.split('|')[0] in sea_names or min(v[1] for v in tri) > level + AT_SEA:
+                continue
+            out.append((sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3))
+    return out
+
+
+def lone_foam(sea_parts, drawn, level):
+    """E6 (BUG-f1e51c63): {(group, first)} of the harbour sea's foam pieces (its water parts that rise over its flat surface: sea_00's wave_com, a
+    ring round each thing that stands in Vermilion's water, or a strip along a quay) with nothing the dock draws in the water (`drawn`, in_the_water)
+    in its box grown by BESIDE: the foam round the posts of Vermilion's jetty, which the dock leaves out (FireRed has open water there), lay on the
+    sea as a row of small rings.
+    `sea_parts`: world_fit.parts of the sea model at the dock's root. None for a sea with no level."""
+    if level is None:
+        return set()
+    at = {}
+    for x, z in drawn:
+        at.setdefault((math.floor(x), math.floor(z)), []).append((x, z))
+    out = set()
+    for p in sea_parts:
+        if not p['mats'] or not all(scenery_kinds.is_water(m) for m in p['mats']) or max(v[1] for v in p['verts']) <= level + FLAT:
+            continue
+        xs, zs = [v[0] for v in p['verts']], [v[2] for v in p['verts']]
+        x0, x1, z0, z1 = min(xs) - BESIDE, max(xs) + BESIDE, min(zs) - BESIDE, max(zs) + BESIDE
+        if not any(x0 <= x <= x1 and z0 <= z <= z1 for cx in range(math.floor(x0), math.floor(x1) + 1) for cz in range(math.floor(z0), math.floor(z1) + 1)
+                   for x, z in at.get((cx, cz), ())):
+            out.add((p['group'], p['first']))
+    return out
+
+
+def drops_town_water(name, cell, rocks, dry):
+    """R1 with E5: the dock's test on a town triangle of the water kind (material `name`, its middle on `cell`): True (dropped) for the town's
+    water, which the harbour sea draws once for the dock; False (kept) for a sea rock of `rocks` (sea_rocks) off the dock's `dry` cells."""
+    return not (name in rocks and cell not in dry)
+
+
+def pieces_on(parts, mats, cells):
+    """E5: {(group, first)} of the pieces made only of `mats` (sea_rocks) with a corner over one of `cells` (the dock's dry cells): a rock never
+    stands on the pier, and goes whole (gf2glb's skip_parts), never cut at a cell's edge."""
+    return {(p['group'], p['first']) for p in parts if p['mats'] and set(p['mats']) <= set(mats)
+            and any(area_rules.cell_of(v[0], v[2]) in cells for v in p['verts'])}
+
+
 def drop_far_land(fm, bridge_cells=()):
     """R3: a `drop(name, c)`-style test on a cell: True for a walk-surface triangle whose middle is on such a water cell. Cells under a bridge's
     own footprint (`bridge_cells`: the cells FireRed's bridge is walked on) stay."""
@@ -95,6 +168,11 @@ def _read(path):
     b = open(path, 'rb').read()
     n = struct.unpack_from('<I', b, 12)[0]
     return json.loads(b[20:20 + n]), b, 20 + n + 8
+
+
+def material_names(path):
+    """The short material names (before the '|' of the picture) of a scene file: the set E5 reads from `<map>_sea.glb`."""
+    return {m.get('name', '').split('|')[0] for m in _read(path)[0].get('materials', [])}
 
 
 def _accessor(j, b, start, i):
@@ -176,14 +254,27 @@ def classes(files, w, h, res):
     return layers, rates
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def dry_cells(fm):
+    """E4 (BUG-f1e51c63): the dock's cells that are not FireRed water: the cells one walks on and the pier's own blocked cells (its edges and rails,
+    metatiles 0x302 / 0x303, and the gangway's top rows, Vermilion's walkway the dock shows). FireRed draws all of them as pier, none as grass."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return {(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] != 'W'}
+
+
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
     distance (a cave's floor is one model's, there is no 'too far'), and a cell with any sample of no ground is filled (MC-2 counts every one); the cells of `keep` (a ladder's opening and its rim, which the game fills
-    on purpose) are not filled."""
+    on purpose) are not filled.
+    E4 (the S.S. ANNE dock, BUG-f1e51c63): `dry` takes every dry cell (`dry_cells`: the pier's blocked edges too), not only the walkable ones, so no
+    cell of the pier is left to the game's own grass; `bed` (the harbour sea's level) makes land lying under it the sea's bed (sea_00's grass floor
+    at -2, seen where the sea is cut for Let's Go's own pier), not the ground of the cell over it."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
+    if bed is not None:
+        layers = {k: kept for k, v in layers.items() for kept in [[t for t in v if not (t[1] == 'land' and t[0] < bed)]] if kept}
+    fill = dry_cells(fm) if dry else None
     surface = {}      # cell -> material of the top land sample (walk surfaces only; grass is noted as None)
     for (j, i), items in layers.items():
         top = max(items)
@@ -198,7 +289,7 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=()):  # `holes`: the
     needs = {}
     for z in range(h):
         for x in range(w):
-            if not area_rules.walkable(fm, x, z) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
+            if not (area_rules.walkable(fm, x, z) or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
                 continue
             n = 0
             for dj in range(res):

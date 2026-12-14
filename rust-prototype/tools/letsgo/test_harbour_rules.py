@@ -149,3 +149,121 @@ class CaveFloor(unittest.TestCase):
         self.assertEqual(grass, [])
         self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1, cave=True, keep={(2, 0)})[0], [], "a ladder's own opening stays the game's")
         self.assertEqual(hr.plan_walk(fm, [path], [[0.0] * 6], holes, 1)[0], [], "outdoors a rock is no walk surface: the rule is a cave's only")
+
+
+class DockPier(unittest.TestCase):
+    """E4 (BUG-f1e51c63): every dry cell of the S.S. ANNE dock is pier. Its blocked cells (the pier's edges and the gangway's top rows, FireRed's
+    pier metatiles 0x302 / 0x303) had no Let's Go ground and R2 took only the cells one walks on, so the game drew its own grass there: green squares
+    on the sea by the gangway. And sea_00's grass floor under the sea (at -2, seen where the sea is cut for Let's Go's own pier) was taken for ground."""
+
+    def plan(self, rows, cells, **kw):
+        res = 2
+        layers = {}
+        for x, items in cells.items():
+            for j in range(res):
+                for i in range(res):
+                    layers[(j, x * res + i)] = list(items)
+        orig = hr.classes
+        hr.classes = lambda files, w, h, r: (layers, {})
+        try:
+            return hr.plan_walk(fm_of(rows), [], [[0.0] * (len(rows[0]) * res + 1)] * (res + 1), [[False] * (len(rows[0]) * res)] * res, res, **kw)[0]
+        finally:
+            hr.classes = orig
+
+    def test_a_blocked_dry_cell_of_the_dock_takes_the_walk_surface(self):
+        tile = [(0.0, 'land', 'tile_pier')]
+        cells = {0: tile, 2: [(-0.5, 'water', 'sea_com')]}       # cell 0 walked on, cell 1 the pier's blocked edge with no ground, cell 2 sea
+        self.assertEqual(self.plan(['.XW'], cells), [], 'R2 alone: the blocked edge is left to the game (its own grass)')
+        self.assertEqual(self.plan(['.XW'], cells, dry=True), [((1, 0), 'tile_pier')], 'E4: the edge is pier; the sea is never filled')
+
+    def test_land_under_the_sea_level_is_its_bed_not_ground(self):
+        cells = {0: [(0.0, 'land', 'tile_pier')], 1: [(-2.0, 'land', 'cliff01_com_grass01_com')]}
+        self.assertEqual(self.plan(['..'], cells), [], 'the bed at -2 was taken for the ground of the cell over it')
+        self.assertEqual(self.plan(['..'], cells, bed=-0.5), [((1, 0), 'tile_pier')])
+
+    def test_the_dry_cells_are_every_cell_but_water(self):
+        self.assertEqual(hr.dry_cells(fm_of(['.XW', 'WX.'])), {(0, 0), (1, 0), (1, 1), (2, 1)})
+
+
+class DockRocks(unittest.TestCase):
+    """E5 (BUG-f1e51c63): the dock's town (Vermilion's town006_00) has sea rocks, searock02_com, which the kinds table files as water by their name
+    ('^sea'). R1 (one sea) dropped the town's water and the rocks with it, while the harbour sea (sea_00) kept the foam rings it draws round them
+    (wave_com): rings with nothing inside all round the dock, read as holes in the sea."""
+
+    @staticmethod
+    def part(key, mats, ys, at=(5.0, 5.0)):
+        return dict(group=key[0], first=key[1], key=key, mats=mats, verts=[(at[0] + 0.1 * k, y, at[1] + 0.1 * k) for k, y in enumerate(ys)])
+
+    def test_a_water_material_the_sea_does_not_draw_that_rises_out_of_it_is_a_rock(self):
+        sea = {'sea_com', 'wave_com', 'cliff01_com_grass01_com'}
+        parts = [self.part((1, 0), ['searock02_com'], (-1.9, 0.64, -1.0)), self.part((2, 0), ['sea_com'], (-0.5, -0.5, -0.5)),
+                 self.part((3, 0), ['wave_com'], (-0.49, -0.22, -0.3)), self.part((4, 0), ['searock02_com'], (-1.9, -0.27))]
+        self.assertEqual(hr.sea_rocks(parts, sea, -0.5), {'searock02_com'}, 'a low piece of a rock material is still that rock')
+        self.assertEqual(hr.sea_rocks([self.part((5, 0), ['sea02_quay'], (-0.5, -0.45))], sea, -0.5), set(), 'flat water the sea lacks is water')
+        self.assertEqual(hr.sea_rocks(parts, sea, None), set(), 'a sea with no level keeps R1 as it was')
+
+    def test_a_sea_rock_stays_off_the_pier_and_the_town_water_goes(self):
+        rocks, dry = {'searock02_com'}, {(3, 4)}
+        self.assertFalse(hr.drops_town_water('searock02_com', (9, 9), rocks, dry))
+        self.assertTrue(hr.drops_town_water('searock02_com', (3, 4), rocks, dry))
+        self.assertTrue(hr.drops_town_water('sea_com', (9, 9), rocks, dry))
+
+    def test_a_rock_piece_with_a_corner_over_the_pier_goes_whole(self):
+        rocks, dry = {'searock02_com'}, {(3, 4)}
+        parts = [self.part((1, 0), ['searock02_com'], (0.1, 0.2, 0.3), at=(2.6, 3.7)), self.part((2, 0), ['searock02_com'], (0.1, 0.2), at=(9.0, 9.0)),
+                 self.part((3, 0), ['searock02_com', 'obj01_area09'], (0.1,), at=(3.0, 4.0))]
+        self.assertEqual(hr.pieces_on(parts, rocks, dry), {(1, 0)}, 'a piece with another material is no rock piece; one off the pier stays')
+
+    def test_census_the_docks_town_has_its_sea_rocks_and_every_one_off_the_pier_stands(self):
+        romfs = os.environ.get('FIRERED_LETSGO_ROMFS')
+        if not romfs or not os.path.isdir(romfs):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        import import_letsgo_field as field
+
+        class Models(field.Models):
+            def texdir(self, area):          # geometry only: no picture is exported
+                return os.path.join(self.work, 'tex', area)
+        with tempfile.TemporaryDirectory() as work:
+            models = Models(romfs, work)
+            fm = field.world()['ssanne_exterior']
+            shift = hr.place_from_warps(fm, 'vermilion')
+            base = field.plan()['vermilion'][0]['root']
+            root = (base[0] + shift[0], base[1] + shift[1], field.SCALE)
+            town = models.get('area09', 'town006_00', root)
+            sea = models.get(*field.SHIPS['vermilion']['sea'], root)
+            names = {m['name'] for m in sea['m']['materials']}
+            level = max(v[1] for p in sea['wparts'] if 'sea_com' in p['mats'] for v in p['verts'])
+            self.assertAlmostEqual(level, -0.5, places=3)
+            rocks = hr.sea_rocks(town['wparts'], names, level)
+            self.assertEqual(rocks, {'searock02_com'}, 'the only water of the town the sea does not draw is its rocks')
+            pieces = [p for p in town['wparts'] if 'searock02_com' in p['mats']]
+            off = hr.pieces_on(town['wparts'], rocks, hr.dry_cells(fm))
+            self.assertEqual((len(pieces), len(off)), (54, 2), 'two of the 54 rock pieces lie over the pier (50..53, 3..5); the other 52 stand in its sea')
+
+
+class DockFoam(unittest.TestCase):
+    """E6 (BUG-f1e51c63): the harbour sea (sea_00) draws a foam ring round each thing standing in Vermilion's water. Round a thing the dock leaves
+    out (the posts of Vermilion's jetty: FireRed has open water there) the ring lay on the sea with nothing in it; it goes with its thing."""
+
+    @staticmethod
+    def part(key, mats, box, ys):
+        (x0, x1, z0, z1) = box
+        return dict(group=key[0], first=key[1], mats=mats, verts=[(x0, ys[0], z0), (x1, ys[-1], z0), (x1, ys[0], z1), (x0, ys[-1], z1)])
+
+    def test_a_ring_round_nothing_drawn_goes_and_one_round_a_rock_or_along_a_quay_stays(self):
+        ring = (-0.49, -0.22)
+        parts = [self.part((1, 0), ['wave_com'], (10.0, 10.6, 4.4, 5.0), ring),          # a post's ring: the post is not drawn
+                 self.part((1, 23), ['wave_com'], (20.0, 22.0, 8.0, 10.0), ring),        # round a rock the dock draws
+                 self.part((4, 0), ['wave_com'], (0.0, 30.0, 14.8, 15.0), ring),         # a strip along the quay's wall
+                 self.part((0, 0), ['sea_com'], (0.0, 30.0, 0.0, 30.0), (-0.5, -0.5)),   # the sea's flat surface: never
+                 self.part((5, 0), ['cliff01_com_grass01_com'], (40.0, 41.0, 0.0, 1.0), (-2.0, -2.0))]
+        drawn = [(21.0, 9.0), (12.0, 15.6)]
+        self.assertEqual(hr.lone_foam(parts, drawn, -0.5), {(1, 0)})
+        self.assertEqual(hr.lone_foam(parts, drawn, None), set())
+
+    def test_only_what_reaches_the_water_is_in_it(self):
+        path = os.path.join(tempfile.mkdtemp(), 'quay.glb')
+        hr.write_walk(path, [((0, 0), 'tile_pier')], {}, [], [[-1.0] * 2] * 2, 1)          # a quad at -1: under the sea
+        self.assertEqual(len(hr.in_the_water([path], -0.5)), 2)
+        self.assertEqual(hr.in_the_water([path], -0.5, {'tile_pier'}), [], "the sea's own materials are not things in it")
+        self.assertEqual(hr.in_the_water([path], -1.5), [], 'a quad over the water is no thing in it')

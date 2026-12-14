@@ -3778,11 +3778,20 @@ def make_exterior(mid, models, out):
     side = harbour_rules.town_side(fm, spec['like'])
     backdrop = harbour_rules.town_backdrop(fm, side)
     walking = harbour_rules.walk_cells(fm)
-    census = dict(kept=0, off_walk=0)
+    census = dict(kept=0, off_walk=0, rocks=0)
+    # E5 (BUG-f1e51c63): R1's one sea drops the town's water, but not the town's sea rocks (water by their name): the harbour sea's foam rings round
+    # them stay, so the rocks stand in the dock's sea where Let's Go stands them, as in the town's own map; a rock piece over the pier goes whole.
+    sea_names = harbour_rules.material_names(os.path.join(out, '%s_sea.glb' % mid))
+    rocks = harbour_rules.sea_rocks(town['wparts'], sea_names, sea_y)
+    dry = harbour_rules.dry_cells(fm)
+    rocks_off = harbour_rules.pieces_on(town['wparts'], rocks, dry)
 
     def town_drop(name, c):
         if scenery_kinds.kind(name) == 'water':
-            return True
+            if harbour_rules.drops_town_water(name, area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1]), rocks, dry):
+                return True
+            census['rocks'] += 1
+            return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):
             census['off_walk'] += 1
@@ -3809,23 +3818,36 @@ def make_exterior(mid, models, out):
     def heights_holes_at(j, i2):
         return pier_holes[j][i2] if 0 <= j < len(pier_holes) and 0 <= i2 < len(pier_holes[0]) else False
     town_dst = os.path.join(out, '%s_town.glb' % mid)
-    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop)
+    gf2glb.convert(town['tmp'], town['texdir'], town_dst, root=root, drop=town_drop, skip_parts=rocks_off or None)
     extra.append(dict(path='letsgo/%s' % os.path.basename(town_dst), source='bin/archive/field/%s/%s.gfpak (the town the harbour is the south edge of, only where the pier has no ground)' % (town_row['area'], town_row['model']),
                       sha256=hashlib.sha256(open(town_dst, 'rb').read()).hexdigest()))
+    # E6 (BUG-f1e51c63): the harbour sea's foam rings are drawn only round what the dock draws in the water (its rocks, its posts, the quay): the
+    # rings round Vermilion's jetty posts, which the dock leaves out, are left out with them. The sea is made again without them.
+    sea_rec = models.get(SHIPS[mid]['sea'][0], SHIPS[mid]['sea'][1], root)
+    sea_dst = os.path.join(out, '%s_sea.glb' % mid)
+    lone = harbour_rules.lone_foam(sea_rec['wparts'], harbour_rules.in_the_water([os.path.join(out, '%s_pier.glb' % mid), town_dst], sea_y, sea_names), sea_y)
+    if lone:
+        gf2glb.convert(sea_rec['tmp'], sea_rec['texdir'], sea_dst, root=root, skip_parts=lone)
+        for e in extra:
+            if e['path'].endswith('/%s_sea.glb' % mid):
+                e['sha256'] = hashlib.sha256(open(sea_dst, 'rb').read()).hexdigest()
+    print(f'{mid}: foam rings of the sea round nothing the dock draws, left out: {len(lone)}', flush=True)
     # R2: the walkway from the pier's own pieces: every walkable cell with no ground or with water over it takes the nearest walk surface's picture.
+    # E4 (BUG-f1e51c63): every dry cell of the dock is pier (FireRed draws its edges and the gangway's top rows as pier, never grass): it takes the
+    # walk surface too, and land under the sea's level is the sea's bed, not ground (the game drew its own grass on those cells, squares on the sea).
     files = [os.path.join(out, '%s_pier.glb' % mid), town_dst, os.path.join(out, '%s_sea.glb' % mid)]
-    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res)
+    quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, dry=True, bed=sea_y)
     walk_dst = os.path.join(out, '%s_walk.glb' % mid)
     winfo = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
     if winfo:
-        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the walkable cells with no ground or with water over it (R2)",
+        extra.append(dict(path='letsgo/%s' % os.path.basename(walk_dst), source="the pier's own walk surface, on the dock's dry cells with no ground or with water over it (R2, E4)",
                           sha256=hashlib.sha256(open(walk_dst, 'rb').read()).hexdigest(), **winfo))
         for (cx, cz), _ in quads:
             for dj in range(res):
                 for di in range(res):
                     holes[cz * res + dj][cx * res + di] = False
         heights['holes'] = [''.join('1' if v else '0' for v in r) for r in holes]
-    print('%s: R2 ground quads on %d walkable cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
+    print('%s: R2 ground quads on %d dry cell(s); %d left to the kit grass' % (mid, len(quads), len(grass)), flush=True)
     # S3 (SSANNE-whole-fix): the dock is a scene, so its way through is made here: the same made cabin door the ship's rooms have, on the hull's north
     # face at the gangway's last cell (32, 14), facing the gangway, standing at the pier's walking height there. It is a scene of its own that is gone
     # with the ship and sails with her (`rides_ship`).
@@ -3833,7 +3855,7 @@ def make_exterior(mid, models, out):
     if door:
         door['gone_with'] = dict(map=SHIPS[mid]['object'][0], graphics=SHIPS[mid]['object'][1])
         extra.append(door)
-    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea edges 4", flush=True)
+    print(f"{mid}: town kept {dict(up='north', down='south', left='west', right='east')[side]} of the walk {census['kept']} triangle(s); town things taken off the walk {census['off_walk']}; sea rock triangles kept {census['rocks']}, rock pieces over the pier left out {len(rocks_off)}; sea edges 4", flush=True)
     # Every cell the neighbour's model draws: the game draws no kit ground on them (what lies between the model's pieces there is the harbour's sea).
     heights['neighbour'] = sorted([list(cell) for cell in drawn_cells])
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
