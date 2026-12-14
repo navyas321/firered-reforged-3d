@@ -849,7 +849,13 @@ impl Field {
             if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
                 if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
                     // (A second layout, setmaplayoutindex, changes the behaviours and the terrains too: the stopped currents of B3F and B4F.)
-                    if m.cells != pristine.cells || m.tiles != pristine.tiles || m.behaviors != pristine.behaviors || m.terrains != pristine.terrains {
+                    // (`set_metatile` gives a cell the new metatile's behaviour, terrain and encounter type, all put back here.)
+                    if m.cells != pristine.cells
+                        || m.tiles != pristine.tiles
+                        || m.behaviors != pristine.behaviors
+                        || m.terrains != pristine.terrains
+                        || m.encounter_types != pristine.encounter_types
+                    {
                         m.cells.clone_from(&pristine.cells);
                         m.tiles.clone_from(&pristine.tiles);
                         m.behaviors.clone_from(&pristine.behaviors);

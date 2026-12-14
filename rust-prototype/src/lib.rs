@@ -529,10 +529,16 @@ pub struct Map {
     pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
-    /// A cell's word as the import shipped it, kept the first time a script changes it (`set_metatile`): the Let's Go room is matched on the
-    /// map as shipped, so a gate a script opens or shuts (SURGE's beams, BLAINE's doors) never makes the room fall back to plain blocks.
+    /// A cell's word and behaviour as the import shipped them, kept the first time a script changes it (`set_metatile`): the Let's Go room is
+    /// matched on the map as shipped, so a gate a script opens or shuts (SURGE's beams, BLAINE's doors, the Mansion's switches) never makes the
+    /// room fall back to plain blocks.
     #[serde(skip)]
-    pub shipped: std::collections::HashMap<usize, u16>,
+    pub shipped: std::collections::HashMap<usize, (u16, u16)>,
+    /// The attribute words of this map's two tilesets (FireRed's metatile_attributes.bin of `tilesets`, primary then secondary): `World::load`
+    /// gives each map those of world.json's `metatile_attributes`. `set_metatile` reads the new metatile's behaviour, terrain and encounter
+    /// type from them, as FireRed reads them at every look at the cell. None for an import from before they were kept.
+    #[serde(skip)]
+    pub metatile_attributes: Option<[std::sync::Arc<[u32]>; 2]>,
     /// The cells of this map's warp events that FireRed sends to its DYNAMIC warp (MAP_DYNAMIC: a lift's doors), by cell. The
     /// destination is whatever `setdynamicwarp`, or the way into the lift, last set ([`Game::dynamic_warp`]). An import from
     /// before them has none.
@@ -580,6 +586,11 @@ pub struct World {
     /// The Kanto town map and what FLY needs of it (town_map.rs).
     #[serde(default)]
     pub town_map: Option<town_map::TownMap>,
+    /// Every tileset the maps draw with, by its folder (as `Map::tilesets` names it): the attribute word of each of its metatiles, in order
+    /// (FireRed's metatile_attributes.bin). `World::load` hands each map its two (`Map::metatile_attributes`) and empties this. Empty in an
+    /// import from before it kept them.
+    #[serde(default)]
+    pub metatile_attributes: HashMap<String, Vec<u32>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
@@ -604,6 +615,19 @@ impl World {
         // same objects by local id, present when their flag is clear.
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
+        }
+        // BUG-4ad0d9d7: each map gets its two tilesets' attribute tables, shared, for `set_metatile` (FireRed reads a cell's behaviour from the
+        // metatile on it). An import that kept the tables keeps one for every tileset a map names: a map without is a broken import.
+        let tables: HashMap<String, std::sync::Arc<[u32]>> =
+            std::mem::take(&mut w.metatile_attributes).into_iter().map(|(k, v)| (k, std::sync::Arc::from(v))).collect();
+        if !tables.is_empty() {
+            for m in &mut w.maps {
+                let [primary, secondary] = m.tilesets.as_slice() else {
+                    return Err(format!("Invalid map {}: {} tilesets named, not a primary and a secondary", m.id, m.tilesets.len()));
+                };
+                let table = |t: &String| tables.get(t).cloned().ok_or_else(|| format!("Invalid map {}: no metatile attributes for its tileset {t}", m.id));
+                m.metatile_attributes = Some([table(primary)?, table(secondary)?]);
+            }
         }
         // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
         let arrivals = w.arrival_cells();
@@ -824,10 +848,28 @@ impl Map {
     pub fn shipped_cell(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
             let i = self.index(p);
-            self.shipped.get(&i).copied().unwrap_or(self.cells[i])
+            self.shipped.get(&i).map_or(self.cells[i], |s| s.0)
         } else {
             0xffff
         }
+    }
+    /// The cell's behaviour as the import shipped it (before any `setmetatile` gave the cell another metatile's): what the room's match reads.
+    pub fn shipped_behavior(&self, p: Cell) -> u16 {
+        if self.in_bounds(p) {
+            let i = self.index(p);
+            self.shipped.get(&i).map_or(self.behaviors[i], |s| s.1)
+        } else {
+            0
+        }
+    }
+    /// GetAttributeByMetatileIdAndMapLayout (fieldmap.c 432-450): the attribute word of metatile `metatile` (its number, bits 0-9) in this map's
+    /// tilesets, a number below 640 (NUM_METATILES_IN_PRIMARY) from the primary's table, the rest from the secondary's. None when the import kept
+    /// no tables or the number is past the tileset's last metatile.
+    pub fn metatile_attribute(&self, metatile: u16) -> Option<u32> {
+        let [primary, secondary] = self.metatile_attributes.as_ref()?;
+        let id = usize::from(metatile & 0x3ff);
+        let table = if id < 640 { primary.get(id) } else { secondary.get(id - 640) };
+        table.copied()
     }
     pub fn behavior(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
@@ -891,17 +933,32 @@ impl Map {
     pub fn elevation(&self, p: Cell) -> u8 {
         (self.cell(p) >> 12) as u8
     }
-    /// setmetatile (scrcmd.c ScrCmd_setmetatile, fieldmap.c MapGridSetMetatileIdAt): the cell's metatile and its
-    /// collision bits replaced, its elevation kept. Its behavior stays the imported one (the world carries no tileset
-    /// table); its letter follows tools/import_world.py's rule. A cell outside the map is left as it is.
+    /// setmetatile (scrcmd.c ScrCmd_setmetatile 2103-2117, fieldmap.c MapGridSetMetatileIdAt 401-409): the cell's metatile and its collision
+    /// bits replaced (the script's own `impassable`: a tileset's attributes carry no collision), its elevation kept. FireRed keeps no behaviour
+    /// per cell: MapGridGetMetatileBehaviorAt (385-394) reads the metatile on the cell now from its tileset at every look, so the cell's
+    /// behaviour, terrain and encounter type become the new metatile's own (BUG-4ad0d9d7: the Rocket Warehouse's door, 0x2AF, is a door,
+    /// MB_WARP_DOOR, once the password opens it). An import without the tables keeps the old ones. The letter follows tools/import_world.py's
+    /// rule. A cell outside the map is left as it is.
     pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
         if !self.in_bounds(p) {
             return;
         }
         let i = self.index(p);
-        self.shipped.entry(i).or_insert(self.cells[i]);
+        self.shipped.entry(i).or_insert((self.cells[i], self.behaviors.get(i).copied().unwrap_or(0)));
         let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
         self.cells[i] = word;
+        // decode_layout's fields of the attribute word (tools/import_world.py): behaviour bits 0-8, terrain 9-13, encounter type 24-26.
+        if let Some(a) = self.metatile_attribute(metatile) {
+            if let Some(b) = self.behaviors.get_mut(i) {
+                *b = (a & 0x1ff) as u16;
+            }
+            if let Some(t) = self.terrains.get_mut(i) {
+                *t = ((a >> 9) & 31) as u8;
+            }
+            if let Some(e) = self.encounter_types.get_mut(i) {
+                *e = ((a >> 24) & 7) as u8;
+            }
+        }
         let b = self.behaviors.get(i).copied().unwrap_or(0);
         let letter = match b {
             0x10 | 0x11 | 0x12 | 0x15 => 'W',
@@ -987,8 +1044,8 @@ impl Map {
     /// game's own lanes do (`LANE`: doors.rs, rooms.rs). Any other FireRed warp event on a cell the map ships open is only where warps arrive
     /// (field_control_avatar.c 860: TryStartWarpEventScript takes no warp off a tile IsWarpMetatileBehavior refuses): the cell a hole drops
     /// the player on (Seafoam, the Dotted Hole, the Mansion, Victory Road), the Game Corner's (11, 13), Lance's room's way in and the Hall of
-    /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script opens it with setmetatile (the League's doors),
-    /// which keeps the imported behaviour here, so the tile it becomes is not known.
+    /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script may open it with setmetatile (the League's doors,
+    /// which `set_metatile` makes cave doors, MB_CAVE_DOOR, the metatile's own behaviour).
     pub fn warp_taken_at(&self, c: Cell) -> Option<&Warp> {
         self.warps.iter().find(|w| w.at == c && self.fires(w))
     }
@@ -1018,6 +1075,7 @@ impl Map {
             tiles: vec![".".repeat(width); height],
             cells: vec![0; width * height],
             shipped: Default::default(),
+            metatile_attributes: None,
             behaviors: vec![0; width * height],
             terrains: vec![],
             encounter_types,
@@ -1950,6 +2008,156 @@ mod tests {
         m.set_metatile(p, 0x2a5, false);
         assert!(m.terrain_walkable(p));
         m.set_metatile(Cell(-1, 99), 1, true);
+    }
+    /// The script whose metatile `label` sets, run as the field runs it from its first command: the cells it sets (x, y, metatile, impassable).
+    fn script_sets(label: &str, state: &mut crate::core::State) -> Vec<(Cell, u16, bool)> {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let mut sets = Vec::new();
+        for _ in 0..64 {
+            match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                Step::End => return sets,
+                Step::Budget => {}
+                Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
+                Step::Host(h) => panic!("{label}: {h:?}"),
+            }
+        }
+        panic!("{label}: the script did not reach its end")
+    }
+    /// BUG-4ad0d9d7 (play test P05): the Rocket Warehouse's door opened but was no door. Reading its sign with the password learned runs
+    /// FiveIsland_Meadow_EventScript_SetWarehouseDoorUnlocked (data/maps/FiveIsland_Meadow/scripts.inc 34-36: `setmetatile 12, 21,
+    /// METATILE_SeviiIslands45_RocketWarehouseDoor_Unlocked, 1`). FireRed reads a cell's behaviour from the metatile on it at every look
+    /// (fieldmap.c 385-394, 432-450), so the open door 0x2AF is MB_WARP_DOOR (0x69, sevii_islands_45's metatile_attributes.bin) and the step north
+    /// into it is TryDoorWarp's: in through the door, though the cell keeps the collision the script gives it. The locked door 0x30B (MB_NORMAL)
+    /// stops him. The room's match still reads the shipped behaviour.
+    #[test]
+    fn the_rocket_warehouse_door_a_script_opens_is_a_door_and_takes_the_player_in() {
+        let mut world = world();
+        let (door, front) = (Cell(12, 21), Cell(12, 22));
+        let walk_in = |world: &World| {
+            let mut g = Game::new(world, "five_isle_meadow");
+            (g.position, g.facing, g.elevation, g.continuous) = (front, NORTH, world.map("five_isle_meadow").elevation(front), true);
+            g.tick(world, Input { direction: Some(NORTH), run: false, interact: false });
+            for _ in 0..4000 {
+                if g.motion.is_none() {
+                    break;
+                }
+                g.tick(world, Input::default());
+            }
+            g.map
+        };
+        let m = world.map("five_isle_meadow");
+        assert_eq!((m.cell(door) & 0x3ff, m.behavior(door)), (0x30b, 0), "the locked door as the map ships: METATILE_SeviiIslands45_RocketWarehouseDoor_Locked, MB_NORMAL");
+        assert_eq!(m.warps.iter().find(|w| w.at == door).map(|w| w.map.as_str()), Some("rocket_warehouse"), "the door's warp event");
+        assert_eq!(walk_in(&world), "five_isle_meadow", "the locked door lets nobody in");
+
+        let core = crate::core::Data::source();
+        let sets = script_sets("FiveIsland_Meadow_EventScript_SetWarehouseDoorUnlocked", &mut crate::core::State::new(&core, 1, 2));
+        assert_eq!(sets, vec![(door, 0x2af, true)], "scripts.inc 35, METATILE_SeviiIslands45_RocketWarehouseDoor_Unlocked (metatile_labels.h 202)");
+        let m = world.maps.iter_mut().find(|m| m.id == "five_isle_meadow").unwrap();
+        for (c, metatile, impassable) in sets {
+            m.set_metatile(c, metatile, impassable);
+        }
+        assert_eq!((m.cell(door) & 0x3ff, m.behavior(door)), (0x2af, doors::MB_WARP_DOOR), "the open door is FireRed's door, MB_WARP_DOOR");
+        assert!(!m.terrain_walkable(door), "the script sets it impassable: only the door rule goes in");
+        assert_eq!(m.shipped_behavior(door), 0, "the room's match reads the door as shipped");
+        assert_eq!(m.warp_taken_at(door).map(|w| w.map.as_str()), Some("rocket_warehouse"), "a door's warp fires");
+        assert_eq!(collision(&world, "five_isle_meadow", front, 3, NORTH), Collision::None, "TryDoorWarp: north into the door");
+        assert_eq!(walk_in(&world), "rocket_warehouse", "the step north into the open door warps into the warehouse");
+    }
+    /// The census of the join `set_metatile` reads (BUG-4ad0d9d7): every map carries its two tilesets' attribute tables, and every cell of every
+    /// map, first layouts and second ones, has the behaviour, terrain and encounter type the tables give its metatile (a number below 640 the
+    /// primary's), as the import read them: the table is the one FireRed reads, joined the way it joins it, counted over all the data.
+    #[test]
+    fn every_cell_s_behaviour_is_its_metatile_s_own_in_the_tables() {
+        let w = world();
+        let (mut cells, mut all) = (0usize, 0usize);
+        for m in &w.maps {
+            assert!(m.metatile_attributes.is_some(), "{}: no attribute tables for {:?} (make the data again: tools/import_world.py)", m.id, m.tilesets);
+            let layouts = std::iter::once((m.cells.as_slice(), m.behaviors.as_slice(), m.terrains.as_slice(), m.encounter_types.as_slice()))
+                .chain(m.alt_layouts.iter().map(|a| (a.cells.as_slice(), a.behaviors.as_slice(), a.terrains.as_slice(), a.encounter_types.as_slice())));
+            for (words, behaviors, terrains, encounters) in layouts {
+                all += words.len();
+                for (i, word) in words.iter().enumerate() {
+                    let a = m.metatile_attribute(*word).unwrap_or_else(|| panic!("{}: metatile {:#x} is past its tileset's table", m.id, word & 0x3ff));
+                    let at = Cell((i % m.width()) as i32, (i / m.width()) as i32);
+                    assert_eq!(behaviors[i], (a & 0x1ff) as u16, "{} {at:?}: behaviour of metatile {:#x}", m.id, word & 0x3ff);
+                    assert_eq!(terrains[i], ((a >> 9) & 31) as u8, "{} {at:?}: terrain of metatile {:#x}", m.id, word & 0x3ff);
+                    assert_eq!(encounters[i], ((a >> 24) & 7) as u8, "{} {at:?}: encounter type of metatile {:#x}", m.id, word & 0x3ff);
+                    cells += 1;
+                }
+            }
+        }
+        assert_eq!(cells, all, "every cell was checked");
+        assert!(cells > 200_000, "the whole world: {cells} cells");
+        eprintln!("{cells} cells of {} maps match their metatiles' attributes", w.maps.len());
+    }
+    /// Every script of the game's maps that gives a cell a warp tile with `setmetatile` (each map's own labels, run from their first command with the
+    /// story's flags clear and with them set): the cell then has the metatile's own warp behaviour and its warp event fires there, counted over all the
+    /// scripts. FireRed's list: the Rocket Warehouse's door (BUG-4ad0d9d7, MB_WARP_DOOR), Mt. Ember's cave (MtEmber_Exterior_EventScript_OpenCave),
+    /// the Dotted Hole's door (SixIsland_RuinValley_EventScript_OpenDottedHoleDoor, as CUT's field_move.rs) and the League's doors
+    /// (PokemonLeague_EventScript_SetDoorOpen and SetDoorOpenLance, the rooms' OnLoad), each MB_CAVE_DOOR. The Celadon Game Corner's hidden stairs
+    /// lose their stairs warp (MB_DOWN_RIGHT_STAIR_WARP to MB_NORMAL) while the Hideout is hidden.
+    #[test]
+    fn every_script_that_sets_a_warp_tile_makes_a_warp_that_fires() {
+        let core = crate::core::Data::source();
+        let field = crate::field::Data::source();
+        let world = world();
+        let mut labels: Vec<&String> = field.labels.keys().collect();
+        labels.sort();
+        // A label is its map's by the longest map name it starts with (CeladonCity_GameCorner_..., not CeladonCity_...).
+        let prefixes: Vec<(String, &Map)> = world.maps.iter().map(|m| (format!("{}_", m.source), m)).collect();
+        let (mut opened, mut closed, mut ran) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), 0);
+        for label in labels {
+            let Some(m) = prefixes.iter().filter(|(p, _)| label.starts_with(p.as_str())).max_by_key(|(p, _)| p.len()).map(|(_, m)| *m) else { continue };
+            for flags in [false, true] {
+                let mut state = crate::core::State::new(&core, 1, 2);
+                if flags {
+                    for f in 0x21..0x300u16 {
+                        state.events.flag_set(f);
+                    }
+                }
+                let mut vm = match crate::field::Vm::start(&field, label) {
+                    Ok(vm) => vm,
+                    Err(_) => continue,
+                };
+                let mut map = m.clone();
+                for _ in 0..4096 {
+                    match vm.run(&field, &core, &mut state, 64) {
+                        Ok(crate::field::Step::End) | Err(_) => break,
+                        Ok(crate::field::Step::Host(crate::field::Host::SetMetatile { x, y, metatile, impassable })) => {
+                            let c = Cell(i32::from(x), i32::from(y));
+                            map.set_metatile(c, metatile, impassable);
+                            let (now, then) = (map.behavior(c), m.behavior(c));
+                            if warp_tile(now) && now != then {
+                                assert!(map.warp_taken_at(c).is_some(), "{label}: {} {c:?} is a warp tile ({now:#x}) with no warp that fires", m.id);
+                                opened.insert((m.id.clone(), c.0, c.1, now));
+                            } else if warp_tile(then) && now != then {
+                                closed.insert((m.id.clone(), c.0, c.1, now));
+                            }
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                ran += 1;
+            }
+        }
+        let want: std::collections::BTreeSet<(String, i32, i32, u16)> = [
+            ("five_isle_meadow", 12, 21, doors::MB_WARP_DOOR),
+            ("league_agatha", 6, 2, 0x60),
+            ("league_bruno", 6, 2, 0x60),
+            ("league_lance", 6, 5, 0x60),
+            ("league_lorelei", 6, 2, 0x60),
+            ("mt_ember_exterior", 42, 39, 0x60),
+            ("ruin_valley", 24, 24, 0x60),
+        ]
+        .into_iter()
+        .map(|(m, x, y, b)| (m.to_string(), x, y, b))
+        .collect();
+        assert!(ran > 1000, "the maps' scripts were run ({ran})");
+        assert_eq!(opened, want, "the cells a script opens as warp tiles");
+        assert_eq!(closed, [("celadon_game_corner".to_string(), 15, 2, 0)].into_iter().collect(), "the cells a script makes no warp tile");
     }
     /// 0.19.0 (Seafoam): every second layout carries FireRed's own LAYOUT_ number (the importer's `id`), `set_layout` swaps the cells by
     /// it and refuses a number the map has no layout for; the Seafoam 1F's two holes are fall warps (MB_FALL_WARP).
