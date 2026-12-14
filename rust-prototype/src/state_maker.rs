@@ -279,7 +279,7 @@ fn fast_plan(spec: &str) -> Result<FastPlan, String> {
     let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
     let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }).collect();
     Ok(FastPlan {
-        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new(), friendship: None },
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: None },
         members,
         bag: fast.bag.clone(),
         text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
@@ -543,12 +543,13 @@ impl Maker<'_> {
     /// read from the game's own TM/HM compatibility table: a member already in the party that can learn it, the one with the fewest field moves so
     /// far (the lead first on a tie), else the first species of the route's `members` that can, joining the party. A move no species of the lead and
     /// the members can learn, or a seventh party member, stops the maker by name. The bag's extras (MAX REPEL) by the bag's own add; the two options
-    /// as the options menu writes them.
+    /// as the options menu writes them. A move the lead is taught (the route's `teach`) is taught first and counts as one of its field moves, so the
+    /// four slots never lose the lead's own damaging moves to the HMs.
     fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
         let gives = {
             let data = &self.session.data;
             let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
-            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new(), friendship: None }, 0)];
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: None }, plan.lead.teach.len())];
             let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
             while let Some(mv) = data.tm_hm_move(item) {
                 let held = self.session.state.bag.has(data, item, 1);
@@ -944,6 +945,35 @@ mod tests {
             }
             assert!(held_hms > 0, "{seed}: the bag holds HMs");
             assert!(session.state.party.len() <= PARTY_SLOTS, "{seed}: {} members", session.state.party.len());
+        }
+    }
+
+    /// D-1029, decided 12-14: the fast lead must not run out of PP over a leg's longest trainer stretch. MEWTWO at 100 knows its level's last
+    /// four (level_up_learnsets.h sMewtwoLevelUpLearnset: PSYCHIC 66, PSYCH UP 77, FUTURE SIGHT 88, AMNESIA 99), 25 damaging PP; on 549df225
+    /// K05.5 used all ten of PSYCHIC's on each stretch between Cerulean's Center and the trainers of Route 24 and 25, and fought on with PSYCH UP
+    /// (ODDISH Lv13 took 15000 frames) until the clock cut the leg. The route's `teach` gives it CONFUSION, its own move at 1 in the same list
+    /// (battle_moves.h: 50 power, 25 PP), over AMNESIA; the taught move counts as one of the lead's field moves, so carrying STRENGTH and FLASH
+    /// it keeps PSYCHIC and CONFUSION. The longest stretch with no Center is the League: 26 Pokemon (trainer_parties.h sParty_EliteFourLorelei,
+    /// _Bruno, _Agatha, _Lance five each, sParty_ChampionFirstSquirtle six, Lv51 to 63).
+    #[test]
+    fn the_fast_lead_keeps_psychic_and_confusion_with_every_hm_it_can_carry() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-pp");
+        for seed in ["K03", "K13", "P09"] {
+            let out = dir.join(format!("{seed}.json"));
+            make("new", &route_spec(seed), &out, None, None, Some("fast"), &world, &intro).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out, true, &mut game, &world);
+            assert!(session.error.is_empty(), "{seed}: {}", session.error);
+            let data = &session.data;
+            let lead = &session.state.party[0];
+            assert_eq!(data.species_id_name(lead.species), "MEWTWO", "{seed}");
+            for mv in ["MOVE_PSYCHIC", "MOVE_CONFUSION"] {
+                assert!(lead.moves.contains(&data.ids[mv]), "{seed}: the lead knows {mv}: {:?}", lead.moves);
+            }
+            let power = |id: u16| data.moves.get(&id).and_then(|mv| mv.fields.get("power")).and_then(|p| p.trim().parse::<u32>().ok()).unwrap_or(0);
+            let damaging: u32 = lead.moves.iter().zip(lead.pp).filter(|(id, _)| power(**id) > 0).map(|(_, pp)| u32::from(pp)).sum();
+            assert!(damaging >= 35, "{seed}: the lead's damaging moves hold {damaging} PP, PSYCHIC's 10 and CONFUSION's 25 at least");
         }
     }
 

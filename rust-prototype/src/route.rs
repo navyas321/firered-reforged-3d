@@ -397,6 +397,86 @@ mod tests {
         assert!(route_surfing(&w, &there, "five_island_harbor", None).is_some_and(|p| !p.is_empty()), "a way with SURF from beside the man to Five Island's harbor");
     }
 
+    /// BUG-9267638e census, over every map: every cell a warp puts the player on has at least one way off that is not a warp straight
+    /// back to the map he came from.
+    ///
+    /// - The warps counted are FireRed's own (a `LANE` leads where its neighbour does), and only the ones a step takes: the warp fires
+    ///   (`Map::fires`), and a step from a cell beside it lands on the warp's map. FireRed also has warp events that no step reaches,
+    ///   such as the third cell of the Safari Zone's North-East arrow pair, which is a wall.
+    /// - The landing is the game's (`arrival_cell`; a pad's own cell, as `Game::arrive` does).
+    /// - A way off is a step the game takes from the landing (`step`: walls, ledges, elevations, the people the world places). It
+    ///   counts when it lands on floor, across a map's edge, or on a warp to anywhere but the map he left.
+    ///
+    /// On 549df225 three landings failed this, each boxed in by stairs lanes back where the player came from:
+    /// - the S.S. Anne 2F corridor's (30, 2), from the captain's office;
+    /// - Pokemon Tower 2F (4, 10), from 3F;
+    /// - Pokemon Tower 5F (18, 10), from 6F.
+    ///
+    /// `rooms::keeps_arrival_way_off` is the fix. The landings named in `KNOWN` have no step off in the data. FireRed itself moves the player off them, and each is checked to
+    /// still be such a landing, so the list cannot go stale. Any other landing with no way off fails the census.
+    #[test]
+    fn every_warp_arrival_has_a_way_off_that_is_no_warp_straight_back() {
+        /// The landings FireRed moves the player off by its own script or layout, as (map, cell, why).
+        const KNOWN: [(&str, (i32, i32), &str); 2] = [
+            // The Elite Four's doorway is shipped blocked. LORELEI's room's OnFrame script walks the player in from it
+            // (pokemon_league.inc 10-17, PokemonLeague_EventScript_EnterRoom: Common_Movement_WalkUp5). The rooms after hers are
+            // entered through doors that FireRed ships shut and a script opens (PokemonLeague_EventScript_SetDoorOpen), so no
+            // step of the census takes them.
+            ("league_lorelei", (6, 12), "the League's EnterRoom walk"),
+            // FireRed's tunnel east end is rock in the first layout. It is the dug-out layout's floor, which ON_TRANSITION sets once the
+            // National Pokedex is on (ThreeIsland_DunsparceTunnel scripts.inc 5-14). The port's cave mouth it is entered from, (38, 5),
+            // stands in a pocket of the port that no walk reaches but the dug-out tunnel (checked below).
+            ("three_island_dunsparce_tunnel", (25, 5), "the dug-out tunnel's floor"),
+        ];
+        let w = world();
+        let dirs = [NORTH, SOUTH, WEST, EAST];
+        let mut landings: std::collections::BTreeSet<(String, (i32, i32), u8, String)> = Default::default();
+        let mut untaken = 0;
+        for from in &w.maps {
+            for warp in from.warps.iter().filter(|x| x.source_index != crate::LANE && from.fires(x) && w.maps.iter().any(|d| d.id == x.map)) {
+                let taken = dirs.iter().any(|d| {
+                    let beside = Cell(warp.at.0 - d.0, warp.at.1 - d.1);
+                    from.terrain_walkable(beside) && step(&w, &At { map: from.id.clone(), cell: beside, elevation: from.elevation(beside) }, *d).is_some_and(|a| a.map == warp.map)
+                });
+                if !taken {
+                    untaken += 1;
+                    continue;
+                }
+                let cell = if warp.map == from.id { warp.to } else { crate::arrival_cell(&w, &warp.map, warp.to).0 };
+                let e = w.map(&warp.map).elevation(cell);
+                let elevation = if e != 0 && e != 15 { e } else { from.elevation(warp.at) };
+                landings.insert((warp.map.clone(), (cell.0, cell.1), elevation, from.id.clone()));
+            }
+        }
+        let (mut faults, mut known): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
+        for (map, (x, y), elevation, from) in &landings {
+            let (m, cell) = (w.map(map), Cell(*x, *y));
+            let at = At { map: map.clone(), cell, elevation: *elevation };
+            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some() && !m.warp_taken_at(cell.offset(*d)).is_some_and(|back| back.map == *from));
+            if off {
+                continue;
+            }
+            match KNOWN.iter().find(|k| k.0 == map && k.1 == (*x, *y)) {
+                Some(k) => known.push(k.0),
+                None => {
+                    let steps: Vec<String> = dirs.iter().map(|d| format!("{d:?} {:?}", step(&w, &at, *d).map(|a| (a.map, a.cell)))).collect();
+                    faults.push(format!("{map} {cell:?} (from {from}): {}", steps.join(", ")));
+                }
+            }
+        }
+        println!("{} warp landings ({untaken} warps no step takes left out), {} known, {} with no way off but a warp straight back", landings.len(), known.len(), faults.len());
+        assert!(landings.len() > 900, "{} landings", landings.len());
+        assert!(faults.is_empty(), "{} landings with no way off: {faults:#?}", faults.len());
+        for k in KNOWN {
+            assert!(known.contains(&k.0), "{} {:?} ({}) has a way off now: take it out of KNOWN", k.0, k.1, k.2);
+        }
+        // The Dunsparce Tunnel's east end: in the first layout no walk from the port's harbour reaches the cell before the cave mouth.
+        let port = w.map("three_isle_port");
+        let harbour = port.warps.iter().find(|x| x.map == "three_island_harbor").expect("the port's harbour door").at;
+        let at = At { map: port.id.clone(), cell: harbour, elevation: port.elevation(harbour) };
+        assert!(route(&w, &at, "three_isle_port", Some(Cell(38, 6))).is_none(), "the port's east pocket is reached on foot");
+    }
+
     /// The maps a way passes, in order.
     fn maps_of(w: &World, start: &At, path: &[Cell]) -> Vec<String> {
         let mut at = start.clone();
