@@ -122,3 +122,76 @@ def test_the_kept_owners_name_reads_the_kinds_table_and_a_naming_failure_only_se
     monkeypatch.setattr(gf2glb, 'owners_name', lambda *a: (_ for _ in ()).throw(ValueError('ragged')))
     assert gf2glb.kept_owners(slim, cols, 'w') == tree_crowns.owners(slim, cols, 'w')
     assert not (tmp_path / 'kept').exists()
+
+
+class _Now:
+    """A pool that does each search at once, in this process (the helpers' own processes are spawned only in a real import)."""
+    def __init__(self, fail=False):
+        self.fail, self.given = fail, []
+
+    def submit(self, fn, *args):
+        import concurrent.futures
+        self.given.append(args)
+        f = concurrent.futures.Future()
+        if self.fail:
+            f.set_exception(RuntimeError('a helper died'))
+        else:
+            f.set_result(fn(*args))
+        return f
+
+
+def test_a_helpers_search_is_kept_under_the_name_and_order_the_import_itself_keeps(tmp_path, monkeypatch):
+    """prefetch_owners: a helper searches a model's mesh as soon as the model is read and keeps the owners; the import, when it asks, reads the
+    same owners in the same order without searching; a mesh with no standing triangles is never given to a helper."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    bare = dict(polys=[dict(material=0, faces=[0, 1, 2])])
+    m = dict(m, meshes=[mesh, dict(bare)])
+    m['materials'] = m['materials'] + [dict(name='ground01', shader='FieldGroundShader')]
+    m['meshes'][1]['polys'][0]['material'] = len(m['materials']) - 1
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    monkeypatch.setattr(gf2glb, 'decode_vertices', lambda me: (len(cols[0]), cols))      # the helper decodes the mesh itself
+    pool = _Now()
+    monkeypatch.setattr(gf2glb, '_prefetch_pool', lambda: pool)
+    gf2glb.prefetch_owners(m)
+    assert len(pool.given) == 1, 'only the mesh with trees is searched'
+    files = list((tmp_path / 'kept').iterdir())
+    assert [f.name for f in files] == [gf2glb.owners_name(slim, cols) + '.json']
+    monkeypatch.setattr(tree_crowns, 'owners', lambda *a, **k: (_ for _ in ()).throw(AssertionError('searched again')))
+    got = gf2glb.crown_owners(m, mesh, 'w')
+    assert got == searched and list(got.items()) == list(searched.items())
+    assert not gf2glb._PENDING
+
+
+def test_a_helper_that_fails_leaves_the_search_to_the_import(tmp_path, monkeypatch):
+    """A helper whose search did not end (it died, or the search stops on the mesh) keeps nothing: the import searches the mesh when it asks,
+    as without helpers, and a search that stops still stops the import there."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    m = dict(m, meshes=[mesh])
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    pool = _Now(fail=True)
+    monkeypatch.setattr(gf2glb, '_prefetch_pool', lambda: pool)
+    gf2glb.prefetch_owners(m)
+    assert len(pool.given) == 1 and id(mesh) in gf2glb._PENDING
+    got = gf2glb.crown_owners(m, mesh, 'w')
+    assert got == searched and list(got.items()) == list(searched.items())
+    # the helper side itself never raises: a mesh it cannot read is only not kept
+    assert gf2glb._search_and_keep(m['materials'], dict(polys=[dict(material=0, faces=[0, 1, 2])]), str(tmp_path / 'kept2')) is False
+    assert not (tmp_path / 'kept2').exists()
+
+
+def test_no_helpers_without_the_folder_or_the_count(monkeypatch):
+    """Without FR3D_CROWN_WORKERS (or with 0), or without the kept folder, no pool is made: every mesh is searched in the import's own process."""
+    gf2glb.stop_prefetch()
+    monkeypatch.delenv('FR3D_CROWN_WORKERS', raising=False)
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', 'kept')
+    assert gf2glb._prefetch_pool() is None
+    gf2glb.stop_prefetch()
+    monkeypatch.setenv('FR3D_CROWN_WORKERS', '4')
+    monkeypatch.delenv('FR3D_CROWN_OWNERS', raising=False)
+    assert gf2glb._prefetch_pool() is None
+    gf2glb.stop_prefetch()
+    assert not gf2glb._POOL

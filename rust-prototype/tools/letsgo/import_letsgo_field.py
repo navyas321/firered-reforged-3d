@@ -1431,6 +1431,7 @@ class Models:
             m = dict(m, meshes=[dict(mesh, _pos=moved[i]) if i in moved else mesh for i, mesh in enumerate(m['meshes'])])
             gf2glb._FITTED[rec['tmp']] = m
             rec['lane'] = fit_info
+        gf2glb.prefetch_owners(m)      # its forest meshes searched by the helpers while this record is used (gf2glb.tree_ids asks for them)
         placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
         rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
         return mdl
@@ -3795,6 +3796,9 @@ def main(romfs, out, work, only=None, log=print):
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
         # One folder for the crown owners of every forest mesh the import reads (gf2glb.kept_owners): every map's process reads and adds to it.
         os.environ.setdefault('FR3D_CROWN_OWNERS', os.path.join(work, 'crown-owners'))
+        # And helpers that search a model's meshes while the map's process goes on converting (gf2glb.prefetch_owners): a quarter of the cores,
+        # at most four, for each map's process (two or three maps run at once, each held back by memory, not by cores).
+        os.environ.setdefault('FR3D_CROWN_WORKERS', str(max(1, min(4, (os.cpu_count() or 4) // 4))))
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.

@@ -62,6 +62,7 @@ def load_model(mdl_path):
     key = hashlib.sha1(d).hexdigest()    # the bytes' own digest: two models cannot share a key
     if key not in _MODELS:
         _MODELS[key] = gfbmdl.load(d)
+        prefetch_owners(_MODELS[key])
     return _MODELS[key]
 
 
@@ -94,9 +95,10 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
-    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES):
+    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES, _PENDING):
         cache.clear()
     _WHOLE.clear()
+    stop_prefetch()
 
 
 def owners_name(slim, cols):
@@ -146,6 +148,12 @@ def kept_owners(slim, cols, where=''):
     except (OSError, ValueError, TypeError):
         pass      # not kept yet, or a file another process is still writing: searched here
     owner = tree_crowns.owners(slim, cols, where)
+    _keep(path, owner)
+    return owner
+
+
+def _keep(path, owner):
+    """The owners of a searched mesh written to `path` (kept_owners' file), whole or not at all."""
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = '%s.%d.tmp' % (path, os.getpid())
@@ -154,7 +162,88 @@ def kept_owners(slim, cols, where=''):
         os.replace(tmp, path)
     except OSError:
         pass      # a folder that cannot be written keeps nothing; the owners are the same
-    return owner
+
+
+# The crown search of a model's meshes, started in helper processes as soon as the model is read (prefetch_owners), while this process goes on
+# converting: each helper keeps what it finds in the kept-owners folder, and `crown_owners`, when it comes to a mesh, waits for that mesh's
+# search and then reads the file as `kept_owners` reads any kept mesh. The search was one process's work, one mesh after another (Viridian City:
+# 414 s of a cold map, 123 meshes), while Setup runs only two or three maps at once (each needs gigabytes) on a PC with many more cores.
+# FR3D_CROWN_WORKERS: how many helpers each map's process has (import_letsgo_field.main sets it); 0 or unset: none, the search is done here.
+_PENDING = {}      # id(mesh) -> the future of the search a helper was given for that mesh. The mesh itself is NOT held (a record the import lightens
+                   # lets go of its model): a later mesh given the same id only waits for a search that ends, then reads its own name or searches.
+_POOL = []         # [the helpers' pool, or None when it could not be made], made on first use, stopped after each map (clear_caches)
+
+
+def _search_and_keep(materials, mesh, kept):
+    """In a helper: tree_crowns.owners of one mesh, kept under its name in `kept` exactly as kept_owners keeps it. It never raises: a mesh the
+    search stops on is not kept, and the import's own process searches it when it asks (and stops there, as it did)."""
+    try:
+        slim = [x[:3] for x in standing_tris({'materials': materials}, mesh, lambda pi, t: True)]
+        if not slim:
+            return False
+        cols = decode_vertices(mesh)[1]
+        path = os.path.join(kept, owners_name(slim, cols) + '.json')
+        if os.path.exists(path):
+            return True
+        _keep(path, tree_crowns.owners(slim, cols))
+        return True
+    except Exception:
+        return False
+
+
+def _prefetch_pool():
+    if not _POOL:
+        try:
+            n = int(os.environ.get('FR3D_CROWN_WORKERS') or 0)
+        except ValueError:
+            n = 0
+        made = None
+        if n > 0 and os.environ.get('FR3D_CROWN_OWNERS'):
+            try:
+                import concurrent.futures, multiprocessing
+                made = concurrent.futures.ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context('spawn'))
+            except Exception:
+                made = None
+        _POOL.append(made)
+    return _POOL[0]
+
+
+def prefetch_owners(m):
+    """Every mesh of the model `m` that has standing triangles (trees, hedges, rocks) given to a helper to search (see _PENDING). Nothing when
+    there are no helpers. The meshes a map never asks for are searched for nothing: the helpers are stopped with the map (stop_prefetch)."""
+    pool = _prefetch_pool()
+    if pool is None:
+        return
+    kept = os.environ.get('FR3D_CROWN_OWNERS')
+    materials = [{'name': mt['name'], 'shader': mt['shader']} for mt in m['materials']]
+    standing = [(mt['shader'] or '') not in SKIP_SHADERS and scenery_kinds.standing_piece(mt['name'] or '') is not None for mt in materials]
+    for mesh in m['meshes']:
+        if id(mesh) in _PENDING or not any(standing[poly['material']] for poly in mesh['polys']):
+            continue
+        light = {k: mesh[k] for k in ('attrs', 'data', 'polys', '_pos') if k in mesh}
+        try:
+            _PENDING[id(mesh)] = pool.submit(_search_and_keep, materials, light, kept)
+        except Exception:
+            return      # a pool that cannot take work: the rest are searched here, when asked
+
+
+def stop_prefetch():
+    """The helpers stopped, what they are searching dropped (a map's end: nothing of it is waited for)."""
+    _PENDING.clear()
+    while _POOL:
+        pool = _POOL.pop()
+        if pool is None:
+            continue
+        procs = list((getattr(pool, '_processes', None) or {}).values())
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)
+        except Exception:
+            pass
+        for proc in procs:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
 
 
 def _columns(mesh):
@@ -171,6 +260,12 @@ def crown_owners(m, mesh, where='', cols=None):
     """tree_crowns.owners of a mesh, from the file's own triangles and places (nothing cut, moved or left out), once per mesh object, and
     once per work folder for a mesh of the same triangles and vertices (`kept_owners`). `cols`: the mesh's columns when the caller has them."""
     if id(mesh) not in _OWNERS:
+        pending = _PENDING.pop(id(mesh), None)
+        if pending is not None:
+            try:
+                pending.result()      # its helper's search ended (kept, or not: then it is searched here)
+            except Exception:
+                pass
         slim = whole_standing(m, mesh)[1]
         _OWNERS[id(mesh)] = (mesh, kept_owners(slim, cols if cols is not None else _columns(mesh), where) if slim else {})
     return _OWNERS[id(mesh)][1]

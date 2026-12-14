@@ -80,6 +80,8 @@ KNOWN = {
     ('scenery_kinds.py', '_table'): 'a table file read once',
     ('gf2glb.py', '_OWNERS'): 'cache of tree_crowns.owners of a mesh object, kept with the mesh itself so its id cannot be reused: a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
     ('gf2glb.py', '_PICTURES'): 'cache of the KTX2 bytes mips.picture made of a picture file, keyed by its path as read_file is: a pure function of those bytes; emptied after every map (gf2glb.clear_caches)',
+    ('gf2glb.py', '_PENDING'): 'the crown searches a map gave its helpers (prefetch_owners), one per mesh of a model read, keyed by id(mesh), only the future (the mesh is not held): dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
+    ('gf2glb.py', '_POOL'): 'the helpers of this process, one pool made on first use: stopped and dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
     ('gf2glb.py', '_WHOLE'): 'the standing triangles of the ONE mesh last asked for (whole_standing): a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
 }
 MODULES = ['import_letsgo_field.py', 'area_rules.py', 'world_fit.py', 'stand_in.py', 'gf2glb.py', 'terrain.py', 'lane_fit.py', 'wall_faces.py',
