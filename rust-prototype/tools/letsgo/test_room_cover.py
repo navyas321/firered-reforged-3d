@@ -22,6 +22,10 @@ KNOWN = {}
 # height and stands whole, so it keeps the nearest one (the import says so in the room's `why`).
 WAYS_KNOWN = {"SSAnne_CaptainsOffice": "no stairs part reaches 2.5 m and stands whole; the 1.2 m flight is kept (a short cabin ladder-stair)"}
 
+# The rooms whose telephone the import leaves out (RC-19: no Let's Go phone it may take fits FireRed's two cells within the bound): their
+# telephone cells show blocks until a corrections row (FA-9) names a phone, as the Rocket Hideout's do. Named, never skipped silently.
+PHONES_LEFT_OUT = ["SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_5F", "SilphCo_6F", "SilphCo_7F", "SilphCo_8F", "SilphCo_10F", "SilphCo_11F"]
+
 
 def load(name):
     with open(os.path.join(PROTO, name), encoding="utf-8") as f:
@@ -60,6 +64,24 @@ class NoInvisibleWalls(unittest.TestCase):
                 self.assertNotIn("color", f, f"{name}: a fill carries a flat colour")
             checked += 1
         self.assertGreater(checked, 50)
+
+    def test_every_built_rooms_telephone_is_a_piece_of_its_own(self):
+        """Let's Go names its phone an "extension" (bm_extension01 in the Celadon Condominiums, bm_extension01_grp on each Silph Co. floor):
+        a word of the telephone kind. Over the import, every built room whose plan has a telephone has a piece of the kind, never none (the
+        game stood flat blocks on the cells of a kind with no piece): 17 rooms. FireRed's telephone is two cells (a phone on its table); a
+        phone found with a table under it that fits is drawn. Where none fits its cells within the bound (RC-19) the piece is left out
+        (`unbound`) and its cells show blocks, as every unbound piece's do, until a corrections row (FA-9) names one: a Silph Co. floor's own
+        phones stand on desks the importer does not take as their base, and RC-3 offers no other Silph Co. floor's (one Let's Go folder)."""
+        folder = import_folder()
+        rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        self.assertIn("extension", load("room-kinds.json")["kinds"]["telephone"]["letsgo"])
+        phones = sorted(n for n, e in rooms.items() if "pieces" in e and any(p["kind"] == "telephone" for p in plans.get(n, [])))
+        self.assertEqual([n for n in phones if not rooms[n]["pieces"].get("telephone", {}).get("path")], [])
+        self.assertEqual(len(phones), 17, phones)
+        left_out = sorted(n for n in phones if "unbound" in rooms[n]["pieces"]["telephone"])
+        self.assertEqual(left_out, sorted(PHONES_LEFT_OUT), "a room's telephone left out (RC-19) is named in PHONES_LEFT_OUT")
+        print("telephones drawn:", [n for n in phones if n not in left_out], "left out (RC-19, FA-9 rows wanted):", left_out)
 
     def test_every_way_up_reaches_its_height_and_is_whole(self):
         folder = import_folder()
