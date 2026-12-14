@@ -43,6 +43,8 @@ import math
 import numpy as np
 
 UV0, UV1, COLOUR = 3, 4, 7
+# `_Mesh.nearest` measures this many (point, pool corner) pairs at a time: about 50 MB of numbers a block, whatever the size of the mesh.
+NEAREST_CELLS = 2_000_000
 
 
 class TreeCrownError(Exception):
@@ -153,8 +155,14 @@ class _Mesh:
             if got is None:
                 continue
             cand, cp = got
-            d = ((pts[idx][:, None, :] - cp[None, :, :]) ** 2).sum(2)
-            out[idx] = cand[d.argmin(1)]
+            # In blocks of points: the table of distances is (points x pool corners x 3) numbers, and for a batched forest's key that was
+            # gigabytes at once (the field import's peak). Each point's nearest is read from its own row, so the blocks change nothing.
+            idx = np.asarray(idx, dtype=np.int64)
+            block = max(1, NEAREST_CELLS // max(1, len(cp)))
+            for at in range(0, len(idx), block):
+                part = idx[at:at + block]
+                d = ((pts[part][:, None, :] - cp[None, :, :]) ** 2).sum(2)
+                out[part] = cand[d.argmin(1)]
         return out
 
 

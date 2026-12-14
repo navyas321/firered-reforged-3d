@@ -3787,6 +3787,8 @@ def main(romfs, out, work, only=None, log=print):
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
+        # One folder for the crown owners of every forest mesh the import reads (gf2glb.kept_owners): every map's process reads and adds to it.
+        os.environ.setdefault('FR3D_CROWN_OWNERS', os.path.join(work, 'crown-owners'))
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.
