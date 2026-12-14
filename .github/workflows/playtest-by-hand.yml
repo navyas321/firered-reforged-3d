@@ -1,0 +1,38 @@
+# Play test fixes are made by hand, straight on the working line, not through pull requests (owner 12-14): a pull request
+# that changes only the play test's own files is closed here with a note. A pull request that also changes the game is not
+# touched. The play test's files: the route and its results (rust-prototype/playtest-*), the runner (rust-prototype/tools/
+# playtest.ps1, test-playtest.ps1), the walker (story_smoke*.rs), the watcher (story_watch.rs), the state maker
+# (state_maker.rs), the route reader (story_route.rs) and the static leg check (story_legs_static.rs).
+name: Play test fixes by hand
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Close a pull request that changes only play test files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          files=$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename')
+          echo "$files"
+          playtest='^rust-prototype/(playtest-[^/]*|tools/(test-)?playtest\.ps1|(app-base/)?src/(story_smoke[^/]*|story_watch|state_maker|story_route|story_legs_static)\.rs)$'
+          other=$(printf '%s\n' "$files" | grep -Ev "$playtest" | grep -v '^$' || true)
+          if [ -z "$files" ] || [ -n "$other" ]; then
+            echo "Changes more than the play test's files: left open."
+            exit 0
+          fi
+          gh pr close "$PR" --repo "$REPO" --comment "Closed automatically: this pull request changes only the play test's own files. Play test fixes are made by hand, straight on next/0.17.0, and the round is restarted at once (owner, 12-14). Commit this change onto next/0.17.0 instead.
+
+          Files: $(printf '%s ' $files)"
+          echo "::error::Play test fixes go straight onto next/0.17.0, not through a pull request."
+          exit 1
