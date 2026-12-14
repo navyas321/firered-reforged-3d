@@ -79,7 +79,63 @@ impl Art {
         all
     }
     /// A test's Art: only the kit's grass is one of the map's materials that is not a default handle.
-    #[cfg(test)]
+    /// Test-only (a player's game never sets FR3D_CUBE_PROBE; main.rs adds this system only then; row look-battle-grey-cubes-on-grass-cerulean):
+/// the hunt for the two plain grey cubes seen near the player's Pokemon in a field battle. While a move's look plays, every frame prints each
+/// cube (an entity drawing the game's own unit-cube mesh `Art::cube`) within CUBE_PROBE_REACH of the camera whose place or size changed since
+/// the frame before (all of them at the look's first frame), and once more, all of them, at the first frame after the look: its place, size,
+/// material colour and picture, its visibility, the map piece / person part / geometry marks it carries, and the chain of names up to the top.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(super) fn cube_probe(
+    art: Option<Res<Art>>,
+    director: Res<super::battle_director::Director>,
+    clocks: Res<Time>,
+    materials: Res<Assets<StandardMaterial>>,
+    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cubes: Query<(Entity, &Mesh3d, &MeshMaterial3d<StandardMaterial>, &GlobalTransform, &InheritedVisibility, Has<Geometry>, Option<&MapPiece>, Option<&NpcPart>)>,
+    chain: Query<(Option<&Name>, Option<&ChildOf>)>,
+    mut seen: Local<HashMap<Entity, (Vec3, Vec3)>>,
+    mut was_playing: Local<bool>,
+) {
+    const CUBE_PROBE_REACH: f32 = 14.;
+    let Some(art) = art else { return };
+    let playing = director.player.look.as_ref();
+    if playing.is_none() && !*was_playing {
+        return;
+    }
+    let Some(eye) = cameras.iter().next().map(|g| g.translation()) else { return };
+    let head = match playing {
+        Some(l) => format!("look {} t_in {:.2}/{:.2}", l.move_id, l.t, l.length),
+        None => "after the look".to_string(),
+    };
+    let all = playing.is_none();
+    if all || !*was_playing {
+        seen.clear();
+    }
+    *was_playing = playing.is_some();
+    for (e, mesh, material, global, visible, geometry, piece, part) in &cubes {
+        if mesh.0 != art.cube {
+            continue;
+        }
+        let (scale, _, at) = global.to_scale_rotation_translation();
+        if at.distance(eye) > CUBE_PROBE_REACH || (!all && seen.get(&e) == Some(&(at, scale))) {
+            continue;
+        }
+        seen.insert(e, (at, scale));
+        let (color, picture) = materials.get(&material.0).map_or((None, false), |m| (Some(m.base_color), m.base_color_texture.is_some()));
+        let mut names = Vec::new();
+        let mut cur = Some(e);
+        while let Some(at_e) = cur {
+            let Ok((name, parent)) = chain.get(at_e) else { break };
+            names.push(name.map_or("-".to_string(), |n| n.as_str().to_string()));
+            cur = parent.map(|p| p.parent());
+        }
+        eprintln!(
+            "[cubes] t {:.2} {head} {e:?} at {:.2},{:.2},{:.2} scale {:.2},{:.2},{:.2} color {color:?} picture {picture} visible {} geometry {geometry} map_piece {:?} person_part {:?} chain (cube first): {}",
+            clocks.elapsed_secs(), at.x, at.y, at.z, scale.x, scale.y, scale.z, visible.get(), piece.map(|p| p.0), part.map(|p| p.id), names.join(" < ")
+        );
+    }
+}
+#[cfg(test)]
     pub(super) fn kit_only(grass: Handle<StandardMaterial>) -> Self {
         Self { kit_grass: grass, ..Self::default() }
     }

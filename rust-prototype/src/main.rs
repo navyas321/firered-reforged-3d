@@ -1341,6 +1341,7 @@ fn main() {
         .add_systems(Startup, motion_probe::fixed_frame_time)
         .add_systems(PreUpdate, motion_probe::hold_keys.after(gamepad::translate))
         .add_systems(PostUpdate, motion_probe::record)
+        .add_systems(PostUpdate, presentation::cube_probe.run_if(|| std::env::var_os("FR3D_CUBE_PROBE").is_some()).after(bevy::transform::TransformSystems::Propagate))
         .add_plugins(money_sign::MoneySignPlugin)
         .insert_resource(grass_smoke::GrassSmoke::new(grass_smoke, grass_mode, base.join("grass-smoke-result.json")))
         .add_systems(PreUpdate, grass_smoke::drive.after(gamepad::translate))
