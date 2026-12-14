@@ -2551,7 +2551,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                                 way = flight_way(e)
                                 if way is None:
                                     # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A piece
-                                    # that IS chosen and then has no way stops by name in `stairs_entry`.
+                                    # whose made piece (below) has no way, or another way than the whole part, stops the import by name (`stairs_entry`, the check after `made`).
                                     log(f"rooms: {name}: {kind}: {mdl.name(bone)} is neither a way up nor a way down (it descends {-e[1][0]} and rises {e[1][1]}), not used")
                                     continue
                                 if (way == "down") != kind.endswith("down"):
