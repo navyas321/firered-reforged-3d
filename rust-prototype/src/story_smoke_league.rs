@@ -84,9 +84,30 @@ pub(super) const BEATS: &[Beat] = &[
     beaten!("LANCE beaten (one of his three Megas)", "league_lance", "Lance", "TRAINER_ELITE_FOUR_LANCE"),
     // ---- The Champion: the room's scene walks the player in and the rival fights at once; OAK comes in, and the way goes on to the Hall of Fame.
     Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
-    Beat { name: "The Hall of Fame", reached: |w| w.s.game.map == "hall_of_fame", acts: &[] },
+    // A beat is reached only on a frame with no line, script or fade (`story_smoke::beat_is_reached`), and EnterHallOfFame's script runs on through the
+    // HALL OF FAME's pages and the warp to the Plateau's door, and DoCredits' through the roll and the warp to Pallet Town, with no such frame on the Hall's
+    // or the Plateau's map: so these two beats name what the game keeps, FLAG_SYS_GAME_CLEAR (0x82C, set by EnterHallOfFame) and the credits' last line
+    // said, and are reached on the first free frame after, at Pallet Town (the beat after them names that map).
+    Beat { name: "The Hall of Fame", reached: |w| w.session.state.events.flag_get(0x82c), acts: &[] },
     // ---- The Hall of Fame's pages, the warp to the Plateau's door, the credits' scene there, and the walk home.
     Beat { name: "The HALL OF FAME's words", reached: |w| said(w, "hall of fame"), acts: &[] },
-    Beat { name: "The credits at the Plateau's door", reached: |w| w.s.game.map == "indigo_plateau" && said(w, "thank you for playing"), acts: &[] },
+    Beat { name: "The credits at the Plateau's door", reached: |w| said(w, "thank you for playing"), acts: &[] },
     Beat { name: "Home in Pallet Town after the credits", reached: |w| w.s.game.map == "pallet", acts: &[] },
 ];
+
+#[cfg(test)]
+mod tests {
+    /// K20 (D-1090): a beat is reached only on a frame with no line, script or fade, and the Hall of Fame's script runs on to the Plateau's door and the
+    /// credits' to Pallet Town with none on those maps, so the two beats must not wait on their own map: the Hall's is FLAG_SYS_GAME_CLEAR (0x82C, set by
+    /// EnterHallOfFame, field_screen.rs), the credits' is the roll's last line said. The beats are read from this file's own text (the Digit7 test of
+    /// story_smoke.rs does the same for the keys): their `reached` has no `game.map ==`.
+    #[test]
+    fn the_hall_and_credits_beats_do_not_wait_for_a_free_frame_on_their_own_map() {
+        let src = include_str!("story_smoke_league.rs").replace("\r\n", "\n");
+        let beat = |name: &str| src.lines().find(|l| l.contains(&format!("name: \"{name}\""))).unwrap_or_else(|| panic!("no beat {name}")).to_string();
+        let hall = beat("The Hall of Fame");
+        assert!(hall.contains("flag_get(0x82c)") && !hall.contains("game.map =="), "the Hall's beat is the game-clear flag: {hall}");
+        let credits = beat("The credits at the Plateau's door");
+        assert!(credits.contains("said(w, \"thank you for playing\")") && !credits.contains("game.map =="), "the credits' beat is the roll's last line: {credits}");
+    }
+}
