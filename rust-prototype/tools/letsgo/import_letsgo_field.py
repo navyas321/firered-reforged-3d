@@ -3169,7 +3169,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
-                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card of the thing keeps its height over the thing's lowest ground
+                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card of the thing keeps its height over the thing's lowest vertex (area_rules `low`): the lowest card is set on the ground
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))

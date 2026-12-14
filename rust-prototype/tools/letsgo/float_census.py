@@ -14,9 +14,10 @@ scene and tilts the grid by the same ramp about the same centre (models.rs scene
 
 A card grove (a mesh node of tree cards with no trunk: nothing in the file says which cards are one tree, so each card is not a tree) is ONE standing
 piece per node, its foot the node's lowest vertex, on every map: the importer keeps each card's height over the ground (scenery_kinds.standing_seats),
-so the grove is judged as authored, as a whole, by the ground the scene draws (above_ground; the height grid where it draws none). The report names
-every such node as "card grove, judged as one piece" and gives the gap of one whose lowest vertex Let's Go authored above the scene's ground: that is not a
-seat fault and is not counted as off the ground.
+so the grove is read as authored, as a whole, against the ground the scene draws (above_ground; the height grid where it draws none). The report names
+every such node as "card grove, judged as one piece" and gives the gap of one whose lowest vertex Let's Go authored above the scene's ground. A grove is
+LISTED, never counted as off the ground (it cannot fail the census): its height over the ground is the importer's rule, kept by standing_seats and
+checked by test_card_groves.py against the model, not here.
 
 usage: python float_census.py <assets dir>     (the folder that holds letsgo/scenery.json)
 Prints one line per piece off the ground: map, cell, kind, node, gap (tiles). Exit 1 when any piece is off the ground. `on_the_grid`,
