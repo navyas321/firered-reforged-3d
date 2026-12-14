@@ -87,7 +87,7 @@ The areas that are not done can still be walked: every place in the table is rea
 2. Open it. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. (The file isn't signed with a paid certificate, which is why Windows asks.)
 3. Click **Next**, keep the suggested folder (or choose another one), and click **Next** again.
 4. On **Your game files**, click **Browse…** next to each game you own. All of them are optional; see [Your game files](#your-game-files) below.
-5. Click **Install**. It takes about a minute. If you added Let's Go, Setup unpacks it and builds its models, which can take a quarter of an hour or more.
+5. Click **Install**. It takes about a minute. If you added Let's Go, Setup unpacks it and builds its models, which can take an hour or more.
 6. Click **Play now**. Next time, start the game from the Start menu or the desktop shortcut.
 
 - **Add or change game files later:** open **FireRed Reforged 3D Setup** from the Start menu.

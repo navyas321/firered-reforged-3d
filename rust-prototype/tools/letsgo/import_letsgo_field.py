@@ -1431,6 +1431,7 @@ class Models:
             m = dict(m, meshes=[dict(mesh, _pos=moved[i]) if i in moved else mesh for i, mesh in enumerate(m['meshes'])])
             gf2glb._FITTED[rec['tmp']] = m
             rec['lane'] = fit_info
+        gf2glb.prefetch_owners(m)      # its forest meshes searched by the helpers while this record is used (gf2glb.tree_ids asks for them)
         placed = world_fit.Placed(m, rec['root'], gf2glb.decode_positions)     # one copy of the placed vertices for wparts and aparts
         rec.update(m=m, placed=placed, wparts=world_fit.parts(m, rec['root'], gf2glb.decode_vertices, placed))
         return mdl
@@ -3000,6 +3001,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rows_by_model.update({n: v[0] for n, v in near.items()})      # a neighbour's thing is drawn from its model at the root its file names
     rows_by_model.update({r['model']: r for r in rows})     # CE-8: a model that draws two maps (town004_00: Cerulean, Route 24) has this map's root here
     made_things = {}
+    # Each placement's seat (standing_glb.seat_fill: the file to place and its height), worked out once: the second pass after fills are dropped
+    # (fills_on_ways) seats the same thing on the same cell on the same ground, so it reads the first pass's answer (and its file) again.
+    seated = {}
 
     def place_fills(skip_cells):
         placed_at, sources = {}, []
@@ -3029,8 +3033,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             k = f.get('scale', 1.0)
             # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
-            path, y = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
-                                             os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+            at = (made_things[key], float(x), float(z), k)
+            if at not in seated:
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
+                                                    os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+            path, y = seated[at]
             if path == made_things[key]:
                 placed_at[key].append((float(x), y, float(z), k))
             else:
@@ -3787,6 +3794,11 @@ def main(romfs, out, work, only=None, log=print):
         # they were; then the new maps are made here and added to the same scenery.json.
         import subprocess
         os.environ['FR3D_LETSGO_WORK'] = work        # one work folder: area02's pictures are exported once for both importers
+        # One folder for the crown owners of every forest mesh the import reads (gf2glb.kept_owners): every map's process reads and adds to it.
+        os.environ.setdefault('FR3D_CROWN_OWNERS', os.path.join(work, 'crown-owners'))
+        # And helpers that search a model's meshes while the map's process goes on converting (gf2glb.prefetch_owners): a quarter of the cores,
+        # at most four, for each map's process (two or three maps run at once, each held back by memory, not by cores).
+        os.environ.setdefault('FR3D_CROWN_WORKERS', str(max(1, min(4, (os.cpu_count() or 4) // 4))))
         # Setup shows a player the import moving and counts each "field: <area> (n of N)" line as progress (a long run
         # is never taken for a stuck one): one line as each area begins, N the areas made here.
         # SV-A: the Sevii maps made by rule (no row, none released) come last, in parts of their own: a whole run makes them too.

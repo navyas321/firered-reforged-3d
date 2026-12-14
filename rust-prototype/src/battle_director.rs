@@ -5628,7 +5628,7 @@ added to the POKéDEX.".into(), false), Beat::Flow(FlowStage::Dex), Beat::Flow(F
     /// Key Stone in the bag), and the battle after it. `shiny`: its trainer id and personality make it shiny.
     fn mega_turn(stone: &str, shiny: bool) -> (firered_native_prototype::battle::Battle, Vec<ShowEvent>) {
         use firered_native_prototype::battle::{Battle, Mon};
-        firered_native_prototype::engine::set_modern(true);
+        crate::battle_screen::engine_set_modern(true);
         let d = firered_native_prototype::battle::Data::source();
         let all = firered_native_prototype::engine::active().expect("the battle data");
         let make = |kind: &str, held: Option<&str>| {

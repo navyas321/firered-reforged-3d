@@ -1249,7 +1249,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         std::fs::write(switch.join("title.keys"), keys).map_err(|e| e.to_string())?;
 
         cx.mark("Let's Go: unpacking begins");
-        cx.activity("Unpacking Let's Go (with its models, a quarter of an hour or more)", Some(0.0));
+        cx.activity("Unpacking Let's Go (with its models, an hour or more)", Some(0.0));
         // The unpacked game is about the size of the program files copied out of the NSPs, so
         // progress is the data written so far against that (held just below 100% until done).
         let expected = lg.game.program.size.max(1);

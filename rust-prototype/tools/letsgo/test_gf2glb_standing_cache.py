@@ -59,3 +59,139 @@ def test_every_cache_is_empty_after_reset_process_state():
     imp.reset_process_state(models, {}, 'viridian', '.', stopped=True)
     for name in ('_FILES', '_MODELS', '_DECODED', '_COMPS', '_CANOPY', '_OWNERS', '_WHOLE'):
         assert not getattr(gf2glb, name), name + ' is empty after a map'
+
+
+def test_a_battle_arena_is_converted_without_asking_for_crown_owners():
+    """0.20.1's Setup stopped at the battle arenas: `convert` asked tree_crowns for the owners of every mesh of every file it made, and an arena's
+    trees are not a field's batched forest (TreeCrownUnmatched, btl_N_grass mesh 18). No fill and no census reads an arena, so its importer says
+    `crowns=False`, and `convert` asks only when `crowns` is set (its default, for the field's files)."""
+    import ast
+    import inspect
+    assert inspect.signature(gf2glb.convert).parameters['crowns'].default is True
+    src = open(os.path.join(HERE, 'import_letsgo_battle.py'), encoding='utf-8').read()
+    calls = [c for c in ast.walk(ast.parse(src)) if isinstance(c, ast.Call) and getattr(c.func, 'attr', None) == 'convert']
+    assert calls and all(any(k.arg == 'crowns' and getattr(k.value, 'value', None) is False for k in c.keywords) for c in calls)
+    body = inspect.getsource(gf2glb.convert)
+    assert 'if crowns else {}' in body, 'the owners written into the file are asked for only when `crowns` is set'
+
+
+def test_the_crown_owners_of_a_mesh_are_searched_once_and_kept(tmp_path, monkeypatch):
+    """A field import reads the same forest meshes for map after map: the owners of a mesh are kept in one folder for every process of the import
+    (FR3D_CROWN_OWNERS) under a name made of everything the search reads, and read back the same, in the same order; another vertex place is
+    another name; without the folder nothing is kept."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    assert searched
+    monkeypatch.delenv('FR3D_CROWN_OWNERS', raising=False)
+    assert gf2glb.kept_owners(slim, cols, 'w') == searched and not list(tmp_path.iterdir())
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    first = gf2glb.kept_owners(slim, cols, 'w')
+    files = list((tmp_path / 'kept').iterdir())
+    assert first == searched and list(first.items()) == list(searched.items()) and len(files) == 1
+    assert files[0].name == gf2glb.owners_name(slim, cols) + '.json'
+    # the second time nothing is searched: the search itself is taken away and the owners still come, in the same order
+    monkeypatch.setattr(tree_crowns, 'owners', lambda *a, **k: (_ for _ in ()).throw(AssertionError('searched again')))
+    again = gf2glb.kept_owners(slim, cols, 'w')
+    assert again == searched and list(again.items()) == list(searched.items())
+    # another place of one vertex is another mesh: another name, searched for itself
+    moved = dict(cols)
+    moved[0] = [tuple(c) for c in cols[0]]
+    moved[0][0] = (moved[0][0][0] + 0.25,) + tuple(moved[0][0][1:])
+    assert gf2glb.owners_name(slim, moved) != gf2glb.owners_name(slim, cols)
+    # a file cut short by a process that died is not read: the search runs (and here says so)
+    files[0].write_text('[[1, 2', encoding='ascii')
+    try:
+        gf2glb.kept_owners(slim, cols, 'w')
+        raise SystemExit('a damaged file was read')
+    except AssertionError as e:
+        assert 'searched again' in str(e)
+
+
+def test_the_kept_owners_name_reads_the_kinds_table_and_a_naming_failure_only_searches(tmp_path, monkeypatch):
+    """The search reads the kinds table (scenery_kinds.TABLE) through scenery_kinds: a changed table is another name. A mesh whose name cannot
+    be made is searched as without the folder, never stops the import."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    first = gf2glb.owners_name(slim, cols)
+    table = tmp_path / 'letsgo_kinds.json'
+    table.write_bytes(open(scenery_kinds.TABLE, 'rb').read() + b'\n')
+    monkeypatch.setattr(scenery_kinds, 'TABLE', str(table))
+    assert gf2glb.owners_name(slim, cols) != first
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    monkeypatch.setattr(gf2glb, 'owners_name', lambda *a: (_ for _ in ()).throw(ValueError('ragged')))
+    assert gf2glb.kept_owners(slim, cols, 'w') == tree_crowns.owners(slim, cols, 'w')
+    assert not (tmp_path / 'kept').exists()
+
+
+class _Now:
+    """A pool that does each search at once, in this process (the helpers' own processes are spawned only in a real import)."""
+    def __init__(self, fail=False):
+        self.fail, self.given = fail, []
+
+    def submit(self, fn, *args):
+        import concurrent.futures
+        self.given.append(args)
+        f = concurrent.futures.Future()
+        if self.fail:
+            f.set_exception(RuntimeError('a helper died'))
+        else:
+            f.set_result(fn(*args))
+        return f
+
+
+def test_a_helpers_search_is_kept_under_the_name_and_order_the_import_itself_keeps(tmp_path, monkeypatch):
+    """prefetch_owners: a helper searches a model's mesh as soon as the model is read and keeps the owners; the import, when it asks, reads the
+    same owners in the same order without searching; a mesh with no standing triangles is never given to a helper."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    bare = dict(polys=[dict(material=0, faces=[0, 1, 2])])
+    m = dict(m, meshes=[mesh, dict(bare)])
+    m['materials'] = m['materials'] + [dict(name='ground01', shader='FieldGroundShader')]
+    m['meshes'][1]['polys'][0]['material'] = len(m['materials']) - 1
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    monkeypatch.setattr(gf2glb, 'decode_vertices', lambda me: (len(cols[0]), cols))      # the helper decodes the mesh itself
+    pool = _Now()
+    monkeypatch.setattr(gf2glb, '_prefetch_pool', lambda: pool)
+    gf2glb.prefetch_owners(m)
+    assert len(pool.given) == 1, 'only the mesh with trees is searched'
+    files = list((tmp_path / 'kept').iterdir())
+    assert [f.name for f in files] == [gf2glb.owners_name(slim, cols) + '.json']
+    monkeypatch.setattr(tree_crowns, 'owners', lambda *a, **k: (_ for _ in ()).throw(AssertionError('searched again')))
+    got = gf2glb.crown_owners(m, mesh, 'w')
+    assert got == searched and list(got.items()) == list(searched.items())
+    assert not gf2glb._PENDING
+
+
+def test_a_helper_that_fails_leaves_the_search_to_the_import(tmp_path, monkeypatch):
+    """A helper whose search did not end (it died, or the search stops on the mesh) keeps nothing: the import searches the mesh when it asks,
+    as without helpers, and a search that stops still stops the import there."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    searched = tree_crowns.owners(slim, cols, 'w')
+    m = dict(m, meshes=[mesh])
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    pool = _Now(fail=True)
+    monkeypatch.setattr(gf2glb, '_prefetch_pool', lambda: pool)
+    gf2glb.prefetch_owners(m)
+    assert len(pool.given) == 1 and id(mesh) in gf2glb._PENDING
+    got = gf2glb.crown_owners(m, mesh, 'w')
+    assert got == searched and list(got.items()) == list(searched.items())
+    # the helper side itself never raises: a mesh it cannot read is only not kept
+    assert gf2glb._search_and_keep(m['materials'], dict(polys=[dict(material=0, faces=[0, 1, 2])]), str(tmp_path / 'kept2')) is False
+    assert not (tmp_path / 'kept2').exists()
+
+
+def test_no_helpers_without_the_folder_or_the_count(monkeypatch):
+    """Without FR3D_CROWN_WORKERS (or with 0), or without the kept folder, no pool is made: every mesh is searched in the import's own process."""
+    gf2glb.stop_prefetch()
+    monkeypatch.delenv('FR3D_CROWN_WORKERS', raising=False)
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', 'kept')
+    assert gf2glb._prefetch_pool() is None
+    gf2glb.stop_prefetch()
+    monkeypatch.setenv('FR3D_CROWN_WORKERS', '4')
+    monkeypatch.delenv('FR3D_CROWN_OWNERS', raising=False)
+    assert gf2glb._prefetch_pool() is None
+    gf2glb.stop_prefetch()
+    assert not gf2glb._POOL
