@@ -1283,7 +1283,13 @@ town_map=dict(pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
-(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')
+# BUG-4ad0d9d7: FireRed never keeps a cell's behaviour: every read takes it from the metatile now on the cell (fieldmap.c 385-399,
+# GetAttributeByMetatileIdAndMapLayout 432-450: a number below 640 is the primary tileset's, the rest the secondary's). So a script's
+# setmetatile gives the cell the new metatile's behaviour, terrain and encounter type (the Rocket Warehouse's door opens to 0x2AF, MB_WARP_DOOR).
+# Each tileset a map draws with, by its folder: every word of its metatile_attributes.bin, for the game's Map::set_metatile.
+metatile_attributes={f:list(struct.unpack(f'<{len(d)//4}I',d)) for f in sorted({t for m in maps for t in m['tilesets']})
+                     for d in [read('data/tilesets/'+f+'/metatile_attributes.bin')]}
+(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map,metatile_attributes=metatile_attributes),ensure_ascii=False,indent=2),encoding='utf-8')
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))
         for m in maps}
