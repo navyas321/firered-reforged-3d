@@ -269,21 +269,44 @@ pub struct FastPlan {
     bag: Vec<(String, u16)>,
     text_speed: u8,
     battle_scenes: u8,
+    /// The HMs the leg that starts from the made state gets in its own play (its `makes` items): a seed's `for_leg`, or after a skipped leg
+    /// the legs that start where it ends. Each has a member able to learn it, its move not taught: the leg teaches it itself (K06's "CUT
+    /// taught", by the keys, to the first card the party screen marks ABLE).
+    coming: Vec<String>,
 }
 
-fn fast_plan(spec: &str) -> Result<FastPlan, String> {
-    let (file, _) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
+fn fast_plan(spec: &str, has_state_in: bool) -> Result<FastPlan, String> {
+    let (file, id) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
     let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
     let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
     let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
     let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }).collect();
+    // The legs that start from the made state (route_recipe's two forms): with a state in, the legs whose start is the leg made; without, the
+    // seed's own leg.
+    let for_leg = if has_state_in {
+        None
+    } else {
+        Some(route.seeds.iter().find(|s| s.id == id).ok_or_else(|| format!("{file} has no seed {id}"))?.for_leg.as_str())
+    };
+    let coming = route
+        .legs
+        .iter()
+        .filter(|l| match for_leg {
+            Some(leg) => l.id == leg,
+            None => l.start == id,
+        })
+        .flat_map(|l| l.makes.items.iter())
+        .filter(|row| row.item.starts_with("ITEM_HM"))
+        .map(|row| row.item.clone())
+        .collect();
     Ok(FastPlan {
         lead: Give { species: fast.lead.clone(), level: fast.level, teach: fast.teach.clone(), friendship: None },
         members,
         bag: fast.bag.clone(),
         text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
         battle_scenes: word(&BATTLE_SCENES, "BATTLE SCENES", &fast.battle_scenes)?,
+        coming,
     })
 }
 
@@ -544,18 +567,23 @@ impl Maker<'_> {
     /// far (the lead first on a tie), else the first species of the route's `members` that can, joining the party. A move no species of the lead and
     /// the members can learn, or a seventh party member, stops the maker by name. The bag's extras (MAX REPEL) by the bag's own add; the two options
     /// as the options menu writes them. A move the lead is taught (the route's `teach`) is taught first and counts as one of its field moves, so the
-    /// four slots never lose the lead's own damaging moves to the HMs.
+    /// four slots never lose the lead's own damaging moves to the HMs. An HM the next leg gets in its own play (`coming`) is chosen for the same
+    /// way and keeps the carrier's slot, but its move is not taught: the leg teaches it. On 5ed8c182a7 (12-14, BUG-d20ed2b5) K06's fast seed was
+    /// MEWTWO alone (the bag has no HM before the captain gives HM01), and MEWTWO cannot learn CUT (tmhm_learnsets.h sMewtwoTMHMLearnset has no
+    /// HM01): at "CUT taught" no party card was marked ABLE and the leg stood in Vermilion until the watcher gave up.
     fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
         let gives = {
             let data = &self.session.data;
             let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
             let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: plan.lead.teach.clone(), friendship: None }, plan.lead.teach.len())];
+            let coming = plan.coming.iter().map(|name| data.ids.get(name).copied().ok_or_else(|| format!("{name} is no item of the game"))).collect::<Result<Vec<_>, _>>()?;
             let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
             while let Some(mv) = data.tm_hm_move(item) {
                 let held = self.session.state.bag.has(data, item, 1);
+                let gets = !held && coming.contains(&item);
                 let machine = usize::from(item - first_machine);
                 item += 1;
-                if !held {
+                if !held && !gets {
                     continue;
                 }
                 let move_name = data.ids.iter().filter(|(name, id)| **id == mv && name.starts_with("MOVE_")).map(|(name, _)| name.clone()).min().ok_or_else(|| format!("move {mv} has no name"))?;
@@ -588,9 +616,13 @@ impl Maker<'_> {
                         party.len() - 1
                     }
                 };
-                party[at].0.teach.push(move_name.clone());
                 party[at].1 += 1;
-                self.changes.push(format!("{} carries {move_name}", party[at].0.species));
+                if gets {
+                    self.changes.push(format!("{} can learn {move_name}, the HM the next leg gets", party[at].0.species));
+                } else {
+                    party[at].0.teach.push(move_name.clone());
+                    self.changes.push(format!("{} carries {move_name}", party[at].0.species));
+                }
             }
             party.into_iter().map(|(g, _)| g).collect::<Vec<_>>()
         };
@@ -649,7 +681,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     check_out(from, out)?;
     let recipe = route_recipe(recipe_spec, from != "new", world)?;
     let fast = match team {
-        Some("fast") => Some(fast_plan(recipe_spec)?),
+        Some("fast") => Some(fast_plan(recipe_spec, from != "new")?),
         Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
         None => None,
     };
@@ -975,6 +1007,51 @@ mod tests {
             let damaging: u32 = lead.moves.iter().zip(lead.pp).filter(|(id, _)| power(**id) > 0).map(|(_, pp)| u32::from(pp)).sum();
             assert!(damaging >= 35, "{seed}: the lead's damaging moves hold {damaging} PP, PSYCHIC's 10 and CONFUSION's 25 at least");
         }
+    }
+
+    /// The HM the next leg gets in its own play has a member able to learn it, its move not taught (the leg teaches it). K06's seed (the bag has no
+    /// HM yet; the captain gives HM01 in the leg, its `makes`) and the state after a skipped K05 (K06 starts from it) are MEWTWO and VENUSAUR,
+    /// VENUSAUR not knowing CUT (BUG-d20ed2b5: MEWTWO alone, no card ABLE at "CUT taught"); K12's seed (HM03 and HM04 in its leg) can learn SURF
+    /// and STRENGTH and knows neither.
+    #[test]
+    fn the_hm_the_next_leg_gets_has_an_able_member_that_does_not_know_it_yet() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-coming");
+        let open = |out: &Path| {
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out.to_path_buf(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            session
+        };
+        let able = |s: &Session, hm: &str, mv: &str| {
+            let data = &s.data;
+            let machine = usize::from(data.ids[hm] - data.ids["ITEM_TM01"]);
+            assert!(!s.state.bag.has(data, data.ids[hm], 1), "the bag has no {hm} yet");
+            assert!(s.state.party.iter().any(|m| data.can_learn_tmhm(m.species, machine)), "a member can learn {mv} from {hm}");
+            assert!(!s.state.party.iter().any(|m| m.moves.contains(&data.ids[mv])), "no member knows {mv} yet: the leg teaches it");
+        };
+        let team = |s: &Session| s.state.party.iter().map(|m| s.data.species_id_name(m.species)).collect::<Vec<_>>();
+
+        let k06 = dir.join("K06.json");
+        make("new", &route_spec("K06"), &k06, None, None, Some("fast"), &world, &intro).unwrap();
+        let k06 = open(&k06);
+        assert_eq!(team(&k06), ["MEWTWO", "VENUSAUR"]);
+        able(&k06, "ITEM_HM01", "MOVE_CUT");
+
+        let k05 = dir.join("K05.json");
+        make("new", &route_spec("K05"), &k05, None, None, Some("fast"), &world, &intro).unwrap();
+        assert_eq!(team(&open(&k05)), ["MEWTWO"], "K05 gets no HM: the lead alone");
+        let after = dir.join("after-K05.json");
+        make(k05.to_str().unwrap(), &route_spec("K05"), &after, Some("K05"), None, Some("fast"), &world, &intro).unwrap();
+        let after = open(&after);
+        assert_eq!(team(&after), ["MEWTWO", "VENUSAUR"], "K06 starts from the state after K05");
+        able(&after, "ITEM_HM01", "MOVE_CUT");
+
+        let k12 = dir.join("K12.json");
+        make("new", &route_spec("K12"), &k12, None, None, Some("fast"), &world, &intro).unwrap();
+        let k12 = open(&k12);
+        able(&k12, "ITEM_HM03", "MOVE_SURF");
+        able(&k12, "ITEM_HM04", "MOVE_STRENGTH");
     }
 
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
