@@ -793,6 +793,16 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
     field.actors.actors.iter().filter(|a| a.present && a.object.script.ends_with(script)).map(|a| a.at).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs())
 }
 
+/// What the walk talks to when no way leads on: one thing a frame, as a player walks to one thing at a time. A Cut tree standing on this
+/// map comes first (`tree`), then the first item ball that shuts the way (`balls`, route::blocking_items, which reaches into other
+/// maps); once the tree is cut it no longer stands and the ball's turn comes. Both walked to in one frame press two arrows and the player
+/// stands still: K09 on 0.20.2 (BUG-8967bb0f) left the GAME CORNER into Celadon City, found the gym shut by the Cut trees
+/// (CeladonCity/map.json: CUT_TREE at (52, 22) and (40, 35), the gym's door at (11, 30)), walked east to the tree and north to Hideout
+/// B2F's TM12 ball in the same frames, and stood at (34, 22) until the watcher's 7200 frames ran out.
+fn way_opener(map: &str, tree: bool, balls: &[(String, String)]) -> Option<(String, String)> {
+    if tree { Some((map.to_string(), "CutTree".to_string())) } else { balls.first().cloned() }
+}
+
 /// The way a player faces to read a sign FireRed gives a side for ("north": facing north, from the cell below it).
 fn side(name: &str) -> Option<Cell> {
     match name {
@@ -1541,18 +1551,16 @@ pub(super) fn drive(
                     sm.note(format!("on this map alone {} cells are reached, x {:?}..{:?}, y {:?}..{:?}", seen.len(), xs.iter().min(), xs.iter().max(), ys.iter().min(), ys.iter().max()));
                     sm.note(format!("no way from {} {:?} (elevation {}) to {map}; the steps from here: {}", at.map, at.cell, at.elevation, dirs.join(", ")));
                 }
+                // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
                 // An item ball in a corridor shuts the way until it is taken: a player takes it (FireRed's Hideout B2F has them in its halls).
-                if let Some(ball) = firered_native_prototype::route::blocking_items(&s.world, &at).first() {
-                    let (here, script) = ball.clone();
-                    if sm.act_t % 600 == 1 {
+                // One of them a frame (way_opener): both walked to at once press two arrows and the player stands still.
+                let tree = person_now(&field, &at.map, "CutTree", at.cell).is_some();
+                let balls = if tree { Vec::new() } else { firered_native_prototype::route::blocking_items(&s.world, &at) };
+                if let Some((here, script)) = way_opener(&at.map, tree, &balls) {
+                    if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
                     talk(sm, &s, &at, &here, &script, &mut keys, &p);
-                }
-                // A Cut tree grows back at every map load (its hide flag is a temporary one): when it shuts the way, a player cuts it again.
-                if person_now(&field, &at.map, "CutTree", at.cell).is_some() {
-                    let here = at.map.clone();
-                    talk(sm, &s, &at, &here, "CutTree", &mut keys, &p);
                 }
             }
         },
@@ -2685,6 +2693,15 @@ mod tests {
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
     /// (the Route 22 rival's top, 9, which the Lv10 that had lost already met: it fought him again at Lv10). A cut in a beat with no training of
     /// its own trains first where the chain last trained; no value gives no training; a word that is no level ends the run.
+    /// A shut way is opened one thing at a time (way_opener): the Cut tree on the map the player stands on first, the ball after it is cut.
+    #[test]
+    fn a_shut_way_is_opened_one_thing_at_a_time() {
+        let balls = vec![("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTM12".to_string())];
+        assert_eq!(way_opener("celadon", true, &balls), Some(("celadon".to_string(), "CutTree".to_string())), "the tree, not both");
+        assert_eq!(way_opener("celadon", false, &balls), Some(balls[0].clone()), "the ball once the tree is cut");
+        assert_eq!(way_opener("celadon", false, &[]), None, "nothing to open");
+    }
+
     #[test]
     fn a_resumed_run_plays_on_training_to_the_level_its_cut_run_trained_to() {
         let all = chain();
