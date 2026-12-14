@@ -528,8 +528,10 @@ class Rules(unittest.TestCase):
             self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
         m = self.R.Model(romfs, "s001r01/s001r0101_00")
         names = [b["name"] for b in m.m["bones"]]
-        glass = next(i for i, n in enumerate(names) if n.endswith("table01_glass_1"))
-        base = next(i for i, n in enumerate(names) if n.endswith("table01_base_1"))
+        glass = [i for i, n in enumerate(names) if n.endswith("table01_glass_1")]
+        base = [i for i, n in enumerate(names) if n.endswith("table01_base_1")]
+        self.assertEqual((len(glass), len(base)), (1, 1), "the Office model has one table01_glass_1 and one table01_base_1 part")
+        glass, base = glass[0], base[0]
         self.assertEqual(self.R.support(m, glass, m.extent([glass])), base, "the Office's own glass top: the table's base, not a plant")
 
     def test_building_of(self):
