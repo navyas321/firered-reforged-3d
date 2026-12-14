@@ -104,6 +104,16 @@ def test_an_accessor_it_cannot_read_whole_is_refused_by_name():
             glb_merge.accessor_values(bad, b, pos)
 
 
+def test_a_points_scale_is_one_number_or_one_per_axis():
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, 'thing.glb'), os.path.join(d, 'fills.glb')
+        _source(src)
+        glb_merge.merge([(src, [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 2.0), (2.0, 0.0, 0.0, (1.05, 1.0, 1.0)), (3.0, 0.0, 0.0, (1.0, 1.0, 1.0))])], dst)
+        j, _ = glb_merge.read(dst)
+        fills = [n for n in j['nodes'] if n.get('name') == 'fill']
+        assert [n.get('scale') for n in fills] == [None, [2.0, 2.0, 2.0], [1.05, 1.0, 1.0], None]
+
+
 def test_merge_names_the_node_each_point_stands_in():
     with tempfile.TemporaryDirectory() as d:
         a, b, dst = os.path.join(d, 'a.glb'), os.path.join(d, 'b.glb'), os.path.join(d, 'out.glb')
