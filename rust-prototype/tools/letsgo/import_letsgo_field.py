@@ -1179,7 +1179,7 @@ def reset_map_state():
     _BUILDINGS.clear()
 
 
-def reset_process_state(models, made, mid, out):
+def reset_process_state(models, made, mid, out, stopped=False):
     """What a process keeps after one map is made, put back to what a run of the NEXT map alone would start with (D-951):
     the model records, the area caches, the doors and buildings, the fitted models, the decoded files, and
     the finished map's height data read again from the file it was written to (a lone run reads those files, never the object this process made).
@@ -1193,9 +1193,12 @@ def reset_process_state(models, made, mid, out):
     gf2glb._FITTED.clear()
     for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
         cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
-    # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
-    with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
-        made[mid] = json.load(f)
+    if stopped:
+        made.pop(mid, None)      # FR3D_FIELD_COLLECT=1: the map stopped before it wrote its height file; nothing of it is kept for the maps after it
+    else:
+        # import_map writes the height file before it returns: a missing file is a fault and stops here by its name
+        with open(os.path.join(out, mid + '_height.json'), encoding='utf-8') as f:
+            made[mid] = json.load(f)
     gc.collect()      # a map's big lists hold reference cycles: freed with the dropped models
 
 
@@ -4024,7 +4027,7 @@ def main(romfs, out, work, only=None, log=print):
         # R1: levelled to the maps before it in the table, never to one after it, whatever this run makes.
         ok, entry = field_parts.attempt(mid, lambda: import_map(mid, rows, maps, models, out, made, log, later_in_table(mid, order)))
         # Nothing this map held is left for the next one: a lone run of the next map starts with none of it (reset_process_state).
-        reset_process_state(models, made, mid, out)
+        reset_process_state(models, made, mid, out, stopped=not ok)
         if not ok:
             stopped.append(mid)      # FR3D_FIELD_COLLECT=1: said as "STOP <map>: ..."; the next map goes on
             continue
@@ -4047,7 +4050,7 @@ def main(romfs, out, work, only=None, log=print):
     for k, mid in enumerate(isles):
         if want is None or mid in want:
             ok, entry = field_parts.attempt(mid, lambda: import_map(mid, [], maps, models, out, made, log, set(isles[k + 1:]), donor=stand_in.donor(maps[mid])))
-            reset_process_state(models, made, mid, out)
+            reset_process_state(models, made, mid, out, stopped=not ok)
             if not ok:
                 stopped.append(mid)
                 continue

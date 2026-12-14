@@ -44,13 +44,13 @@ def attempt(mid, make, say=lambda line: print(line, flush=True)):
     except (SystemExit, Exception) as stop:
         if not collecting():
             raise
-        say(f'STOP {mid}: {stop}')
+        say(f'STOP {mid}: {type(stop).__name__}: {stop}')
         return False, None
 
 
 def note(line):
-    """The parent takes a STOP line a part said into its list."""
-    if STOP_LINE.match(line):
+    """The parent takes a STOP line a part said into its list (only while collecting: without the switch no line is a stop)."""
+    if collecting() and STOP_LINE.match(line):
         STOPS.append(line)
 
 

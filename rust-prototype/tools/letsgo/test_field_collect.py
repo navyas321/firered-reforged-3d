@@ -10,6 +10,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import field_parts as p  # noqa: E402
+import import_letsgo_field as f  # noqa: E402
 
 
 class Switch:
@@ -58,7 +59,7 @@ def test_with_the_switch_a_stop_is_said_as_one_line_and_the_run_goes_on():
         said = []
         assert p.attempt('route1', stops(SystemExit('field: a map stops')), said.append) == (False, None)
         assert p.attempt('route2', stops(ValueError('a named error')), said.append) == (False, None)
-        assert said == ['STOP route1: field: a map stops', 'STOP route2: a named error']
+        assert said == ['STOP route1: SystemExit: field: a map stops', 'STOP route2: ValueError: a named error']
         assert p.attempt('route3', lambda: 'made', said.append) == (True, 'made') and len(said) == 2
     with Switch('0'):
         try:
@@ -99,7 +100,22 @@ def test_a_part_run_collects_its_stop_lines_and_a_failed_part_still_stops_the_ru
             raise AssertionError('a part that exits 1 must stop the run')
     with Switch(None):
         p.run_part([sys.executable, '-c', say % 0], dict(os.environ))
+        p.note('STOP a: boom')
         assert p.STOPS == []      # without the switch the lines are not collected (the run would have stopped in the part itself)
+
+
+def test_a_stopped_map_is_reset_without_reading_a_height_file_it_never_wrote():
+    class Models:
+        cache = {}
+    made = {'route1': {'old': 1}, 'route2': {'kept': 1}}
+    f.reset_process_state(Models(), made, 'route1', os.path.join(HERE, 'no-such-folder'), stopped=True)
+    assert 'route1' not in made and made['route2'] == {'kept': 1}
+    try:
+        f.reset_process_state(Models(), made, 'route2', os.path.join(HERE, 'no-such-folder'))
+    except FileNotFoundError:
+        pass
+    else:
+        raise AssertionError('a map that did not stop must still name a missing height file as a fault')
 
 
 if __name__ == '__main__':
