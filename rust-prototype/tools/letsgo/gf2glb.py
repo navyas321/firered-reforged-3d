@@ -162,9 +162,11 @@ def _columns(mesh):
     mesh of every model of an area (an area's twelve other models, for its fills), and keeping each one's columns held 1.2 GB at a map's end
     (Viridian City, 322 meshes, 12-14) and drove the map's peak from 2.1 to 4.0 GB."""
     got = _DECODED.get(id(mesh))
-    if got is not None and got[0] is mesh:
-        return got[2]
-    return decode_vertices(mesh)[1]
+    cols = got[2] if got is not None and got[0] is mesh else decode_vertices(mesh)[1]
+    if '_pos' in mesh:      # the file's own vertex places, never a lane fit's (own_columns)
+        cols = dict(cols)
+        cols[0] = decode_column({k: v for k, v in mesh.items() if k != '_pos'}, 0)[1]
+    return cols
 
 
 def crown_owners(m, mesh, where='', cols=None):
@@ -174,6 +176,13 @@ def crown_owners(m, mesh, where='', cols=None):
         slim = whole_standing(m, mesh)[1]
         _OWNERS[id(mesh)] = (mesh, kept_owners(slim, cols if cols is not None else _columns(mesh), where) if slim else {})
     return _OWNERS[id(mesh)][1]
+
+
+def own_columns(mesh):
+    """The mesh's decoded columns with the vertex places of the FILE: a model fitted to a lane (R17, lane_fit's `_pos`) is searched for its
+    trees where Let's Go put them, not where the lane fit moved them. The fit moves vertices apart that the copies of a tree share, so the
+    search could not tell its trees apart (Route 17, road017_00 mesh 5: TreeCrownAmbiguous stopped the 0.20.2 Setup candidate)."""
+    return _columns(mesh)
 
 
 def tree_ids(m, mesh, where=''):
