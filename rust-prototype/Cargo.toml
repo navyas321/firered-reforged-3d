@@ -41,5 +41,11 @@ debug = 0
 # bevy_gltf 0.17.3 with one change (vendor/bevy_gltf/src/loader/mod.rs, "FireRed Reforged 3D"; upstream's open PR bevyengine/bevy#26589,
 # fixes bevyengine/bevy#15271): a glTF's textures load one after another in the load itself, never in an IoTaskPool::scope, whose nested
 # runs overflowed an IO thread's stack (C13, BUG-5f634f36). Goes when a bevy_gltf release carries that change.
+# wgpu-hal 26.0.6 with one change (vendor/wgpu-hal/src/vulkan, "FireRed Reforged 3D"; BUG-158b6dfa): upstream's gfx-rs/wgpu#11000
+# (fixes gfx-rs/wgpu#9029, merged 2026-12-06, in no release yet), backported. When the presentation engine holds an acquired swapchain image
+# past the frame's 1 s (the display coming on, a busy card), the wait for its fence gave VK_TIMEOUT, which the Vulkan backend mapped to
+# DeviceError::Unexpected, and wgpu-core lost the device ("Unexpected error variant (driver implementation is at fault)"). Now the image is
+# kept for the next acquire and the frame is a timeout, which surface_guard skips. Goes when a Bevy release brings a wgpu-hal with #11000.
 [patch.crates-io]
 bevy_gltf = { path = "vendor/bevy_gltf" }
+wgpu-hal = { path = "vendor/wgpu-hal" }
