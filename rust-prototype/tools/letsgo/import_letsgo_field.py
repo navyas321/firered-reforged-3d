@@ -1013,6 +1013,22 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
+def area_sea_lift(offset, laid=False):
+    """SF-9e (BUG-588436be): how far (tiles) an area's water file (SF-9: `sea_*`, `river_*` of the model's area folder) moves with the model it
+    is the water of, given how far the map moved that model's bridges (CE-3: the map's offset, S-1 / WR-7's level to its neighbours). The
+    sea, a file of its own, stayed at Let's Go's level while its model went down: Route 13's road013_00 went down 2.15, and its sea lay 1.15
+    over its shores and over its own bridge, the walkway one walks at the seam with Route 12 (RED seen through the water, his cap above it);
+    Cinnabar's (2.69) and Route 20's (2.19) the same. Down, the sea goes down with it. Up, it stays where it was, under the model's ground
+    (raised with the model it would lie on the model's own water). A laid sea (SV-8: stand_in.SEAS, a Sevii stand-in's) keeps its own level."""
+    return 0.0 if laid else min(0.0, offset)
+
+
+def sea_cells(cells, model_wet, down):
+    """SF-9e: the cells an area's water file is cut to (`water_cut`): `cells`, and where the sea went down with its model (`down`, area_sea_lift)
+    not the cells the model's own water covers: that water went down with the model too, and two waters at one level flicker."""
+    return set(cells) - set(model_wet) if down else set(cells)
+
+
 def water_on_tiles(tri, wet):
     """SF-9 as water_on judges it, for a triangle given by its three corners (x, z) in tiles."""
     mx, mz = sum(p[0] for p in tri) / 3, sum(p[1] for p in tri) / 3
@@ -3104,9 +3120,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 drop = lambda n, c, tx=tx, tz=tz: scenery_kinds.kind(n) != 'water' or not (
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
+                # SF-9e (BUG-588436be): the sea goes down with its model, as the model's bridges do (CE-3); a laid sea keeps its own level (SV-8)
+                down = area_sea_lift(bridge_o if firered else md.get('offset', 0.0) + map_offset, laid=bool(stand) or 'sea_root' in md)
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
-                cut = water_cut(tx, tz, set(W_cells) | set(under_bridge) | wet_land_cells(fm), (w, h))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut)
+                cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
