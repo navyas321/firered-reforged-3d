@@ -1,5 +1,7 @@
 # Proves tools/run-slow-tests.ps1 puts a failing test's whole cargo output in the log, so a rustc error block is never cut off (#705: three
 # E0597 were lost past the last 25 lines), and prints one compile failure in full only once. No compiler: a stand-in cargo plays the runs.
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-slow-tests-test-" + $PID)
 $wrong = @()

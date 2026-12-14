@@ -5,6 +5,8 @@
 # exe says (tools/exe-stamp.ps1; the test makes a file that carries a stamp, as the game's exe does): a run reads
 # it before it starts, names nothing else, and writes it into the result as build_stamp. A build with
 # uncommitted changes must fail without -Quick (the quick gate's switch) and pass with it. A stand-in program plays the game, so this needs no game, GPU or ROM (CI runs it).
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $runner = Join-Path $PSScriptRoot 'run-smoke.ps1'
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-run-smoke-test-" + $PID)
@@ -353,7 +355,7 @@ Remove-Item $mine -Force
     if (-not $pfOkRight) { $wrong += '-Preflight did not say ok for a complete setup, or did not FAIL (exit 3) for a missing shader' }
     # A job script that has no -Preflight must say so and stop, never run the whole job with the switch swallowed into $args (a script without [CmdletBinding()] does that).
     # Each is run only when its text carries the guard (it is the first statement after the parameters, so nothing else starts).
-    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models')
+    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models', 'build', 'fetch-reference', 'fetch-modern', 'fetch-music-reference', 'test-playtest', 'test-run-smoke', 'test-pc-lock', 'test-run-slow-tests', 'test-tour-plan')
     $swallowed = @()
     foreach ($n in $noSwitch) {
         $f = Join-Path $PSScriptRoot ($n + '.ps1')

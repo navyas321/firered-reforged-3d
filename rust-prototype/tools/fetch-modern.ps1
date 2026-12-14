@@ -1,3 +1,5 @@
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 # BL-3039 (D-148, D-231, D-233): Modern's numbers come from Pokemon Showdown's base data (MIT) at one pinned commit,
 # an approved source; only the files the importer reads are checked out (import_modern.py's PINNED: the base data
