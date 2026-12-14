@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-deck-pieces-from-scene",
+  "areas": [
+    "ssanne_deck"
+  ],
+  "changes": "the S.S. ANNE deck's FireRed pieces (tables, crates, barrels) are cut from the deck scene's own parts, one model each, placed by FireRed's cell; the parts they came from are no longer drawn in the whole scene too",
+  "gains": "the S.S. ANNE deck's tables, crates and barrels stand where FireRed puts them",
+  "at": "0.20.0"
+}

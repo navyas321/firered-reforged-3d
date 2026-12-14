@@ -248,6 +248,101 @@ def test_several_parts_at_once_make_the_files_one_at_a_time_make():
     assert sorted(int(l.split('(')[1].split(' ')[0]) for l in numbered) == list(range(1, 8)) and all(l.endswith('of 7)') for l in numbered)
 
 
+def test_the_run_says_where_its_time_goes_and_the_files_are_the_same():
+    """Row setup-takes-68-min-areas-stage-46, step 1 (measure, cut nothing by a guess): every part says when it began and how long it ran, and the run
+    says how long a part was held for a free worker, by the memory gate, and for the parts it reads of. The lines are the log's only: the files are
+    the files of the run without them (the same as one part at a time)."""
+    import re
+    parts = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]
+    with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as many:
+        alone, _ = run_fake(parts, 1, one)
+        together, lines = run_fake(parts, 2, many)
+    assert alone == together
+    timing = [l for l in lines if l.startswith('field timing: ')]
+    began = [l for l in timing if re.match(r'field timing: part \d+ \(.*\) began at \d+ s with \d+ part\(s\) already running$', l)]
+    ran = [l for l in timing if re.match(r'field timing: part \d+ \(.*\) ran \d+ s$', l)]
+    assert len(began) == 5 and len(ran) == 5
+    assert sorted(re.match(r'field timing: part (\d+)', l).group(1) for l in began) == ['0', '1', '2', '3', '4']
+    assert [l for l in began if 'part 0 (a1 a2)' in l] and [l for l in ran if 'part 4 (e1)' in l]
+    summary = [l for l in timing if 'part(s) in' in l]
+    assert len(summary) == 1
+    nums = re.match(r'field timing: 5 part\(s\) in (\d+) s, (\d+\.\d\d) parts running on average; a part was held (\d+) s for a free worker, (\d+) s by the memory gate, (\d+) s for the parts it reads of', summary[0])
+    assert nums, summary[0]
+    assert 0.0 < float(nums.group(2)) <= 2.0, 'no more than the two workers were ever running'
+    assert [l for l in timing if l.startswith('field timing: the longest parts: ')]
+
+
+def test_the_timing_lines_count_each_moment_once_under_its_one_reason():
+    """Row setup-takes-68-min-areas-stage-46: the time pending parts waited, counted by the reason no pending part could start (none ready: the parts it
+    reads of; else every worker busy; else the memory gate), and the parts' own run times, exactly, on a clock that moves only by the scheduler's
+    0.2 s steps (the processes are stand-ins that end after a set number of looks)."""
+    import re
+
+    class Clock:
+        now = 0.0
+
+    class Proc:
+        pid = os.getpid()
+        stdout = iter(())
+
+        def __init__(self, looks):
+            self.looks = looks
+
+        def poll(self):
+            self.looks -= 1
+            return 0 if self.looks <= 0 else None
+
+        def wait(self):
+            return 0
+
+        def kill(self):
+            pass
+
+    class Gate:
+        def __init__(self, free_when_running):
+            self.free_when_running = free_when_running
+
+        def may_start(self, running, held):
+            return running <= self.free_when_running
+
+        def measure(self, peak):
+            pass
+
+    def schedule(parts, neighbours, capacity, looks, gate):
+        real = (field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate)
+        field_parts.time.monotonic = lambda: Clock.now
+        field_parts.time.sleep = lambda seconds: setattr(Clock, 'now', Clock.now + seconds)
+        field_parts.par.MemoryGate = lambda: gate
+        Clock.now = 0.0
+        lines = []
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                os.makedirs(os.path.join(root, 'out'))
+                field_parts.run_parts(parts, neighbours, os.path.join(root, 'out'), os.path.join(root, 'work'),
+                                      lambda index, part, out, work, base: Proc(looks[index]), say=lines.append, workers=capacity)
+        finally:
+            field_parts.time.monotonic, field_parts.time.sleep, field_parts.par.MemoryGate = real
+        return [l for l in lines if l.startswith('field timing: ')]
+
+    def held(lines):
+        m = re.search(r'held (\d+) s for a free worker, (\d+) s by the memory gate, (\d+) s for the parts it reads of', ' '.join(lines))
+        return tuple(int(g) for g in m.groups())
+
+    # one worker, three parts of 10 looks (2 s) each: a pending part waits for the worker 4 s (the first two runs), nothing else; one part runs at a time
+    lines = schedule([['a'], ['b'], ['c']], {}, 1, [10, 10, 10], Gate(1))
+    assert held(lines) == (4, 0, 0)
+    assert 'field timing: 3 part(s) in 6 s, 1.00 parts running on average; a part was held 4 s for a free worker, 0 s by the memory gate, 0 s for the parts it reads of (each moment counts once, under the one reason no pending part could start: none was ready = the parts it reads of; else a free worker, else the memory gate)' in lines
+    assert [l for l in lines if ' ran ' in l] == ['field timing: part 0 (a) ran 2 s', 'field timing: part 1 (b) ran 2 s', 'field timing: part 2 (c) ran 2 s']
+    # two workers, b reads of a: b waits for a, 2 s, for the part it reads of
+    lines = schedule([['a'], ['b']], {'b': {'a'}}, 2, [10, 10], Gate(5))
+    assert held(lines) == (0, 0, 2)
+    assert 'field timing: part 1 (b) began at 2 s with 0 part(s) already running' in lines
+    # two workers, two parts that read of nothing, a memory gate that lets a part start only when none runs: the second waits 2 s for the gate
+    lines = schedule([['a'], ['b']], {}, 2, [10, 15], Gate(0))
+    assert held(lines) == (0, 2, 0)
+    assert [l for l in lines if l.startswith('field timing: the longest parts: ')] == ['field timing: the longest parts: b 3 s; a 2 s']
+
+
 def test_with_one_map_a_part_the_files_are_those_of_parts_of_several_and_a_map_starts_after_every_earlier_map_it_reads():
     order = ['a1', 'a2', 'b1', 'b2', 'c1', 'd1', 'e1']
     several = [['a1', 'a2'], ['b1', 'b2'], ['c1'], ['d1'], ['e1']]

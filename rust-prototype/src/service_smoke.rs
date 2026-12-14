@@ -392,7 +392,7 @@ pub(super) fn drive(
             }
             // The other stages are of a team of one (the PC will not take the last one).
             session.state.party.truncate(1);
-            let (map, _) = s.world.respawn(session.state.respawn);
+            let map = s.world.respawn(session.state.respawn).map(|(m, _)| m).unwrap_or_else(|e| e);
             sm.check("healing at the nurse makes the Center the wake-up place", map == "viridian_center", format!("respawn {} -> {map}", session.state.respawn));
             // The Center's PC is above the tile left of the counter's end (BL-3011).
             s.place("viridian_center", Cell(11, 2), Some(Cell(0, -1)));
@@ -476,7 +476,7 @@ pub(super) fn drive(
             }
             let lines = sm.lines.clone();
             sm.check("Mom heals the team, scripts off", healed(&session) && !lines.is_empty(), format!("{lines:?}"));
-            let (map, _) = s.world.respawn(session.state.respawn);
+            let map = s.world.respawn(session.state.respawn).map(|(m, _)| m).unwrap_or_else(|e| e);
             sm.check("Mom makes home the wake-up place", map == "home", format!("respawn {} -> {map}", session.state.respawn));
             // Three balls left: the clerk tops them up to 10.
             let ball = session.data.ids["ITEM_POKE_BALL"];

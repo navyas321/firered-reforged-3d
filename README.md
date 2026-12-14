@@ -58,18 +58,18 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Pallet Town | Done | Oak's welcome, your first Pokémon and your rival | Yes | All 4 | No wild Pokémon |
 | Route 1 | Done | Yes | Yes | No buildings | Yes |
 | Viridian City | Done | OAK's PARCEL | Yes | All 6 | No wild Pokémon |
-| Route 22 | Done | Your rival | Yes | All 1 | Yes |
-| Route 2 | Done | Yes | Yes | All 4 | Yes |
-| Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
-| Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
-| Route 3 | Done | Yes | Yes | No buildings | Yes |
-| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
-| Route 4 | Done | Yes | Yes | All 2 | Yes |
+| Route 22 | Partly done | Not played through yet | Yes | All 1 | Yes |
+| Route 2 | Partly done | Not played through yet | Yes | All 4 | Yes |
+| Viridian Forest | Partly done | Not played through yet | Yes | No buildings | Yes |
+| Pewter City | Partly done | Not played through yet | Yes | All 8 | No wild Pokémon |
+| Route 3 | Partly done | Not played through yet | Yes | No buildings | Yes |
+| Mt. Moon | Partly done | Not played through yet | Yes | No buildings | Yes |
+| Route 4 | Partly done | Not played through yet | Yes | All 2 | Yes |
 | Cerulean City | Partly done | Not played through yet | Yes | All 10 | No wild Pokémon |
 | Route 24 and Route 25 | Partly done | Not played through yet | Yes | All 1 | Yes |
 | Route 5 and Route 6 | Partly done | Not played through yet | Yes | All 6 | Yes |
 | Vermilion City | Partly done | Not played through yet | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not played through yet | In part | 174 of 177 | In part |
+| The rest of Kanto | Partly done | Not played through yet | In part | 175 of 177 | In part |
 
 Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
 

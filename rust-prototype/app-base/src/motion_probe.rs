@@ -9,7 +9,7 @@ use super::{SceneCamera, Simulation};
 use bevy::prelude::*;
 
 #[derive(Resource, Default)]
-pub(super) struct MotionProbe {
+pub struct MotionProbe {
     pub path: Option<String>,
     frame: u32,
     rows: Vec<String>,
@@ -25,7 +25,7 @@ impl MotionProbe {
 
 /// `--fps N`: every frame advances the game clock by exactly 1/N s, as on a steady N Hz screen
 /// (independent of how fast the hidden window really renders).
-pub(super) fn fixed_frame_time(probe: Res<MotionProbe>, mut commands: Commands) {
+pub fn fixed_frame_time(probe: Res<MotionProbe>, mut commands: Commands) {
     if let Some(fps) = probe.fps.filter(|f| *f > 0.) {
         commands.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
             std::time::Duration::from_secs_f64(1. / fps),
@@ -37,7 +37,7 @@ pub(super) fn fixed_frame_time(probe: Res<MotionProbe>, mut commands: Commands) 
 /// (the trade's stills, the evolution's) run on `Time<Real>`; a frame's real length then moves with the PC's load, a still's
 /// time is passed between two looks, and the step never ends (the 0.18.x team-smoke stopped at step 507 under load). A fixed step
 /// makes a scene's length a fixed count of frames, whatever else the PC is doing.
-pub(super) fn clock_fps(given: Option<f64>, team_smoke: bool) -> Option<f64> {
+pub fn clock_fps(given: Option<f64>, team_smoke: bool) -> Option<f64> {
     given.or(team_smoke.then_some(60.))
 }
 
@@ -46,7 +46,7 @@ const WALK: std::ops::Range<u32> = 60..360;
 const END: u32 = 380;
 
 /// Holds W (forward) during the walk, as a player would.
-pub(super) fn hold_keys(probe: Res<MotionProbe>, mut keys: ResMut<ButtonInput<KeyCode>>) {
+pub fn hold_keys(probe: Res<MotionProbe>, mut keys: ResMut<ButtonInput<KeyCode>>) {
     if probe.path.is_none() {
         return;
     }
@@ -58,7 +58,7 @@ pub(super) fn hold_keys(probe: Res<MotionProbe>, mut keys: ResMut<ButtonInput<Ke
 }
 
 /// One CSV row per rendered frame; writes the file and exits at the end.
-pub(super) fn record(
+pub fn record(
     mut probe: ResMut<MotionProbe>,
     s: Res<Simulation>,
     time: Res<Time>,

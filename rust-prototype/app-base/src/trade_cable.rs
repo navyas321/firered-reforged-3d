@@ -26,10 +26,10 @@
 //!   care", then A (STATE_END_LINK_TRADE).
 
 /// FireRed's frames a second.
-pub(super) const FPS: f32 = 60.;
+pub const FPS: f32 = 60.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Beat {
+pub enum Beat {
     Slide,
     Msg,
     Bye,
@@ -77,7 +77,7 @@ pub(super) enum Beat {
 /// How the trade is shown: FireRed's own cable part (drawn from plain shapes), or Let's Go's trade scene (`trade_scene.rs`, imported at Setup
 /// from the player's own Let's Go files) in its place. The lines, the cries, the change and the wait for A are FireRed's either way.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Mode {
+pub enum Mode {
     #[default]
     Fire,
     Lets,
@@ -85,12 +85,12 @@ pub(super) enum Mode {
 
 /// Let's Go's sequence sd9130_trade at 60 frames a second (the importer writes these into trade.json and `trade_scene` refuses a file that
 /// says otherwise): where each of its three parts starts and where it ends, and the frame the new Pokemon stands out of its ball.
-pub(super) const SCENE_FIRST: u32 = 5;
-pub(super) const TRAVEL_AT: u32 = 335;
-pub(super) const ARRIVE_AT: u32 = 625;
-pub(super) const SCENE_LAST: u32 = 1095;
+pub const SCENE_FIRST: u32 = 5;
+pub const TRAVEL_AT: u32 = 335;
+pub const ARRIVE_AT: u32 = 625;
+pub const SCENE_LAST: u32 = 1095;
 /// The frame of the arrival the new Pokemon is out of its ball (the ball's change effect starts at 801 and the jingle plays at 824).
-pub(super) const OUT_AT: u32 = 860;
+pub const OUT_AT: u32 = 860;
 
 /// Let's Go's version: FireRed's first three states (the slide in and the two lines), a hold on "Bye-bye", the fade into the scene, the
 /// scene's three parts, then FireRed's lines for the new Pokemon (the scene goes on under them and holds its last frame).
@@ -157,7 +157,7 @@ const BEATS: [(Beat, u32); 36] = [
 ];
 
 /// The frame a state starts at.
-pub(super) const fn start_frame(m: Mode, b: Beat) -> u32 {
+pub const fn start_frame(m: Mode, b: Beat) -> u32 {
     let t = table(m);
     let mut i = 0;
     let mut at = 0;
@@ -183,17 +183,17 @@ const fn total_frames(m: Mode) -> u32 {
 }
 
 /// Where a state starts, in seconds.
-pub(super) const fn start(m: Mode, b: Beat) -> f32 {
+pub const fn start(m: Mode, b: Beat) -> f32 {
     start_frame(m, b) as f32 / FPS
 }
 
 /// Where the last line stands waiting for A, in seconds.
-pub(super) const fn end_at(m: Mode) -> f32 {
+pub const fn end_at(m: Mode) -> f32 {
     total_frames(m) as f32 / FPS
 }
 
 /// The state `secs` into the scene and how many frames into it (the last state goes on for ever).
-pub(super) fn beat_at(m: Mode, secs: f32) -> (Beat, f32) {
+pub fn beat_at(m: Mode, secs: f32) -> (Beat, f32) {
     let frame = (secs.max(0.) * FPS).min(total_frames(m) as f32 - 0.001);
     let mut at = 0.;
     for (b, n) in table(m) {
@@ -206,12 +206,12 @@ pub(super) fn beat_at(m: Mode, secs: f32) -> (Beat, f32) {
 }
 
 /// Let's Go's frame of its sequence `secs` into a Let's Go trade (held at its last frame once the scene is over; before it, the first).
-pub(super) fn scene_frame(secs: f32) -> f32 {
+pub fn scene_frame(secs: f32) -> f32 {
     (SCENE_FIRST as f32 + secs * FPS - start_frame(Mode::Lets, Beat::Send) as f32).clamp(SCENE_FIRST as f32, SCENE_LAST as f32)
 }
 
 /// The black over the stage in a Let's Go trade (0 clear, 1 black): it fades in over the hold's end and out again as the scene opens.
-pub(super) fn fade(secs: f32) -> f32 {
+pub fn fade(secs: f32) -> f32 {
     let (beat, f) = beat_at(Mode::Lets, secs);
     match beat {
         Beat::Dim => (f / 17.).clamp(0., 1.),
@@ -239,7 +239,7 @@ fn velocity_sum(from: usize, n: usize) -> i32 {
 /// for the old one, its place against the middle in GBA pixels (x to the right, y down); the two balls by their size (0 to 1), centre
 /// in GBA pixels and whiteness; and a glow's brightness.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub(super) struct StageView {
+pub struct StageView {
     pub old_size: f32,
     pub old_white: f32,
     pub old_dx: f32,
@@ -252,7 +252,7 @@ pub(super) struct StageView {
     pub focus_new: bool,
 }
 
-pub(super) fn stage(m: Mode, secs: f32) -> StageView {
+pub fn stage(m: Mode, secs: f32) -> StageView {
     let (beat, f) = beat_at(m, secs);
     let mut v = StageView { old_size: 1., new_white: 1., ..default_view() };
     if m == Mode::Lets {
@@ -336,7 +336,7 @@ fn default_view() -> StageView {
 
 /// The cable part's picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Art {
+pub enum Art {
     /// Nothing but black (and what the black covers).
     None,
     /// The GBA's screen magnified `mag` times (BG2's affine zoom), flashing `flash`.
@@ -349,7 +349,7 @@ pub(super) enum Art {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Cable {
+pub struct Cable {
     /// The black that fades over everything (0 none, 1 all black).
     pub cover: f32,
     pub art: Art,
@@ -362,7 +362,7 @@ fn flash_at(f: f32) -> f32 {
 }
 
 /// The cable part at `secs`; None where the stage shows by itself.
-pub(super) fn cable(m: Mode, secs: f32) -> Option<Cable> {
+pub fn cable(m: Mode, secs: f32) -> Option<Cable> {
     if m == Mode::Lets {
         return None;
     }
@@ -402,7 +402,7 @@ pub(super) fn cable(m: Mode, secs: f32) -> Option<Cable> {
 
 /// FireRed's four lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Line {
+pub enum Line {
     Nothing,
     WillBeSent,
     ByeBye,
@@ -410,7 +410,7 @@ pub(super) enum Line {
     TakeCare,
 }
 
-pub(super) fn line(m: Mode, secs: f32) -> Line {
+pub fn line(m: Mode, secs: f32) -> Line {
     match beat_at(m, secs).0 {
         Beat::Slide => Line::Nothing,
         Beat::Msg | Beat::Bye => Line::WillBeSent,
@@ -422,7 +422,7 @@ pub(super) fn line(m: Mode, secs: f32) -> Line {
 }
 
 /// The sounds, each at its frame (from the start of the scene).
-pub(super) fn cues(m: Mode) -> Vec<(u32, &'static str)> {
+pub fn cues(m: Mode) -> Vec<(u32, &'static str)> {
     if m == Mode::Lets {
         // Let's Go's frames of the sequence, as sd9130_trade.bseq names its moments (the ball's change at 130, the ball leaving the stage,
         // the arrival, its landing and bounce, its opening and the jingle of the new Pokemon at 824), in FireRed's own sounds.

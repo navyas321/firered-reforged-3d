@@ -29,23 +29,23 @@ use bevy::math::Vec2;
 use std::collections::HashSet;
 
 /// Raw stick deflection and trigger pull that count as the controller being in use.
-pub(super) const TOUCH: f32 = 0.1;
+pub const TOUCH: f32 = 0.1;
 /// Seconds after the controller was last in use that keyboard and mouse input is still taken as its copy.
-pub(super) const IN_USE_SECS: f32 = 0.25;
+pub const IN_USE_SECS: f32 = 0.25;
 /// A stick resting between TOUCH and its acting level, moving less than DRIFT_STEP, stops counting after this.
-pub(super) const DRIFT_SECS: f32 = 2.0;
-pub(super) const DRIFT_STEP: f32 = 0.03;
+pub const DRIFT_SECS: f32 = 2.0;
+pub const DRIFT_STEP: f32 = 0.03;
 /// With controller prompts and the controller still, a key or mouse input waits this long.
-pub(super) const HOLD_BACK_SECS: f32 = 0.05;
+pub const HOLD_BACK_SECS: f32 = 0.05;
 /// Mouse movement (pixels, window focused) within HOLD_BACK_SECS that counts as moving the mouse: judged
 /// over time, not per frame, so it is the same at 30 and 240 frames a second.
-pub(super) const MOUSE_DISTANCE: f32 = 30.;
+pub const MOUSE_DISTANCE: f32 = 30.;
 /// Seconds after start within which a connected controller starts the game on controller prompts.
-pub(super) const LAUNCH_SECS: f32 = 1.0;
+pub const LAUNCH_SECS: f32 = 1.0;
 
 /// The controller as read this frame, across every connected pad.
 #[derive(Clone, Debug, Default)]
-pub(super) struct PadReading {
+pub struct PadReading {
     /// Any button down (triggers excluded).
     pub buttons: bool,
     /// The strongest trigger pull, 0 to 1.
@@ -56,7 +56,7 @@ pub(super) struct PadReading {
 
 /// Keyboard and mouse input this frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Event {
+pub enum Event {
     KeyDown { key: KeyCode, repeat: bool },
     KeyUp(KeyCode),
     ButtonDown(MouseButton),
@@ -67,7 +67,7 @@ pub(super) enum Event {
 
 /// A held-back input that is now to act.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Act {
+pub enum Act {
     /// Press the key; `still_down` false: it was released meanwhile, so press it for one frame.
     Key { key: KeyCode, still_down: bool },
     Button { button: MouseButton, still_down: bool },
@@ -75,7 +75,7 @@ pub(super) enum Act {
 
 /// What the frame's input handling must do.
 #[derive(Debug, Default)]
-pub(super) struct Out {
+pub struct Out {
     /// Keys to take back out of the game's key state (dropped or held back).
     pub drop_keys: Vec<KeyCode>,
     pub drop_buttons: Vec<MouseButton>,
@@ -97,7 +97,7 @@ enum Held {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Gate {
+pub struct Gate {
     /// The prompts name controller buttons.
     pub pad_prompts: bool,
     /// When the controller was last in use (rule 1, without the tail).
@@ -135,7 +135,7 @@ impl Gate {
     }
 
     /// The window lost focus: releases happen elsewhere, so nothing stays dropped or held back.
-    pub(super) fn focus_lost(&mut self) {
+    pub fn focus_lost(&mut self) {
         self.ignored_keys.clear();
         self.ignored_buttons.clear();
         self.held.clear();
@@ -150,7 +150,7 @@ impl Gate {
     }
 
     /// One frame. `connected`: a controller is connected.
-    pub(super) fn step(&mut self, now: f32, connected: bool, pad: &PadReading, events: &[Event]) -> Out {
+    pub fn step(&mut self, now: f32, connected: bool, pad: &PadReading, events: &[Event]) -> Out {
         let mut out = Out::default();
         // Rule 4: a controller connected at launch starts on controller prompts.
         if !self.launched {

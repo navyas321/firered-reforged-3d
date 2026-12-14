@@ -374,7 +374,7 @@ mod tests {
     fn no_text_names_the_recycle_bin() {
         let lit = regex_lite_strings;
         let mut hits = Vec::new();
-        for dir in [std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src"), std::path::Path::new(firered_native_prototype::REPO_ROOT).join("installer/src")] {
+        for dir in [std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src"), std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("app-base/src"), std::path::Path::new(firered_native_prototype::REPO_ROOT).join("installer/src")] {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
                 let p = entry.path();
                 if p.extension().and_then(|e| e.to_str()) != Some("rs") {

@@ -550,6 +550,8 @@ fn dir_keys(ctx: Ctx, d: Dir, row: &mut usize) -> Vec<KeyCode> {
                 *row = super::option_screen::step(*row, 1);
                 vec![]
             }
+            // A row that does something once (I'M STUCK, RETURN TO TITLE ...) has no value to change: Left and Right do nothing on it.
+            Dir::Left | Dir::Right if super::option_screen::is_action(*row) => vec![],
             Dir::Left | Dir::Right => vec![super::option_screen::at(*row).key],
         },
         // CH-5 (a): left and right step the selected ball on the battle's row; up and down do nothing there.

@@ -11,7 +11,6 @@ mod field_fx_draw;
 mod field_move_use;
 mod follow_field;
 mod surf_field;
-mod gltf_textures;
 mod flight_field;
 mod bag_screen;
 mod escape_scene;
@@ -34,22 +33,22 @@ mod battle_flow_smoke;
 mod battle_strip;
 mod sound_proof;
 mod battle_screen;
-mod hand_back;
+use fr3d_app_base::hand_back;
 mod item_flow;
 mod cpu_copies;
 mod gpu_surface;
-mod gpu_watch;
+use fr3d_app_base::gpu_watch;
 mod battle_stage;
 mod move_look;
 mod move_screen;
-mod move_kit;
+use fr3d_app_base::move_kit;
 mod looks_smoke;
 mod display;
 mod letsgo_material;
 #[cfg(all(test, feature = "shader-check"))]
 mod shader_compile;
 mod evolution_screen;
-mod trade_cable;
+use fr3d_app_base::trade_cable;
 mod trade_cable_screen;
 mod trade_scene;
 mod hatch_screen;
@@ -66,7 +65,7 @@ mod field_hud;
 mod field_screen;
 mod legend_look;
 mod gamepad;
-mod input_gate;
+use fr3d_app_base::input_gate;
 mod menu_sounds;
 mod music;
 #[cfg(test)]
@@ -75,6 +74,7 @@ mod script_music;
 mod sound_device;
 mod billboard;
 mod models;
+mod scene_anim;
 mod files;
 mod imports;
 mod launcher;
@@ -86,7 +86,9 @@ mod battle_blur;
 mod story_smoke;
 mod story_order;
 mod state_maker;
-mod story_smoke_boulders;
+mod story_buy;
+mod story_heal;
+use fr3d_app_base::story_smoke_boulders;
 mod story_smoke_cascade;
 mod story_smoke_flute;
 mod story_smoke_soul;
@@ -104,7 +106,7 @@ mod story_legs_static;
 mod story_watch;
 mod story_smoke_rainbow;
 mod menu_repeat;
-mod prompt_keys;
+use fr3d_app_base::prompt_keys;
 // The look's numbers shared with Setup (SETUP-new-look.md SL-9); the game reads ui_tokens, a test keeps them equal.
 #[allow(dead_code)]
 mod palette;
@@ -127,7 +129,7 @@ mod setup_marker;
 mod story_bot;
 mod smoke;
 mod smoke_clock;
-mod motion_probe;
+use fr3d_app_base::motion_probe;
 mod grass_smoke;
 mod roaming;
 mod shiny_sparkle;
@@ -153,11 +155,11 @@ mod ui_icons;
 mod ui_parts;
 mod ui_tokens;
 mod list_window;
-mod name_entry;
+use fr3d_app_base::name_entry;
 mod mon_pic;
 mod money_sign;
 // Oak's welcome (0.10.0 S-3): its steps (welcome) and its screen (welcome_screen).
-mod welcome;
+use fr3d_app_base::welcome;
 mod stage_scale;
 mod bindings;
 mod controls_screen;
@@ -273,6 +275,19 @@ struct SpeedBadgeText;
 #[derive(Resource)]
 struct TextBoxShown(bool);
 
+/// MOVE FREELY walks the player by `free::Controller`: only with the third-person camera. One place says it; the walking and OPTION both ask here.
+pub(crate) fn free_walk_active(free_move: bool, third_person: bool) -> bool {
+    free_move && third_person
+}
+/// DIAGONAL STEPS changes a step only on the grid walk (not while `free_walk_active`) with the third-person camera, whose direction it widens.
+pub(crate) fn diagonal_steps_apply(third_person: bool, free_active: bool) -> bool {
+    third_person && !free_active
+}
+/// SMOOTH MOVEMENT changes how a step is drawn only on the grid walk (not while `free_walk_active`).
+pub(crate) fn smooth_movement_applies(free_active: bool) -> bool {
+    !free_active
+}
+
 /// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
 /// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
 /// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
@@ -305,6 +320,8 @@ fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, f
 fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
     rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
 }
+/// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
+const ROUTE1_START: Cell = Cell(12, 36);
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // `--long-run-report <dir>`: the verdict on the files a long run left (also one that died), no window (long_run.rs).
@@ -566,6 +583,12 @@ fn main() {
             "pallet"
         },
     );
+    // The game's own start cells (D-1026): a map's computed `spawn` (tools/import_world.py) is for tools and tests; where a player starts is not moved
+    // by that rule. Pallet Town (the fly spot), the home (the whiteout spot) and the bedroom (the new game's cell) are FireRed's own cells and the
+    // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
+    if start_map.is_none() && !interior && route {
+        game.position = ROUTE1_START;
+    }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
         if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
@@ -1021,7 +1044,9 @@ fn main() {
         .insert_resource(report_run)
         .add_systems(PreUpdate, report_smoke::drive.after(gamepad::translate).before(report::controls))
         .insert_resource(story_smoke::StorySmoke::new(args.iter().any(|a| a == "--story-smoke"), base.join("story-smoke-result.json"), base.join("story-smoke-saves")))
+        .add_systems(PreUpdate, story_smoke::forget_due_still.before(story_smoke::drive))
         .add_systems(PreUpdate, story_smoke::drive.after(gamepad::translate))
+        .add_systems(Update, story_smoke::take_still.after(hud))
         .insert_resource(story_watch::StoryWatch::new(args.iter().any(|a| a == "--story-smoke"), base.clone()))
         .add_systems(PreUpdate, story_watch::watch.after(story_smoke::drive))
         .insert_resource(battle)
@@ -1033,7 +1058,7 @@ fn main() {
             went_through: false,
             free,
             free_vector: [0., 0.],
-            free_active: prefs.free_move && prefs.third_person,
+            free_active: free_walk_active(prefs.free_move, prefs.third_person),
             free_prev: None,
             world,
             game,
@@ -1501,6 +1526,7 @@ fn main() {
         .add_systems(Update, (flight_field::drive.after(surf_field::drive).before(models::update), flight_field::clouds, flight_field::frame_log))
         .add_systems(Update, models::follow_scenery_flag.before(field_screen::update))
         .add_systems(Update, models::fill_bases.after(models::follow_scenery_flag))
+        .add_systems(Update, models::follow_scenery_blocks.after(models::follow_scenery_flag).before(field_screen::update))
         .insert_resource(report::game_log().clone())
         .add_systems(Update, (report::press, report::draw))
         .init_resource::<report::ReportScreen>()
@@ -1539,6 +1565,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
+        .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
@@ -2068,9 +2095,13 @@ fn input(
         }
         if pick == Some(KeyCode::KeyU) && !battle.active {
             field.abandon(&mut s, &mut session.state);
-            let (map, cell) = s.world.respawn(session.state.respawn);
-            let home = map == "home";
-            s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+            match s.world.respawn(session.state.respawn) {
+                Ok((map, cell)) => {
+                    let home = map == "home";
+                    s.place(&map, cell, (!home).then_some(Cell(0, -1)));
+                }
+                Err(e) => session.error = e,
+            }
             p.menu = false;
         }
         return;
@@ -2110,9 +2141,9 @@ fn input(
         x,
         z,
         if p.third_person { p.angle } else { 0. },
-        p.third_person && p.diagonal,
+        p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person)),
     );
-    s.game.allow_diagonal = p.third_person && p.diagonal;
+    s.game.allow_diagonal = p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person));
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
 /// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
@@ -2196,7 +2227,7 @@ fn advance(
     if up.0 || battle.active {
         return;
     }
-    let free_mode = p.free_move && p.third_person;
+    let free_mode = free_walk_active(p.free_move, p.third_person);
     if free_mode != s.free_active && !s.game.busy() {
         s.free = firered_native_prototype::free::Controller::new(&s.game);
         s.free_active = free_mode;
@@ -2245,7 +2276,7 @@ fn advance(
                 Some(a) => ((m.ticks as f32 + a) / m.duration as f32).min(1.),
                 None => m.progress(),
             };
-            let mut displayed = if p.smooth {
+            let mut displayed = if p.smooth && smooth_movement_applies(s.free_active) {
                 cell_position(m.from).lerp(cell_position(m.to), t)
             } else {
                 cell_position(m.to)
@@ -2690,7 +2721,8 @@ mod font_safe_tests {
                 bad.entry(c).or_insert_with(|| format!("{from}: {text}"));
             }
         };
-        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src")).unwrap() {
+        // The game's sources are in the program (src) and in the base package (app-base/src).
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().is_some_and(|e| e == "rs") {
                 for line in std::fs::read_to_string(&path).unwrap().lines() {

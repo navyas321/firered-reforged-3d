@@ -263,7 +263,7 @@ mod tests {
         let production = |text: &str| text.split("mod tests {").next().unwrap().to_string();
         let src = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");
         let mut files = 0;
-        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()).flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
