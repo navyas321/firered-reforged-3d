@@ -3165,18 +3165,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     skip = {(p['group'], p['first']) for p in rec['wparts']} - keep
                     froot = (rec['root'][0] - src['at'][0], rec['root'][1] - src['at'][1], SCALE)
                     tmp = os.path.join(models.work, 'fill_%s_%d.glb' % (mid, len(made_things)))
-                    # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`); the rest keeps its height
-                    # over the thing's lowest ground.
+                    # C39: each tree, hedge and boulder of the thing has its foot at height 0 (gf2glb `stand`; a card of a trunkless tree
+                    # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
-                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card of the thing keeps its height over the thing's lowest vertex (area_rules `low`): the lowest card is set on the ground
+                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
             x, z = f['cell']
             k = f.get('scale', 1.0)
             # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
-            # piece's ground, and a copy of it moves any other piece whose ground differs).
+            # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
             path, y = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
                                              os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
             if path == made_things[key]:

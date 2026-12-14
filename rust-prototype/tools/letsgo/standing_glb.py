@@ -128,7 +128,8 @@ class Glb:
 def seat_fill(thing, point, ground, out):
     """A fill's thing (a scene file made with every foot at height 0, gf2glb `stand`) placed at `point` (x, z[, scale]): (the file to place,
     the placement's height) so that each piece's foot stands on `ground(x, z)` (the grid's height at the foot's world place) as the census
-    reads it (`on_ground`). The placement's height is the first piece's ground; a piece whose ground differs is moved within a copy of the thing
+    reads it (`on_ground`); a card of a trunkless tree (`card`) is not set on it: it moves by the ground change at its foot against the placement and
+    keeps its height over the ground. The placement's height is the first piece's ground; a piece whose ground differs is moved within a copy of the thing
     written to `out` (its parts and the crowns that hang from it, by the change of its foot; the foot's own height given exactly), else the
     thing itself is placed."""
     x, z = point[0], point[1]
