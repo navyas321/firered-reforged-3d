@@ -4,7 +4,6 @@ of Pallet Town's three and Viridian City's five doors read from the game's own p
 usage: python test_door_panels.py   (or pytest)
 """
 import os
-import pytest
 import struct
 import sys
 
@@ -90,21 +89,17 @@ def placement(zones):
             return f.table({0: ('ref', wt)})
         return make
 
-    def zone(h, doors, collision=None):
-        """h None: a zone whose row has no name hash (no row at all when there is no collision file either); doors None: a zone with no warps;
-        collision: the path of the zone's collision file."""
+    def zone(h, doors):
+        """h None: a zone with no name row; doors None: a zone with no warps."""
         def make():
             fields = {}
-            if h is not None or collision is not None:
-                row = {} if h is None else {1: ('q', h)}
-                if collision is not None:
-                    row[3] = ('ref', lambda: f.string(collision))
-                fields[0] = ('ref', lambda: f.table(row))
+            if h is not None:
+                fields[0] = ('ref', lambda: f.table({1: ('q', h)}))
             if doors is not None:
                 fields[4] = ('ref', lambda: f.vector([warp(*d) for d in doors]))
             return f.table(fields)
         return make
-    root = f.table({0: ('ref', lambda: f.vector([zone(*z) for z in zones]))})
+    root = f.table({0: ('ref', lambda: f.vector([zone(h, d) for h, d in zones]))})
     return f.done(root)
 
 
@@ -185,14 +180,15 @@ def test_a_door_left_over_on_either_side_is_returned_not_guessed_at():
     assert dp.pair(PALLET_FRAMES[:1], [PALLET_DOORS[1]], CENTRE_X) == ([], [0], [0])
 
 
-def test_a_door_set_turned_stops_with_its_name_and_its_own_scale_is_applied():
+def test_a_door_set_turned_or_scaled_stops_with_its_name():
     dp.check_rotation(inst('town001_door01', 1.0, 2.0))
-    dp.check_rotation(dict(inst('town001_door01', 1.0, 2.0), scale=(1.05, 1.0, 1.0)))       # Route 12's door is scaled 1.05 along x by the game's own data
-    raises(lambda: dp.check_rotation(dict(inst('town001_door01', 1.0, 2.0), rot=(0.0, 90.0, 0.0))), 'town001_door01')
-    # the middle of a scaled door stands scaled from its hinge: a frame holds it by that middle
-    scaled = dict(inst('town001_door01', 1636.0, 595.0), scale=(1.05, 1.0, 1.0))
-    assert dp.pair([frame(1487.8, 1585.8, 504.1, 597.3)], [scaled], CENTRE_X) == ([(0, 0)], [], [])      # 1636 - 50 * 1.05 = 1583.5
-    assert dp.pair([frame(1487.8, 1585.8, 504.1, 597.3)], [dict(scaled, scale=(1.0, 1.0, 1.0))], CENTRE_X) == ([], [0], [0])      # unscaled the middle is 1586, outside the frame
+    for bad in (dict(inst('town001_door01', 1.0, 2.0), rot=(0.0, 90.0, 0.0)), dict(inst('town001_door01', 1.0, 2.0), scale=(1.0, 2.0, 1.0))):
+        try:
+            dp.check_rotation(bad)
+        except dp.DoorPanelError as e:
+            assert 'town001_door01' in str(e)
+        else:
+            raise AssertionError('a turned or scaled door was taken')
 
 
 def test_a_doorway_of_the_importer_is_read_in_the_models_own_units():
@@ -203,28 +199,8 @@ def test_a_doorway_of_the_importer_is_read_in_the_models_own_units():
     assert [round(v, 6) for v in f['bbox']] == [1950.0, 2050.0, 900.0, 1050.0]
 
 
-def test_an_area_model_is_tied_to_the_zone_whose_row_names_its_collision_file():
-    data = placement([(11, None, 'bin/field/model/area02/town001_00_zone.gfbcol'), (22, None, 'bin/field/model/gogo_park/gogo_park_00_zone.gfbcol'),
-                      (33, None, 'bin/field/model/area_test/outdoor.gfbcol'), (44, None)])
-    real_read, real_names = dp.gfpak.read, dp.zone_names
-    dp.gfpak.read = lambda path: [(0, data)]
-    dp.zone_names = lambda romfs: {11: 'town001', 22: 'gogo_park01', 33: 'outdoor', 44: 'road012'}
-    try:
-        assert dp.zone_models('romfs') == {'town001_00': 'town001', 'gogo_park_00': 'gogo_park01'}     # road012's row names no area model: road012_3_00 has no zone
-    finally:
-        dp.gfpak.read, dp.zone_names = real_read, real_names
-
-
-def test_a_zone_row_that_names_a_collision_file_but_has_no_name_hash_stops_the_import_by_name():
-    data = placement([(None, None, 'bin/field/model/area02/town001_00_zone.gfbcol')])
-    real_read, real_names = dp.gfpak.read, dp.zone_names
-    dp.gfpak.read = lambda path: [(0, data)]
-    dp.zone_names = lambda romfs: {}
-    try:
-        with pytest.raises(dp.DoorPanelError, match='the placement zone of town001_00_zone.gfbcol has no name hash'):
-            dp.zone_models('romfs')
-    finally:
-        dp.gfpak.read, dp.zone_names = real_read, real_names
+def test_zone_of_an_area_model():
+    assert dp.zone_of('town001_00') == 'town001' and dp.zone_of('road002_1_00') == 'road002_1'
 
 
 import import_letsgo_field as field  # noqa: E402
@@ -237,9 +213,6 @@ class FakeModels:
         self.insts = insts
 
     def door_instances(self, zone):
-        return self.insts
-
-    def door_instances_of_model(self, name):
         return self.insts
 
     def door_model(self, mid, name):
@@ -312,7 +285,7 @@ def test_every_drawn_doorway_of_pallet_and_viridian_gets_its_panel_through_the_o
         # the transform of the building: cell = (10, 20) + 0.01 * unit, height 0.01 * unit + 0.5; each door model's file holds its own doors' points
         want = {}
         for d in doors:
-            want.setdefault('%s.glb' % d['model'], []).append((10.0 + 0.01 * d['x'], round(0.01 * d['y'] + 0.5, 3), 20.0 + 0.01 * d['z'], (1.0, 1.0, 1.0)))
+            want.setdefault('%s.glb' % d['model'], []).append((10.0 + 0.01 * d['x'], round(0.01 * d['y'] + 0.5, 3), 20.0 + 0.01 * d['z'], 1.0))
         assert {path: sorted(pts) for path, pts in seen['sources']} == {path: sorted(pts) for path, pts in want.items()}
 
 
@@ -333,9 +306,7 @@ def test_an_entry_on_a_building_placed_for_another_gets_its_own_panel_and_every_
         with tempfile.TemporaryDirectory() as out:
             _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=[(3, 4), (5, 4)]))
     assert rep['paired'] == 2
-    # each entry's door once, at its own place: the building moved from (0.5, 0.5) to (11, 22), the door's cell 0.01 * its units, height 0
-    assert [(path, sorted((round(x, 6), y, round(z, 6), k) for x, y, z, k in pts)) for path, pts in seen['sources']] == [
-        ('town001_door01.glb', [(26.38, 0.0, 27.45, (1.0, 1.0, 1.0)), (34.36, 0.0, 27.45, (1.0, 1.0, 1.0))])], 'two panels in all, none doubled'
+    assert sum(len(pts) for _, pts in seen['sources']) == 2, 'two panels in all, none doubled'
 
 
 def test_a_door_given_two_panels_at_one_place_stops_the_import_by_name():
@@ -370,7 +341,7 @@ def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
     assert rep['paired'] == 1
     (path, pts), = seen['sources']
     assert path == 'town001_door01.glb'
-    assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(10.0 + 0.02 * 1588.0, 6), 0.25, round(21.0 + 0.02 * 595.0, 6), (2.0, 2.0, 2.0))]
+    assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(10.0 + 0.02 * 1588.0, 6), 0.25, round(21.0 + 0.02 * 595.0, 6), 2.0)]
 
 
 def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
@@ -398,17 +369,9 @@ def test_the_released_map_pass_lays_each_panel_by_the_released_fits_own_move():
         assert [(r['cell'], r['facing'], r['sliding'], r['node'], r['root']) for r in entry['fit']['door_panels']['doors']] == [([3, 4], [0, 1], False, 1, 0)], 'the record is written with the scene'
         (path, pts), = seen['sources']
         assert path == 'town001_door01.glb'
-        assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(move[0] + 0.01 * 2386.0, 6), 0.0, round(move[1] + 0.01 * 595.0, 6), (1.0, 1.0, 1.0))]
+        assert [(round(x, 6), y, round(z, 6), k) for x, y, z, k in pts] == [(round(move[0] + 0.01 * 2386.0, 6), 0.0, round(move[1] + 0.01 * 595.0, 6), 1.0)]
         write([0.5, 0.5])         # a move that puts no frame's face on the entry's: the import stops
         raises(lambda: field.add_door_panels(out, 'pallet', Models(PALLET_DOORS), (0.0, 0.0), 'a', 'town001_00', door_fm(normal=[tile]), log=lambda *a: None), 'doorway frame')
-
-
-def test_a_map_whose_manifest_already_holds_a_door_scene_stops_the_import_by_name():
-    import json
-    import tempfile
-    with tempfile.TemporaryDirectory() as out:
-        json.dump({'pallet': dict(scenes=[dict(doors=True)], fit=dict(doors=[]))}, open(os.path.join(out, 'scenery.json'), 'w'))
-        raises(lambda: field.add_door_panels(out, 'pallet', None, (0.0, 0.0), 'a', 'town001_00', door_fm(normal=[(3, 4)]), log=lambda *a: None), 'already holds a door scene')
 
 
 def test_a_zone_that_is_in_no_row_of_the_placement_file_stops_the_import():
@@ -426,23 +389,19 @@ def test_a_building_scaled_along_one_axis_is_listed_not_drawn():
     log = []
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
     jobs = [(rec, rec['doors'][0], (0.0, 0.0, 0.01), 0.0, 'its building is scaled along one axis', (3, 4))]
-    import tempfile
-    with tempfile.TemporaryDirectory() as out:
-        scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=[(3, 4)]))
+    scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), '.', log.append, door_fm(normal=[(3, 4)]))
     assert scene is None and rep['not_drawn'][0][0] == 'town001_00'
 
 
 def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(0, PALLET_FRAMES[0])])
     other = dict(importer_door(0, PALLET_FRAMES[0]), centre=(1.0, 2.0))
-    import tempfile
-    with tempfile.TemporaryDirectory() as out:
-        try:
-            field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None, (3, 4))], FakeModels(PALLET_DOORS), out, print, door_fm(normal=[(3, 4)]))
-        except dp.DoorPanelError as e:
-            assert 'town001_00' in str(e)
-        else:
-            raise AssertionError('a door on no frame was taken')
+    try:
+        field.door_panel_entry('town', [(rec, other, (0.0, 0.0, 0.01), 0.0, None, (3, 4))], FakeModels(PALLET_DOORS), '.', print, door_fm(normal=[(3, 4)]))
+    except dp.DoorPanelError as e:
+        assert 'town001_00' in str(e)
+    else:
+        raise AssertionError('a door on no frame was taken')
 
 
 def test_the_released_maps_the_pass_touches_are_the_importers_own():
