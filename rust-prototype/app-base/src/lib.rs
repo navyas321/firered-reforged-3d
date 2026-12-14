@@ -3,14 +3,21 @@
 //! Moved out of main.rs as they were; only their visibility changed, so a module outside this crate reads and builds them.
 /// Every line the game prints also goes into the memory of its last lines that a report of a problem carries (RP-4, report.rs). The one
 /// macro of the game: the program (`#[macro_use] extern crate fr3d_app_base`) and this package both use it, so it stands in for std's everywhere.
+/// The line is written by the game's log writer (`log_out`, off the frame: no system waits for the disk).
 #[macro_export]
 macro_rules! eprintln {
-    () => { ::std::eprintln!() };
+    () => { $crate::print_line(::std::string::String::new(), false) };
     ($($t:tt)*) => {{
-        let line = format!($($t)*);
-        ::std::eprintln!("{line}");
-        $crate::log_line(&line);
+        $crate::print_line(::std::format!($($t)*), true)
     }};
+}
+
+/// One line of the game's `eprintln!`: into the memory of its last lines (`kept`; not the empty line), then to the log writer.
+pub fn print_line(line: String, kept: bool) {
+    if kept {
+        log_line(&line);
+    }
+    firered_native_prototype::log_out::line(line);
 }
 
 pub mod gltf_textures;

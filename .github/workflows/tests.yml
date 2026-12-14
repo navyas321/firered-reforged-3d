@@ -10,8 +10,10 @@ name: Tests (temporary)
 #   git push origin --delete ci-tests/<topic>     when read
 # A run builds and tests only what its change touches (owner 12-14: "Why is every pr rebuilding the game and setup? Ci for prs
 # should be completely clean"). The change is the pushed commit against next/0.17.0 (from where they part):
-#   - game code or data (rust-prototype/, except tools/letsgo/ and .md): the toolchain, the build cache, the library and game
-#     program suites;
+#   - game code or data (rust-prototype/, except tools/letsgo/ and .md): the toolchain, the build cache and the game program
+#     suite; the library suite too unless every changed file is a module only the game program has (main.rs's `mod`s that
+#     lib.rs does not declare), since the game program is built on the library but the library never reads the game's code
+#     (owner 12-14: "Yes", to skipping the library suite for changes that only touch game-program code);
 #   - Setup (installer/, its recipes included): the toolchain, the build cache, the Setup suite;
 #   - the importer tests and the data step they read are Python only and always run (under a minute).
 # A push of the line itself (no change against it) runs everything. Merge the line into a branch before pushing it here, so
@@ -54,10 +56,21 @@ jobs:
           $all = $files.Count -eq 0
           $game = $all -or @($files | Where-Object { $_ -like 'rust-prototype/*' -and $_ -notlike 'rust-prototype/tools/letsgo/*' -and $_ -notlike '*.md' }).Count -gt 0
           $setup = $all -or @($files | Where-Object { $_ -like 'installer/*' }).Count -gt 0
+          $modsOf = { param($file) @(Select-String -Path $file -Pattern '^\s*(pub(\([a-z]+\))?\s+)?mod\s+(\w+)' | ForEach-Object { $_.Matches[0].Groups[3].Value }) }
+          $libMods = & $modsOf 'rust-prototype/src/lib.rs'
+          $binMods = & $modsOf 'rust-prototype/src/main.rs'
+          $gameFiles = @($files | Where-Object { $_ -like 'rust-prototype/*' -and $_ -notlike 'rust-prototype/tools/letsgo/*' -and $_ -notlike '*.md' })
+          $reachesLib = @($gameFiles | Where-Object {
+            if ($_ -notmatch '^rust-prototype/src/([^/.]+)(\.rs)?(/|$)') { return $true }
+            $m = $Matches[1]
+            -not ($m -eq 'main' -or (($binMods -contains $m) -and -not ($libMods -contains $m)))
+          })
+          $lib = $all -or $reachesLib.Count -gt 0
           "game=$("$game".ToLower())" >> $env:GITHUB_OUTPUT
+          "lib=$("$lib".ToLower())" >> $env:GITHUB_OUTPUT
           "setup=$("$setup".ToLower())" >> $env:GITHUB_OUTPUT
           "rust=$("$($game -or $setup)".ToLower())" >> $env:GITHUB_OUTPUT
-          "$($files.Count) file(s) changed; game suites: $game; Setup suite: $setup"
+          "$($files.Count) file(s) changed; library suite: $lib; game program suite: $game; Setup suite: $setup"
 
       - uses: actions/setup-python@v7
         with:
@@ -99,7 +112,7 @@ jobs:
 
       - name: Library suite
         id: lib
-        if: steps.changed.outputs.game == 'true'
+        if: steps.changed.outputs.lib == 'true'
         continue-on-error: true
         run: cargo test --release --lib --no-default-features
 

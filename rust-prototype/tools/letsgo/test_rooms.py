@@ -19,7 +19,9 @@ def load(name):
 
 def squeeze_mismatches(rooms):
     """Pieces whose counted squeeze is not what their made size (width, depth, facing south as made) needs on the
-    plan's size in the plan's frame: min(1, want / made) on each floor axis."""
+    plan's size in the plan's frame: min(1, want / made) on each floor axis. A piece hung on a wall has no depth on the plan (want
+    depth 0: the S.S. ANNE's made cabin door and porthole, S1): the game scales a wall piece along its width only, never its depth
+    (presentation.rs spawn_room, Class::Wall), so only its width is compared."""
     bad, checked = [], 0
     for name, room in rooms.items():
         for kind, item in room["pieces"].items():
@@ -27,7 +29,8 @@ def squeeze_mismatches(rooms):
                 continue
             w, d = item["size"][0], item["size"][2]
             need = [min(1.0, item["want"][0] / max(w, 0.01)), min(1.0, item["want"][1] / max(d, 0.01))]
-            if any(abs(a - b) > 0.02 for a, b in zip(need, item["counted"])):
+            axes = 1 if item["want"][1] == 0 else 2
+            if any(abs(a - b) > 0.02 for a, b in list(zip(need, item["counted"]))[:axes]):
                 bad.append((name, kind, item["counted"], [round(v, 3) for v in need]))
             checked += 1
     return bad, checked
@@ -697,6 +700,12 @@ class Rules(unittest.TestCase):
         self.assertEqual((len(bad), checked), (1, 1))
         rooms["r"]["pieces"]["escalator up"]["counted"] = [1.0 / 2.84, 1.0 / 1.94]
         self.assertEqual(squeeze_mismatches(rooms), ([], 1))
+        # A piece hung on a wall (the made cabin door, as the import writes it): no depth on the plan, so its width alone is compared,
+        # and a width counted wrong is still caught.
+        door = {"size": [0.92, 2.02, 0.156], "want": [1.0, 0.0], "counted": [1.0, 1.0]}
+        self.assertEqual(squeeze_mismatches({"r": {"pieces": {"cabin door": door}}}), ([], 1))
+        door["want"] = [0.46, 0.0]
+        self.assertEqual(len(squeeze_mismatches({"r": {"pieces": {"cabin door": door}}})[0]), 1)
 
     def test_mirrored_keeps_faces_out(self):
         cols = self.columns([(1.0, 0.0, 0.0), (2.0, 0.0, 0.0), (1.0, 0.0, 1.0)])

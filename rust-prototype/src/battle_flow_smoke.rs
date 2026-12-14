@@ -398,7 +398,7 @@ pub(super) fn watch_growth(
     eprintln!("{line}");
     if private > 21000. {
         eprintln!("[growth] RUNAWAY: the process holds over 21 GB, stopped here");
-        std::process::exit(4);
+        firered_native_prototype::log_out::exit(4);
     }
 }
 

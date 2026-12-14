@@ -1,0 +1,18 @@
+{
+  "id": "route18-band-and-24-materials-kinds",
+  "areas": [
+    "route18",
+    "saffron",
+    "saffron_connection",
+    "cinnabar_island",
+    "cerulean_cave_1f",
+    "cerulean_cave_2f",
+    "seafoam_islands_1f",
+    "seafoam_islands_b1f",
+    "seafoam_islands_b2f",
+    "seafoam_islands_b3f"
+  ],
+  "changes": "Route 18's two Let's Go models meet where each draws the map best from where the west one now stands (x 34.5, not 29.5); the maps made against Route 18's files (Fuchsia City, Routes 12 to 15, 19 and 20, Cinnabar Island and Seafoam Islands' four floors) are made again when what they read of it changed. The 24 Let's Go materials that had no kind take the kind of what they are drawn like: Saffron City's houses, its four gates and Silph Co.'s logo, Cinnabar Island's lab base and the mansion's brick wall are buildings; Saffron's litter bin and mailbox stand as props; its manhole covers, white road lines and Silph Co.'s doormat lie flat and are walked over; Cinnabar's road stones and blended rock are the paving and rock of every route; Seafoam Islands' ceiling and Cerulean Cave's crystals are the caves' rock",
+  "gains": "Route 18 drawn by its two Let's Go models each where it fits FireRed best, and Saffron City's houses and gates, Cinnabar Island's lab and mansion, Seafoam Islands' ceiling and Cerulean Cave's crystals drawn by the rules of their kind",
+  "at": "0.20.5"
+}
