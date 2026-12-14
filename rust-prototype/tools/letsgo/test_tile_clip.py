@@ -86,10 +86,12 @@ def test_what_lies_beyond_the_map_is_strips_that_end_on_the_cells_lines_not_one_
     north = {(x0, x1, -50.0, -0.5) for x0, x1 in [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)]}
     assert west <= set(boxes) and north <= set(boxes), 'the west strips (one per row and one beyond each end) and the north strips (one per column)'
     assert (3.5, 150.0, -50.0, -0.5) in boxes and (0.5, 1.5, 0.5, 1.5) in boxes, 'the north-east corner strip and the water cell itself'
-    east = sorted((b[2], b[3]) for b in boxes if b[0] == 3.5 and b[2] >= -0.5 and b[3] <= 3.5 and b[3] - b[2] == 1.0)
-    south = sorted((b[0], b[1]) for b in boxes if b[2] == 3.5 and b[0] >= -0.5 and b[1] <= 3.5 and b[1] - b[0] == 1.0)
-    assert east == [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)] and south == [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)], (east, south)
-    assert len(boxes) == len(set(boxes)) == 21, 'no strip is twice, 21 pieces in all'
+    # the east strips (one per row) and the south strips (one per column) end on the triangle's long side, x + z = 100: boxes (3.5, 100 - z0, z0, z1) and (x0, x1, 3.5, 100 - x0)
+    east_rows = {(3.5, round(100.0 - z0, 6), z0, z1) for z0, z1 in rows[1:5]}
+    south_cols = {(x0, x1, 3.5, round(100.0 - x0, 6)) for x0, x1 in [(-0.5, 0.5), (0.5, 1.5), (1.5, 2.5), (2.5, 3.5)]}
+    assert east_rows <= set(boxes) and south_cols <= set(boxes), 'the east strips (one per row) and the south strips (one per column), outer ends on the long side'
+    assert (3.5, 96.5, 3.5, 96.5) in boxes, 'the south-east corner piece, the triangle left beyond both'
+    assert len(boxes) == len(set(boxes)) == 21 == len(west | north | east_rows | south_cols) + 3, '21 pieces in all, each one named above'
 
 
 def test_a_face_with_no_area_is_whole_on_the_cells_else_dropped():
