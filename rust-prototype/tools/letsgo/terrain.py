@@ -52,23 +52,49 @@ def _statue(m, grp, name):
     return name.lower().startswith('stone') and scenery_kinds.is_statue_stone(_bone_path(m, grp['bone']), name)
 
 
+def prop_fill_vertices(m, root, cave=False):
+    """SF-5c: {group index: {vertex}} of the model's parts of ground that are a prop's own fill (area_rules.prop_fills: a planter's soil, as
+    area_rules.model_parts finds them): the height map and the ground's footprint never read them as ground. Only the groups that hang from an
+    object are read; none in a cave (model_parts leaves a cave's parts as they are)."""
+    if cave:
+        return {}
+    import area_rules
+    import world_fit
+    objs = {gi for gi, grp in enumerate(m['groups']) if area_rules.object_of(world_fit.bone_path(m, grp['bone'])) is not None}
+    if not objs:
+        return {}
+    fills = {p['key'] for p in area_rules.model_parts(m, root, False, decode_vertices, groups=objs) if p.get('fill')}
+    out = {}
+    for gi, first in sorted(fills):
+        mesh = m['meshes'][m['groups'][gi]['mesh']]
+        n, _ = decode_vertices(mesh)
+        for c in world_fit._components(n, [p['faces'] for p in mesh['polys']]):
+            if min(c) == first:
+                out.setdefault(gi, set()).update(c)
+    return out
+
+
 def ground_footprint(m, root, width, height, res, where, cave=False):
     """The samples covered by the model's ground triangles whose middle (tile coordinates) `where(x, z)` accepts: the
-    footprint of what the importer takes away there (a boolean grid, rows of the map's sample grid)."""
+    footprint of what the importer takes away there (a boolean grid, rows of the map's sample grid). A prop's fill is no ground (SF-5c)."""
     tx, tz, s = root
     W, H = width * res, height * res
     out = [[False] * W for _ in range(H)]
-    for grp in m['groups']:
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
         nrm = cols.get(1)
+        fill = fills.get(gi, ())
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
             if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')) or _statue(m, grp, name):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
                 if cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
                     continue
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
@@ -81,21 +107,25 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
 def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
-    there for a map drawn by its own model)."""
+    there for a map drawn by its own model). SF-5c: a prop's fill (a planter's soil, prop_fill_vertices) is not ground: the ground under it is."""
     tx, tz, s = root
     W, H = width * res, height * res
     grid = np.full((H, W), -1e9, dtype=np.float32)
-    for grp in m['groups']:
+    fills = prop_fill_vertices(m, root, cave)
+    for gi, grp in enumerate(m['groups']):
         mesh = m['meshes'][grp['mesh']]
         n, cols = decode_vertices(mesh)
         pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
         nrm = cols.get(1)
+        fill = fills.get(gi, ())
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
             if not (is_ground(name, cave) or (cave and nrm and scenery_kinds.kind(name) == 'rock')) or _statue(m, grp, name):
                 continue
             f = poly['faces']
             for t in range(0, len(f) - 2, 3):
+                if f[t] in fill:
+                    continue
                 if cave and not is_ground(name, cave) and not scenery_kinds.is_floor_face(name, sum(nrm[v][1] for v in f[t:t + 3]) / 3, cave):
                     continue        # MC-2: a cave's up-facing rock triangle is floor, a steep one is wall
                 a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]

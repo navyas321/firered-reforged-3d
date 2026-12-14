@@ -1,0 +1,9 @@
+{
+  "id": "vermilion-planter-soil-is-the-planters",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "The soil inside a Let's Go planter is the planter's, not the ground: it stands, goes and stays with its box, and the ground under it is the ground round it. In front of Vermilion City's Fan Club and the house beside it the soil of a planter taken off FireRed's doorstep was read as a bump in the ground; the import set it down to meet the buildings and left the samples round it to the game, which drew its own grass there: a flat green patch at the doorstep",
+  "gains": "Vermilion City's doorsteps of the Fan Club and the house beside it as Let's Go's paving, without the flat green patch",
+  "at": "0.20.3"
+}
