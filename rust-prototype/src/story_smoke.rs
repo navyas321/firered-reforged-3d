@@ -793,6 +793,17 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
     field.actors.actors.iter().filter(|a| a.present && a.object.script.ends_with(script)).map(|a| a.at).min_by_key(|c| (c.0 - from.0).abs() + (c.1 - from.1).abs())
 }
 
+/// Whether a talk spot (`talk_who`: the cell and the way faced there) is one this person is talked to from: beside them, or across a
+/// counter (two cells off). A spot kept for another person is not. K09 on 549df225 (12-14, BUG-f8cc5a8b): VENUSAUR cut Celadon's tree
+/// at (52, 22) from (51, 22); the gym was still shut and the walker turned to the tree at (40, 35) (CeladonCity/map.json: CUT_TREE at
+/// (52, 22) and (40, 35), the gym's door at (11, 30)), but kept (51, 22) facing east, pressed A at the empty cell and stood there until
+/// the watcher's 7200 frames ran out: standing, it got one frame in 240 (the Go act's no-way wait) and the spot was found again only
+/// on a frame of the 120-frame refresh.
+fn spot_faces(spot: (Cell, Cell), person: Cell) -> bool {
+    let (at, face) = spot;
+    at.offset(face) == person || at.offset(Cell(2 * face.0, 2 * face.1)) == person
+}
+
 /// What the walk talks to when no way leads on: one thing a frame, as a player walks to one thing at a time. A Cut tree standing on this
 /// map comes first (`tree`), then the first item ball that shuts the way (`balls`, route::blocking_items, which reaches into other
 /// maps); once the tree is cut it no longer stands and the ball's turn comes. Both walked to in one frame press two arrows and the player
@@ -884,7 +895,9 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
         }
         return false;
     };
-    if sm.talk_spot.is_none() || sm.act_t % 120 == 1 {
+    // A spot kept from another person (spot_faces) is found again now: the way-opener's turn comes one frame in 240 while the player
+    // stands (the Go act's no-way wait), so the 120-frame refresh alone may never fall on it.
+    if sm.talk_spot.is_none_or(|spot| !spot_faces(spot, person)) || sm.act_t % 120 == 1 {
         sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
             .into_iter()
             .flat_map(|d| {
@@ -2694,6 +2707,17 @@ mod tests {
     /// (the Route 22 rival's top, 9, which the Lv10 that had lost already met: it fought him again at Lv10). A cut in a beat with no training of
     /// its own trains first where the chain last trained; no value gives no training; a word that is no level ends the run.
     /// A shut way is opened one thing at a time (way_opener): the Cut tree on the map the player stands on first, the ball after it is cut.
+    /// A spot kept for one person is not taken as another's (spot_faces): K09's spot for Celadon's east tree does not face the south one.
+    #[test]
+    fn a_talk_spot_kept_for_another_person_is_found_again() {
+        let east_tree_spot = (Cell(51, 22), Cell(1, 0));
+        assert!(spot_faces(east_tree_spot, Cell(52, 22)), "beside the east tree, facing it");
+        assert!(!spot_faces(east_tree_spot, Cell(40, 35)), "not a spot for the south tree");
+        assert!(spot_faces((Cell(40, 34), Cell(0, 1)), Cell(40, 35)), "above the south tree, facing down");
+        assert!(spot_faces((Cell(7, 5), Cell(0, -1)), Cell(7, 3)), "across a counter: two cells off");
+        assert!(!spot_faces((Cell(7, 5), Cell(0, 1)), Cell(7, 3)), "facing away");
+    }
+
     #[test]
     fn a_shut_way_is_opened_one_thing_at_a_time() {
         let balls = vec![("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTM12".to_string())];
