@@ -444,6 +444,8 @@ pub(super) struct StorySmoke {
     retrain: Option<Act>,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
+    /// For Meet: the act_t its A was pressed at, until the script it starts has run (meet_step).
+    met: Option<u32>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
     pick: Option<&'static str>,
     /// How many times a list was turned to more rows (MORE_ROWS) for the row `pick` names.
@@ -953,6 +955,33 @@ thread_local! {
 /// A step onto a cell that ends where it began, with a script in between, this many times: the game turns the player back there.
 const TURNED_BACK: u8 = 2;
 
+/// Frames a Meet act waits after its A for the script it starts before it walks up and presses again (the press was not taken).
+const MEET_WAIT: u32 = 120;
+
+/// What a Meet act does on a frame the player is free.
+#[derive(Debug, PartialEq)]
+enum MeetStep {
+    /// Walk up to the person (as they stand now) and press A.
+    Walk,
+    /// A pressed and its script not begun yet: nothing.
+    Wait,
+    /// The script the A started has run: the act is over.
+    Done,
+}
+
+/// The Meet act's step (`met`: the act_t its A was pressed at; `ran`: a script ran since the last frame the player was free). The act is over
+/// once the script its A started has run, not on the frame A is pressed: the game reads the press on a later frame, and an act ended at the
+/// press let the next one walk up to the same person and press again. K09 on 5ed8c182a7 (12-14, BUG-f8cc5a8b): the gym's three Meet acts
+/// (CeladonCity_Gym/map.json: CUT_TREE at (6, 8), (3, 5) and (9, 6)) pressed A three times at (6, 8) from (6, 9) before its script began;
+/// VENUSAUR cut that one tree, no act was left, and the player stood until the watcher's 7200 frames ran out.
+fn meet_step(met: Option<u32>, ran: bool, act_t: u32) -> MeetStep {
+    match met {
+        Some(_) if ran => MeetStep::Done,
+        Some(t) if act_t < t + MEET_WAIT => MeetStep::Wait,
+        _ => MeetStep::Walk,
+    }
+}
+
 pub(super) fn arrow(d: Cell, p: &super::Preferences) -> KeyCode {
     ASKED.with(|a| a.set(Some(d)));
     let angle = if p.third_person { p.angle } else { 0. };
@@ -1276,6 +1305,7 @@ pub(super) fn drive(
         sm.lift_to = None;
         (sm.losses, sm.lost) = (0, false);
         (sm.act, sm.beat_t, sm.act_t, sm.talk_spot, sm.goal_level, sm.take_map, sm.pick, sm.turns) = (0, 0, 0, None, None, None, None, 0);
+        sm.met = None;
         sm.no_way = None;
         if sm.beat == sm.beats.len() {
             // A few frames more, so the last beat's picture is saved before the run ends.
@@ -1500,6 +1530,7 @@ pub(super) fn drive(
         sm.pick = None;
         sm.turns = 0;
         sm.talk_spot = None;
+        sm.met = None;
         sm.goal_level = None;
         sm.take_map = None;
     };
@@ -1769,11 +1800,16 @@ pub(super) fn drive(
                 next(sm);
             }
         }
-        Act::Meet(map, script) => {
-            if talk_who(sm, &s, &at, map, Who::Now(&field, script), &mut keys, &p) {
-                next(sm);
+        Act::Meet(map, script) => match meet_step(sm.met, ran, sm.act_t) {
+            MeetStep::Done => next(sm),
+            MeetStep::Wait => {}
+            MeetStep::Walk => {
+                sm.met = None;
+                if talk_who(sm, &s, &at, map, Who::Now(&field, script), &mut keys, &p) {
+                    sm.met = Some(sm.act_t);
+                }
             }
-        }
+        },
         Act::Read(map, script) => {
             if talk_who(sm, &s, &at, map, Who::Sign(script), &mut keys, &p) {
                 next(sm);
@@ -2752,6 +2788,18 @@ mod tests {
         assert_eq!(no_way_wait(Some(&searched), Some(&ball), "rocket_hideout_b3f", Cell(9, 12), 1010), None, "a step on: searched again");
         assert_eq!(no_way_wait(Some(&searched), Some(&ball), "rocket_hideout_b3f", Cell(9, 11), 1240), None, "240 frames on: searched again");
         assert_eq!(no_way_wait(None, Some(&ball), "rocket_hideout_b3f", Cell(9, 11), 1010), None, "no search yet");
+    }
+
+    /// meet_step with K09's numbers: A pressed at act frame 100 at the gym's first tree; the frames after it, before the cut's script begins,
+    /// wait (they pressed A again at the same tree, and the three acts were spent on one tree); the free frame after the script ends the act; a
+    /// press the game did not take is pressed again after MEET_WAIT frames.
+    #[test]
+    fn a_meet_act_ends_when_the_script_its_press_started_has_run() {
+        assert_eq!(meet_step(None, false, 0), MeetStep::Walk, "nothing pressed yet");
+        assert_eq!(meet_step(Some(100), false, 101), MeetStep::Wait, "pressed, the script not begun");
+        assert_eq!(meet_step(Some(100), true, 101), MeetStep::Done, "the cut has run");
+        assert_eq!(meet_step(Some(100), true, 900), MeetStep::Done, "a long script");
+        assert_eq!(meet_step(Some(100), false, 100 + MEET_WAIT), MeetStep::Walk, "the press was not taken: again");
     }
 
     #[test]
