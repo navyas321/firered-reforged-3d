@@ -360,6 +360,43 @@ mod tests {
         assert!(by_land.is_none() && !by_sea.is_empty(), "the plant is reached over the water only, so the K15 beat sails");
     }
 
+    /// P03 and P04 (story_smoke_rainbow.rs): FireRed's Icefall Cave (FourIsland map.json: its door at (38, 12); the entrance's way out at
+    /// (17, 30), FourIsland_IcefallCave_Entrance map.json) is joined to Four Island's harbor by water. From the back room, where LORELEI's
+    /// thanks leave the player (FourIsland_IcefallCave_Back scripts.inc 77-86) and P04 begins, a walk finds no way to the harbor:
+    /// P04 stood at (12, 22) on 0.20.2 with its SURF knower in the party (BUG-fabf2efb), its first act a Go.
+    /// With SURF a way exists both ways, so the beats sail, as the Cerulean Cave and Power Plant beats do.
+    #[test]
+    fn the_icefall_cave_and_four_island_s_harbor_are_joined_by_water_and_not_on_foot() {
+        let w = world();
+        let back = At { map: "icefall_cave_back".into(), cell: Cell(12, 22), elevation: w.map("icefall_cave_back").elevation(Cell(12, 22)) };
+        assert!(route(&w, &back, "four_island_harbor", None).is_none(), "no way on foot from the back room to the harbor");
+        assert!(route_surfing(&w, &back, "four_island_harbor", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the back room to the harbor");
+        let door = w.map("four_island").warps.iter().find(|x| x.map == "four_island_harbor").expect("Four Island's harbor door").at;
+        let harbor = At { map: "four_island".into(), cell: door, elevation: w.map("four_island").elevation(door) };
+        assert!(route(&w, &harbor, "icefall_cave_back", None).is_none(), "no way on foot from the harbor's door to the back room");
+        assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the back room");
+    }
+
+    /// P06 and P07 (story_smoke_rainbow.rs): FireRed's Water Labyrinth is a sea route (FiveIsland_WaterLabyrinth map.json: Five Island to
+    /// its south, Resort Gorgeous to its north), the EGG's man stands in it (FiveIsland_WaterLabyrinth scripts.inc). From the Rocket
+    /// Warehouse, where P05 ends, a walk finds no way to it: P06 stood at (4, 6) on 0.20.2 (BUG-f0f40519), its first act a Go. With SURF
+    /// a way to beside the man exists, and from there one to Five Island's harbor, where P07's ferry sails.
+    #[test]
+    fn the_water_labyrinth_s_man_is_reached_by_water_and_left_by_water() {
+        let w = world();
+        let warehouse = At { map: "rocket_warehouse".into(), cell: Cell(4, 6), elevation: w.map("rocket_warehouse").elevation(Cell(4, 6)) };
+        assert!(route(&w, &warehouse, "water_labyrinth", None).is_none(), "no way on foot from the warehouse to the labyrinth");
+        let man = w.map("water_labyrinth").npcs.iter().find(|n| n.script.ends_with("EggGentleman")).expect("the EGG's man").at;
+        let (beside, way) = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+            .iter()
+            .filter_map(|d| route_surfing(&w, &warehouse, "water_labyrinth", Some(man.offset(*d))).map(|p| (man.offset(*d), p)))
+            .min_by_key(|(_, p)| p.len())
+            .expect("a way with SURF from the warehouse to beside the EGG's man");
+        assert!(!way.is_empty());
+        let there = At { map: "water_labyrinth".into(), cell: beside, elevation: w.map("water_labyrinth").elevation(beside) };
+        assert!(route_surfing(&w, &there, "five_island_harbor", None).is_some_and(|p| !p.is_empty()), "a way with SURF from beside the man to Five Island's harbor");
+    }
+
     /// The maps a way passes, in order.
     fn maps_of(w: &World, start: &At, path: &[Cell]) -> Vec<String> {
         let mut at = start.clone();

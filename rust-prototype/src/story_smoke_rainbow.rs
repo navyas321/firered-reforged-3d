@@ -47,14 +47,17 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Four Island")],
     },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
-    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat.
-    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Go("icefall_cave_back", None), Act::Spar] },
+    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. The cave is joined to the town by water, so the way in sails
+    // (route.rs, the_icefall_cave_and_four_island_s_harbor_are_joined_by_water_and_not_on_foot).
+    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Spar] },
     Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
+    // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
+    // stood in the back room (0.20.2, BUG-fabf2efb).
     Beat {
         name: "The ferry from Four Island to Six Island",
         reached: |w| landed(w, "six_island"),
-        acts: &[Act::Go("four_island_harbor", None), Act::Ferry("four_island_harbor", "Sailor", "Six Island")],
+        acts: &[Act::Sail("four_island_harbor", None), Act::Ferry("four_island_harbor", "Sailor", "Six Island")],
     },
     Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
     // ---- P05: Five Island: the Rocket Warehouse (its door opened with the password), its Rockets beaten, the SAPPHIRE taken back.
@@ -65,13 +68,14 @@ pub(super) const BEATS: &[Beat] = &[
     },
     Beat { name: "The Rocket Warehouse of Five Island", reached: |w| w.s.game.map == "rocket_warehouse", acts: &[Act::Go("five_isle_meadow", None), Act::Talk("five_isle_meadow", "Rocket1"), Act::Go("rocket_warehouse", None)] },
     Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar, Act::Talk("rocket_warehouse", "Gideon")] },
-    // ---- P06: the Water Labyrinth's man gives the EGG.
-    Beat { name: "The Water Labyrinth's EGG", reached: |w| said(w, "received an egg"), acts: &[Act::Go("water_labyrinth", None), Act::Talk("water_labyrinth", "EggGentleman")] },
+    // ---- P06: the Water Labyrinth's man gives the EGG. The labyrinth is a sea route, so the way to the man sails (on foot P06 found no way from
+    // the Rocket Warehouse on 0.20.2, BUG-f0f40519; route.rs, the_water_labyrinth_s_man_is_reached_by_water_and_left_by_water).
+    Beat { name: "The Water Labyrinth's EGG", reached: |w| said(w, "received an egg"), acts: &[Act::Sail("water_labyrinth", Some("EggGentleman")), Act::Talk("water_labyrinth", "EggGentleman")] },
     // ---- P07: Seven Island: Sevault Canyon, the Tanoby Key's boulders on their switches, the Tanoby Ruins.
     Beat {
         name: "The ferry from Five Island to Seven Island",
         reached: |w| landed(w, "seven_island"),
-        acts: &[Act::Go("five_island_harbor", None), Act::Ferry("five_island_harbor", "Sailor", "Seven Island")],
+        acts: &[Act::Sail("five_island_harbor", None), Act::Ferry("five_island_harbor", "Sailor", "Seven Island")],
     },
     Beat { name: "The Tanoby Key's boulders on their switches", reached: |w| w.s.game.map == "tanoby_key", acts: &[Act::Go("sevault_canyon", None), Act::Go("tanoby_key", None), Act::Push("tanoby_key")] },
     Beat { name: "The Tanoby Ruins", reached: |w| w.s.game.map == "tanoby_ruins", acts: &[Act::Go("tanoby_ruins", None)] },
