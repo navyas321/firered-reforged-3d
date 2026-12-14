@@ -39,3 +39,4 @@ Example:
 
 Same fault in several views of one map: one line, view `all`. A map with no fault gets no line. After the lines write one
 last line `READ batch-NN: <sheets read> of <sheets in the batch>` so a missed sheet shows.
+
