@@ -1171,7 +1171,7 @@ pub(super) fn drive(
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
     // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
-    let lit_now = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white });
+    let lit_now = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: opening_white(&director.player) });
     let holds = lit_now && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
     // while a line prints is pictured when the box has finished it. `take_still` decides that after the box's own update of this frame (this
@@ -2470,9 +2470,19 @@ fn lit(c: Covers) -> bool {
     c.fade == 0. && c.battle_black == 0. && c.script_fade == 0. && c.legendary_black == 0. && c.opening_white == 0.
 }
 
+/// The white a battle's opening lays over the field now: the white of the effect being drawn (`Player::fx_params`, what battle_start.rs draws),
+/// 0 when none is. Not `Player::white`: that copy is set only while an effect beat plays, so after a staged trainer's opening, whose last effect is
+/// the wipe (white 1), it stays 1 for the rest of the battle and after it (the player is no longer stepped once the field has faded in), until
+/// the next battle's first effect. On 0.20.2 that kept every screen after a trainer battle "dark" for the smoke: no beat met after one was reached
+/// (K02.3 Route 22's rival, K05.4 the Nugget Bridge rival, K06.1 the S.S. ANNE rival, 12-14, each with its scene variable set) and a way's
+/// picture waited for the next wild battle's rings.
+fn opening_white(player: &super::battle_director::Player) -> f32 {
+    player.fx_params().map_or(0., |p| p.white)
+}
+
 /// Everything that can lie over the field, each 0 (none) to 1: a way through's fade (fade.rs), a battle's return (Beat::Return), a script's
 /// fadescreen (script_music.rs `overlay`, black or white), a legendary battle's opening black (battle_blur.rs `Blur::alpha`) and a battle
-/// opening's white (`Player::white`).
+/// opening's white (`opening_white`).
 #[derive(Clone, Copy, Default)]
 struct Covers {
     fade: f32,
@@ -2582,6 +2592,38 @@ mod tests {
             assert!(!super::lit(c), "{name} is not a lit screen");
         }
         assert!(super::lit(super::Covers::default()), "no cover: lit");
+    }
+
+    /// BUG-0dbb2f2e, BUG-683c34d0, BUG-c5faf231 (0.20.2, 12-14): after a staged trainer's battle (its opening ends with the wipe, whose white is 1)
+    /// the field is lit once the battle's return is over: the opening's white is the effect being drawn, and none is. Read from `Player::white` it
+    /// was 1 until the next battle began, and no beat met after a trainer battle was ever reached.
+    #[test]
+    fn a_trainer_battle_leaves_no_white_over_the_field() {
+        use super::super::battle_director::{Beat, Cue, Fx, Player, opening_lines, start_beats_from};
+        let mut p = Player::default();
+        p.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        p.release = [1.27, 1., 1.];
+        p.inside = [1.; 4];
+        let (mut secs, mut wiped, mut white_in_opening) = (0., false, false);
+        while !p.choosing() {
+            p.step(1. / 60., p.waiting_for_button(), false);
+            secs += 1. / 60.;
+            assert!(secs < 20., "the opening reaches its buttons");
+            wiped |= matches!(p.fx, Some((Fx::Wipe, _)));
+            white_in_opening |= super::opening_white(&p) > 0.99;
+        }
+        assert!(wiped && white_in_opening, "a staged trainer's opening: its white covers the field, then the wipe");
+        assert_eq!(super::opening_white(&p), 0., "at the buttons no effect is drawn: no white over anything");
+        // The battle ends: its return played out (black, the LeaveBattle cue, the field fading in).
+        p.chosen(vec![Beat::Return]);
+        let (mut left, mut frames) = (false, 0);
+        while !(left && p.black == 0.) {
+            frames += 1;
+            assert!(frames < 600, "the return ends: black {}", p.black);
+            left |= p.step(1. / 60., false, false) == Some(Cue::LeaveBattle);
+        }
+        let covers = super::Covers { battle_black: p.black, opening_white: super::opening_white(&p), ..Default::default() };
+        assert!(super::lit(covers), "the field after a trainer battle is lit (opening white {}, the stale copy Player::white {})", covers.opening_white, p.white);
     }
 
     /// A leg cut mid-beat plays on at its saved act (BUG: a resume redid the Heal trip); an act the beat lacks ends the run, no value is the first act.
