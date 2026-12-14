@@ -4166,18 +4166,24 @@ def make_sevii(mid, fm, models, out, log=print):
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
-    warps = stand_in.warp_looks(fm)
-    open_ = stand_in.opened(fm, warps)       # SV-6: an arrow warp's or a cave door's way out
-    holes = {c for c, (look, _) in warps.items() if look == 'hole'}
-    is_wall = lambda x, z: fm['tiles'][z][x] == 'X' and (x, z) not in open_
-    dst = os.path.join(out, '%s_0.glb' % mid)
-    stand_in.write_faces(dst, stand_in.made_faces(fm, ground, looks, is_wall, holes), pictures, rates)
-    # every blocked cell is covered (cover 1.0): the made walls stand on it, or it is a warp's way out, which no filler closes
-    heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if fm['tiles'][z][x] == 'X' else 0.0 for x in range(w)] for z in range(h)],
+    # SV-10: the map in each layout FireRed's own scripts show it in (the Dunsparce Tunnel's dug-out tunnel); one layout for every other map.
+    shown = stand_in.layouts(fm)
+    # SV-11: FireRed's water in the cave (its water tiles, the Ember Spa's hot springs) is a pond the game draws (the height file's ponds, as
+    # S-17's): its cells' ground goes down to a bed half a unit under it, and no wall stands on them. Every layout holds the same water.
+    water = stand_in.cave_water(fm)
+    for lname, lfm in shown[1:]:
+        if stand_in.cave_water(lfm) != water:
+            raise stand_in.SeviiError(f'{mid}: its {lname} layout has other water cells than its first (SV-10, SV-11)')
+    ponds = stand_in.cave_ponds(fm, ground, water)
+    lower_pond_beds(grid, res, ponds)
+    # every blocked cell is covered (cover 1.0): the made walls stand on it, or it is a warp's way out, which no filler closes; or water
+    # (SV-11), the pond's; a cell blocked in any layout is covered, so no filler stands in a layout's walls (SV-10)
+    blocked = lambda x, z: any(lfm['tiles'][z][x] == 'X' for _, lfm in shown)
+    heights = dict(res=res, width=w, height=h, grid=grid, cover=[[1.0 if blocked(x, z) else 0.0 for x in range(w)] for z in range(h)],
                    buildings=[], fill=[], trees=[], walked_ground=False)
+    if ponds:
+        heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
-    scenes = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
-                   sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
     # SV-6: a ladder warp takes the donor's usual ladder (MC-3: its parts stacked), upright across a south way as FireRed draws
     # every ladder, its foot on the cell; a way out (stand_in.opened) takes the donor's usual light card (MC-5: the pool of light
     # Let's Go lays on the floor at a way out) on the opened cell, across the way one goes. Each piece is made once (its middle at the origin, its foot at height 0) and stood on its places
@@ -4187,11 +4193,6 @@ def make_sevii(mid, fm, models, out, log=print):
     ladder = stand_in.usual_thing([t for t in things_ if t['kind'] == 'ladder'])
     card = stand_in.usual_thing([dict(kind='light', parts=[p], centre=p['centre'], bbox=p['bbox']) for p in models.aparts(rec)
                                  if any(scenery_kinds.is_soft_card(n_) for n_, _ in p['tris'])])
-    ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
-    if ladders and ladder is None:
-        raise stand_in.SeviiError(f'{mid}: ladder warps {[list(c) for c in ladders]} and no ladder in the donor {area}/{name}')
-    if open_ and card is None:
-        raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
     keys = {(p['group'], p['first']) for p in rec['wparts']}
 
     def piece(thing, yaw, tag):
@@ -4202,18 +4203,41 @@ def make_sevii(mid, fm, models, out, log=print):
                            skip_parts=keys - {p['key'] for p in thing['parts']}, lift=lambda x, z, low=low: -low / SCALE,
                            place=((0.0, 0.0, 0.0), yaw), soft=scenery_kinds.is_soft_card, leave_out=gf2glb.is_edge_card)
         return dst_
-    placed = {}
-    for x, z in ladders:
-        placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((float(x), round(ground(x, z), 3), float(z)))
-    for (x, z), (sx, sz) in sorted(open_.items()):
-        placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((float(x), round(ground(x, z), 3), float(z)))
-    if placed:
-        things_path = os.path.join(out, '%s_things.glb' % mid)
-        glb_merge.merge(sorted(placed.items()), things_path)
-        scenes.append(dict(path='letsgo/%s' % os.path.basename(things_path), source='made by rule (SV-6) from bin/archive/field/%s/%s.gfpak' % (area, name),
-                           sha256=hashlib.sha256(open(things_path, 'rb').read()).hexdigest()))
+    scenes = []
     log(f"{mid}: Sevii cave from {area}/{name}: floor {looks['floor']}, walls {looks['wall']} {looks['wall_height']:.2f} high (SV-3, SV-4)")
-    log(f"{mid}: {len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, {len(holes)} hole(s) (SV-6)")
+    for k, (lname, lfm) in enumerate(shown):
+        # the first layout's files keep their names (<map>_0.glb, <map>_things.glb); a second layout's are <map>_<2k-1>.glb and <map>_<2k>.glb
+        warps = stand_in.warp_looks(lfm)
+        open_ = stand_in.opened(lfm, warps)       # SV-6: an arrow warp's or a cave door's way out
+        holes = {c for c, (look, _) in warps.items() if look == 'hole'}
+        is_wall = lambda x, z, lfm=lfm, open_=open_: lfm['tiles'][z][x] == 'X' and (x, z) not in open_ and (x, z) not in water
+        dst = os.path.join(out, '%s_%d.glb' % (mid, 2 * k - 1 if k else 0))
+        stand_in.write_faces(dst, stand_in.made_faces(lfm, ground, looks, is_wall, holes, water), pictures, rates)
+        mine = [dict(path='letsgo/%s' % os.path.basename(dst), source='made by rule (SV-3, SV-4) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                     sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest())]
+        ladders = sorted(c for c, (look, _) in warps.items() if look == 'ladder')
+        if ladders and ladder is None:
+            raise stand_in.SeviiError(f'{mid}: ladder warps {[list(c) for c in ladders]} and no ladder in the donor {area}/{name}')
+        if open_ and card is None:
+            raise stand_in.SeviiError(f'{mid}: ways out {[list(c) for c in sorted(open_)]} and no light card in the donor {area}/{name}')
+        placed = {}
+        for x, z in ladders:
+            placed.setdefault(piece(ladder, stand_in.yaw_across(ladder, (0, 1)), 'ladder'), []).append((float(x), round(ground(x, z), 3), float(z)))
+        for (x, z), (sx, sz) in sorted(open_.items()):
+            placed.setdefault(piece(card, stand_in.yaw_across(card, (sx, sz)), 'light'), []).append((float(x), round(ground(x, z), 3), float(z)))
+        if placed:
+            things_path = os.path.join(out, '%s_%s.glb' % (mid, '%d' % (2 * k) if k else 'things'))
+            glb_merge.merge(sorted(placed.items()), things_path)
+            mine.append(dict(path='letsgo/%s' % os.path.basename(things_path), source='made by rule (SV-6) from bin/archive/field/%s/%s.gfpak' % (area, name),
+                             sha256=hashlib.sha256(open(things_path, 'rb').read()).hexdigest()))
+        if len(shown) > 1:
+            for s in mine:
+                s['layout'] = lname          # SV-10: drawn while the map shows this layout (models.rs Scenery::off_layout)
+        scenes += mine
+        log(f"{mid}: {'' if len(shown) == 1 else lname + ' layout: '}{len(ladders)} ladder(s), {len(open_)} way(s) out with the light card, "
+            f"{len(holes)} hole(s) (SV-6)")
+    if ponds:
+        log(f"{mid}: {len(water)} water cell(s) in {len(ponds)} pond(s) on a bed under the water (SV-11)")
     return dict(scenes=scenes,
                 heights='letsgo/%s_height.json' % mid, cave=True, sevii=dict(donor='%s/%s' % (area, name), looks=looks),
                 fit=dict(doors=[], signs=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], standins=[], buildings=[], no_building=[]),

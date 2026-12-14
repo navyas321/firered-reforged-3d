@@ -4865,7 +4865,9 @@ pub(super) fn rebuild(
     for (e, scene, mut transform, mut visibility) in &mut scenes {
         let place = maps.iter().find(|(id, _)| *id == scene.0);
         match place {
-            Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1) => c.entity(e).despawn(),
+            // SV-10: and a scene made for another layout than the one the map shows (the Dunsparce Tunnel's dug-out tunnel) goes.
+            Some(_) if scene_gone(&scenery, &field, &session, &preferences, &scene.0, scene.1)
+                || scenery.off_layout(&scene.0, scene.1, s.world.map(&scene.0).layout_showing()) => c.entity(e).despawn(),
             Some((_, o)) if preferences.letsgo_scenery => {
                 *transform = scenery.scene_transform(&scene.0, *o);
                 *visibility = Visibility::Inherited;
@@ -4886,7 +4888,7 @@ pub(super) fn rebuild(
         let lg = preferences.letsgo_scenery && !map.indoor && scenery.scenes.contains_key(id.as_str());
         if lg {
             for (i, h) in residency.handles.get(id.as_str()).into_iter().flatten().enumerate() {
-                if scene_gone(&scenery, &field, &session, &preferences, id, i) {
+                if scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, map.layout_showing()) {
                     continue;
                 }
                 if !kept.iter().any(|(k, j)| k == id && *j == i) {

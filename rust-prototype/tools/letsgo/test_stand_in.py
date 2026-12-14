@@ -10,10 +10,10 @@ sys.path.insert(0, HERE)
 import stand_in  # noqa: E402
 
 
-def made(rows, tileset, kind='MAP_TYPE_UNDERGROUND', section='MAPSEC_LOST_CAVE', warps=(), behaviors=None, indoor=False):
+def made(rows, tileset, kind='MAP_TYPE_UNDERGROUND', section='MAPSEC_LOST_CAVE', warps=(), behaviors=None, indoor=False, cells=None):
     w = len(rows[0])
     beh = behaviors or [0] * (w * len(rows))
-    return dict(id='m', tiles=rows, behaviors=beh, map_type=kind, region_section=section, indoor=indoor,
+    return dict(id='m', tiles=rows, behaviors=beh, map_type=kind, region_section=section, indoor=indoor, cells=cells or [1] * (w * len(rows)),
                 tilesets=['primary/general', tileset], warps=[dict(at=list(a), map='x') for a in warps])
 
 
@@ -130,9 +130,11 @@ def test_a_turned_piece_has_its_middle_at_the_origin():
 def test_a_cell_one_walks_on_shows_its_firered_class_in_the_donors_picture_of_that_class():
     rows = ['Xgp.', 'W...']
     beh = [0, stand_in.MB_TALL_GRASS, 0, 0, 0x15, stand_in.MB_SAND, stand_in.MB_MOUNTAIN_TOP, 0]
-    fm = made(rows, 'secondary/sevii_islands_123', kind='MAP_TYPE_ROUTE', section='MAPSEC_ONE_ISLAND', behaviors=beh)
+    # metatile 1 is FireRed's plain grass (import_world's letter 'p'), 220 its yellow path, 277 its beach (yellow, and MB_SAND), 8 grass
+    cells = [1, 13, 1, 220, 0, 277, 1, 8]
+    fm = made(rows, 'secondary/sevii_islands_123', kind='MAP_TYPE_ROUTE', section='MAPSEC_ONE_ISLAND', behaviors=beh, cells=cells)
     got = [stand_in.cell_class(fm, x, z) for z in range(2) for x in range(4)]
-    assert got == ['blocked', 'grass', 'path', 'grass', 'water', 'sand', 'rock', 'grass']
+    assert got == ['blocked', 'grass', 'grass', 'path', 'water', 'sand', 'rock', 'grass']
     quads = stand_in.class_quads(fm, lambda x, z: 0.0)
     assert sorted((k, len(v)) for k, v in quads.items()) == [('grass', 3), ('path', 1), ('rock', 1), ('sand', 1)]
     up = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))            # a floor face (its normal is up)
@@ -223,6 +225,150 @@ def test_no_local_name_of_the_importer_s_map_function_hides_a_function_of_the_mo
     hidden = sorted(n for n in imap.get_identifiers() if n in functions and imap.lookup(n).is_local())
     assert hidden == [], hidden
 
+
+
+def _island_maps():
+    import import_letsgo_field as field
+    maps = field.world()
+    return maps, field.sevii_islands(maps)
+
+
+def test_firered_s_yellow_ground_is_a_path_and_its_plain_grass_is_grass_census():
+    # SV-3 (BUG-7a94a54c): a cell's ground class came from import_world's letter 'p', which is the general tileset's metatiles 1 and 4 (FireRed's
+    # plain grass and its flowers): Three Island's 183 cells of yellow path wore grass, the Water Labyrinth's yellow patch wore grass and the
+    # plain grass round it Cinnabar's soil. The class is FireRed's yellow ground now. A count over every island of world.json.
+    maps, isles = _island_maps()
+    w_of = lambda fm: len(fm['tiles'][0])
+    counts = {}
+    for m in isles:
+        fm, n = maps[m], {}
+        for z in range(len(fm['tiles'])):
+            for x in range(w_of(fm)):
+                c = stand_in.cell_class(fm, x, z)
+                n[c] = n.get(c, 0) + 1
+                if c in stand_in.GROUND_CLASSES and fm['cells'][z * w_of(fm) + x] & 0x3ff in (1, 4):
+                    assert c == 'grass', (m, x, z, c)          # FireRed's plain grass and flowers are never a path
+        counts[m] = n
+    assert counts['three_island'].get('path', 0) == 183, counts['three_island']           # its town's yellow paths
+    assert counts['water_labyrinth'].get('path', 0) == 18, counts['water_labyrinth']      # the yellow patch on its island
+    assert counts['treasure_beach'].get('sand', 0) == 123 and counts['treasure_beach'].get('path', 0) == 8, counts['treasure_beach']
+    assert counts['two_island'].get('path', 0) == 0 and counts['four_island'].get('path', 0) == 0      # all grass and beach in FireRed
+    assert sum(n.get('path', 0) for n in counts.values()) == 290, {m: n.get('path', 0) for m, n in counts.items() if n.get('path')}
+
+
+def test_the_yellow_ground_table_is_firered_s_own_tiles():
+    # SV-3: YELLOW_GROUND worked out again from the decomp: every metatile of the islands' tilesets whose lower layer is at least half
+    # YELLOW, and YELLOW the colour of 9 in 10 of the pixels of the MB_SAND metatiles the islands use. Needs the decomp (rust-prototype/
+    # reference/pokefirered: CI fetches it for the game's data); skipped without it.
+    import struct
+    dec = os.path.join(HERE, '..', '..', 'reference', 'pokefirered')
+    if not os.path.isdir(os.path.join(dec, 'data', 'tilesets')):
+        print('skipped: no decomp at reference/pokefirered')
+        return
+    from PIL import Image
+
+    def folder(name):
+        return os.path.join(dec, 'data', 'tilesets', name)
+
+    def palettes(d):
+        out = []
+        for i in range(16):
+            path = os.path.join(d, 'palettes', '%02d.pal' % i)
+            lines = open(path).read().split('\n')[3:3 + 16] if os.path.exists(path) else []
+            out.append([tuple(int(v) for v in l.split()) for l in lines if l.strip()])
+        return out
+
+    def ground_pixels(primary, secondary):
+        pal = palettes(folder(primary))[:7] + palettes(folder(secondary))[7:13] + palettes(folder(primary))[13:]
+        tiles = [Image.open(os.path.join(folder(t), 'tiles.png')) for t in (primary, secondary)]
+        metas = [open(os.path.join(folder(t), 'metatiles.bin'), 'rb').read() for t in (primary, secondary)]
+
+        def pixels(mid):
+            data, m = (metas[0], mid) if mid < 640 else (metas[1], mid - 640)
+            out = []
+            for e in struct.unpack_from('<4H', data, m * 16):           # the lower layer: its four tiles
+                img, i = (tiles[0], e & 0x3ff) if (e & 0x3ff) < 640 else (tiles[1], (e & 0x3ff) - 640)
+                across = img.width // 8
+                if (i // across) * 8 + 8 > img.height:
+                    continue
+                for yy in range(8):
+                    for xx in range(8):
+                        c = img.getpixel(((i % across) * 8 + xx, (i // across) * 8 + yy))
+                        c = c if isinstance(c, int) else c[0]
+                        p = pal[e >> 12]
+                        out.append(p[c] if c < len(p) else None)
+            return out
+        return pixels, [len(m) // 16 for m in metas]
+
+    maps, isles = _island_maps()
+    sand = {}
+    for secondary in stand_in.ISLAND_TILESETS:
+        pixels, (n_primary, n_secondary) = ground_pixels('primary/general', secondary)
+        yellow = lambda mid: (lambda px: sum(1 for p in px if p == stand_in.YELLOW) * 2 >= len(px) > 0)(pixels(mid))
+        assert stand_in.YELLOW_GROUND['primary/general'] == {i for i in range(n_primary) if yellow(i)}, secondary
+        assert stand_in.YELLOW_GROUND[secondary] == {640 + i for i in range(n_secondary) if yellow(640 + i)}, secondary
+        for m in isles:
+            fm = maps[m]
+            if stand_in.secondary(fm) == secondary:
+                for b, c in zip(fm['behaviors'], fm['cells']):
+                    if b == stand_in.MB_SAND:
+                        for p in pixels(c & 0x3ff):
+                            sand[p] = sand.get(p, 0) + 1
+    assert max(sand, key=sand.get) == stand_in.YELLOW and sand[stand_in.YELLOW] >= 0.85 * sum(sand.values()), sand
+
+
+def test_a_cave_s_water_is_a_pond_on_a_bed_and_no_wall_stands_on_it():
+    # SV-11 (BUG-a1834058): a cave's water tiles, its hot springs (walked in or not) and a waterfall's foot are water; a waterfall in a wall
+    # stays wall. Each group is a pond a rim under its banks, and its cells keep a floor (the bed) where a water tile had none.
+    rows = ['XXXXXX',
+            'X..X.X',
+            'X..XWX',
+            'XXXXXX']
+    beh = [0] * 24
+    beh[0 * 6 + 1] = stand_in.MB_WATERFALL      # a fall in the wall: wall
+    beh[1 * 6 + 1] = stand_in.MB_WATERFALL      # its foot, open: water
+    beh[2 * 6 + 1] = stand_in.MB_HOT_SPRINGS    # a pool one walks in
+    beh[1 * 6 + 3] = stand_in.MB_HOT_SPRINGS    # a pool one cannot walk in (blocked): water, no wall
+    beh[2 * 6 + 4] = 0x10                       # MB_POND_WATER ('W')
+    fm = made(rows, 'secondary/mt_ember', behaviors=beh)
+    water = stand_in.cave_water(fm)
+    assert water == {(1, 1), (1, 2), (3, 1), (4, 2)}, water
+    ponds = stand_in.cave_ponds(fm, lambda x, z: 0.0, water)
+    assert sorted((sorted(p['set']), p['level']) for p in ponds) == [([(1, 1), (1, 2)], -0.12), ([(3, 1)], -0.12), ([(4, 2)], -0.12)]
+    is_wall = lambda x, z: rows[z][x] == 'X' and (x, z) not in water
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0), is_wall, (), water)
+    floors = {(round(sum(p[0] for p in q) / 4), round(sum(p[2] for p in q) / 4)) for q in faces['floor']}
+    assert {(1, 1), (1, 2), (3, 1), (4, 2)} <= floors and (1, 0) not in floors
+
+
+def test_the_sevii_caves_water_census():
+    # SV-11 over world.json: every Sevii cave's water tile is a pond's (none is left a hole to the earth below, as it was), and the Ember
+    # Spa's four pools (37 hot spring cells and the 4 cells its falls end in) are its four ponds.
+    import import_letsgo_field as field
+    maps = field.world()
+    got = {}
+    for m in field.sevii_maps(maps):
+        fm = maps[m]
+        water = stand_in.cave_water(fm)
+        assert {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'} <= water, m
+        if water:
+            got[m] = sorted(len(p['set']) for p in stand_in.cave_ponds(fm, lambda x, z: 0.0, water))
+    assert got == {'icefall_cave_back': [198], 'icefall_cave_entrance': [173], 'kindle_road_ember_spa': [4, 8, 9, 20], 'navel_rock_base': [39]}, got
+
+
+def test_a_cave_fireRed_switches_to_a_second_layout_is_made_in_each():
+    # SV-10 (BUG-00251ba5): the Dunsparce Tunnel takes its dug-out layout once the National Pokedex is on (ON_TRANSITION); made in its first
+    # layout's walls alone, the tunnel was rock and the prospector, who stands at (23, 2) in it, stood on that rock. It is made in both, and
+    # it is the one Sevii cave with a second layout whose walls are not its first's.
+    import import_letsgo_field as field
+    maps = field.world()
+    more = {m: [n for n, _ in stand_in.layouts(maps[m])] for m in field.sevii_maps(maps) if len(stand_in.layouts(maps[m])) > 1}
+    assert more == {'three_island_dunsparce_tunnel': [stand_in.FIRST_LAYOUT, 'dug_out']}, more
+    (_, first), (_, dug) = stand_in.layouts(maps['three_island_dunsparce_tunnel'])
+    prospector = next(n for n in first['npcs'] if n['local_name'] == 'LOCALID_PROSPECTOR')
+    x, z = prospector['at']
+    assert first['tiles'][z][x] == 'X' and dug['tiles'][z][x] != 'X'          # rock in the first layout, the tunnel's floor in the second
+    assert stand_in.warp_looks(dug) and stand_in.cave_water(dug) == stand_in.cave_water(first) == set()
 
 if __name__ == '__main__':
     for name, f in list(globals().items()):

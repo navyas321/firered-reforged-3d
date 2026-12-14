@@ -149,7 +149,8 @@ pub(super) fn track(
         }
         for id in drawn.iter().filter(|id| scenery.scenes.contains_key(id.as_str())) {
             for (i, file) in scenery.scenes[id.as_str()].iter().enumerate() {
-                if presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) {
+                // (SV-10: a scene made for another layout than the one the map shows is not drawn: nothing waits for it)
+                if presentation::scene_gone(&scenery, &field, &session, &preferences, id, i) || scenery.off_layout(id, i, s.world.map(id).layout_showing()) {
                     continue;
                 }
                 match residency.handles.get(id.as_str()).and_then(|hs| hs.get(i)) {
