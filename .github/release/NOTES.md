@@ -6,28 +6,20 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC.
 
 If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
-### What's new in 0.20.1: Setup builds the Let's Go rooms to the end again
+### What's new in 0.20.2: Setup finishes the Let's Go step again, and builds the maps much faster
 
-In 0.20.0, Setup stopped while building the rooms from Let's Go, at the Sea Cottage, so an install or an update with Let's Go files did not finish. This release fixes that. If a step ever stops again, Setup now shows the line that says why. Several places also look right now. The automatic story test's run of the whole story to the credits moves to 0.20.2. The list below is everything that changed since 0.20.0.
+In 0.20.1, Setup stopped while building the battle arenas from Let's Go. Past that it would have stopped again at Cerulean City and at Route 17, so an install or an update with Let's Go files did not finish. This release fixes all three. Building the Let's Go maps is also much faster, and the files it makes take less space.
 
-- Setup: building the rooms from Let's Go runs to the end; it no longer stops at the Sea Cottage.
-- Setup: when a step stops, Setup and its log show the one line that says why.
-- Setup: started with --no-shortcuts, it leaves the shortcuts you already have as they are.
-- Tree crowns sit on their own trunks.
-- Vermilion City: the harbour canal is no longer drawn over ground you walk on.
-- Safari Zone East, North and West take their scenery from Let's Go's GO Park.
-- Safari Zone office: the glass table stands on its own base, not on the plant.
-- Pokemon Centers: the escalator is drawn whole, across both of its cells.
-- Underground Path entrances: the stairs go down into the tunnel.
-- Route 11's east gate, upstairs: its stairs go down, and the ship's tall flight of stairs is gone.
-- Silph Co. 2F and 4F: no black hole in the floor where the stairs go.
-- Coming up or down stairs, you no longer arrive standing on a cell drawn as part of the stairs or a counter.
-- S.S. Anne: the 1F corridor's floor is no longer black, and the deck has ground under every cell you can walk on.
-- Cinnabar Gym: the quiz gates are drawn from FireRed's own cells.
-- Game Corner, Silph Co. and four more rooms place their furniture by the same rule as the newer rooms.
-- Mt. Moon 1F: no grey veil lies over the picture when you arrive, and RED is no longer see-through there.
-- Let's Go's moving surfaces (slides, fades and glows) are imported and play in the game.
-- Oak's lab: Oak's lines carry his own name instead of ITEM BALL, and picking up an item ball shows no speaker name.
-- Tests and tools only, nothing a player sees: checks of every move's PP across the game's tables, of Eevee's evolution by friendship, of a map's start cell, of the story test's Repel and rival-battle steps, and of the lists of known faults.
+- Setup: building the battle arenas from Let's Go runs to the end again.
+- Setup: Cerulean City no longer stops the Let's Go step. A tree on the edge it shares with Route 24 is now drawn whole by one of the two.
+- Setup: Route 17 no longer stops the Let's Go step. Its trees are matched to their trunks from Let's Go's own model, before the cycling road is fitted to FireRed's lanes.
+- Setup: a tree whose crown can't be matched to one trunk exactly now hangs from the nearest trunk, instead of stopping Setup.
+- Setup: building the Let's Go maps is much faster (Viridian City, built alone: from 8.6 minutes to 3.3), and the map files are smaller.
+- Setup: an update keeps your old Let's Go files until the new ones are in place, so a step that stops never leaves you with none.
+- Setup: Brilliant Diamond files in a folder whose name has an accented letter no longer stop Setup.
+- Setup: the check before an import names every Let's Go file it will read, and accepts Pikachu's or Eevee's files.
+- Setup and the README now say an install with Let's Go takes an hour or more. They said a quarter of an hour.
+- Battles: a move that changes the moves of the Pokémon that used it no longer stops the battle.
+- Tests and tools only, nothing a player sees: the whole cargo test passes; the game's tests each keep their own Modern rules switch; a census of which Pokémon each version can reach; the story test's fixes.
 
 **Updating:** open the new setup and click **Update**. Setup brings your Let's Go pieces up to date. Your saves and settings are kept.
