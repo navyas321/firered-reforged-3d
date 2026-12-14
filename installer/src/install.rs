@@ -1109,7 +1109,12 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be put back ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
         });
     }
-    std::fs::remove_dir_all(&old).map_err(|e| format!("The imported files are in place, but the old copy {} could not be deleted ({e}). Close any program that uses it and run Setup again; it deletes it first.", old.display()))?;
+    // The new files are in place: the import worked. The old copy is deleted last and only when there was one (a first install has none to
+    // delete). A copy another program still holds is left for the next run, which deletes `<to>.old` before it does anything; it never fails
+    // an import whose files are already in the game.
+    if had {
+        let _ = std::fs::remove_dir_all(&old);
+    }
     Ok(())
 }
 
