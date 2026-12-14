@@ -427,6 +427,9 @@ pub(super) struct StorySmoke {
     /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
     /// a second, so the watcher's 7200 frames of nothing took longer than the leg's whole clock (0.18.0 play test, found by the stuck proof).
     no_way: Option<(String, Cell, u32, u32)>,
+    /// What the way-opener picked at the last no-way search (way_opener: the map and the script of the Cut tree or item ball that shuts the
+    /// way). It is walked to on every frame of the 240-frame wait (no_way_wait), not on the search frames alone.
+    opening: Option<(String, String)>,
     /// Turned back by the game (a gate's guard before the drink, the Cycling Road's gate without the bicycle on): a script ran since the last
     /// frame the player was free (`script_ran`), where he stood then (`free_at`), and how often a step onto a cell ended where it began with
     /// a script in between (`bounces`: map, cell, times). At TURNED_BACK times the cell is shut for the walk (route::shut) until the next beat.
@@ -802,6 +805,16 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
 fn spot_faces(spot: (Cell, Cell), person: Cell) -> bool {
     let (at, face) = spot;
     at.offset(face) == person || at.offset(Cell(2 * face.0, 2 * face.1)) == person
+}
+
+/// A Go act's frame at the cell of its last no-way search, under 240 frames after it (`no_way`): None, search again; Some(None), stand;
+/// Some(Some(pick)), walk to the way-opener's pick (`opening`). The search is not run on every frame (it covers the whole world), but the walk
+/// to the pick is: a route to one person's spot is the walk's own every-frame search. Pressed on the search frames alone, a player who turns
+/// before he steps (one press turns him, the next steps) got a step in several hundred frames. K08 on 5ed8c182a7 (12-14, BUG-43ca4bd4): from
+/// Hideout B4F's LIFT KEY the way-opener named B2F's MOON STONE (the ball that shuts the corridor to the lift, #1099) and the walk toward it
+/// crossed about 30 cells of B4F and B3F's spinners in 36000 frames, until the watcher called it going in circles.
+fn no_way_wait<'a>(no_way: Option<&(String, Cell, u32, u32)>, opening: Option<&'a (String, String)>, map: &str, cell: Cell, act_t: u32) -> Option<Option<&'a (String, String)>> {
+    no_way.filter(|(m, c, _, last)| m == map && *c == cell && act_t < last + 240).map(|_| opening)
 }
 
 /// What the walk talks to when no way leads on: one thing a frame, as a player walks to one thing at a time. A Cut tree standing on this
@@ -1522,7 +1535,14 @@ pub(super) fn drive(
         return;
     }
     match act {
-        Act::Go(map, cell) => match (if sm.no_way.as_ref().is_some_and(|(m, c, _, last)| *m == at.map && *c == at.cell && sm.act_t < last + 240) { return } else { route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) }) {
+        Act::Go(map, cell) => match (if let Some(pick) = no_way_wait(sm.no_way.as_ref(), sm.opening.as_ref(), &at.map, at.cell, sm.act_t) {
+            if let Some((here, script)) = pick.cloned() {
+                talk(sm, &s, &at, &here, &script, &mut keys, &p);
+            }
+            return;
+        } else {
+            route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y)))
+        }) {
             Some(path) if path.is_empty() => next(sm),
             Some(path) => {
                 sm.no_way = None;
@@ -1571,7 +1591,8 @@ pub(super) fn drive(
                 let tree = person_now(&field, &at.map, "CutTree", at.cell).is_some();
                 let goal = cell.map(|(x, y)| Cell(x, y));
                 let balls = if tree { Vec::new() } else { firered_native_prototype::route::blocking_items(&s.world, &at, map, goal) };
-                if let Some((here, script)) = way_opener(&at.map, tree, &balls) {
+                sm.opening = way_opener(&at.map, tree, &balls);
+                if let Some((here, script)) = sm.opening.clone() {
                     if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
@@ -2718,6 +2739,19 @@ mod tests {
         assert!(spot_faces((Cell(40, 34), Cell(0, 1)), Cell(40, 35)), "above the south tree, facing down");
         assert!(spot_faces((Cell(7, 5), Cell(0, -1)), Cell(7, 3)), "across a counter: two cells off");
         assert!(!spot_faces((Cell(7, 5), Cell(0, 1)), Cell(7, 3)), "facing away");
+    }
+
+    /// The no-way wait (no_way_wait) with K08's numbers: at B3F (9, 11), 10 frames after a search that picked B2F's MOON STONE, the walk goes
+    /// to the ball; with no pick it stands; at another cell, or 240 frames on, the search is made again.
+    #[test]
+    fn the_way_opener_s_pick_is_walked_to_on_every_frame_of_the_wait() {
+        let searched = ("rocket_hideout_b3f".to_string(), Cell(9, 11), 1000, 1000);
+        let ball = ("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemMoonStone".to_string());
+        assert_eq!(no_way_wait(Some(&searched), Some(&ball), "rocket_hideout_b3f", Cell(9, 11), 1010), Some(Some(&ball)), "the ball is walked to");
+        assert_eq!(no_way_wait(Some(&searched), None, "rocket_hideout_b3f", Cell(9, 11), 1010), Some(None), "nothing picked: the player stands");
+        assert_eq!(no_way_wait(Some(&searched), Some(&ball), "rocket_hideout_b3f", Cell(9, 12), 1010), None, "a step on: searched again");
+        assert_eq!(no_way_wait(Some(&searched), Some(&ball), "rocket_hideout_b3f", Cell(9, 11), 1240), None, "240 frames on: searched again");
+        assert_eq!(no_way_wait(None, Some(&ball), "rocket_hideout_b3f", Cell(9, 11), 1010), None, "no search yet");
     }
 
     #[test]
