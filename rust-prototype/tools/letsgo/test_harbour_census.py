@@ -26,5 +26,5 @@ def test_the_census_says_nothing_of_the_ship_as_drawn_and_something_of_a_ship_wi
     """W10: the S.S. ANNE as the game draws it has no fault; the same plans with every cabin door and every stairs taken out have some."""
     plans = _plans()
     assert harbour_census.ship_faults(harbour_census.ship_rooms_in(plans), _held()) == []
-    bare = {n: [p for p in ps if p['kind'] not in ('cabin door', 'stairs')] for n, ps in plans.items()}
+    bare = {n: [p for p in ps if p['kind'] not in ('cabin door', 'stairs', 'stairs up', 'stairs down')] for n, ps in plans.items()}
     assert len(harbour_census.ship_faults(harbour_census.ship_rooms_in(bare), _held())) >= 2

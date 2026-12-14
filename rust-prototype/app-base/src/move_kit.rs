@@ -16,7 +16,7 @@ use std::collections::HashMap;
 
 /// Who draws an emitter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Emitting {
+pub enum Emitting {
     /// The kit's own emitter (billboards, one entity a particle).
     Own,
     /// A particle library's (step L7): the kit makes no entities for it.
@@ -25,12 +25,12 @@ pub(super) enum Emitting {
 
 /// L7's seam, the ONE function: who draws this emitter. A row's `dense` flag asks for the library's; the answer is the library's
 /// only when the player has the row on and the GPU can run it (`dense_on`), else the kit's own.
-pub(super) fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
+pub fn dense_or_own(e: &Emitter, dense_on: bool) -> Emitting {
     if e.dense && dense_on { Emitting::Dense } else { Emitting::Own }
 }
 
 /// The kit's own plain pictures, by name, and the frames of each one's sheet.
-pub(super) const PICTURES: [(&str, u32); 17] = [
+pub const PICTURES: [(&str, u32); 17] = [
     ("soft", 1), ("spark", 1), ("ring", 1), ("puff", 4), ("streak", 1), ("drop", 1), ("shard", 1), ("leaf", 1), ("arrow_up", 1), ("arrow_down", 1),
     // The status conditions' own sprites (FireRed's Z letter, magenta heart, duck, cube of ice, ghostly spirit and devil), drawn as shapes.
     ("heart", 1), ("zed", 1), ("duck", 1), ("cube", 1), ("ghost", 1), ("devil", 1), ("star", 1),
@@ -43,11 +43,11 @@ const N: usize = 64;
 /// picture instead: a core never wears a picture without an alpha source.
 /// THE ONE RULE of what a draw may wear: a picture with no alpha source (a Let's Go picture) is only ever ADDED, or drawn through the kit's
 /// soft core; every blended draw (a core, a smoke particle) takes `core_picture`.
-pub(super) fn picture_for<'a>(picture: Option<&'a str>, additive: bool) -> Option<&'a str> {
+pub fn picture_for<'a>(picture: Option<&'a str>, additive: bool) -> Option<&'a str> {
     if additive { picture } else { core_picture(picture) }
 }
 
-pub(super) fn core_picture(picture: Option<&str>) -> Option<&str> {
+pub fn core_picture(picture: Option<&str>) -> Option<&str> {
     match picture {
         Some(name) if !PICTURES.iter().any(|(p, _)| *p == name) => Some("soft"),
         other => other,
@@ -56,7 +56,7 @@ pub(super) fn core_picture(picture: Option<&str>) -> Option<&str> {
 
 /// The shared shapes and pictures, made once (at the game's start: setup in move_look.rs).
 #[derive(Resource)]
-pub(super) struct Kit {
+pub struct Kit {
     pub sphere: Handle<Mesh>,
     pub cone: Handle<Mesh>,
     pub ring: Handle<Mesh>,
@@ -96,7 +96,7 @@ impl Kit {
 /// The shared materials (the COST rule of move_look.rs): one for each picture, sheet frame, blend, and colour and opacity stepped
 /// (colour to 4 bits a channel, opacity to twelfths), made the first time it is wanted and kept. A look makes none of its own.
 #[derive(Resource)]
-pub(super) struct Materials {
+pub struct Materials {
     cache: HashMap<Key, Handle<StandardMaterial>>,
     /// What a piece wears before it is drawn (and is not drawn in).
     pub clear: Handle<StandardMaterial>,
@@ -157,13 +157,13 @@ fn external_names() -> &'static [String] {
 }
 
 /// A shared material's identity: picture (65535 none; the kit's and Let's Go's pictures share one numbering, 16 bits wide so that no picture is dropped), sheet frame, additive, opacity step, colour steps.
-pub(super) type Key = (u16, u8, bool, u8, [u8; 3]);
+pub type Key = (u16, u8, bool, u8, [u8; 3]);
 /// Colour to 2 bits a channel (0 to 3 thirds) and opacity to sixths: a small closed set (all of it made at a battle's start).
 const COLOUR_STEPS: f32 = 3.;
 const ALPHA_STEPS: f32 = 6.;
 
 /// The key of a picture, frame, blend, colour and opacity (None when the opacity steps to nothing: it is not drawn).
-pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
+pub fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha: f32) -> Option<Key> {
     // THE ONE RULE at the one door every material is asked at: no path, however it got its picture, can blend one with no alpha.
     let picture = picture_for(picture, add);
     let a = (alpha.clamp(0., 1.) * ALPHA_STEPS).round() as u8;
@@ -179,7 +179,7 @@ pub(super) fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3]
 /// are RGBA with green and blue empty, three more are one-channel PNGs that load as R8 or RG8): drawn added in a type's colour (yellow for
 /// THUNDERBOLT) it multiplies to red only, a red cast over the whole effect (the owner: "a little red leftover"). It is made the same grey in
 /// all three channels (and keeps its alpha, when it has one). True when the image was changed.
-pub(super) fn widen_grey(image: &mut Image) -> bool {
+pub fn widen_grey(image: &mut Image) -> bool {
     use bevy::render::render_resource::TextureFormat as F;
     let Some(data) = image.data.as_mut() else { return false };
     if matches!(image.texture_descriptor.format, F::Rgba8Unorm | F::Rgba8UnormSrgb) {
@@ -234,7 +234,7 @@ fn slash_mesh() -> Mesh {
 }
 
 /// A cheap hash of three numbers into 0 to 1 (the particles' own dice: the same numbers always give the same particle).
-pub(super) fn dice(a: u32, b: u32, c: u32) -> f32 {
+pub fn dice(a: u32, b: u32, c: u32) -> f32 {
     let mut h = a.wrapping_mul(0x9E37_79B1) ^ b.wrapping_mul(0x85EB_CA77) ^ c.wrapping_mul(0xC2B2_AE3D);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
@@ -350,7 +350,7 @@ fn picture_alpha(name: &str, u: f32, v: f32, frame: u32) -> f32 {
 }
 
 /// The colour of a type's ramp at `a` (0 hot to 1 dark), washed to white by `white`.
-pub(super) fn ramp_colour(ramp: &[[f32; 3]; 3], a: f32, white: f32) -> [f32; 3] {
+pub fn ramp_colour(ramp: &[[f32; 3]; 3], a: f32, white: f32) -> [f32; 3] {
     let a = a.clamp(0., 1.);
     let (from, to, k) = if a < 0.5 { (ramp[0], ramp[1], a * 2.) } else { (ramp[1], ramp[2], (a - 0.5) * 2.) };
     let mix = |i: usize| from[i] + (to[i] - from[i]) * k;
@@ -360,7 +360,7 @@ pub(super) fn ramp_colour(ramp: &[[f32; 3]; 3], a: f32, white: f32) -> [f32; 3] 
 
 /// The projectile mover: where a thing is `p` (0 to 1) of the way from `from` to `to` (the joint, read this frame): straight, in an
 /// arc over it (`bend` of the distance high), or homing (swinging out sideways and closing in).
-pub(super) fn path_point(kind: PathKind, bend: f32, from: Vec3, to: Vec3, p: f32) -> Vec3 {
+pub fn path_point(kind: PathKind, bend: f32, from: Vec3, to: Vec3, p: f32) -> Vec3 {
     let p = p.clamp(0., 1.);
     let line = from.lerp(to, p);
     let reach = to - from;
@@ -377,7 +377,7 @@ pub(super) fn path_point(kind: PathKind, bend: f32, from: Vec3, to: Vec3, p: f32
 
 /// One particle at a moment: where it is, how big (radius, metres), how opaque, how old (0 to 1) and which frame of its sheet.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct Particle {
+pub struct Particle {
     pub pos: Vec3,
     pub radius: f32,
     pub alpha: f32,
@@ -388,7 +388,7 @@ pub(super) struct Particle {
 /// What a particle needs of the scene: where the emitter's point is when it was born (`origin(progress)`, progress 0 to 1 along
 /// the emitter's way), the direction of that way, the height its sizes and speeds are measured by, the look's length in seconds
 /// (for gravity), the row's direction (1 up, -1 down) and the look's serial (so no two looks throw the same way).
-pub(super) struct Scene<'a> {
+pub struct Scene<'a> {
     pub origin: &'a dyn Fn(f32) -> Vec3,
     pub way: Vec3,
     pub height: f32,
@@ -403,26 +403,26 @@ pub(super) struct Scene<'a> {
 /// THE RULE of the shared materials: what picks a piece's material (its colour, opacity and sheet frame) is read at whole steps of
 /// its life, never between them. A battle's start walks exactly these steps (move_look::warm_set), so no moment of any look, at
 /// any frame rate, can ask for a material that was not made. Sizes and places stay smooth.
-pub(super) const AGE_STEPS: u32 = 200;
+pub const AGE_STEPS: u32 = 200;
 
 /// `age` (0 to 1 of a life) at its nearest step.
-pub(super) fn age_step(age: f32) -> f32 {
+pub fn age_step(age: f32) -> f32 {
     (age.clamp(0., 1.) * AGE_STEPS as f32).round() / AGE_STEPS as f32
 }
 
 /// A particle's opacity at `age`: from the emitter's first value to its second, fading in over the first twelfth.
-pub(super) fn emitter_alpha(e: &Emitter, age: f32) -> f32 {
+pub fn emitter_alpha(e: &Emitter, age: f32) -> f32 {
     (e.alpha[0] + (e.alpha[1] - e.alpha[0]) * age).clamp(0., 1.) * (age / 0.08).min(1.)
 }
 
 /// The frame of its sheet a particle wears at `age`, of the emitter's own count of frames.
-pub(super) fn emitter_frame(e: &Emitter, age: f32) -> u32 {
+pub fn emitter_frame(e: &Emitter, age: f32) -> u32 {
     ((age * e.frames as f32) as u32).min(e.frames.saturating_sub(1))
 }
 
 /// Particle `k` of emitter `e` at `u` (0 to 1 of the look), or None when it is not alive then. Stateless: the same `k`, `u` and scene
 /// always give the same particle.
-pub(super) fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particle> {
+pub fn particle(e: &Emitter, k: u32, u: f32, s: &Scene) -> Option<Particle> {
     let frac = if e.count > 1 { k as f32 / (e.count - 1) as f32 } else { 0. };
     let born = e.t0 + (e.t1 - e.t0) * frac;
     let age = (u - born) / e.life.max(0.01);

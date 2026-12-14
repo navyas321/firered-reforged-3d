@@ -3,9 +3,9 @@
 //! older version is still waiting after the update (Setup adds again by itself what it can).
 use std::path::Path;
 
-/// The table Setup writes its notes against (installer/recipes.json): each group's rows, and the frozen recipe
+/// The table Setup writes its notes against (the join of installer/recipes, made by the build: D-1039): each group's rows, and the frozen recipe
 /// number the notes of older versions say (design SETUP-BY-AREA 2.1, R4).
-const RECIPES: &str = include_str!("../../installer/recipes.json");
+const RECIPES: &str = firered_native_prototype::RECIPES;
 
 /// What each import group is at on this PC ("firered=3, letsgo=7": the recipe number in each folder's import.json), for a crash-log entry;
 /// "none" when no import has been made.

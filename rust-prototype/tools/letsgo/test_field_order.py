@@ -91,9 +91,12 @@ def test_a_sevii_map_named_is_kept():
     assert f.field_order(sevii[0] + ',route22')[1].count(sevii[0]) == 1
 
 
-def test_setup_path_reads_no_field_maps_variable():
+def test_setup_sets_the_field_maps_variable_only_for_an_updates_areas():
+    """SETUP-BY-AREA: Setup passes the maps of an update's rows and removes the variable from every other run, so one the player's
+    environment holds cannot narrow a whole import."""
     text = open(os.path.join(HERE, '..', '..', '..', 'installer', 'src', 'install.rs'), encoding='utf-8').read()
-    assert 'FR3D_LETSGO_FIELD_MAPS' not in text
+    assert text.count('cmd.env("FR3D_LETSGO_FIELD_MAPS", maps)') == 1
+    assert text.count('cmd.env_remove("FR3D_LETSGO_FIELD_MAPS")') == 1
 
 
 if __name__ == '__main__':

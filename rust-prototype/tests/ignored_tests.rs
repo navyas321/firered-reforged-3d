@@ -16,7 +16,10 @@ fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 #[test]
 fn an_ignored_test_says_slow() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    // The game's code is in src and in the shared package app-base/src (crate split step 2).
+    for dir in ["src", "app-base/src"] {
+        rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut files);
+    }
     assert!(!files.is_empty());
     let mut bad = Vec::new();
     for file in files {
@@ -35,7 +38,10 @@ fn an_ignored_test_says_slow() {
 #[test]
 fn the_slow_job_runs_every_slow_test_and_nothing_else() {
     let mut files = Vec::new();
-    rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+    // The game's code is in src and in the shared package app-base/src (crate split step 2).
+    for dir in ["src", "app-base/src"] {
+        rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut files);
+    }
     let mut ignored = std::collections::BTreeSet::new();
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();

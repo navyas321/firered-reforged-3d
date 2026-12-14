@@ -10,7 +10,7 @@ use super::*;
 use bevy::gltf::{GltfAssetLabel, GltfMaterialExtras};
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
-use bevy::render::render_resource::{AsBindGroup, ShaderType, TextureFormat};
+use bevy::render::render_resource::{AsBindGroup, DepthBiasState, ShaderType, TextureFormat};
 use bevy::shader::ShaderRef;
 use std::collections::{HashMap, HashSet};
 
@@ -51,6 +51,8 @@ const F_SCENT_KEEP: u32 = 2097152;
 const F_SCENT_OBJECT: u32 = 4194304;
 /// Leaves (the importer's `foliage` extra, D-862): a tree, a hedge row or a plant is cleared whole as the camera comes up to it, at any height (cutaway.rs).
 const F_LEAVES: u32 = 8388608;
+/// An overlay decal (`is_overlay_decal`): only the pipeline reads this bit (its depth bias), the shader never does.
+const F_DECAL: u32 = 16777216;
 const KIND_TREE: u32 = 3;
 const KIND_BLEND2: u32 = 4;
 const KIND_WATER: u32 = 5;
@@ -182,9 +184,21 @@ pub(super) struct FadeParams {
     /// palettes: the player, NPCs and Pokemon, the special NPC; 0 at every gamma index this game reaches). Stored as what is taken off, so a
     /// zeroed buffer is no shade.
     pub(super) shade: Vec4,
+    /// x how far the fade may thin a solid thing on the line (`fade_most`): the shader's cap, 0.85 under an open sky, 1 in a map with no sky.
+    f: Vec4,
 }
 
-/// The buffer's bytes (a fixed 96: six vectors), the same layout the shader reads.
+/// How far S-12 may thin a solid thing on the eye-to-head line: 85 percent under an open sky (a dither that leaves 15), COMPLETELY in a map
+/// with no sky (`Map::closed_over`: a cave, or a closed tileset), where the rock between the camera and RED is a cutaway as Let's Go's own
+/// cave models are (D-1017, row look-mt-moon-1f-grey-haze-player-faint): the last 15 percent of the rock that fills the lens at a cave's
+/// arrival cell lay over the whole picture as a grey screen-door veil. The dithered edge between 0.6 and 1 of the radius stays (the shader's
+/// `near`); only the cap inside it changes. A building keeps its own 0.6. (The fade acts only where the map is not `indoor`, so rooms are
+/// unchanged.)
+pub(super) fn fade_most(closed_over: bool) -> f32 {
+    if closed_over { 1. } else { 0.85 }
+}
+
+/// The buffer's bytes (a fixed 112: seven vectors), the same layout the shader reads.
 fn fade_bytes(params: FadeParams) -> Vec<u8> {
     bevy::render::storage::ShaderStorageBuffer::from(params).data.unwrap_or_default()
 }
@@ -249,6 +263,7 @@ impl LgExt {
 }
 
 #[derive(Asset, AsBindGroup, Reflect, Debug, Clone, Default)]
+#[bind_group_data(LgKey)]
 pub(super) struct LgExt {
     #[uniform(100)]
     p: LgParams,
@@ -277,9 +292,49 @@ pub(super) struct LgExt {
     fade: Handle<bevy::render::storage::ShaderStorageBuffer>,
 }
 
+/// What a field material's pipeline depends on beyond its shader: whether it is an overlay decal (`is_overlay_decal`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct LgKey {
+    decal: bool,
+}
+
+impl From<&LgExt> for LgKey {
+    fn from(e: &LgExt) -> Self {
+        LgKey { decal: e.p.flags & F_DECAL != 0 }
+    }
+}
+
+/// A Let's Go material that is an overlay decal by its own material data: BlendMode 5 (`values.BlendMode`, written as `extras.lg.blend5`;
+/// tools/letsgo/gf2glb.py `blend5=`) on a ground card (FieldGrassShader02, KIND_BLEND2) or an object card (FieldObjectShader, KIND_PLAIN) that is
+/// drawn blended (glTF alphaMode BLEND, or KIND_BLEND2's own blend): a soft-edged rock, soil or mark laid on the surface under it, written with no
+/// depth. The surface under it can be coplanar (Route 6: road016_1_00_blend03 on road006_00_yuka_001, a height difference of 0.0), and its depth
+/// test against that surface then flickered. Water (BlendMode 5 too) is no decal: it is a surface of its own.
+fn is_overlay_decal(kind: u32, blend5: bool, blended: bool) -> bool {
+    blend5 && blended && matches!(kind, 0 | KIND_BLEND2)
+}
+
+/// The depth bias an overlay decal's pipeline carries (a polygon offset, as the GPU's own coplanar-decal feature: `constant` in the depth
+/// format's smallest steps, `slope_scale` times the surface's depth slope): it is pulled toward the camera so it passes the depth test over
+/// the coplanar surface everywhere, and it still writes no depth.
+const DECAL_BIAS: DepthBiasState = DepthBiasState { constant: 4, slope_scale: 2.0, clamp: 0.0 };
+
 impl MaterialExtension for LgExt {
     fn fragment_shader() -> ShaderRef {
         "shaders/letsgo_field.wgsl".into()
+    }
+
+    fn specialize(
+        _pipeline: &bevy::pbr::MaterialExtensionPipeline,
+        descriptor: &mut bevy::render::render_resource::RenderPipelineDescriptor,
+        _layout: &bevy::mesh::MeshVertexBufferLayoutRef,
+        key: bevy::pbr::MaterialExtensionKey<Self>,
+    ) -> Result<(), bevy::render::render_resource::SpecializedMeshPipelineError> {
+        if key.bind_group_data.decal {
+            if let Some(depth) = descriptor.depth_stencil.as_mut() {
+                depth.bias = DECAL_BIAS;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -752,6 +807,9 @@ pub(super) fn swap(
         if discard > 0. && matches!(std.alpha_mode, AlphaMode::Mask(_)) {
             std.alpha_mode = AlphaMode::Mask(discard);
         }
+        if is_overlay_decal(kind, lg["blend5"].as_bool().unwrap_or(false), matches!(std.alpha_mode, AlphaMode::Blend)) {
+            flags |= F_DECAL;
+        }
         let handle = field.add(FieldMaterial {
             base: std,
             extension: LgExt {
@@ -880,8 +938,9 @@ pub(super) fn fade(
         (Vec4::ZERO, Vec4::ZERO)
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade };
-    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d) {
+    let most = fade_most(s.world.map(&s.game.map).closed_over());
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, 0., 0., 0.) };
+    if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
         return;
     }
     *last = Some(want);
@@ -1230,10 +1289,11 @@ pub(super) fn outside(indoor: bool, cave: bool) -> Color {
 pub(super) fn outside_at(indoor: bool, cave: bool, sky: Color) -> Color {
     if indoor || cave { Color::BLACK } else { sky }
 }
-/// Whether the map's own black stands round the picture: a room or a cave on the field, and in a battle too when the battle stands on the
-/// map's world (the far stage draws its own set).
-pub(super) fn black_round(indoor: bool, battle_active: bool, world_battle: bool) -> bool {
-    indoor && (!battle_active || world_battle)
+/// Whether the map's own black stands round the picture: a room or a cave on the field (and through a battle's opening, whose rings and smear are the
+/// field's picture: `scene_up` is only true once they have covered it), and in a battle too when the battle stands on the map's world (the far stage
+/// draws its own set).
+pub(super) fn black_round(indoor: bool, scene_up: bool, world_battle: bool) -> bool {
+    indoor && (!scene_up || world_battle)
 }
 #[cfg(test)]
 mod outside_tests {
@@ -1241,6 +1301,33 @@ mod outside_tests {
     fn no_sky_round_a_room_or_a_cave() {
         use super::*;
         assert_eq!((outside(true, false), outside(false, true), outside(false, false)), (Color::BLACK, Color::BLACK, crate::FIELD_SKY));
+    }
+
+    /// `look-oak-lab-sky-above-walls-in-the-batt` (K01 replay, story-06): a trainer's battle in a room opens with rings over the FIELD's picture; the
+    /// field's black round the room stays until the far stage is up, never the sky behind the lab's walls while the rings play.
+    #[test]
+    fn a_rooms_black_stays_through_the_openings_rings() {
+        use super::*;
+        use super::super::battle_director::{start_beats_from, opening_lines, Director};
+        use super::super::battle_stage::scene_is_up;
+        let mut d = Director::default();
+        d.directing = true;
+        d.player.begin(start_beats_from(&opening_lines(Some("BUG CATCHER RICK"), "Weedle"), "Charmander", &[]));
+        // The opening runs to its own end (the player has turns to choose: `in_opening` false), a button pressed whenever it waits for one.
+        let mut frames: Vec<(bool, Color)> = Vec::new();
+        while d.player.in_opening() {
+            d.player.step(1. / 60., d.player.waiting_for_button(), false);
+            let up = scene_is_up(true, true, d.directing(), d.player.over_field);
+            frames.push((d.player.over_field, outside_at(black_round(true, up, false), false, crate::FIELD_SKY)));
+        }
+        // Every frame the rings are still over the field shows the room's black; every frame after shows the far stage's sky, never the other way.
+        let first_clear = frames.iter().position(|(over, _)| !over).expect("the opening's rings clear the field");
+        assert!(first_clear > 0, "the opening has frames over the field");
+        for (i, (_, clear)) in frames.iter().enumerate() {
+            let want = if i < first_clear { Color::BLACK } else { crate::FIELD_SKY };
+            assert_eq!(*clear, want, "frame {i}: the first frame off the field is {first_clear}");
+        }
+        assert!(frames[first_clear..].iter().all(|(over, _)| !over), "the rings do not come back over the field");
     }
 
     /// C8: a battle in any room or cave never shows the sky, whether it stands on the map's world (black round it) or on the far set (a cave's
@@ -1342,6 +1429,7 @@ pub(super) fn sky(
     p: Res<Preferences>,
     s: Res<Simulation>,
     battle: Res<battle_screen::Screen>,
+    director: Res<super::battle_director::Director>,
     server: Res<AssetServer>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     mut domes: Query<(&mut Transform, &mut Visibility), With<FieldSky>>,
@@ -1361,7 +1449,8 @@ pub(super) fn sky(
     let indoor = map.closed_over() && !rooms.scenes.contains_key(&map.source);      // SV-7: the sky goes by the tileset
     if !shots.probe() {
         // A battle on the far stage has its own sky; a battle on the world of a room or a cave keeps the black (C8: never a sky under the ground).
-        let want = outside_at(black_round(indoor, battle.active, super::battle_stage::world_battle()), cave, look.sky());
+        // The black stays while the field is what shows: the opening's rings and smear are the FIELD's picture (`scene_up` is false until they have covered it).
+        let want = outside_at(black_round(indoor, super::battle_stage::scene_up(&battle, &director), super::battle_stage::world_battle()), cave, look.sky());
         if clear.0 != want {
             clear.0 = want;
         }
@@ -1475,6 +1564,53 @@ mod tests {
         assert!(!uses_ramp(Some("picture")));
     }
 
+    /// D-1017: the cap the fade writes for the shader is 85 percent under an open sky and the whole of it in a cave (a map with no sky), read
+    /// from the bytes `upload_fade` writes, through the real `fade` system on the real maps: Viridian Forest (a route under the sky) and
+    /// Mt. Moon 1F (MAP_TYPE_UNDERGROUND on the cave tileset, not `indoor`, so the fade acts there).
+    #[test]
+    fn the_fade_may_thin_by_85_percent_under_the_sky_and_completely_in_a_cave() {
+        use super::*;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (map, closed, cap, at) in [("viridian_forest", false, 0.85f32, (10., 10.)), ("mt_moon_1f", true, 1.0f32, (18., 36.))] {
+            assert_eq!(world.map(map).closed_over(), closed, "{map}");
+            assert!(!world.map(map).indoor, "{map}: the fade acts on it");
+            let game = firered_native_prototype::Game::new(&world, map);
+            let mut prefs = crate::Preferences::load(Default::default());
+            prefs.letsgo_scenery = true;
+            prefs.third_person = true;
+            let mut app = App::new();
+            app.insert_resource(crate::Simulation {
+                went_through: false,
+                free: firered_native_prototype::free::Controller::new(&game),
+                free_vector: [0.; 2],
+                free_active: false,
+                free_prev: None,
+                world: world.clone(),
+                game,
+                displayed: Vec3::new(at.0, 0., at.1),
+                blend: true,
+                ticks: 0,
+                accumulator: 0.,
+                controls: firered_native_prototype::Input::default(),
+                moving: false,
+                dirty: false,
+            })
+            .insert_resource(prefs)
+            .insert_resource(crate::battle_screen::Screen::new(false))
+            .init_resource::<Time<Real>>()
+            .init_resource::<super::FadeLine>()
+            .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
+            .init_resource::<super::FadeBuffer>()
+            .add_systems(Update, super::fade);
+            app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(at.0, 3.2, at.1 + 4.))));
+            app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
+            app.update();
+            let bytes = super::fade_bytes(app.world().resource::<super::FadeLine>().0);
+            let f = |i: usize| f32::from_le_bytes(bytes[i * 4..i * 4 + 4].try_into().unwrap());
+            assert_eq!((f(3), f(24), bytes.len()), (1., cap, 112), "{map}: the fade is on and its cap is {cap}");
+        }
+    }
+
     /// 0.17.0 camera-foliage fade, through the real path: RED walks behind a scenery piece (the camera, RED and the piece in the
     /// world's own systems, no window), `fade` runs, and the piece's place is on the line the shader reads. The line reaches the
     /// GPU buffer in place: the buffer's own asset is never written (that would make a new GPU buffer the materials' bind groups
@@ -1544,7 +1680,8 @@ mod tests {
         let (eye, head) = (Vec3::new(f(0), f(1), f(2)), Vec3::new(f(4), f(5), f(6)));
         assert_eq!((eye, f(3)), (Vec3::new(10., 3.2, 14.), 1.), "the camera's eye and the fade's full strength");
         assert_eq!(head, Vec3::new(10., 1.15, 10.), "RED's head");
-        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 96), "the shade the weather wrote stays, in the sixth vector of 96 bytes");
+        assert_eq!((f(20), f(21), bytes.len()), (0.1875, 0., 112), "the shade the weather wrote stays, in the sixth vector of 112 bytes");
+        assert_eq!(f(24), 0.85, "an open-sky map: the fade thins by at most 85 percent");
         // The shader's rule is: scenery within the radius of the line eye-head is thinned. The tree between is on it; the other is not.
         let off = |p: Vec3| {
             let line = head - eye;
@@ -1749,6 +1886,32 @@ pub(super) fn clear_near_eye(
         }
     }
 }
+#[cfg(test)]
+mod decal_tests {
+    use super::*;
+
+    /// A BlendMode 5 ground or object card drawn blended is the decal; water, cut-out cards and cards without BlendMode 5 are not (the census
+    /// of the 562 imported files: 23 FieldGrassShader02 and 52 blended FieldObjectShader materials carry BlendMode 5).
+    #[test]
+    fn a_blend_mode_5_blended_card_is_the_decal_and_nothing_else() {
+        assert!(is_overlay_decal(KIND_BLEND2, true, true));
+        assert!(is_overlay_decal(0, true, true));
+        assert!(!is_overlay_decal(0, true, false), "a cut-out card is no overlay");
+        assert!(!is_overlay_decal(KIND_BLEND2, false, true), "no BlendMode 5");
+        for kind in [1, 2, KIND_TREE, KIND_WATER, KIND_WAVE, KIND_SKY, KIND_CHAR, KIND_FIRE] {
+            assert!(!is_overlay_decal(kind, true, true), "kind {kind} is not an overlay decal");
+        }
+    }
+
+    /// The pipeline key reads the decal bit the material was given.
+    #[test]
+    fn the_pipeline_key_follows_the_decal_bit() {
+        let ext = |flags: u32| LgExt { p: LgParams { flags, ..Default::default() }, ..Default::default() };
+        assert!(LgKey::from(&ext(F_DECAL | F_BLEND5)).decal);
+        assert!(!LgKey::from(&ext(F_BLEND5)).decal);
+    }
+}
+
 #[cfg(test)]
 mod chain_tests {
     use super::*;

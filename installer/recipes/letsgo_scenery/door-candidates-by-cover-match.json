@@ -1,0 +1,7 @@
+{
+  "id": "door-candidates-by-cover-match",
+  "areas": "all",
+  "changes": "A Let's Go building that has several doors that fit its FireRed entry is placed by the door whose cover matches FireRed's blocked cells, not by the order the doors are listed",
+  "gains": "buildings that stand on the right doorway in towns with several matching doors (Saffron's rows)",
+  "at": "0.20.0"
+}

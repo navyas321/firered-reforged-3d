@@ -1,0 +1,14 @@
+{
+  "id": "rooms-drawn-piece-first-changes-six-ship",
+  "areas": [
+    "celadon_game_corner",
+    "silph_co_1f",
+    "silph_co_2f",
+    "silph_co_3f",
+    "silph_co_4f",
+    "silph_co_8f"
+  ],
+  "changes": "In six shipped rooms (the Game Corner and Silph Co's 1F, 2F, 3F, 4F and 8F) a piece the room can draw at its own size (the slot machine, a fountain, plants, boxes, a computer) is now drawn instead of one scaled to nothing and left out; the 2F stairs stay real stairs",
+  "gains": "the Game Corner's slot machine and Silph Co's fountain, plants, boxes and computer drawn at their own size",
+  "at": "0.20.0"
+}

@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 
 #[derive(Resource, Default, Debug)]
-pub(super) struct HandBack {
+pub struct HandBack {
     closed: bool,
 }
 
@@ -24,7 +24,7 @@ impl HandBack {
 }
 
 /// First in the chain of the screens' systems: a new frame, nothing spent.
-pub(super) fn new_frame(mut hand: ResMut<HandBack>) {
+pub fn new_frame(mut hand: ResMut<HandBack>) {
     hand.closed = false;
 }
 

@@ -198,25 +198,25 @@ def _made_cave(feet):
 
 def test_the_importers_own_path_moves_a_ladder_with_its_opening_in_a_made_cave():
     md, lads = _made_cave([(1.0, 1.0)])
-    warps = [((6, 5), 'made_cave_b1f')]
-    moves, none = a.ladder_moves(lads, warps)
-    assert moves == {0: ((6, 5), (5.0, 4.0))} and none == []
+    warps = [((2, 2), 'made_cave_b1f')]      # D-899: the one ladder on or within one cell of the warp
+    moves, none = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
+    assert moves == {0: ((2, 2), (1.0, 1.0))} and none == []
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     keep, kept, open_cells, ladder_cells, logs = set(), [], set(), set(), []
     importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, logs.append, keep, kept, open_cells, ladder_cells, {'checked': False})
     # the ladder moves by exactly the warp's offset, in the model's own units
-    assert md['shift'] == {('ladder', 0): (5.0 / importer.SCALE, 4.0 / importer.SCALE)} and keep == {('ladder', 0)}
-    # the opening went with it: the four samples moved by ten and eight samples are holes, and the cut squares are the opening's shape moved
-    assert {(i, j) for j in range(24) for i in range(24) if md['holes'][j][i]} >= {(12, 10), (13, 10), (12, 11), (13, 11)}
-    assert len(md['open_cut']) == 4 and open_cells == {(6, 5)}
-    assert kept == [dict(warp=[6, 5], to='made_cave_b1f', move=[5.0, 4.0], model='made_cave', opening_moved=True)]
+    assert md['shift'] == {('ladder', 0): (1.0 / importer.SCALE, 1.0 / importer.SCALE)} and keep == {('ladder', 0)}
+    # the opening went with it: the four samples moved by two samples each way are holes, and the cut squares are the opening's shape moved
+    assert {(i, j) for j in range(24) for i in range(24) if md['holes'][j][i]} >= {(4, 4), (5, 4), (4, 5), (5, 5)}
+    assert len(md['open_cut']) == 4 and open_cells == {(2, 2)}
+    assert kept == [dict(warp=[2, 2], to='made_cave_b1f', move=[1.0, 1.0], model='made_cave', opening_moved=True)]
     assert ladder_cells == set()   # the ring round the old cells is not kept: the ladder left its opening and took it along
 
 
 def test_two_ladders_in_one_opening_stop_the_import_by_name_in_a_made_cave():
-    md, lads = _made_cave([(1.0, 1.0), (1.0, 1.25)])
-    warps = [((6, 5), 'made_cave_b1f'), ((8, 8), 'made_cave_b2f')]
-    moves, _ = a.ladder_moves(lads, warps)
+    md, lads = _made_cave([(1.0, 1.0), (1.0, 1.6)])      # two ladders in different cells, each the one ladder within one cell of its own warp
+    warps = [((0, 0), 'made_cave_b1f'), ((2, 3), 'made_cave_b2f')]
+    moves, _ = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     with pytest.raises(ValueError, match='both stand in one opening'):
         importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': False})
@@ -225,8 +225,8 @@ def test_two_ladders_in_one_opening_stop_the_import_by_name_in_a_made_cave():
 def test_a_ladder_touching_two_openings_stops_the_import_by_name_in_a_made_cave():
     md, lads = _made_cave([(1.0, 1.0)])
     md['holes'][5][5] = True   # a second, separate run of hole samples in the eight cells round the ladder's cell
-    warps = [((6, 5), 'made_cave_b1f')]
-    moves, _ = a.ladder_moves(lads, warps)
+    warps = [((2, 2), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     assert len(sruns) == 2
     with pytest.raises(ValueError, match='more than one opening'):
@@ -244,7 +244,7 @@ def test_a_moved_opening_that_stands_apart_from_its_old_place_is_the_one_opening
     # the runs read after the move must not count it: the warp cell has ONE opening (the moved one), the ladder has not left it, nothing is listed.
     md, lads = _made_cave([(1.0, 1.0)])
     warps = [((2, 2), 'made_cave_b1f')]
-    moves, none = a.ladder_moves(lads, warps)
+    moves, none = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
     assert moves == {0: ((2, 2), (1.0, 1.0))} and none == []
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
@@ -256,18 +256,18 @@ def test_another_hole_of_the_ground_near_the_warp_is_not_the_ladders_opening_in_
     md, lads = _made_cave([(1.0, 1.0)])
     md['holes'][7][7] = True
     warps = [((2, 2), 'made_cave_b1f')]
-    moves, none = a.ladder_moves(lads, warps)
+    moves, none = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
 
 
 def test_a_moved_shape_with_no_sample_of_the_ground_is_listed_with_its_own_reason_in_a_made_cave():
     md, lads = _made_cave([(1.0, 1.0)])
-    warps = [((30, 30), 'made_cave_b1f')]
-    moves, _ = a.ladder_moves(lads, warps)
+    warps = [((2, 2), 'made_cave_b1f')]
+    moves, _ = a.ladder_moves(lads, warps, lambda line: pytest.fail(line))
     sruns = a.hole_sample_runs(md['holes'], md['res'])
     with pytest.raises(importer.area_rules.LadderOpeningError, match='the moved shape holds no sample of the ground'):
-        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 12, 12, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
+        importer.move_ladders_with_their_openings('made_cave_1f', md, lads, moves, warps, sruns, 2, 2, lambda *_: None, set(), [], set(), set(), {'checked': True, 'left': []})
 
 
 def _made_floor(opening, feet):

@@ -33,7 +33,7 @@ pub(super) struct BoxPrinter {
     message: u64,
     /// The page of the message on the box.
     index: usize,
-    /// The printer is still printing the page (IsTextPrinterActive), and the letters on the box of the page's letters; nothing while no
+    /// The printer has not yet typed the whole page (the letters still to come; not IsTextPrinterActive, which stays up to the message's end), and the letters on the box of the page's letters; nothing while no
     /// dialogue is shown.
     printing: bool,
     progress: (usize, usize),
