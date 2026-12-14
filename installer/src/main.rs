@@ -117,8 +117,6 @@ fn main() {
     }
 }
 
-/// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns
-/// the exit code (0 only when every requested part worked).
 /// What `--no-shortcuts` asks of a window-less run: (start menu, desktop, leave the existing shortcuts alone).
 /// With the flag Setup adds none and leaves the existing ones alone (it used to delete its own, as an unticked box does).
 fn shortcut_choice(args: &[String]) -> (bool, bool, bool) {
@@ -145,6 +143,8 @@ mod shortcut_choice_tests {
     }
 }
 
+/// Window-less install/uninstall for tests. Writes `{ "ok": bool, "parts": [...] }` and returns
+/// the exit code (0 only when every requested part worked).
 fn unattended(args: &[String], source: payload::Source) -> i32 {
     let flag = |name: &str| args.iter().any(|a| a == name);
     let dir = arg_value(args, "--dir").map(PathBuf::from).unwrap_or_else(system::default_install_dir);
