@@ -155,7 +155,9 @@ def test_main_resets_the_process_after_every_map():
     loops = [n for n in fors if not any(m is not n and isinstance(m, ast.For) and makes(m) for m in ast.walk(n))]
     assert len(loops) == 2, 'the plan loop and the Sevii islands loop'
     for loop in loops:
-        calls = [getattr(c.func, 'id', None) for st in loop.body for c in ast.walk(st) if isinstance(c, ast.Call)]
+        # In the order the source has them (ast.walk goes level by level, so a call inside a lambda came after a later statement's call).
+        found = sorted(((c.lineno, c.col_offset), getattr(c.func, 'id', None)) for st in loop.body for c in ast.walk(st) if isinstance(c, ast.Call))
+        calls = [name for _, name in found]
         assert 'reset_process_state' in calls and calls.index('import_map') < calls.index('reset_process_state')
 
 
