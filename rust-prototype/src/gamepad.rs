@@ -194,6 +194,13 @@ pub(super) enum Ctx {
     /// its own context the boxes read as a line of words (A and B both Space), and B could never back out (BL-3259). The BAG that
     /// picks GIVE's item for them reads these buttons too.
     Boxes,
+    /// The POKeMON screen a script opened and waits on: its chooser (ChoosePartyMon, the Day Care's ChooseSendDaycareMon, a trade's,
+    /// the Move Reminder's ChooseMonForMoveRelearner, the move tutor's ChooseMonForMoveTutor), the Move Deleter's and the Move
+    /// Reminder's move lists, and a script's name entry. The D-pad moves, A chooses, B cancels (FireRed's B: the script gets "nothing
+    /// chosen"; on the name entry B deletes), Y opens the BOXES where the screen offers them (a trade's chooser under rules that have
+    /// them), LB and RB step through the team. With the script running under it the screen read as a line of words: B was A and chose
+    /// the highlighted Pokemon, and Y did nothing.
+    Chooser,
     Dialogue,
     Starter,
     Field,
@@ -448,6 +455,16 @@ fn keys_for(ctx: Ctx, source: Source, battle_slice: bool, row: &mut usize) -> Ve
             B::RightTrigger => vec![KeyCode::KeyE],
             _ => vec![],
         },
+        // The POKeMON screen's own keys, as it reads them opened from the field (A Space, B Shift, Y the BOXES key, LB / RB), and none
+        // of the field's: no camera, no game speed, no text box, no X to close (the script, not X, opened it). Menu stays OPTION.
+        Ctx::Chooser => match button {
+            B::South => vec![KeyCode::Space],
+            B::East => vec![KeyCode::ShiftLeft],
+            B::North => vec![KeyCode::KeyX],
+            B::LeftTrigger => vec![KeyCode::KeyQ],
+            B::RightTrigger => vec![KeyCode::KeyE],
+            _ => vec![],
+        },
         Ctx::Dialogue => match button {
             B::South | B::East => vec![KeyCode::Space],
             _ => vec![],
@@ -574,6 +591,7 @@ pub(super) fn context(
     menu: &super::start_menu::StartMenu,
     launcher: &super::launcher::Launcher,
     boxes: &super::boxes_screen::BoxesScreen,
+    team: &super::team_screen::Team,
     page_waits: bool,
 ) -> Ctx {
     if p.menu {
@@ -591,6 +609,10 @@ pub(super) fn context(
         // The BAG that picks GIVE's item for the boxes reads the same buttons (B back to the boxes, LB and RB the pockets): opened from the
         // PC, a script waits under it, and as a line of words its B was A and gave the item (BUG-166059b4's exits).
         Ctx::Boxes
+    } else if team.open && field.active() && !battle.active {
+        // The POKeMON screen a script opened and waits on (its chooser, a move list, a name entry; the boxes a trade's chooser opens are
+        // above): its own buttons. With the script running under it, it read as a line of words and B chose the highlighted Pokemon.
+        Ctx::Chooser
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
     } else if battle.active && battle.use_next.as_ref().is_some_and(|u| u.answer.is_none()) {
@@ -664,7 +686,7 @@ pub(super) fn translate(
     mut focus_lost: MessageReader<KeyboardFocusLost>,
     mut mouse: (ResMut<ButtonInput<MouseButton>>, ResMut<AccumulatedMouseMotion>),
     (window, time, report, welcome): (Query<&Window, With<PrimaryWindow>>, Res<Time>, Res<super::report::ReportScreen>, Res<super::welcome_screen::WelcomeScreen>),
-    (shop, boxes): (Res<super::shop_screen::ShopScreen>, Res<super::boxes_screen::BoxesScreen>),
+    (shop, boxes, team): (Res<super::shop_screen::ShopScreen>, Res<super::boxes_screen::BoxesScreen>, Res<super::team_screen::Team>),
 ) {
     let (p, s, battle, field, session, menu, launcher, director) = state;
     let pad = &mut *pad;
@@ -676,7 +698,7 @@ pub(super) fn translate(
     // The report screen (RP-7) reads the controller as the start menu does: D-pad, A, B.
     // The report screen (RP-7) and Oak's welcome (S-3) take the keys over everything else.
     // The shop (S-6) is a screen of its own over a waiting script: it reads the buttons as the Bag does (the field's).
-    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, &boxes, director.waiting_for_button()) };
+    let ctx = if report.open { Ctx::StartMenu } else if welcome.open_now() { Ctx::Welcome } else if shop.shop.open { Ctx::Field } else { context(&p, &s, &battle, &field, &session, &menu, &launcher, &boxes, &team, director.waiting_for_button()) };
     // Last frame's one-frame gesture keys go back up (unless something else really holds them).
     for key in std::mem::take(&mut pad.pulse) {
         if !pad.held.values().any(|v| v.contains(&key)) && !pad.physical.contains(&key) {
@@ -2187,6 +2209,17 @@ mod tests {
         assert_eq!(map(Ctx::Boxes, B::East), [K::ShiftLeft]);
         assert_eq!(map(Ctx::Boxes, B::LeftTrigger), [K::KeyQ]);
         assert_eq!(map(Ctx::Boxes, B::RightTrigger), [K::KeyE]);
+        // A script's POKeMON screen (its chooser: the Day Care's, a trade's, the move tutor's, any "choose a POKeMON"): A chooses, B
+        // cancels and is never A's Space, Y is the BOXES key (a trade's chooser opens them where the rules have them), LB and RB step
+        // through the team, the D-pad moves; nothing of the field's (no X to close, no camera, no text box, no NICKNAME).
+        assert_eq!(map(Ctx::Chooser, B::South), [K::Space]);
+        assert_eq!(map(Ctx::Chooser, B::East), [K::ShiftLeft]);
+        assert_eq!(map(Ctx::Chooser, B::North), [K::KeyX]);
+        assert_eq!(map(Ctx::Chooser, B::LeftTrigger), [K::KeyQ]);
+        assert_eq!(map(Ctx::Chooser, B::RightTrigger), [K::KeyE]);
+        assert_eq!(map(Ctx::Chooser, B::DPadDown), [K::ArrowDown]);
+        assert_eq!(keys_for(Ctx::Chooser, Source::Stick(Dir::Up), true, &mut 0), [K::ArrowUp]);
+        assert!([B::West, B::RightThumb, B::LeftTrigger2, B::RightTrigger2, B::Select].iter().all(|b| map(Ctx::Chooser, *b).is_empty()), "no field button on a script's chooser");
         assert_eq!(map(Ctx::Field, B::South), [K::Space]);
         assert_eq!(map(Ctx::Field, B::East), [K::ShiftLeft]);
         // Y: the practice battle (when on) and BOXES on the POKeMON screen (BL-3011).
@@ -2269,7 +2302,7 @@ mod tests {
         // press; in battle it still leaves the battle (asserted above).
         assert!(map(Ctx::Field, B::Select).is_empty());
         assert!(map(Ctx::Starter, B::Select).is_empty());
-        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::List { back: true, direct: true }, Ctx::List { back: false, direct: false }, fight, Ctx::Menu, Ctx::StartMenu] {
+        for ctx in [Ctx::Field, Ctx::Starter, Ctx::Dialogue, Ctx::List { back: true, direct: true }, Ctx::List { back: false, direct: false }, fight, Ctx::Menu, Ctx::StartMenu, Ctx::Chooser] {
             // Menu opens and closes the start menu where you can walk; elsewhere it is the settings key.
             let want = if matches!(ctx, Ctx::Field | Ctx::StartMenu) { K::Enter } else { K::Tab };
             assert_ne!(map(Ctx::SaveQuestion, B::Start), [K::Enter], "Menu never answers SAVE's question");
@@ -2420,7 +2453,7 @@ mod tests {
         let contexts = [
             Ctx::Menu, Ctx::Battle { over: false }, Ctx::Battle { over: true }, Ctx::BattlePage, Ctx::BattleTeam, Ctx::BattleSend, Ctx::BattleLearn, Ctx::BattleAsk,
             Ctx::SaveQuestion, Ctx::StartMenu, Ctx::Launcher, Ctx::Welcome, Ctx::List { back: true, direct: true }, Ctx::List { back: false, direct: false }, Ctx::Boxes,
-            Ctx::Dialogue, Ctx::Starter, Ctx::Field,
+            Ctx::Chooser, Ctx::Dialogue, Ctx::Starter, Ctx::Field,
         ];
         for ctx in contexts {
             for button in [B::LeftTrigger, B::LeftTrigger2, B::RightTrigger, B::RightTrigger2] {
