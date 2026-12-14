@@ -31,6 +31,10 @@ pub(super) struct Fast {
     /// The lead's species and level (above every trainer of the story).
     pub lead: String,
     pub level: u8,
+    /// Moves the lead is taught over its level's own, by FireRed's names, so its damaging moves' PP last a leg's longest trainer stretch
+    /// (state_maker.rs, the_fast_lead_keeps_psychic_and_confusion_with_every_hm_it_can_carry). Each counts as one of its field moves.
+    #[serde(default)]
+    pub teach: Vec<String>,
     /// The species that may join the party, in the order they are tried, when no member of it can learn a field move the story has given.
     pub members: Vec<Member>,
     /// Items the made bag holds at least this many of (MAX REPEL).
