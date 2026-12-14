@@ -9,6 +9,7 @@ name: Build
 # - pushes to the working line (next/**), or a pull request with the game-exe label (game-exe.yml): the game exe artifact;
 # - pushes to the working line, only when the cache is missing: Setup compiled into the build cache a release reads;
 # - releases only (a release pull request or a tag build): Setup built, packaged and uploaded;
+# - pushes to the working line (next/**) that build the game exe: Setup also built, packaged and uploaded, kept 3 days (setup-from-push; pcjobs/setup-from-push.ps1 fetches it);
 # - a tag: the publish job publishes the Setup file the release pull request built.
 # An everyday pull request runs "decide" only ("windows" is skipped, which counts as passing). No test runs in this workflow.
 
@@ -249,6 +250,9 @@ jobs:
           # (Setup is packaged) the game is built without its tests. (7): a push to next/** builds the exe only when game files changed.
           $gameCode = (-not $everyday) -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')
           $exe = (-not $lean) -or ('${{ needs.decide.outputs.cache_only }}' -eq 'true') -or ('${{ needs.decide.outputs.gamecode }}' -ne 'false')   # the cache-only push on main always builds: its cache must hold the build
+          # setup-from-push: a push to the working line whose game exe is built also packs and uploads the Setup file (the round's Setup comes from the push run of its commit).
+          # Needs the game exe built in this job ($exe), as make_payload.py does; a push that builds no exe makes no Setup. A release pack stays as it was.
+          $pack = $release -or (($env:GITHUB_EVENT_NAME -eq 'push') -and "$env:GITHUB_REF".StartsWith('refs/heads/next/') -and $exe)
           $gameTests = (-not $lean) -and (-not $reuse) -and $gameCode
           $quick = $everyday -and (-not $package)
           # D-1060 (4): an everyday pull request whose changes are all in modules only the game's own program declares does not run the library's tests.
@@ -271,9 +275,10 @@ jobs:
           "gamecode=$("$gameCode".ToLower())" >> $env:GITHUB_OUTPUT
           "exe=$("$exe".ToLower())" >> $env:GITHUB_OUTPUT
           "lean=$("$lean".ToLower())" >> $env:GITHUB_OUTPUT
+          "pack=$("$pack".ToLower())" >> $env:GITHUB_OUTPUT
           "gametests=$("$gameTests".ToLower())" >> $env:GITHUB_OUTPUT
-          $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run, no Setup file' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
-          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
+          $game = if ($lean) { 'a push to the working line: the game built in the release profile, no test run' } elseif ($reuse) { 'the game built; its tests not run again (a green full run of the same tree exists, D-868)' } elseif (-not $gameToo) { 'the game not touched by this change: skipped' } elseif ($quick) { 'the tests of the game in the quick profile, no game exe (game-exe.yml builds it for the label game-exe)' } else { 'the game built and tested in the full release build' }
+          $setupSays = if ($package) { 'built, packaged and smoke-tested' } elseif ($pack) { 'built and packaged (a push to the working line), kept 3 days' } elseif ($setup) { 'tested and built, not packaged' } else { 'not touched by this change: skipped' }
           $toolsSay = if ($tools) { 'run' } else { 'skipped' }
           $line = "This check: $game; Setup $setupSays; the tests of the smoke runner and of the machine lock: $toolsSay."
           $line
@@ -359,8 +364,8 @@ jobs:
         if: ${{ steps.version.outputs.exe == 'true' }}
         run: ./tools/make_data.ps1 -InPlace
 
-      - name: Build the setup program (releases only)
-        if: ${{ steps.version.outputs.release == 'true' }}
+      - name: Build the setup program (releases, and pushes to the working line that build the game)
+        if: ${{ steps.version.outputs.pack == 'true' }}
         working-directory: installer
         run: |
           $tools = Resolve-Path ../rust-prototype/tools
@@ -394,8 +399,9 @@ jobs:
       # A push to the line saves the build cache that a release pull request reads. It is complete only when Setup is compiled too: without it
       # every release would compile Setup from scratch after the next Cargo.lock change. No test program: no test runs (D-1069).
       # D-1060 (2): only when the cache did not hit its exact key (a hit saves nothing, so these minutes would be compiled for nothing).
+      # Not when the push packs the Setup: "Build the setup program" above has compiled it already.
       - name: Compile Setup too, for the cache (a push to the working line; only when its cache missed)
-        if: ${{ steps.version.outputs.lean == 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.version.outputs.lean == 'true' && steps.version.outputs.pack != 'true' && steps.push-cache.outputs.cache-hit != 'true' }}
         run: |
           $env:PATH = "C:\msys64\mingw64\bin;$env:PATH"
           Push-Location ../installer
@@ -403,20 +409,20 @@ jobs:
           if ($LASTEXITCODE) { throw 'setup build failed' }
           Pop-Location
 
-      - name: Package the setup exe (game + import tools; releases only)
-        if: ${{ steps.version.outputs.release == 'true' }}
+      - name: Package the setup exe (game + import tools; releases, and pushes to the working line that build the game)
+        if: ${{ steps.version.outputs.pack == 'true' }}
         working-directory: .
         run: |
           python installer/make_payload.py --version "${{ steps.version.outputs.version }}"
           if ($LASTEXITCODE) { throw 'packaging failed' }
 
-      - name: Upload the Setup file (releases only)
+      - name: Upload the Setup file (releases, and pushes to the working line that build the game)
         uses: actions/upload-artifact@v7
-        if: ${{ steps.version.outputs.release == 'true' }}
+        if: ${{ steps.version.outputs.pack == 'true' }}
         with:
           name: FireRed-Reforged-3D-Setup
           path: dist/${{ env.SETUP_EXE }}
-          retention-days: 30
+          retention-days: ${{ steps.version.outputs.release == 'true' && 30 || 3 }}
 
   # A release tag that names the tested file in its message ("sha256: <hex>"): the Setup file built and
   # tested on the release pull request is published as it is. Nothing is built, so the published file is
