@@ -1,0 +1,9 @@
+{
+  "id": "fix-stairs-way-one-extent",
+  "areas": [
+    "all"
+  ],
+  "changes": "In the rooms, a flight of stairs goes up or down by its whole model, the same reading that picks it, so the Pewter Museum's stairs up are no longer read as stairs down once their wall panel is left out, and a Setup that imports every room no longer stops there",
+  "gains": "Setup importing every room to the end, and the Museum's stairs turned the way they go",
+  "at": "0.20.1"
+}

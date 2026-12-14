@@ -1235,6 +1235,7 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
@@ -1331,6 +1332,8 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             # D-956: a flight's way is read on the WHOLE part (`mdl.extent`, its wall panel included), the one extent the pick reads it on; the piece as made (`e`) has the
             # panel left out and can read the other way (PewterCity_Museum_1F stairs_03: -213.4 to 294.0 whole, -213.4 to 70.0 as made).
             q = stairs_entry(mdl, tris, e, flight_way(mdl.extent([bones[0]]))) if stairs else front_of(mdl, e, room_box(mdl))
+            if stairs and flight_way(mdl.extent([bones[0]])) != flight_way(e):
+                WAY_NOTES.append(f"rooms: {ROOM[0]}: {mdl.name(bones[0])}: a way {flight_way(mdl.extent([bones[0]]))} by its whole extent {mdl.extent([bones[0]])[1]} and {flight_way(e)} as made {e[1]}: the whole part's way is the one used")
             q = QUARTER.get((ROOM[0], mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
@@ -1373,10 +1376,18 @@ def way_up_whole(mdl, bone, kind, sq, side, group):
 def stairs_entry(model, tris, e, way):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
     going down (below the floor) the highest. `way`: the flight's way, `flight_way` of the whole part's extent (the pick's own reading); `e` is the extent of the piece as made."""
-    (x0, x1), (y0, y1), (z0, z1) = e
     if way is None:
-        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (whole part heights, as made {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
+        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (its whole part's heights; the piece as made runs {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
     down = way == "down"
+    mean = edge_means(tris, e)
+    edge = max(mean, key=mean.get) if down else min(mean, key=mean.get)
+    # edge 0 (+z) already faces south; +x needs a quarter turn one way, -x the other, -z a half turn.
+    return {0: 0, 1: 1, 2: 2, 3: 3}[edge]
+
+
+def edge_means(tris, e):
+    """The mean height of each outer quarter of a piece: edge 0 the +z side, 1 the +x side, 2 the -z side, 3 the -x side."""
+    (x0, x1), (y0, y1), (z0, z1) = e
     strips = {0: [], 1: [], 2: [], 3: []}
     for t in tris:
         for v in t[1]:
@@ -1389,10 +1400,16 @@ def stairs_entry(model, tris, e, way):
                 strips[2].append(p[1])     # -z edge
             if p[0] < x0 + (x1 - x0) * 0.25:
                 strips[3].append(p[1])     # -x edge
-    mean = {k: (sum(v) / len(v) if v else 0.0) for k, v in strips.items()}
-    edge = max(mean, key=mean.get) if down else min(mean, key=mean.get)
-    # edge 0 (+z) already faces south; +x needs a quarter turn one way, -x the other, -z a half turn.
-    return {0: 0, 1: 1, 2: 2, 3: 3}[edge]
+    return {k: (sum(v) / len(v) if v else 0.0) for k, v in strips.items()}
+
+
+def placed_way(tris, e, quarter):
+    """D-956: the way a flight goes AS PLACED: the side one steps on from is the one the quarter turns to face south (edge `quarter`, as
+    `stairs_entry` numbers them); the flight is a way up when that side is lower than the far side (edge `quarter` + 2), a way down when it
+    is higher, None when both are level."""
+    mean = edge_means(tris, e)
+    near, far = mean[quarter % 4], mean[(quarter + 2) % 4]
+    return "up" if near < far else "down" if near > far else None
 
 
 def turned(tris, quarter, centre):
@@ -2414,6 +2431,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         # objects it split or joined, numbered by how many there were; the parts it narrowed; its candidates), so a room's pieces
         # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
         # other rooms (rooms-pool-memory-each). Its memory is let go with it.
+        while WAY_NOTES:
+            log(WAY_NOTES.pop(0))
         cache.clear()
         ROOM[0] = name
         if announce:
@@ -2613,15 +2632,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                     # materials named to leave out (the lamp, drawn by the game as its own lit part).
                     bone = mdl.half_object(bone, hand[0]["half"], tuple(hand[0].get("leave_materials", ())))
                 e = mdl.extent([bone])
-                if stairs and (flight_way(e) is None or (flight_way(e) == "down") != kind.endswith("down")):
-                    # D-956: FireRed's own cells decide the kind (up or down); a hand-picked flight must go the way they do, else the import stops by name.
-                    raise ValueError(f"rooms: {name}: {kind}: the hand row's {mdl.name(bone)} is a way {flight_way(e)} (heights {e[1]}), not the way FireRed's cells make this {kind}")
                 under = support(mdl, bone, e) if hand[0].get("include_support", True) else None
                 if under is not None and info.get("device"):
                     # as a pinned room replays it (RC-24): the pin must hold the size the shipped import makes
                     mdl.narrow_pairs.add((bone, under))
                 ext =mdl.extent([bone] + ([under] if under is not None else []))
-                _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+                tris_h, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, True)
+                if stairs and placed_way(tris_h, ext_h, qh) != ("down" if kind.endswith("down") else "up"):
+                    # D-956: FireRed's own cells decide the kind (up or down); a hand-picked flight AS PLACED (after the row's own quarter turn) must go that way, else the import stops by name.
+                    raise ValueError(f"rooms: {name}: {kind}: the hand row's {mdl.name(bone)}, turned {qh} quarter(s), is a way {placed_way(tris_h, ext_h, qh)} as placed (stepped on from edge {qh}), not the way FireRed's cells make this {kind}")
                 sqh = squeeze(ext_h, qh, want)
                 sc = min(sqh[0], sqh[1])
                 if info["class"] == "piece" and sc < 0.5:
@@ -2735,8 +2754,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if stairs:
                                 way = flight_way(e)
                                 if way is None:
-                                    # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A piece
-                                    # whose made piece (below) has no way, or another way than the whole part, stops the import by name (`stairs_entry`, the check after `made`).
+                                    # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A flight
+                                    # whose whole part has a way is turned by that way (`made`), and `made` logs it where the piece as made reads the other way.
                                     log(f"rooms: {name}: {kind}: {mdl.name(bone)} is neither a way up nor a way down (it descends {-e[1][0]} and rises {e[1][1]}), not used")
                                     continue
                                 if (way == "down") != kind.endswith("down"):
@@ -2765,9 +2784,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
-                            if stairs and flight_way(ext_m) != way:
-                                # D-956: the way is the whole part's (the pick's and `stairs_entry`'s one reading); where the piece as made (its wall panel left out) would read otherwise, it is named here.
-                                log(f"rooms: {name}: {kind}: {mdl.name(bone)} is a way {way} by its whole extent {e[1]} and {flight_way(ext_m)} as made {ext_m[1]}: the whole part's way is the one used")
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
@@ -3003,6 +3019,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         manifest["rooms"][name] = entry
 
+    while WAY_NOTES:
+        log(WAY_NOTES.pop(0))
     return dict(rooms=manifest["rooms"], scaled=scaled, walls=walls, left=left, unbound=unbound, copies=copies)
 
 

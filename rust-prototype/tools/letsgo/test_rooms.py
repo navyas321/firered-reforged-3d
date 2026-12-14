@@ -839,7 +839,13 @@ class Rules(unittest.TestCase):
         # made (wall panel left out), which read alone is a way down. Given its whole part's way "up" the turn is the way up's, whatever the made extent says.
         self.assertEqual(R.flight_way(ext(-213.4, 294.0)), "up")
         self.assertEqual(R.flight_way(ext(-213.4, 70.0)), "down")
-        self.assertEqual(R.stairs_entry(None, rise, ((0, 100), (-213.4, 70.0), (0, 100)), "up"), 2)
+        # A flight AS PLACED goes the way of the side the turn makes the one stepped on from (hand rows are checked by this): `rise` is stepped on from its low -z edge (2)
+        # for a way up, from its high +z edge (0) for a way down; `sink` the other way round. Whatever the part's own heights, the placed turn decides.
+        e_rise, e_sink = ((0, 100), (0, 300), (0, 100)), ((0, 100), (-590, 55), (0, 100))
+        self.assertEqual(R.placed_way(rise, e_rise, 2), "up")
+        self.assertEqual(R.placed_way(rise, e_rise, 0), "down")
+        self.assertEqual(R.placed_way(sink, e_sink, 0), "down")
+        self.assertEqual(R.placed_way(sink, e_sink, 2), "up")
 
     def test_look_route11_gate_2f_its_own_stairs_is_the_way_down_and_no_hand_row_forces_the_ships_flight(self):
         """look-route11-gate-2f-stray-panel-and-bin: Route11_EastEntrance_2F's way down was a hand row (RC-28) forcing the ship's B1F flight
