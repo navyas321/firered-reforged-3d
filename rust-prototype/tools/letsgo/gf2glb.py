@@ -33,17 +33,17 @@ def quat_xyz(rx, ry, rz):
 _FILES, _MODELS, _DECODED, _COMPS, _CANOPY = {}, {}, {}, {}, {}   # S-9: a run reads each picture, model, mesh and part list once
 
 
-_PICTURES = {}      # path -> the KTX2 bytes `mips.picture` made of it, once per map: every fill thing of a map is a convert of its own
-                    # and wrote the same pictures again (Viridian City: 418 encodes, 22 s of 266 s)
-
-
-def picture(path, name):
-    """mips.picture of the file at `path`, made once (the file's bytes are read once by `read_file`, so the picture is the same each time)."""
-    if path not in _PICTURES:
-        _PICTURES[path] = mips.picture(read_file(path), name)
-    return _PICTURES[path]
-
-
+_PICTURES = {}      # path -> the KTX2 bytes `mips.picture` made of it, once per map: every fill thing of a map is a convert of its own
+                    # and wrote the same pictures again (Viridian City: 418 encodes, 22 s of 266 s)
+
+
+def picture(path, name):
+    """mips.picture of the file at `path`, made once (the file's bytes are read once by `read_file`, so the picture is the same each time)."""
+    if path not in _PICTURES:
+        _PICTURES[path] = mips.picture(read_file(path), name)
+    return _PICTURES[path]
+
+
 def read_file(path):
     """A file's bytes, read once in a run (a texture is written into every scene that uses it)."""
     if path not in _FILES:
