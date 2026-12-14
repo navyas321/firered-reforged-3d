@@ -23,15 +23,23 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Field moves: The bicycle is slower than FireRed's.
 - Story: No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.
 - Maps: The S.S. ANNE's rooms and deck may not line up with the ship.
-- Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms.
+- Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms. One warp on Five Island's meadow ends on a cell you cannot walk on.
 - Maps: About 500 cells on 13 maps (Saffron City most of them) block you with nothing drawn there.
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
-- Maps: Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery.
+- Maps: Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery. Here and there a building is drawn wrong too: you can start inside one, a floor can have a hole, a way out can be missing, the key bar can lose its words, people can stand inside each other, walls can block the view, trees can be see-through and scenery can float.
 - Maps: The Elite Four's rooms lose their look when the door shuts behind you, and the Indigo Plateau Center's ground floor is not built.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
 - Battle: No trainer after KOGA has been fought in a checked run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
+- Story: The automatic play test's story runs made no progress at a few places: the One Island harbour sailor, Birth Island, the Trainer Tower's floor, the One Island Pokémon Center, Mt. Moon's first floor, Pallet Town's Oak rating, the rival at Cerulean, the Seafoam ultra ball and the return from the Sevii Islands to Cinnabar. The Trainer Tower's floor battle also does not start (its approach is three cells off).
+- Game: The game can freeze for a few seconds on some maps, and in the worst test runs for 17 to 40 seconds (Route 3, Route 2's north gate, Cerulean Gym, One Island Pokémon Center, Mt. Moon B2F, Pewter Gym, Cerulean, Route 2); Many other maps hitch for up to several seconds.
+- Pokémon: In test runs the game could not find the battle pictures of some Pokémon (Pikachu, Koffing, Kakuna, Ekans, Paras, Metapod, Ivysaur, Grimer, Voltorb, Zubat), and Birth Island's picture has no model.
+- Start: On some builds the window can show not responding for a long time while the game starts.
+- Walking and riding: Seen in test runs and not yet fixed: a Route 3 trainer may not walk up to you, the bicycle can ride onto Vermilion's harbour water, no follower Pokémon walks behind you, and people on the S.S. ANNE deck can stand inside deck chairs.
+- Game: In play-test runs the game stopped by itself: it crashed during the team checks (the Judge, the EV chart), overflowed its stack on the Pallet Town to Route 1 crossing check, and hung on the controller check that opens the boxes from the team screen.
+- Game: Seen only in test runs: when several game runs share one graphics card, or one run grows very large in memory (29.8 GB in one), the graphics device is lost and the game closes.
+- Setup: Seen on Setup 0.18.6 under heavy load: Setup stalled while making the battle pictures and the install failed.
 
 **Not built yet:**
 
@@ -47,6 +55,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Pokémon: Pokémon from number 152 on have no 3D model and show a picture instead.
 - Story: The diploma and the Trainer Card's stars are not played through.
 - Battle: Many moves play a general animation of their type, and seven balls have no model.
+- Maps: Screens and lights in rooms do not fade or glow as Let's Go's do.
 
 **Left out on purpose:**
 
