@@ -2856,7 +2856,7 @@ mod tests {
 
     /// D-1024: where the player stands on coming down the stairs of Silph Co. 3F, 5F and 9F and the S.S. Anne's 1F corridor was a riser (a lane warp
     /// drawn as a step). The real warp beside it still warps and is the stairs' step; the arrival cell is plain walkable floor with no warp;
-    /// the stairs of the other rooms keep their lane warps.
+    /// the stairs of the other rooms keep their lane warps (`every_cell_of_the_stairs_warps_in_every_room`).
     #[test]
     fn the_arrival_cell_beside_a_real_stairs_warp_is_plain_floor_and_the_real_warp_warps() {
         let w = world();
@@ -2869,8 +2869,6 @@ mod tests {
             assert!(!m.warps.iter().any(|x| x.at == arrival), "{source}: {arrival:?} warps nowhere");
             assert!(m.shipped_walkable(arrival), "{source}: {arrival:?} is walkable floor");
         }
-        let lanes = built_maps(&w).iter().flat_map(|m| m.warps.iter()).filter(|x| x.source_index == LANE).count();
-        assert!(lanes > 0, "the rest of a landing keeps its lane warps");
     }
 
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
@@ -3694,6 +3692,8 @@ mod tests {
     fn every_cell_of_the_stairs_warps_in_every_room() {
         let w = world();
         let (mut stairs, mut lanes) = (0, 0);
+        // D-1024: a cell another map's warp arrives at is plain floor, not a lane cell.
+        let arrivals = w.arrival_cells();
         for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
             let p = plan(m);
             if !p.complete() {
@@ -3701,7 +3701,7 @@ mod tests {
             }
             for piece in p.pieces.iter().filter(|q| q.stairs.is_some()) {
                 let (_, entry) = piece.stairs.unwrap();
-                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c)).collect();
+                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && !arrivals.get(&m.id).is_some_and(|a| a.contains(c))).collect();
                 if !lane.iter().any(|c| m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)) {
                     continue;
                 }
@@ -3730,7 +3730,8 @@ mod tests {
         }
         assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
         let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
-        assert!([Cell(10, 2), Cell(10, 3)].iter().all(|c| bedroom.warps.iter().any(|x| x.at == *c)), "both cells beside the stairwell warp down");
+        assert!(bedroom.warps.iter().any(|x| x.at == Cell(10, 2)), "the stairwell's own cell warps down");
+        assert!(arrivals.get(&bedroom.id).is_some_and(|a| a.contains(&Cell(10, 3))) && !bedroom.warps.iter().any(|x| x.at == Cell(10, 3)), "(10, 3) is where the stairs arrive: plain floor (D-1024)");
     }
 
     /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
