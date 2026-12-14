@@ -1110,8 +1110,41 @@ def band_positions(pos, polys, material_names, band, band_ground):
     return [(x, y + band(x, z), z) if v in ground_v and v not in other_v else (x, y, z) for v, (x, y, z) in enumerate(pos)]
 
 
+UNDER_RING = 50.0   # SF-5b: model units (half a cell); the ground round a box is read this far outside it
+
+
+def repaint_under(xz, colours, ground_v, boxes, soil_channel=0, ring=UNDER_RING):
+    """SF-5b: the ground under a thing SF-5 took away that lay over it (area_rules.covered_ground, `boxes` (x0, x1, z0, z1) in model units) is
+    painted by Let's Go for the thing, and Let's Go never shows it. Where that ground is of a kind (grass, or soil: the vertex's soil weight,
+    `soil_channel`, over one half) that no ground round the box is, while all the ground round it is of one kind, each of its vertices takes the
+    colour of the nearest ground vertex round the box (`ring` outside it): the ground there reads as the ground round it, not as a patch of a
+    second kind (Viridian's lawn under the flower bed in front of the Mart drew a flat green square on the plaza's soil). Ground round the box of
+    both kinds, or of the kind under it, is Let's Go's own paint going on under the thing: left as it is.
+    xz: (x, z) of every vertex; colours: the vertices' colours (0..255, the model's own); ground_v: the vertices of ground faces.
+    Returns (colours, the vertices repainted)."""
+    out, done = list(colours), set()
+    soil = lambda v: colours[v][soil_channel] / 255.0 > 0.5
+    for x0, x1, z0, z1 in boxes:
+        inside, round_ = [], []
+        for v in ground_v:
+            x, z = xz[v]
+            if x0 <= x <= x1 and z0 <= z <= z1:
+                inside.append(v)
+            elif x0 - ring <= x <= x1 + ring and z0 - ring <= z <= z1 + ring:
+                round_.append(v)
+        kinds = {soil(v) for v in round_}
+        if len(kinds) != 1 or not any(soil(v) not in kinds for v in inside):
+            continue
+        for v in inside:
+            near = min(round_, key=lambda u: ((xz[u][0] - xz[v][0]) ** 2 + (xz[u][1] - xz[v][1]) ** 2, u))
+            out[v] = colours[near]
+            done.add(v)
+    return out, done
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
+            under=None):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1148,7 +1181,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     over, so the cards of a grove land and stay as the model has them (a mesh of such cards with no `authored` or no ground stops with CardNoGround).
     building: True for the scene of one building (a house, a Center, a gym): its materials carry `building` and the cutaway rule is the building's (cutaway.rs).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
-    then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
+    then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier).
+    under: [(x0, x1, z0, z1)] in model units, the boxes of the things SF-5 took away that lay over the ground (SF-5b, area_rules.covered_ground):
+    the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour)."""
     m = load_model(mdl_path)
     g = GLB()
     bones = m['bones']
@@ -1287,6 +1322,15 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             l = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2) or 1
             nrm.append((v[0] / l, v[1] / l, v[2] / l))
         colr = [c[soil_channel] / 255.0 for c in cols.get(7, [(0, 0, 0, 0)] * n)]
+        if under and 7 in cols:
+            # SF-5b: the ground a taken-away bed lay over wears the paint of the ground round it (a copy: `decoded` keeps the mesh's own)
+            ground_v = sorted({i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldGroundShader')
+                               for i in poly['faces']})
+            painted, repainted = repaint_under([(c[0], c[2]) for c in cols[0]], cols[7], ground_v, under, soil_channel)
+            if repainted:
+                cols = dict(cols)
+                cols[7] = painted
+                colr = [c[soil_channel] / 255.0 for c in cols[7]]
         tree_v = [i for poly in mesh['polys'] if (m['materials'][poly['material']]['shader'] or '').startswith('FieldTreeShader') for i in poly['faces']]
         if tree_v:
             # S-9: the canopy normals depend on the positions only through their differences (a lift moves a whole

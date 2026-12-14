@@ -1,0 +1,68 @@
+[
+ {
+  "name": "vermilion-fan-club-door",
+  "map": "vermilion",
+  "x": 12,
+  "z": 18,
+  "look": 0,
+  "pitch": 0.42,
+  "must": "the playtest's K07_1 way-003 spot (RED out of the POKEMON FAN CLUB, looking north at its door): the paving at the doorstep is one ground, no flat green patch on it"
+ },
+ {
+  "name": "vermilion-fan-club-door-east",
+  "map": "vermilion",
+  "x": 13,
+  "z": 18,
+  "look": 0,
+  "pitch": 0.42,
+  "must": "a step east of the door, as in the playtest picture: no green patch at the foot of the Fan Club's front wall (cells 13 and 14 of row 17)"
+ },
+ {
+  "name": "vermilion-fan-club-door-above",
+  "map": "vermilion",
+  "x": 13,
+  "z": 19,
+  "look": 0,
+  "pitch": 1.1,
+  "boom": 7,
+  "must": "from above: the ground in front of the Fan Club, x 11-15, z 17-19, is the paving round it, with no green patch"
+ },
+ {
+  "name": "route24-bridge-south",
+  "map": "route24",
+  "x": 10,
+  "z": 39,
+  "look": 0,
+  "pitch": 0.42,
+  "must": "the playtest's K05_4 spot (the Nugget Bridge's south end, looking north from (10, 39)): the deck along the east railing is deck, no row of raised sandstone blocks on it"
+ },
+ {
+  "name": "route24-bridge-south-above",
+  "map": "route24",
+  "x": 12,
+  "z": 36,
+  "look": 0,
+  "pitch": 1.1,
+  "boom": 9,
+  "must": "from above: FireRed's east railing cells (13, 32-39) under Let's Go's deck show the deck and its rail, as the cells north of them do"
+ },
+ {
+  "name": "vermilion-fan-club-back",
+  "map": "vermilion",
+  "x": 13,
+  "z": 14,
+  "look": 0,
+  "pitch": 0.42,
+  "must": "behind the Fan Club, on the walk by the canal (row 14), looking north: the walk is one ground and the canal's quay beside it is as before the fix"
+ },
+ {
+  "name": "vermilion-fan-club-back-above",
+  "map": "vermilion",
+  "x": 13,
+  "z": 14,
+  "look": 180,
+  "pitch": 1.1,
+  "boom": 8,
+  "must": "from above, looking south over the walk behind the Fan Club (row 14) to its back wall: no green patch, the canal's water and quay as before the fix"
+ }
+]

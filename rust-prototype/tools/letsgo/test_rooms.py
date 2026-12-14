@@ -1018,6 +1018,33 @@ class Rules(unittest.TestCase):
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, only=("lamp",))}, {1})
         self.assertEqual({t[0] for t in mdl.half(0, "left", 200.0, leave=("lamp",))}, {0})
 
+    def test_a_tables_glass_top_is_one_piece_with_its_base(self):
+        # The Safari Office's table (s001r01/s001r0101_00): t002pc01_table01_base_N and ..._glass_N are two bones of one parent. The
+        # pick drew the base alone; the candidates now hold the pair as one part named by both, and the other copy stays a rival.
+        import tempfile
+        R = self.R
+        names = ["root", "alpha__group", "t002pc01_table01_glass_1", "t002pc01_table01_base_1", "t002pc01_table01_glass_5", "t002pc01_table01_base_5"]
+        with tempfile.TemporaryDirectory() as romfs:
+            os.makedirs(os.path.join(romfs, "bin", "field", "model", "s001r01"))
+            open(os.path.join(romfs, "bin", "field", "model", "s001r01", "s001r0101_00.gfbmdl"), "wb").close()
+            real = R.gfbmdl.load
+            R.gfbmdl.load = lambda data: {"bones": [{"name": n, "parent": -1 if i == 0 else (0 if i == 1 else 1)} for i, n in enumerate(names)], "groups": [], "meshes": [], "materials": []}
+            try:
+                mdl = R.Model(romfs, "s001r01/s001r0101_00")
+            finally:
+                R.gfbmdl.load = real
+
+        def box(x0, x1, y0, y1):
+            cols = {0: [(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 50.0)]}
+            return [(0, (0, 1, 2), cols, [(0.0, 1.0, 0.0)] * 3)]
+        parts = {2: box(0, 100, 43, 43), 3: box(-5, 105, 0, 43), 4: box(500, 600, 43, 43), 5: box(495, 605, 0, 43)}
+        mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts.get(b, []))]
+        found = mdl.candidates(["table"], False)
+        self.assertEqual([mdl.name(o) for _, o, _ in found],
+                         ["t002pc01_table01_base_1,t002pc01_table01_glass_1", "t002pc01_table01_base_5,t002pc01_table01_glass_5"])
+        self.assertEqual([e[1] for _, _, e in found], [(0, 43), (0, 43)])
+        self.assertEqual([len(mdl.triangles([o])) for _, o, _ in found], [2, 2])
+
     def test_half_leaves_out_a_piece_that_crosses_the_plane_and_keeps_one_that_lies_beside_it(self):
         # twins-pieces: `half` leaves out what CROSSES the plane (a tube), no longer what lies within 60 units of it: a piece 30 units short of the plane is its twin's.
         R = self.R
@@ -1062,14 +1089,33 @@ class Rules(unittest.TestCase):
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(300, 400) + tri(390, 400)).twins(0), [], "one side holds more")
         self.assertEqual(model(tri(0, 100) + tri(20, 40) + tri(360, 380) + tri(290, 400)).twins(0), [], "one side is wider")
 
-    def test_the_sea_cottage_pod_part_with_its_hand_rows_joint_is_2_867_wide_again(self):
-        # Route25_SeaCottage's pod part r025r0101_ma01 (the twin probe of 12-13, ticket 20261213-223626): pod bodies end at x 645.1 (left) and start at 796.8 (right), the mirror plane is
-        # at 720.94, and the tube joining them is two 36-triangle pieces, 645.1..720.9 (ends just left of the plane) and 720.9..796.8 (reaches the plane). #922 left out only the piece that reaches
-        # the plane, so the left twin took the other half of the tube: 358.4..720.9 = 3.625 wide, not the 2.867 the release shipped. The hand row's "joint": [645.1, 796.8] names the tube.
+    def test_a_part_of_twins_joined_by_a_tube_whose_left_half_only_shares_a_vertex_with_the_plane_piece_still_gives_its_twins(self):
+        # The pod part's shape (twin_cut 200): the tube's right piece reaches the plane, the left piece ends just left of it and only shares vertex positions with it. Before the rule the left
+        # piece counted as a twin piece (16 triangles on the left, 8 on the right: no twins); by the rule both tube pieces are the joint and the sides hold 8 and 8.
         R = self.R
 
-        def tri(x0, x1, n=4):
-            cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 2.), (x0, 1., 2.)]}
+        def tri(x0, x1, n=4, z=0.):
+            cols = {0: [(x0, 0., z), (x1, 0., z), (x1, 1., z + 2), (x0, 1., z + 2)]}
+            return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * (n // 2)
+        mdl = R.Model.__new__(R.Model)
+        mdl.lump_cache, mdl.objects, mdl.splits, mdl.extents = {}, {}, {}, {}
+        # (the twins' pieces lie at z 5 and the tube at z 0, so only the tube's two pieces share vertex positions, as in the real model)
+        parts = tri(0, 100, z=5.) + tri(20, 40, z=5.) + tri(100, 199.9, 8) + tri(199.9, 300, 8) + tri(360, 380, z=5.) + tri(300, 400, z=5.)
+        mdl.m = {"materials": [{"name": "counter"}], "bones": [{"name": "counter02"}]}
+        mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
+        twins = mdl.twins(0)
+        self.assertEqual([mdl.name(t) for t in twins], ["counter02#left", "counter02#right"])
+        self.assertEqual([mdl.extent([t])[0] for t in twins], [(0, 100), (300, 400)])
+
+    def test_the_sea_cottage_pod_part_is_2_867_wide_by_the_shared_vertex_rule_with_no_hand_number(self):
+        # Route25_SeaCottage's pod part r025r0101_ma01 (the twin probe of 12-13, kanto1/twinprobe22/pieces.txt): the mirror plane is at 720.943; exactly ONE piece reaches it (720.943..796.811, 36 triangles)
+        # and exactly ONE other piece shares a vertex position with it (the tube's left half, 645.075..720.943, 36 triangles); no body piece and no end wall does. The joint is those two pieces by that
+        # rule alone: without it the left twin took the tube's left half (358.4..720.9 = 3.625 wide) and not the 2.867 the release shipped. (Here the pieces carry the probe's x numbers; the
+        # end walls and bodies have other y/z than the tube, as the real model's have.)
+        R = self.R
+
+        def tri(x0, x1, n=4, z=0.):
+            cols = {0: [(x0, 0., z), (x1, 0., z), (x1, 1., z + 2), (x0, 1., z + 2)]}
             return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * (n // 2)
 
         def model(parts, key="r025r01/r025r0101_00"):
@@ -1079,33 +1125,43 @@ class Rules(unittest.TestCase):
             mdl.m = {"materials": [{"name": "machine"}], "bones": [{"name": "r025r0101_ma01"}]}
             mdl.triangles = lambda bones, drop=(): [t for b in bones for t in (mdl.objects[b][1] if b in mdl.objects else parts)]
             return mdl
-        pod = (tri(358.4, 625.4) + tri(627.5, 645.1, 8) + tri(645.1, 645.1, 2) + tri(645.1, 720.9, 8) + tri(720.9, 796.8, 8) + tri(796.8, 796.8, 2)
-               + tri(796.8, 814.4, 8) + tri(800.0, 1083.5) + tri(1083.5, 1083.5, 2))
+        pod = (tri(358.4, 625.4, z=10.) + tri(627.5, 645.1, 8, z=20.) + tri(645.1, 645.1, 2, z=50.) + tri(645.1, 720.9, 8) + tri(720.9, 796.8, 8) + tri(796.8, 796.8, 2, z=50.)
+               + tri(796.8, 814.4, 8, z=100.) + tri(800.0, 1083.5, z=30.) + tri(1083.5, 1083.5, 2, z=50.))
         width = lambda tris: (max(t[2][0][v][0] for t in tris for v in t[1]) - min(t[2][0][v][0] for t in tris for v in t[1])) / 100
-        R.JOINTS.clear()
-        try:
-            mdl = model(pod)
-            cut = mdl.twin_cut(0)
-            self.assertAlmostEqual(width(mdl.half(0, "left", cut)), 3.625, 3, "no joint key: today's 3.625 (the tube's left half stays in the pod)")
-            R.JOINTS[("r025r01/r025r0101_00", "r025r0101_ma01")] = ("Route25_SeaCottage", (645.1, 796.8))
-            mdl = model(pod)
-            self.assertAlmostEqual(width(mdl.half(0, "left", cut)), 2.867, 3, "with the joint the left pod is the shipped 2.867 wide")
-            self.assertAlmostEqual(width(mdl.half(0, "right", cut)), 2.867, 3, "and the right pod too")
-            self.assertEqual(len(mdl.half(0, "left", cut)), 4 + 8 + 2, "the pod's end wall at 645.1 is kept (as the shipped import kept it); only the tube's pieces go")
-            for bad, said in (((645.0, 796.8), "does not fit the model"), ((645.1, 799.0), "does not fit the model"), ((645.1, 700.0), "does not fit the model"), ((645.1, 720.9), "does not fit the model")):
-                R.JOINTS[("r025r01/r025r0101_00", "r025r0101_ma01")] = ("Route25_SeaCottage", bad)
-                with self.assertRaises(SystemExit) as stop:
-                    model(pod).half(0, "left", cut)
-                self.assertIn(said, str(stop.exception))
-                self.assertIn("Route25_SeaCottage", str(stop.exception))
-            # Route 11's binoculars part (r011g0102, plane 8201.8, pieces end 8016.5 / start 8387.1) has no tube and no key: unchanged by any of this
-            R.JOINTS.clear()
-            bino = model(tri(7955.5, 8016.5, 8) + tri(8387.1, 8448.1, 8), key="r011g01/r011g0102_00")
-            cut11 = bino.twin_cut(0)
-            self.assertAlmostEqual(width(bino.half(0, "left", cut11)), 0.61, 3)
-            self.assertAlmostEqual(width(bino.half(0, "right", cut11)), 0.61, 3)
-        finally:
-            R.JOINTS.clear()
+        mdl = model(pod)
+        cut = mdl.twin_cut(0)
+        self.assertAlmostEqual(cut, (358.4 + 1083.5) / 2, 6)
+        pieces = mdl.pieces_of(0)
+        joint = R.Model.joint_pieces(pieces, cut)
+        self.assertEqual(sorted((lo, hi, len(g)) for g, cx, lo, hi in pieces if id(g) in joint), [(645.1, 720.9, 8), (720.9, 796.8, 8)], "the tube's two pieces and nothing else")
+        self.assertAlmostEqual(width(mdl.half(0, "left", cut)), 2.867, 3, "the left pod is the shipped 2.867 wide")
+        self.assertAlmostEqual(width(mdl.half(0, "right", cut)), 2.867, 3, "and the right pod too")
+        self.assertEqual(len(mdl.half(0, "left", cut)), 4 + 8 + 2, "the pod's end wall at 645.1 is kept (as the shipped import kept it); only the tube's pieces go")
+        # One step, by position: an end wall that DOES share the tube's left half's positions (same y/z) shares with a piece that does not reach the plane, so it stays a pod piece.
+        near = model(tri(358.4, 625.4, z=10.) + tri(645.1, 645.1, 2) + tri(645.1, 720.9, 8) + tri(720.9, 796.8, 8) + tri(796.8, 796.8, 2, z=50.) + tri(800.0, 1083.5, z=30.))
+        npieces = near.pieces_of(0)
+        self.assertNotIn((645.1, 645.1), [(lo, hi) for g, cx, lo, hi in npieces if id(g) in R.Model.joint_pieces(npieces, near.twin_cut(0))], "one step: sharing with the tube's left half is not sharing with the plane")
+        # Route 11's binoculars part (r011g0102, plane 8201.8, pieces end 8016.5 / start 8387.1) has no piece on the plane: no joint, as before
+        bino = model(tri(7955.5, 8016.5, 8) + tri(8387.1, 8448.1, 8), key="r011g01/r011g0102_00")
+        cut11 = bino.twin_cut(0)
+        self.assertEqual(R.Model.joint_pieces(bino.pieces_of(0), cut11), set())
+        self.assertAlmostEqual(width(bino.half(0, "left", cut11)), 0.61, 3)
+        self.assertAlmostEqual(width(bino.half(0, "right", cut11)), 0.61, 3)
+
+    def test_the_real_sea_cottage_pod_part_joint_is_the_two_tube_pieces_the_probe_found(self):
+        # The same rule on the real model (needs your own Let's Go files): exactly two pieces, 645.0751953125..720.9429931640625 and 720.9429931640625..796.810791015625, 36 triangles each.
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "r025r01")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        mdl = self.R.Model(romfs, "r025r01/r025r0101_00")
+        bone = next(i for i in range(len(mdl.m["bones"])) if mdl.name(i) == "r025r0101_ma01")
+        cut = mdl.twin_cut(bone)
+        self.assertEqual(cut, 720.9430084228516)
+        pieces = mdl.pieces_of(bone)
+        joint = self.R.Model.joint_pieces(pieces, cut)
+        self.assertEqual(sorted((lo, hi, len(g)) for g, cx, lo, hi in pieces if id(g) in joint), [(645.0751953125, 720.9429931640625, 36), (720.9429931640625, 796.810791015625, 36)])
+        width = lambda tris: (max(t[2][0][v][0] for t in tris for v in t[1]) - min(t[2][0][v][0] for t in tris for v in t[1])) / 100
+        self.assertAlmostEqual(width(mdl.half(bone, "left", cut)), 2.867, 3)
 
     def test_the_spin_and_stop_tiles_name_the_panels_of_the_room(self):
         t = load("room-kinds.json")["kinds"]
@@ -1328,6 +1384,82 @@ class RoomWater(unittest.TestCase):
         self.assertEqual(r.water_entry(pool, "letsgo/rooms/t004gym01_00_sea02_com.png", 6.0, "t004gym01_00:water_01"),
                          {"texture": "letsgo/rooms/t004gym01_00_sea02_com.png", "cells": 6.0, "color": [0.0292, 0.8917, 1.0],
                           "net_color": [0.922, 0.922, 0.922], "source": "t004gym01_00:water_01"})
+
+
+class FloorSign(unittest.TestCase):
+    """D-1107: Building metatiles 0x269 and 0x271 draw the second tileset's tiles (pokefirered data/tilesets/primary/building/metatiles.bin), and the
+    only maps that use them are Silph Co.'s eleven floors, where those tiles are the floor sign plate: each floor's bg_event
+    SilphCo_<n>F_EventScript_FloorSign stands on its 0x271 cell, under 0x269. The kind table names both "floor sign", a thing hung on the wall (they
+    were listed with the purple-carpet stairs, so each floor planned a one-cell stairs in the wall): no stairs is planned or picked there."""
+
+    FLOORS = ["SilphCo_%dF" % n for n in range(1, 12)]
+
+    def test_the_kind_table_names_the_two_metatiles_a_floor_sign_hung_on_the_wall(self):
+        t = load("room-kinds.json")
+        rows = {(r["tileset"], i): r["kind"] for r in t["rows"] for i in r["ids"]}
+        self.assertEqual((rows[("primary/building", "269")], rows[("primary/building", "271")]), ("floor sign", "floor sign"))
+        self.assertEqual(t["kinds"]["floor sign"], {"class": "wall", "letsgo": ["plate"]})
+
+    def test_only_silph_co_uses_them_and_each_floors_sign_stands_on_its_0x271(self):
+        """The rule is the metatiles' own (no cell is listed): it holds because no other map draws them (world.json, the game's made data)."""
+        import game_data
+        world = json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]
+        users = {}
+        for m in world:
+            w = len(m["tiles"][0])
+            for i, v in enumerate(m["cells"]):
+                if m["tilesets"][0] == "primary/building" and v & 0x3FF in (0x269, 0x271):
+                    users.setdefault(m["source"], []).append((i % w, i // w, v & 0x3FF))
+        self.assertEqual(sorted(users), sorted(self.FLOORS))
+        for m in (m for m in world if m["source"] in users):
+            self.assertEqual(m["tilesets"], ["primary/building", "secondary/silph_co"], m["source"])
+            signs = [tuple(s["at"]) for s in m["signs"] if s["script"] == m["source"] + "_EventScript_FloorSign"]
+            self.assertEqual(len(signs), 1, m["source"])
+            x, z = signs[0]
+            self.assertEqual(sorted(users[m["source"]]), [(x, z - 1, 0x269), (x, z, 0x271)], m["source"])
+
+    def test_the_plan_hangs_the_sign_on_the_wall_and_lays_no_stairs_there(self):
+        """room-plans.json (rooms.rs plans_json, the plan the game lays): one floor sign on each floor, on the wall over both cells, facing the room;
+        no other piece on its cell and no plain stairs piece left on the floor."""
+        plans = load("room-plans.json")["rooms"]
+        for name in self.FLOORS:
+            signs = [p for p in plans[name] if p["kind"] == "floor sign"]
+            self.assertEqual(len(signs), 1, name)
+            x, z = signs[0]["cells"][-1]
+            self.assertEqual((signs[0]["side"], signs[0]["cells"]), ("south", [[x, z - 1], [x, z]]), name)
+            self.assertEqual([p["kind"] for p in plans[name] if [x, z] in p["cells"]], ["floor sign"], name)
+            self.assertNotIn("stairs", {p["kind"] for p in plans[name]}, name)
+
+    def test_each_floors_own_model_has_one_sign_plate_on_the_wall(self):
+        """With your own Let's Go files: each floor's own Let's Go room (rooms.json) has exactly one part with the word of the kind ("plate": plate01),
+        on the wall (its lowest point above the floor) and one cell wide within RC-11b's quarter, so the importer's first place (RC-3, the room's own
+        model) holds the floor sign and nothing is borrowed."""
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not romfs:
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        import import_letsgo_rooms as R
+        rooms = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        for name in self.FLOORS:
+            mdl = R.Model(romfs, rooms[name]["letsgo"])
+            found = mdl.candidates(load("room-kinds.json")["kinds"]["floor sign"]["letsgo"], False)
+            self.assertEqual(len(found), 1, (name, [mdl.name(b) for _, b, _ in found]))
+            _, bone, e = found[0]
+            self.assertTrue(mdl.name(bone).startswith("plate01"), (name, mdl.name(bone)))
+            self.assertGreater(e[1][0], 50.0, (name, e))
+            self.assertTrue(0.75 <= (e[0][1] - e[0][0]) / R.UNIT <= 1.25, (name, e))
+
+    def test_the_import_hangs_each_floors_own_plate_and_no_stairs_piece(self):
+        """With a room import here (ROOMS_MANIFEST, else this clone's assets): each floor's floor sign is its own room's plate01, found in its own
+        room, and no floor keeps a plain stairs piece (the kaidan_frame1 frame, a kaidan set, a borrowed flight)."""
+        rooms = last_import()
+        if not set(self.FLOORS) <= set(rooms):
+            self.skipTest("the room import here did not make Silph Co.'s floors")
+        for name in self.FLOORS:
+            pieces = rooms[name]["pieces"]
+            self.assertNotIn("stairs", pieces, name)
+            sign = pieces["floor sign"]
+            self.assertEqual(sign["found"], "own room", name)
+            self.assertTrue(sign["source"].startswith(rooms[name]["letsgo"] + ":plate01"), (name, sign["source"]))
 
 
 class StairsKindsFromPlanTest(unittest.TestCase):

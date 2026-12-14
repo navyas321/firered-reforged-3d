@@ -46,7 +46,8 @@ Building | 162 163 164 16a 16b 16c 17b 17c 17d 17e 17f 177 | doorway | 3x2 door 
 Building | 181 | boxes | cardboard boxes
 Building | 249 | unclear | grey box with a small screen: a machine or radio
 GenericBuilding1 | 289 | desk | yellow checked top (secondary cell joined to 100/101)
-Building | 251 268 258 259 270 261 278 252 253 254 25a 25b 25c 262 263 26c 255 256 257 25d 25e 25f 266 267 269 271 | stairs | purple-carpet stairs with white rails (Rocket Hideout, Silph Co), 3x3; walkable cells are their warps
+Building | 251 268 258 259 270 261 278 252 253 254 25a 25b 25c 262 263 26c 255 256 257 25d 25e 25f 266 267 | stairs | purple-carpet stairs with white rails (Rocket Hideout, Silph Co), 3x3; walkable cells are their warps
+Building | 269 271 | floor sign | D-1107: the floor sign plate on the wall between Silph Co.'s stairs (271 is the cell its floor sign bg_event stands on, 269 the wall above it). Both draw the second tileset's tiles, and Silph Co.'s eleven floors are the only maps that use them: with its tiles they draw the sign plate (was listed with the purple-carpet stairs, so each floor planned a stairs cell in the wall)
 Building | 26a 26b 272 273 274 27a 27b 26e 26f 275 276 277 27e 27f | stairs | white and grey stairs (Silph Co, Rocket Hideout), 3x3
 Lab | 300 308 | lab machine | joined to the Cinnabar lab apparatus
 GenericBuilding1 | 284 28c 294 | bed | 1x3: 284 head (walkable), 28c middle (walkable), 294 foot (blocking)

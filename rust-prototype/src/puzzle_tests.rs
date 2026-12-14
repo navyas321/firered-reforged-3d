@@ -94,11 +94,14 @@ fn every_arrow_of_the_rocket_hideout_ends_on_its_stop_cell() {
 /// The pads of the Saffron Gym and Silph Co., the rooms of the Lost Cave, the falls of the Dotted Hole and the Icefall, the stairs and holes of the
 /// Seafoam, Victory Road, Mt. Ember, Ruin Valley, Sevault Canyon, the Mansion and the Hideout, and the gyms': every warp of each map is where the decomp's
 /// map.json puts it and, walked onto, takes the player where the warp its dest_warp_id names stands (a pad, a hole or a stairway; a door leaves him a cell off
-/// it, as `arrival_cell` says), and a hole (MB_FALL_WARP) is a fall.
+/// it, as `arrival_cell` says), and a hole (MB_FALL_WARP) is a fall. D-1106: a warp event fires on arrival only on a warp tile or on an exit mat's side cell
+/// (BL-3282; `Map::warp_taken_at`, FireRed's TryStartWarpEventScript, field_control_avatar.c 860): the cell a hole drops him on is plain floor with a warp
+/// event (FireRed's dest_warp_id needs one there), and walked onto it takes him nowhere. These maps have 18 such cells, each where a hole of the world lands.
 #[test]
 fn every_warp_of_the_puzzle_maps_takes_him_where_the_decomp_says() {
     let world = world();
     let (mut walked, mut pads, mut falls) = (0, 0, 0);
+    let mut landings: Vec<String> = Vec::new();
     for (source, rows) in decomp_warps::WARPS {
         let id = id_of(&world, source);
         let map = world.map(&id);
@@ -116,15 +119,92 @@ fn every_warp_of_the_puzzle_maps_takes_him_where_the_decomp_says() {
             let mut g = Game::new(&world, &id);
             g.position = Cell(x, y);
             g.arrive(&world);
+            walked += 1;
+            if !map.fires(w) {
+                // Where a hole drops him: he stays on the cell, and a hole of the world does lead there.
+                assert_eq!((g.map.as_str(), g.position, g.fell), (id.as_str(), Cell(x, y), false), "{source}: the warp event at {x},{y} is no warp tile and takes him nowhere");
+                let fallen_onto = world.maps.iter().any(|m| m.warps.iter().any(|h| m.behavior(h.at) == MB_FALL_WARP && h.map == id && h.to == Cell(x, y)));
+                assert!(fallen_onto, "{source}: {x},{y} is where a hole lands");
+                landings.push(format!("{source} {x},{y}"));
+                continue;
+            }
             let (cell, _) = arrival_cell(&world, &dest_id, Cell(dx, dy));
             assert_eq!((g.map.as_str(), g.position), (dest_id.as_str(), if dest_id == id { Cell(dx, dy) } else { cell }), "{source}: the warp at {x},{y}");
             assert_eq!(g.fell, map.behavior(Cell(x, y)) == MB_FALL_WARP, "{source}: a hole is a fall, {x},{y}");
-            walked += 1;
             pads += usize::from(dest_id == id);
             falls += usize::from(map.behavior(Cell(x, y)) == MB_FALL_WARP);
         }
     }
     assert!(walked >= 300 && pads >= 37 && falls >= 31, "the warps were walked: {walked}, {pads} pads, {falls} falls");
+    landings.sort();
+    assert_eq!(
+        landings,
+        [
+            "PokemonMansion_1F 19,22",
+            "PokemonMansion_1F 20,22",
+            "PokemonMansion_2F 27,17",
+            "SeafoamIslands_B1F 21,8",
+            "SeafoamIslands_B1F 29,8",
+            "SeafoamIslands_B2F 22,7",
+            "SeafoamIslands_B2F 29,8",
+            "SeafoamIslands_B3F 23,9",
+            "SeafoamIslands_B3F 24,9",
+            "SeafoamIslands_B4F 8,17",
+            "SeafoamIslands_B4F 9,17",
+            "SixIsland_DottedHole_1F 6,7",
+            "SixIsland_DottedHole_B1F 6,7",
+            "SixIsland_DottedHole_B2F 6,7",
+            "SixIsland_DottedHole_B3F 6,7",
+            "SixIsland_DottedHole_B4F 6,7",
+            "SixIsland_DottedHole_SapphireRoom 5,9",
+            "VictoryRoad_2F 34,19",
+        ],
+        "the 18 cells where a hole lands, each a warp event on no warp tile"
+    );
+}
+
+/// D-1106 over the whole world: a warp event fires on arrival only on a warp tile or on an exit mat's side cell (BL-3282). The FireRed warp events on a cell
+/// the map ships open that are neither are exactly the 18 where a hole lands and three ways in that FireRed never walks back through (the Game Corner's third
+/// mat cell, Lance's room's way in from Agatha's, the Hall of Fame's from the Champion's); a step onto each leaves him there. Each of those three rooms is still
+/// entered by the warp FireRed uses, and each fall from a hole still lands where its warp says.
+#[test]
+fn a_warp_event_fires_on_arrival_only_on_a_warp_tile_or_an_exit_mats_side_cell() {
+    let world = world();
+    let mut inert: Vec<String> = Vec::new();
+    for m in &world.maps {
+        for w in m.warps.iter().filter(|w| !m.fires(w)) {
+            assert!(w.source_index != LANE && m.shipped_walkable(w.at) && !warp_tile(m.behavior(w.at)), "{} {:?}", m.id, w.at);
+            let mut g = Game::new(&world, &m.id);
+            g.position = w.at;
+            g.arrive(&world);
+            assert_eq!((g.map.as_str(), g.position), (m.id.as_str(), w.at), "{}: the warp event at {:?} takes him nowhere", m.id, w.at);
+            inert.push(format!("{} {},{}", m.id, w.at.0, w.at.1));
+        }
+        // Every hole falls where its warp says, onto a cell he then stands on.
+        for h in m.warps.iter().filter(|h| m.behavior(h.at) == MB_FALL_WARP) {
+            let mut g = Game::new(&world, &m.id);
+            g.position = h.at;
+            g.arrive(&world);
+            let lands = if h.map == m.id { h.to } else { arrival_cell(&world, &h.map, h.to).0 };
+            assert_eq!((g.map.as_str(), g.position, g.fell), (h.map.as_str(), lands, true), "{} {:?}: the fall", m.id, h.at);
+        }
+    }
+    inert.sort();
+    assert_eq!(inert.len(), 21, "{inert:#?}");
+    for three in ["celadon_game_corner 11,13", "league_lance 23,13", "hall_of_fame 5,12"] {
+        assert!(inert.iter().any(|c| c == three), "{three}: {inert:#?}");
+    }
+    // The ways in FireRed uses: Celadon City's door to the Game Corner's mat, Agatha's door (shipped shut, opened by her script) to Lance's room, the Champion's
+    // cave door to the Hall of Fame. Each fires, and an exit mat's side cell (the Game Corner's (10, 13), Red's house's (5, 8)) still does.
+    for (from, into) in [("celadon", "celadon_game_corner"), ("league_agatha", "league_lance"), ("league_champion", "hall_of_fame")] {
+        let m = world.map(from);
+        let way = m.warps.iter().find(|w| w.map == into).unwrap_or_else(|| panic!("{from} has no way into {into}"));
+        assert!(m.fires(way), "{from} {:?}: the way into {into} fires", way.at);
+    }
+    for (id, side) in [("celadon_game_corner", Cell(10, 13)), ("home", Cell(5, 8))] {
+        let m = world.map(id);
+        assert!(!warp_tile(m.behavior(side)) && m.warp_taken_at(side).is_some(), "{id} {side:?}: an exit mat's side cell fires (BL-3282)");
+    }
 }
 
 mod boulder_tests {
@@ -132,14 +212,24 @@ mod boulder_tests {
     use super::*;
 
     /// Victory Road (data/maps/VictoryRoad_1F, _2F, _3F: boulders and MB_STRENGTH_BUTTON switches): a boulder can be pushed onto every switch of each floor.
+    /// A search over all of a floor's boulders at once is beyond the solver's limit on 3F (its rooms are large, and the game's step_elevation lets the player
+    /// over its elevation-0 cells between levels 3 and 4), so each switch is asked of one boulder at a time, as the Tanoby Key test does
+    /// (`Floor::one_boulder_reaches`: the other boulders are walls that stay where they are), from every way in of the floor.
     #[test]
     fn every_victory_road_switch_can_be_pressed_by_a_boulder() {
         let world = world();
         for floor in ["victory_road_1f", "victory_road_2f", "victory_road_3f"] {
             let f = Floor::new(&world, floor);
+            let mut ways: Vec<Cell> = Vec::new();
+            for w in &f.map().warps {
+                let from = entrance(&world, floor, w.at);
+                if !ways.contains(&from) {
+                    ways.push(from);
+                }
+            }
             for b in buttons(f.map()) {
-                let pushes = f.solve_from_any_way_in(&world, &|_, boulders, _| boulders.contains(&b));
-                assert!(pushes.is_some(), "{floor}: no boulder can be pushed onto the switch at {b:?}");
+                let pressed = ways.iter().any(|from| f.one_boulder_reaches(*from, b));
+                assert!(pressed, "{floor}: no boulder alone can be pushed onto the switch at {b:?} from any way in (tried {ways:?})");
             }
         }
     }
@@ -255,6 +345,72 @@ mod boulder_tests {
             match legs.get(i + 1) {
                 Some((next, next_in, _)) => assert_eq!((warp.map.as_str(), warp.to), (*next, *next_in), "{floor}: the warp at {exit:?} leads on"),
                 None => assert_eq!(warp.map, "mt_ember_summit", "{floor}: the last warp is the Summit's"),
+            }
+        }
+    }
+
+    /// Seafoam Islands through the real path (#674 only proves a plan exists): for each hole of each floor the solver's pushes are made by the player,
+    /// each as the keys the game reads (`Game::tick`, STRENGTH on, the walk to the cell behind the boulder and the key into it: `Game::push_boulder`),
+    /// and at the end the boulder that the last push put on that hole is gone (every boulder was there before that push).
+    #[test]
+    fn every_seafoam_hole_is_plugged_by_walking_and_pushing_through_the_game() {
+        let world = world();
+        for floor in ["seafoam_islands_1f", "seafoam_islands_b1f", "seafoam_islands_b2f", "seafoam_islands_b3f"] {
+            let all = holes(Floor::new(&world, floor).map());
+            for h in &all {
+                let f = Floor::new(&world, floor).forbidding(all.iter().copied().filter(|o| o != h).collect());
+                let n = f.boulder_count();
+                let (from, plan) = f.plan_from_any_way_in(&world, &|_, boulders, _| boulders.len() < n).unwrap_or_else(|| panic!("{floor}: no plan for the hole at {h:?}"));
+                let mut real = Real::new(&f, &world, from);
+                assert_eq!(real.boulders(), n, "{floor}: the boulders of the floor");
+                // Only the hole at `h` is open: the last push is the one that puts a boulder on it, and until then every boulder is there.
+                let (last, before) = plan.split_last().unwrap_or_else(|| panic!("{floor}: the plan for the hole at {h:?} has no push"));
+                let sorted = |mut cells: Vec<Cell>| {
+                    cells.sort_by_key(|c| (c.1, c.0));
+                    cells
+                };
+                for (at, d) in before {
+                    // The boulders after the push are the boulders before it with the pushed one a cell on, and none has fallen.
+                    let mut expected = real.boulder_cells();
+                    let i = expected.iter().position(|c| c == at).unwrap_or_else(|| panic!("{floor}: no boulder at {at:?} before the push {d:?}"));
+                    expected[i] = at.offset(*d);
+                    let fell = real.push(*at, *d);
+                    assert_eq!(fell, None, "{floor}: a boulder fell before the last push (the hole at {h:?}), at the push {at:?} {d:?}");
+                    assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: the push {at:?} {d:?} moved the pushed boulder one cell and no other");
+                }
+                assert_eq!(last.0.offset(last.1), *h, "{floor}: the last push puts the boulder on the hole at {h:?}");
+                let mut expected = real.boulder_cells();
+                let i = expected.iter().position(|c| *c == last.0).unwrap_or_else(|| panic!("{floor}: no boulder at {:?} before the last push", last.0));
+                expected.remove(i);
+                let fell = real.push(last.0, last.1);
+                assert_eq!(fell, Some(*h), "{floor}: the boulder that went down the hole at {h:?} after {} pushes is the one pushed onto it", plan.len());
+                assert_eq!(real.boulder_cells(), sorted(expected), "{floor}: every other boulder stays where it was");
+            }
+        }
+    }
+
+    /// Mt. Ember (RubyPath B2F and B3F, the Summit) and Ruin Valley through the real path: for each exit of the floor the solver's pushes are made by the
+    /// player through `Game::tick` with STRENGTH on, and then he walks out through that exit by his own keys. An exit is a warp: the step onto it
+    /// takes him through (a ladder's cell is the cell one arrives on from it, and nobody stands on it by walking), so the walk ends where that warp
+    /// leads, on the map it names; only a walk that leaves this floor by that warp ends there.
+    #[test]
+    fn every_exit_of_the_boulder_floors_is_walked_to_after_the_pushes_through_the_game() {
+        let world = world();
+        for floor in ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f", "mt_ember_summit", "ruin_valley"] {
+            let f = Floor::new(&world, floor);
+            let first = entrance(&world, floor, f.map().warps[0].at);
+            for w in f.map().warps.iter().skip(1) {
+                let (target, to) = (w.at, entrance(&world, floor, w.at));
+                let plan = f.plan(first, &|_, _, reach| reach.iter().any(|(c, _)| *c == to)).unwrap_or_else(|| panic!("{floor}: no plan to {target:?}"));
+                let mut real = Real::new(&f, &world, first);
+                for (at, d) in &plan {
+                    real.push(*at, *d);
+                }
+                // Where the exit's warp puts him (Game::arrive: its cell on the map it names, a door's a cell off it).
+                let (beyond, lands) = (w.map.as_str(), entrance(&world, &w.map, w.to));
+                let keys = real.walk(&|g| g.map == beyond && g.position == lands).unwrap_or_else(|| panic!("{floor}: after {} pushes there is no way out through the exit at {target:?}", plan.len()));
+                real.press_keys(&keys);
+                assert_eq!((real.game.map.as_str(), real.game.position), (beyond, lands), "{floor}: he walked out through the exit at {target:?} (the cell {to:?}) to {beyond} {lands:?}");
             }
         }
     }

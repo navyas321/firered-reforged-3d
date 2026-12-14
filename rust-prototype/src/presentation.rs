@@ -4464,7 +4464,14 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         let ground = scenery.ground(letsgo, &m.id, point.x - o.x, point.z - o.z);
         let up = point.y - ground;
         let (px, pz) = (point.x - o.x, point.z - o.z);
-        let building = m.props.iter().any(|v| {
+        // FireRed's house and lab boxes are the buildings only where nothing else is: the kit draws them on a map not drawn from Let's Go's
+        // scenery or one it overlays (`spawn_scenery`'s `!lg || overlay`), and they stand in for an import that measured no building boxes
+        // (`spawn_fillers`' rule). Where Let's Go draws the map with its measured buildings, those are what is there, solid up to their roofs
+        // (`lg_building` below), and FireRed's box stands for nothing drawn: its edge, 0.2 past the lab's cells, reached into the open row in
+        // front of Oak's lab, and RED out of his rival's door had the camera lifted over a wall no one sees (61 degrees down, 2.4 from him).
+        let lg_boxes = letsgo && !m.indoor && scenery.scenes.contains_key(m.id.as_str()) && scenery.heights.get(m.id.as_str()).is_some_and(|g| !g.buildings.is_empty());
+        let fr_boxes = !lg_boxes || scenery.overlay.contains(m.id.as_str());
+        let building = fr_boxes && m.props.iter().any(|v| {
             ["house", "lab"].contains(&v.kind.as_str())
                 && px >= v.at.0 as f32 - 0.7
                 && px <= (v.at.0 + v.size.0) as f32 - 0.3
@@ -4474,10 +4481,18 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         });
         // Outdoors only tall blocking tiles (trees, walls) stop the boom; ledges and water don't.
         let tall = m.indoor || (m.in_bounds(cell) && m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] == b'X');
-        // As high as what stands there is drawn: FireRed's trees and everything of a map with Let's Go scenery 3.6; a stand-in
-        // block or fence of the kit only its own height (a camera over a low block has nothing in front of it).
+        // As high as what stands there is drawn: FireRed's trees and every thing of Let's Go's 3.6; the game's own stand-in block or
+        // fence only the kit's height (a camera over a low block has nothing in front of it; a signpost is a post). The game's pieces
+        // stand on every blocked cell of a map not drawn from Let's Go's scenery, and, on a map drawn from it, on each blocked cell its
+        // things leave bare (under world_fill::SHOWN of the cell covered, the import's walls file counted): the game's filler there
+        // (`spawn_fillers`, world_fill::fillers), the kit's blocks on a map the scenery overlays. Celadon's fence row in front of the
+        // Game Corner is such a filler (its cells are in celadon_walls.json; the kit's fence is 0.77 high): counted 3.6 high, it ended
+        // the boom 0.3 behind RED out of the Game Corner's door, and the camera went over him at 80 degrees down.
         let tree = m.in_bounds(cell) && super::world_fill::is_tree(m, m.cell(cell) & 0x3ff);
-        let low = letsgo && !m.indoor && m.in_bounds(cell) && !scenery.scenes.contains_key(m.id.as_str()) && !tree;
+        let lg_drawn = scenery.scenes.contains_key(m.id.as_str());
+        let filled = (scenery.overlay.contains(m.id.as_str()) || scenery.heights.contains_key(m.id.as_str()))
+            && scenery.heights.get(m.id.as_str()).map_or(0., |g| g.covered(cell.0, cell.1)) < super::world_fill::SHOWN;
+        let low = letsgo && !m.indoor && m.in_bounds(cell) && (!lg_drawn || filled) && !tree;
         let high = if m.indoor { if cell.1 < 2 { 2.8 } else { 0.65 } } else if low { super::world_fill::KIT_BLOCK_HIGH + 0.3 } else { 3.6 };
         let solid = m.in_bounds(cell) && tall && !m.terrain_walkable(cell) && up < high && !(cut_back && cell.1 < 2);
         // S-12: on a map drawn from Let's Go scenery what stands between the camera and the player fades (the field shader)
@@ -4485,7 +4500,7 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // The boom stays long only past a thing that takes the fade: a Let's Go thing (the map's file says a thing covers the
         // cell) or a tree of FireRed's, which is drawn as Let's Go's own tree on every outdoor map and takes the same fade;
         // not nearer the eye than the fade starts (the last tenth of the way). Anything else (a kit stand-in, the game's
-        // filler) pulls the camera in as it always did.
+        // filler) pulls the camera in as it always did, up to its own height (`low`).
         let faded = letsgo && !m.indoor && t < 4.6 * 0.9
             && (tree || scenery.heights.get(m.id.as_str()).is_some_and(|g| scenery.scenes.contains_key(m.id.as_str()) && g.covered(cell.0, cell.1) >= 0.5));
         // S11: the ship lying at her berth is solid at her real height (the camera on the gangway's last cells stands south of the player,
@@ -5530,6 +5545,226 @@ mod tests {
             clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
             clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
         );
+    }
+
+    /// Pallet Town drawn from Let's Go's scenery, by the import's own measures (0.20.2's pallet_height.json: its three buildings with their
+    /// roofs, and how much of each cell its things cover, in tenths, `a` whole), RED one step out of a door with the camera at the game's own
+    /// angle (south of him, looking north), as a shot's cut leaves it (`animate`: the eased view, its boom kept clear along the lifted way,
+    /// `eye_of`). Out of his rival's door Oak's lab stands 2.4 behind him. FireRed's lab box, which nothing draws there, reached 0.2 into the
+    /// open row in front of it and stopped the boom 1.3 from him, and the camera went 61 degrees down over him at 2.4 (the playtest's way-003
+    /// still): he read as lying on the ground. Now the boom ends at Let's Go's own lab, his own place keeps the game's pitch, and the eye looks
+    /// down on him at most 46 degrees, never under MIN_BOOM. Out of his own door and Oak's lab, which looked right, the view is the game's own
+    /// and as it was. Where the kit's lab is drawn (no Let's Go scenery, or a map the scenery overlays) its box still holds the camera off.
+    #[test]
+    fn out_of_a_pallet_door_the_camera_keeps_a_framing_one_can_read() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("pallet");
+        let below = |to: &str| m.warps.iter().find(|w| w.map == to).map(|w| Cell(w.at.0, w.at.1 + 1)).unwrap_or_else(|| panic!("Pallet Town's door into {to}"));
+        let (rival, home, lab) = (below("rival_home"), below("home"), below("lab"));
+        assert_eq!((rival, home, lab), (Cell(15, 8), Cell(6, 8), Cell(16, 14)));
+        let cover = [
+            "aaaaa606aa20008a8004aaa9",
+            "aa8782026500003840019aaa",
+            "7820000000000000000014aa",
+            "9610000000000000000001aa",
+            "aa400aaaaa0000aaaaa0019a",
+            "aa600aaaaa0000aaaaa204aa",
+            "a9100aaaaa2000aaaaa202aa",
+            "aa10aaaaaa200aaaaaa2006a",
+            "aa400222221000222221029a",
+            "a910000000000000000005aa",
+            "9000001220000aaaaa0002aa",
+            "90000aaaaa002aaaaa000036",
+            "4000000000002aaaaa00004a",
+            "9200000000002aaaaa00009a",
+            "a400000000000aaaaa00007a",
+            "a10000000000000000000019",
+            "4000000000000aaaa1000004",
+            "300000000000002210000001",
+            "90000000000000000000001a",
+            "a6000000000000000000004a",
+        ];
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        assert_eq!((cover[0].len(), cover.len()), (w, h));
+        // Oak's lab, the rival's house, RED's house.
+        let lab_box = [12.222, 17.5, 10.396, 14.329];
+        let pallet = |overlay: bool| {
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = cover.iter().flat_map(|row| row.bytes().map(|b| if b == b'a' { 1. } else { f32::from(b - b'0') / 10. })).collect();
+            heights.buildings = vec![lab_box, [13.504, 18.729, 4.346, 7.864], [4.511, 9.737, 4.346, 7.864]];
+            heights.tops = vec![4.522, 4.2, 4.2];
+            let mut scenery = models::Scenery::default();
+            scenery.scenes.insert("pallet".into(), vec!["letsgo/pallet_0.glb".into()]);
+            scenery.heights.insert("pallet".into(), heights);
+            if overlay {
+                scenery.overlay.insert("pallet".into());
+            }
+            scenery
+        };
+        let (scenery, overlaid) = (pallet(false), pallet(true));
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = |at: Cell| Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        // The camera a shot's cut leaves: its pitch, its boom and its eye.
+        let view = |scenery: &models::Scenery, letsgo: bool, at: Cell| {
+            let (lifted, boom) = eased_view(&world, "pallet", scenery, letsgo, head(at), 0., 0.42, longest);
+            let direction = boom_direction(0., lifted);
+            let boom = boom.min(clear_boom_up_to(&world, "pallet", scenery, letsgo, head(at), direction, longest).max(MIN_BOOM));
+            (lifted, boom, eye_of(head(at), direction, boom, |_, _| 0.))
+        };
+        // Out of the rival's door: at his own place the boom passes the open row and ends at Let's Go's lab, at the game's own pitch.
+        let (pitch, boom) = clear_view(&world, "pallet", &scenery, true, head(rival), 0., 0.42, longest);
+        assert_eq!(pitch, 0.42, "nothing drawn stands nearer than Let's Go's lab");
+        assert!(boom >= MIN_BOOM && head(rival).z + boom * pitch.cos() < lab_box[2], "the boom {boom} ends before the lab's north wall");
+        // The camera that shows him: whole, at most 46 degrees down, the eye out of every building.
+        let (pitch, boom, eye) = view(&scenery, true, rival);
+        assert!(pitch.to_degrees() <= 46. && boom >= MIN_BOOM, "out of the rival's door: pitch {} degrees, boom {boom}", pitch.to_degrees());
+        let inside = |b: [f32; 4], top: f32| eye.x >= b[0] && eye.x <= b[1] && eye.z >= b[2] && eye.z <= b[3] && eye.y < top;
+        assert!(!inside(lab_box, 4.522), "the eye {eye:?} is inside Oak's lab");
+        // The fault, kept as the proof of the test: FireRed's lab box counted where Let's Go draws Pallet (as on a map the scenery overlays,
+        // where the kit's lab is drawn) lifts the camera over him, steeper than 60 degrees.
+        let (old, _, _) = view(&overlaid, true, rival);
+        assert!(old.to_degrees() > 60., "with the lab box counted the camera goes over him: {} degrees", old.to_degrees());
+        // Without Let's Go's scenery the kit's lab is drawn on its box, and its box still holds the camera off.
+        let (kit, kit_boom, kit_eye) = view(&models::Scenery::default(), false, rival);
+        assert!(kit > 0.42 && kit_boom >= MIN_BOOM && !(kit_eye.z >= 9.3 && kit_eye.z <= 12.7 && kit_eye.y < 3.9), "the kit's lab: {kit} {kit_boom} {kit_eye:?}");
+        // Out of RED's own door and out of Oak's lab: the game's own view, the same as with the lab box counted.
+        for at in [home, lab] {
+            let (pitch, boom, _) = view(&scenery, true, at);
+            assert!(pitch == 0.42 && (boom - longest).abs() < 1e-4, "{at:?}: pitch {pitch}, boom {boom}");
+            let (was, was_boom, _) = view(&overlaid, true, at);
+            assert_eq!((pitch, boom), (was, was_boom), "{at:?}: the view is as it was");
+        }
+    }
+
+    /// Celadon City drawn from Let's Go's scenery, by the import's own measures (0.20.2's celadon_height.json: its ten building boxes with their
+    /// roofs, and how much of each cell its things cover, in tenths, `a` whole, with the cells of celadon_walls.json bare, as the game reads it).
+    fn celadon_scenery() -> models::Scenery {
+        let cover = [
+            "9aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa8aa",
+            "aa920aaaaaaaaaaaaaaaaaaaaaaa000000aaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "aaaa000000000000000000000000aaaaaaaaaaaaaa00000000000000a7a6",
+            "aaa0000000000000000000000000aaaaaaaaaaaaaa00000000000000aaaa",
+            "a58836820000000006935a5387a0aaaaaaaaaaaaaaaaaaaaaaaaaa00aaaa",
+            "aaaaaaa6a00000001aa88aa8aaaaaaaaaaaaaaaaaa00000aaaaaaa00a6a6",
+            "a5aa69a5aaaaaaaaa8a55a7aa84aaa5aaaaaa522100000000000aa00a8aa",
+            "9a8aaaaaaaaaaaaaaaaaaaaaa05aaaaa5a675000000000000000aa00aaaa",
+            "8aaaaaaaaaaaaaaaaaaaaaaa000aaaaaaa00000000aaaaaaaaa0aa00a8aa",
+            "5aa8aaaaaaaaaaaaaaaaaaaa000aaaaaaaaaaaaaaaaaaaaaaaa0a0000aaa",
+            "7aaaaaaaaaaaaaaaaaaaaaaa000aaaaaaaaaaaaaaaaaaaaaaaa0a6998988",
+            "6aaa0000aaaaaaaaaaa50007000aaaaaaaaaaaaaaaaaaaaaaaa0aaaaaaaa",
+            "9aaa0000aaaaaaaaaaa00000000122222100000051aaaaaaaaa000000000",
+            "aaaa0000aaaaaaaaaaa00000000000000000000000000000000000000000",
+            "aaaa0010aaaaaaaaaaa00000000000000000000000000000000000000000",
+            "8a9a00000035311551000000000000000000000000000000000000000000",
+            "aaaa000000000000000000000000000000000000000000000000aaaaaaaa",
+            "aaaa000000000000000000000000000aaaaaaaaaaa0000000000a7a65a6a",
+            "8aaa00000000000000000008aaaaaaaaaaaaaaaaaa000aaaaaaaaa8aaaaa",
+            "aaaa00000000a8a00000000a200015aaaaaaaaaaaa000aaaaaaaaaa0aaaa",
+            "aaaa00000003aa8000000000000000aaaaaaaaaaaa000aaaaaaaaa01aaa6",
+            "aa8a00000001aa600000000a556561aaaaaaaaaaaa0000000000aa008aaa",
+            "11000000000013000000000aaaaaa60aaaaaaaaaaa00000000000000aa8a",
+            "00000000000000000000000aaaaaa5aaa0000000000000000000aa01aaaa",
+            "0000000000000000000000002222210000000000000000000000aa01aaa5",
+            "aaaaaaaa000000000000000000000000000000000000000000007a00aa8a",
+            "aaaa555a00101001aaa00000000000000aaaaaaaaaaaaaaaaaa07a007aaa",
+            "a8aaaaaaaaaaaaaaaaaa0000000000000aaaaaaaaaaaaaaaaaaa7a00aaa7",
+            "a89aaaaaaaaaaaaaaaaaaaa0000000015aaaaaaaaaaaaaaaaaaaaa007aa5",
+            "aaaaaaaaaaaaaaaaaaaaaaa800000002aa0aaaaaaaaaaaaaaaaaaa00aaaa",
+            "aaaa0000aaaaaaa000000aa7000000003000020112222002222100009aa6",
+            "aa6a00000000000000000aaa000000000000000000000000000000008aa6",
+            "aaaa0000000000000000aaaa00000000000000000000000000000000a99a",
+            "aaaa0000000000000000aaaa00000000000000000000000000000000aaa9",
+            "aaaa0000000000000000a000aaaaaaaa7a7aaaaa0aaa7a7aaaa20000aaaa",
+            "aaaa000000000000000000025aaaaaaaaaaaaaaa0aaa000000a00000aaa9",
+            "a8aa00000000000000000001300000000000000000aa00000000000a6aa5",
+            "a79a00000000000000000000000000000000000000aaaaaaaa0a00aa6aa9",
+            "a6aa3a00000000000aaaaaaaaaaaaaaaaaaaaaaa00aaaaaaaaaaaaaa6aa9",
+            "aaaaaaaaaaaaaaaaaaaaaaa7aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa8aa",
+        ];
+        let (w, h) = (cover[0].len(), cover.len());
+        assert_eq!((w, h), (60, 40));
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = cover.iter().flat_map(|row| row.bytes().map(|b| if b == b'a' { 1. } else { f32::from(b - b'0') / 10. })).collect();
+        heights.buildings = vec![
+            [7.998, 18.337, 9.381, 14.893],
+            [26.818, 33.183, 8.954, 11.804],
+            [33.5, 41.45, 8.064, 11.064],
+            [41.5, 50.6, 7.864, 12.004],
+            [30.674, 41.076, 16.828, 22.213],
+            [14.65, 18.55, 26.2, 29.2],
+            [3.45, 7.35, 26.2, 29.2],
+            [7.428, 14.572, 26.347, 30.608],
+            [35.263, 51.244, 26.508, 29.786],
+            [27.611, 41.311, 1.532, 5.951],
+        ];
+        heights.tops = vec![8.118, 5.152, 3.922, 3.922, 3.616, 4.42, 4.42, 4.508, 3.426, 5.532];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("celadon".into(), vec!["letsgo/celadon_12.glb".into()]);
+        scenery.heights.insert("celadon".into(), heights);
+        scenery
+    }
+
+    /// The camera a shot's cut leaves RED one step out of a door of `map` (`animate`: the eased view, its boom kept clear along the lifted way,
+    /// `eye_of`), at the game's own angle (south of him, looking north): its pitch, its boom and its eye.
+    fn door_view(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, at: Cell) -> (f32, f32, Vec3) {
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        let (lifted, boom) = eased_view(world, map, scenery, true, head, 0., 0.42, longest);
+        let direction = boom_direction(0., lifted);
+        let boom = boom.min(clear_boom_up_to(world, map, scenery, true, head, direction, longest).max(MIN_BOOM));
+        (lifted, boom, eye_of(head, direction, boom, |_, _| 0.))
+    }
+
+    /// BUG-6368a5ba (0.20.2 playtest, K09 way-005): out of Celadon's Game Corner RED stands at (34, 22), and the row behind him, (31..40, 23),
+    /// is FireRed's fence. The import leaves its cells bare (celadon_walls.json: nothing it draws meets the walk there), so the game's own filler
+    /// stands on them, the kit's fence, 0.77 high. Counted 3.6 high, as everything on a map with Let's Go's scenery was, it ended the boom 0.3
+    /// behind him: the camera went 80 degrees down over him, his cap alone in the picture. The game's filler now stands its own height, as the
+    /// kit's pieces do on a map the kit dresses: the boom passes over the fence and ends at the row across the street, where the fade ends,
+    /// and the camera keeps the game's own pitch.
+    #[test]
+    fn out_of_celadon_s_game_corner_the_camera_passes_over_the_game_s_fence() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("celadon");
+        let door = m.warps.iter().find(|w| w.map == "celadon_game_corner").map(|w| Cell(w.at.0, w.at.1 + 1)).expect("Celadon's door into the Game Corner");
+        assert_eq!(door, Cell(34, 22));
+        let scenery = celadon_scenery();
+        let g = &scenery.heights["celadon"];
+        // The cause: the cell behind him is the game's filler, a fence (no Let's Go thing covers it)...
+        let filled = crate::world_fill::fillers(m, &|x, z| g.covered(x, z), false, &g.trees, false, 1);
+        assert!(filled.iter().any(|(c, k)| *c == Cell(34, 23) && matches!(k, crate::world_fill::Filler::Fence { .. })), "(34, 23) is the game's fence");
+        // ...and the game's own boom crosses it over the fence and under 3.6, nearer than MIN_BOOM: counted 3.6 high it ended the boom there.
+        let into = 0.5 / 0.42_f32.cos();
+        let over = 1.15 + into * 0.42_f32.sin();
+        assert!(over > crate::world_fill::KIT_BLOCK_HIGH + 0.3 && over < 3.6 && into < MIN_BOOM, "the boom meets the fence's cell {into} out, {over} up");
+        let head = Vec3::new(door.0 as f32, 1.15, door.1 as f32);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let (pitch, boom) = clear_view(&world, "celadon", &scenery, true, head, 0., 0.42, longest);
+        assert_eq!(pitch, 0.42, "nothing tall stands before the row across the street");
+        // The boom passes the fence and the street and ends in the first cell of the row across it, (34, 26), where the fade ends.
+        let reach = head.z + boom * pitch.cos();
+        assert!(boom >= MIN_BOOM && boom < longest && reach > 25.5 && reach < 26.5, "the boom {boom} ends at the row across the street ({reach})");
+        let (pitch, boom, eye) = door_view(&world, "celadon", &scenery, door);
+        assert!(pitch == 0.42 && boom >= MIN_BOOM, "out of the Game Corner: pitch {} degrees, boom {boom}", pitch.to_degrees());
+        assert!(!g.buildings.iter().any(|b| eye.x >= b[0] && eye.x <= b[1] && eye.z >= b[2] && eye.z <= b[3]), "the eye {eye:?} is in a building");
+    }
+
+    /// The doors of Celadon whose view nothing of the game's own stands in keep the game's own view: out of the Gym, (11, 31), nothing stands
+    /// behind RED, and the boom is its whole 4.6; out of the Pokemon Center, (48, 12), under its eaves (D-862's own building), the game's own
+    /// pitch, and the boom eased in only by the hedge six rows down, which Let's Go draws, past the fade, still counted 3.6 high.
+    #[test]
+    fn out_of_a_plain_celadon_door_the_camera_is_the_game_s_own() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("celadon");
+        let below = |to: &str| m.warps.iter().find(|w| w.map == to).map(|w| Cell(w.at.0, w.at.1 + 1)).unwrap_or_else(|| panic!("Celadon's door into {to}"));
+        let (gym, center) = (below("celadon_gym"), below("celadon_center"));
+        assert_eq!((gym, center), (Cell(11, 31), Cell(48, 12)));
+        let scenery = celadon_scenery();
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let (pitch, boom, _) = door_view(&world, "celadon", &scenery, gym);
+        assert!(pitch == 0.42 && (boom - longest).abs() < 1e-4, "out of the Gym: pitch {pitch}, boom {boom}");
+        let (pitch, boom, eye) = door_view(&world, "celadon", &scenery, center);
+        assert!(pitch == 0.42 && boom > 4.3 && boom < longest, "out of the Pokemon Center: pitch {pitch}, boom {boom}");
+        assert!(eye.z < 17.5, "the eye {eye:?} stays before the hedge");
     }
 
     /// D-861 (owner: "keep orbit everywhere"), a small built room: the gate house of Route 12 (Route12_NorthEntrance_1F), RED a few rows below

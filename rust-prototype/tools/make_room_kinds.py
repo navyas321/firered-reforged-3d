@@ -45,7 +45,10 @@ WALL = {"window": ["window"], "picture": ["picture"], "town map": ["map", "pictu
         # 0.18.0 (the Rocket Hideout): the parts Let's Go calls "vent" and "shutter" in its Hideout floors.
         "vent": ["vent"], "shutter": ["shutter"],
         # 0.18.0: the Hideout's lift doors are hung on the wall like its other wall things (Let's Go's "elevator" parts).
-        "elevator door": ["elevator"]}
+        "elevator door": ["elevator"],
+        # D-1107: Silph Co.'s floor sign, hung on the wall between its stairs: each of Let's Go's eleven Silph Co. floors has its own sign
+        # plate there (plate01), the one part of each floor's model with that word.
+        "floor sign": ["plate"]}
 PIECE = {
     "plant": ["plant", "plant01", "flower"], "counter": ["counter"], "table": ["table", "desk"],
     "rock": ["rock"], "bookshelf": ["bookshelf", "shelf", "books", "book"], "PC": ["pc"], "TV": ["tv"],

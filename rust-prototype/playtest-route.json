@@ -1,5 +1,5 @@
 {
-  "_about": "The play test's route (0.18.0 piece 1): the 38 legs of the whole story in FireRed's order, read by the runner (tools/playtest.ps1), the watcher (src/story_watch.rs) and the state-maker (src/state_maker.rs) through src/story_route.rs, which checks this file against the chain of the story smoke's beats and the decomp's own flag, variable, item and trainer names in one test. A leg: its id, the leg it starts from (`start`), the beat its start state was left after (`after`, the start leg's `end`), the beat it ends at (`end`), whether the chain holds that beat yet (`written`; the Sevii Islands and the post game are pieces 6 to 8's, until then `end` is the design's own words), the proofs read from the game's state when the end beat is reached (FireRed's own flags and variables: `flag` set or clear, `any` of flags, `var` equal to `value` or at least `min`, `map` the player stands on), and `makes`: what its play would have given (flags, variables, items, the map the player stands on, the lead's level by the smoke's own G-2 rule: `leader` the trainer's highest Pokemon, or `level`; also, as the state-maker reads them, the trainers beaten, the item balls taken, the people removed, the maps stood on, a party, money and the Center healed at), which a made state applies when a bug blocks the leg. A made state's recipe is a seed. Numbers are FireRed's (flags.h, vars.h).",
+  "_about": "The play test's route (0.18.0 piece 1): the 38 legs of the whole story in FireRed's order, read by the runner (tools/playtest.ps1), the watcher (src/story_watch.rs) and the state-maker (src/state_maker.rs) through src/story_route.rs, which checks this file against the chain of the story smoke's beats and the decomp's own flag, variable, item and trainer names in one test. A leg: its id, the leg it starts from (`start`), the beat its start state was left after (`after`, the start leg's `end`), the beat it ends at (`end`), whether the chain holds that beat yet (`written`; the Sevii Islands and the post game are pieces 6 to 8's, until then `end` is the design's own words), the proofs read from the game's state when the end beat is reached (FireRed's own flags and variables: `flag` set or clear, `any` of flags, `var` equal to `value` or at least `min`, `map` the player stands on), and `makes`: what its play would have given (flags, variables, items, the map the player stands on, the lead's level by the smoke's own G-2 rule: `leader` the trainer's highest Pokemon, or `level`; also, as the state-maker reads them, the trainers beaten, the item balls taken, the people removed, the maps stood on, a party, money and the Center healed at), which a made state applies when a bug blocks the leg. A made state's recipe is a seed. Numbers are FireRed's (flags.h, vars.h); a `makes` flag or variable row's `note` names the decomp script and line that sets it and what the next leg meets without it.",
   "legs": [
     {
       "id": "K01",
@@ -44,9 +44,13 @@
       "makes": {
         "flags": [
           {"name": "FLAG_BADGE01_GET", "number": "0x820"},
-          {"name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"}
+          {"name": "FLAG_DEFEATED_BROCK", "number": "0x4B0"},
+          {"name": "FLAG_HIDE_PEWTER_CITY_RUNNING_SHOES_GUY", "number": "0x092", "state": "clear", "note": "BROCK's win shows the aide (PewterCity_Gym/scripts.inc 18): K03 walks east out of Pewter over his trigger cells (PewterCity/map.json, x 46, y 21 to 23, live at VAR_MAP_SCENE_PEWTER_CITY 1) and his scene moves him and gives the RUNNING SHOES"}
         ],
-        "vars": [{"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2}],
+        "vars": [
+          {"name": "VAR_MAP_SCENE_ROUTE22", "number": "0x4054", "value": 2},
+          {"name": "VAR_MAP_SCENE_PEWTER_CITY", "number": "0x406C", "value": 1, "note": "BROCK's win sets it (PewterCity_Gym/scripts.inc 16); at 0 the gym guide's trigger (PewterCity/map.json, x 42 to 43, y 21 to 23) walks the player back to the gym each time K03 heads east to Route 3 (BUG-7523e26d)"}
+        ],
         "items": [
           {"item": "ITEM_TM39", "quantity": 1},
           {"item": "ITEM_TM_CASE", "quantity": 1},
@@ -123,10 +127,12 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_GOT_SS_TICKET", "number": "0x234"}
+          {"name": "FLAG_GOT_SS_TICKET", "number": "0x234"},
+          {"name": "FLAG_HIDE_CERULEAN_ROCKET", "number": "0x03B", "note": "the Rocket behind the robbed house leaves after his battle (CeruleanCity/scripts.inc 185, removeobject LOCALID_CERULEAN_GRUNT: his object's flag in CeruleanCity/map.json)"}
         ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1}
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_RIVAL", "number": "0x4052", "value": 1},
+          {"name": "VAR_MAP_SCENE_CERULEAN_CITY_ROCKET", "number": "0x407D", "value": 1, "note": "his battle sets it (CeruleanCity/scripts.inc 173); at 0 his triggers (CeruleanCity/map.json, x 33, y 5 and 7) fight him again: while Cerulean's Cut tree stands (it grows back at every map load) K07's only way from the city to Route 9 is through the robbed house and his yard"}
         ],
         "items": [
           {"item": "ITEM_SS_TICKET", "quantity": 1},
@@ -755,7 +761,8 @@
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_THREE_ISLAND", "number": "0x407B", "value": 4},
-          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 2}
+          {"name": "VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", "number": "0x4076", "value": 2},
+          {"name": "VAR_MAP_SCENE_TWO_ISLAND_JOYFUL_GAME_CORNER", "number": "0x4079", "value": 3, "note": "LOSTELLE's return scene sets 3 (TwoIsland_JoyfulGameCorner/scripts.inc 44; 4 only at the next entry, scripts.inc 16); S03 starts in the Game Corner, where at 0 the room's frame script (scripts.inc 29) plays the 'help find LOSTELLE' scene again and sets VAR_MAP_SCENE_THREE_ISLAND back to 2 (scripts.inc 90)"}
         ],
         "items": [
           {"item": "ITEM_MOON_STONE", "quantity": 1}
@@ -934,7 +941,10 @@
         "flags": [
           {"name": "FLAG_SYS_NATIONAL_DEX", "number": "0x840"}
         ],
-        "vars": [{"name": "VAR_NATIONAL_DEX", "number": "0x404E", "value": 25176}],
+        "vars": [
+          {"name": "VAR_NATIONAL_DEX", "number": "0x404E", "value": 25176},
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 3, "note": "OAK's rating scene ends at 3 (PalletTown/scripts.inc 73); at K20's 2 its frame script (PalletTown/scripts.inc 38) meets P02 as it walks out of the lab into Pallet Town, leads it back in and the National POKeDEX scene plays again"}
+        ],
         "items": [],
         "place": {"map": "lab"},
         "healed_at": "home",
@@ -993,9 +1003,14 @@
         {"kind": "var", "name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1}
       ],
       "makes": {
-        "flags": [],
+        "flags": [
+          {"name": "FLAG_HIDE_RUIN_VALLEY_SCIENTIST", "number": "0x08E", "note": "LORELEI's thanks hide him (FourIsland_IcefallCave_Back/scripts.inc 83); shown, he stands at (24, 25) of Ruin Valley (SixIsland_RuinValley/map.json), the one cell the Dotted Hole's door (24, 24) is read, cut and entered from: P04's way in"},
+          {"name": "FLAG_HIDE_ICEFALL_CAVE_ROCKETS", "number": "0x08D", "note": "the scene's removeobject hides the three Rockets (FourIsland_IcefallCave_Back/scripts.inc 73-75; their object flag, map.json): shown, they stand at (11, 14), (13, 14) and (10, 15) of the cave's back, where P04 walks out of the Icefall Cave"},
+          {"name": "FLAG_HIDE_LORELEI_IN_HER_HOUSE", "number": "0x08C", "state": "clear", "note": "LORELEI's thanks send her home (FourIsland_IcefallCave_Back/scripts.inc 84): hidden, her Four Island house stands empty on every later visit"}
+        ],
         "vars": [
-          {"name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1}
+          {"name": "VAR_MAP_SCENE_ICEFALL_CAVE_BACK", "number": "0x4080", "value": 1},
+          {"name": "VAR_MAP_SCENE_FOUR_ISLAND", "number": "0x4086", "value": 1, "note": "the rival's scene on arriving at Four Island sets it (FourIsland/scripts.inc 48); at 0 Four Island shows him again on entry (scripts.inc 8) and his scene replays (scripts.inc 23) as P04 walks out of the Icefall Cave to the harbor"}
         ],
         "items": [
           {"item": "ITEM_HM07", "quantity": 1}
@@ -1041,7 +1056,8 @@
         "flags": [
           {"name": "FLAG_UNLOCKED_ROCKET_WAREHOUSE", "number": "0x2D6"},
           {"name": "FLAG_DEFEATED_ROCKETS_IN_WAREHOUSE", "number": "0x2D5"},
-          {"name": "FLAG_RECOVERED_SAPPHIRE", "number": "0x2DC"}
+          {"name": "FLAG_RECOVERED_SAPPHIRE", "number": "0x2DC"},
+          {"name": "FLAG_HIDE_FIVE_ISLAND_ROCKETS", "number": "0x088", "note": "the Warehouse's win hides every Rocket of Five Island (FiveIsland_RocketWarehouse/scripts.inc 89), the three of the Meadow too (FiveIsland_Meadow/map.json); shown, they stand unbeaten on P06's way out of the Meadow (the one way south passes in front of the one at (11, 27))"}
         ],
         "vars": [],
         "items": [
@@ -1162,7 +1178,13 @@
           "note": "the same proof as K20's cannot tell a second clear from the first: piece 8 reads the Hall of Fame's record count"
         },
         {"kind": "var", "name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
-        {"kind": "var", "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+        {
+          "kind": "var",
+          "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK",
+          "number": "0x4050",
+          "value": 3,
+          "note": "the Hall of Fame readies OAK's scene (2) only while the National POKeDEX is off (hall_of_fame.inc 5-6, 11; field.rs oak_gives_the_national_pokedex_at_sixty_kinds_and_not_at_fifty_nine): P01 turned it on and left 3 (PalletTown/scripts.inc 73), so the second clear keeps 3"
+        }
       ],
       "makes": {
         "flags": [
@@ -1170,7 +1192,7 @@
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
-          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 3, "note": "was 2, K20's value: with the National POKeDEX on the Hall of Fame leaves P01's 3 (hall_of_fame.inc 5-6); at 2 OAK's rating scene (PalletTown/scripts.inc 38) meets the next leg in Pallet Town (the whiteout place, healed_at home) and plays the National POKeDEX scene again"}
         ],
         "items": [],
         "place": {"map": "hall_of_fame"},

@@ -939,11 +939,35 @@ def deck_shift(fm, model_grid, mres, grid, res):
     return sum(shifts) / len(shifts) if shifts else 0.0
 
 
-def bridge_cover(fm, tris, ground, head=world_fit.HIGH):
+DECK_SHOWN = 0.5   # CE-3b: a blocked cell shows the bridge when at least this share of its samples lies under the bridge's deck
+
+
+def deck_cover(fm, decks, ground, head=world_fit.HIGH, res=world_fit.SUB):
+    """CE-3b (BUG-3f7749a1): the blocking cells a bridge's deck lies over, whatever ground lies under the deck: DECK_SHOWN or more of the cell's
+    samples (`res` to a tile) under an up-facing triangle of the deck (DECK_UP, the walking surface deck_surface reads) that is drawn there, no more
+    than `head` under the ground (`ground(x, z)`, tiles; a deck end that dives under the bank shows nothing). The rails' rule below counts a deck
+    triangle only where it rises more than `head` over the ground the map stands on under it. Let's Go draws no ground under Nugget Bridge, and
+    the height the import gives those samples (from the land beside the bridge) climbs from the river's level to the bridge's south end: from
+    row 32 south it stood within 0.04 to 0.2 of the deck. FireRed's east railing there (route24 (13, 32..39), metatiles 0x2CF/0x2EF) lies under
+    Let's Go's deck, with the bridge's rail in the cell beside it, and it counted as bare, so SF-6 stood a rock and D-260 the game's stone
+    block on each: a row of raised blocks on the deck. `decks`: the deck's triangles (tiles). Returns {(x, z)}."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    under = {}
+    for tri in decks:
+        if terrain.tri_normal_y(tri) < DECK_UP:
+            continue
+        for j, i, y in terrain.cover(tri[0], tri[1], tri[2], res, w * res, h * res):
+            x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+            if y >= ground(x, z) - head:
+                under.setdefault((i // res, j // res), set()).add((i, j))
+    return {(x, z) for (x, z), s in under.items() if fm['tiles'][z][x] == 'X' and len(s) >= DECK_SHOWN * res * res}
+
+
+def bridge_cover(fm, tris, ground, head=world_fit.HIGH, decks=()):
     """CE-3: the blocking cells a bridge's parts (its rails stand on cells FireRed blocks) lie over: a rail is thin, so it shows its
     cell by standing in it, as a fence does. `tris`: the bridge's triangles (tiles); a triangle counts where it rises more than `head`
-    above the ground under it. Returns {(x, z)}."""
-    out = set()
+    above the ground under it. CE-3b: and the cells its deck lies over (`decks`: the deck's triangles, deck_cover). Returns {(x, z)}."""
+    out = deck_cover(fm, decks, ground, head) if decks else set()
     for tri in tris:
         cx, cz = sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3
         if max(v[1] for v in tri) - ground(cx, cz) <= head:
@@ -1298,6 +1322,29 @@ def building_of(models, rec, door):
     _BUILDINGS[key] = (rec, keep)       # (the record is kept so its id stays its own)
     return keep
 
+
+def building_parts(models, rec, door):
+    """The parts of a drawn door's building (building_of) with their triangles, in the model's order: what place_building judges a candidate by
+    and what the placed building's cells, ground and census read. Made from the parts WITHOUT the tree each crown hangs from (Models.aparts
+    trees=False: the same parts but `tree`, which no building rule reads) and kept beside the building in _BUILDINGS, for the doors of the
+    door's kind of a model read here, so a candidate's model is read once in a map's pass 2 and never searched for its trees. It was read
+    again, with its trees, for every entry it was judged for (Saffron: 533 model reads for 57 models), and every read's forest meshes stayed in
+    gf2glb's crown cache (_OWNERS) to the map's end: 4744 meshes, 12.25 GiB committed at the step's end, 1731 s of the map's 2124. A model read
+    here only for this is let go again (Models.lighten), as place_building let it go."""
+    key = door_key(rec, door)
+    read_here = 'aparts' not in rec      # (a model of the map's own keeps its parts: they are these, with their trees)
+    building_of(models, rec, door)
+    if len(_BUILDINGS[key]) == 2:
+        aparts = models.aparts(rec, trees=False)
+        for d in [door] + ([d2 for d2 in rec.get('doors') or () if d2.get('kind') == door.get('kind')] if read_here else []):
+            k = door_key(rec, d)
+            if len(_BUILDINGS.get(k, ())) != 3:
+                keep = building_of(models, rec, d)
+                _BUILDINGS[k] = (rec, keep, [p for p in aparts if p['key'] in keep])
+        if read_here:
+            models.lighten(rec)
+    return _BUILDINGS[key][2]
+
 WALL_KINDS = (('bldg_pc_', 'pc'), ('bldg_shop_', 'shop'), ('bldg_gym_', 'gym'))     # a landmark's walls are drawn from its own materials
 
 
@@ -1456,7 +1503,7 @@ class Models:
 
     def aparts(self, rec, trees=True):
         """The model's parts with their own triangles (area_rules.model_parts), at its root. With `trees` False (the readers that want only a part's key, kind,
-        box and triangles: a door's kind, the boxes of a stand-in candidate) the parts are made without the tree each crown hangs from (gf2glb.tree_ids, the cost
+        box and triangles: a door's kind, the boxes of a stand-in candidate, the buildings it is judged by) the parts are made without the tree each crown hangs from (gf2glb.tree_ids, the cost
         of every mesh of every model of the table) and are not kept: a model read only for its doors never pays for trees."""
         if not trees and 'aparts' not in rec:
             return area_rules.model_parts(rec['m'], rec['root'], False, gf2glb.decode_vertices, rec['placed'])
@@ -1653,24 +1700,19 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
         else:
             yield from cands[1:]
     best, pin_best = None, None
-    light = []      # a candidate's model read here alone: its vertices are let go once the next candidate is taken up (every candidate that fits is now judged, not the first met)
     fits = []      # [(order, cover, placement)]: every candidate that fits; the pick is `choose_by_cover`'s, not the first
     alcoves = {}      # R1: FireRed's alcove depth in front of this entry, per way a door faces (the entry's own cells, before any are added below)
     if pinned:
         free_doors = {(i % len(fm['tiles'][0]), i // len(fm['tiles'][0])) for i, b_ in enumerate(fm.get('behaviors') or []) if b_ in area_rules.DOOR_BEHAVIOURS}
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
     def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
-        parts_f = [p for p in models.aparts(item['rec']) if p['key'] in item['keep']]
+        parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
         return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
 
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
-        while light:
-            models.lighten(light.pop())
-        if 'aparts' not in rec:
-            light.append(rec)
+        parts = building_parts(models, rec, d)      # (a model read only to judge it is let go again there: every candidate that fits is judged, not the first met)
         keep = building_of(models, rec, d)
-        parts = [p for p in models.aparts(rec) if p['key'] in keep]
         if not parts:
             continue
         src = world_fit.door_face(d)
@@ -1741,8 +1783,6 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             # S-23: the model's own building for this way in, paired by door, that edges one cell one walks on at its best scale is
             # kept before any other building is tried: the kind's stand-in stood over the path itself.
             return best
-    while light:
-        models.lighten(light.pop())
     if fits:
         # Every candidate that fits is judged by its cover against the cells FireRed blocks, not met first (D-966 follow-up, row
         # door-candidates-by-cover-match): the same pick alone or with other maps, whatever the order the candidates came in.
@@ -2447,7 +2487,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
                 f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')
         report['buildings'].append(b)
-        fp_parts = [p for p in models.aparts(rec) if p['key'] in pl['keep']]
+        fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
@@ -2468,7 +2508,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for pl, rec_m, e_m, d_m in meet_jobs:
         if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
             continue
-        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
         if not parts_m:
             continue
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
@@ -2489,7 +2529,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     for pl, rec_m, e_m, d_m in meet_jobs:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
-        parts_m = [p_ for p_ in models.aparts(rec_m) if p_['key'] in pl['keep']]
+        parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
         for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
             report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))
@@ -2591,6 +2631,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
+        # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
+        # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.
+        covers = area_rules.covered_ground(aparts, culled, ground)
+        for x0, x1, z0, z1 in covers:
+            log(f'{mid} {md["row"]["model"]}: the ground under a thing taken away that lay over it (x {x0:.2f}..{x1:.2f} z {z0:.2f}..{z1:.2f}) '
+                f'reads as the ground round it where it is of another kind (SF-5b)')
+        under = [((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s) for x0, x1, z0, z1 in covers]
         if fm.get('rails'):
             rail_fenced |= {area_rules.cell_of(*t['centre']) for t in kept if t['kind'] == 'fence'} & fm['rails']
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
@@ -2738,7 +2785,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
-                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
+                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
+                              under=under or None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
@@ -2938,8 +2986,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     mats_by_scene = [(e, world_fit.glb_triangles(os.path.join(out, os.path.basename(e['path'])), materials=True)) for e in entries_out]
     mat_tris = [t for _, ts in mats_by_scene for t in ts]
     heights['buildings'] = world_fit.building_boxes(mat_tris)
-    # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail.
-    for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z)):
+    # CE-3: a bridge's rails stand on cells FireRed blocks: they cover them, so the game stands no filler on a rail. CE-3b: nor on a cell its deck lies over.
+    for x, z in bridge_cover(fm, [t for _, m_, t in mat_tris if scenery_kinds.is_bridge(m_)], lambda x, z: terrain.sample(res, grid, x, z),
+                             decks=[t for _, m_, t in mat_tris if scenery_kinds.is_bridge_deck(m_)]):
         heights['cover'][z][x] = 1.0
     # CM-1: a cave mouth is an opening in the rock FireRed draws round its door, not a building's body: the blocked cells under its box
     # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.

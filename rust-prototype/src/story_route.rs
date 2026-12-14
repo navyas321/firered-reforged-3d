@@ -86,6 +86,9 @@ pub(super) struct FlagRow {
     pub name: String,
     pub number: String,
     pub state: Option<String>,
+    /// Where FireRed sets it (a decomp script's file and line), as a proof's note says it: read by people, not by the state-maker.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -94,6 +97,9 @@ pub(super) struct VarRow {
     pub name: String,
     pub number: String,
     pub value: u16,
+    /// Where FireRed sets it (a decomp script's file and line), as a proof's note says it: read by people, not by the state-maker.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

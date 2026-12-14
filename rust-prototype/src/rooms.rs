@@ -724,14 +724,16 @@ pub fn piece_uv(rect: &Rect, front: Side, at: [f32; 2]) -> (f32, f32) {
     (0.5 + (dx * fz - dz * fx) / ex.max(1e-3), 0.5 + (dx * fx + dz * fz) / ez.max(1e-3))
 }
 
-/// Every cell of a room a player leaves it by: its warps (the lane's own excepted) and its lift's doors, FireRed's dynamic warps
-/// (`Map::dynamic_warps`, the cells `SetDynamicWarp` sends on: a lift has no warp of its own).
+/// Every cell of a room a player leaves it by: its warps that fire (D-1106, `Map::fires`; the lane's own excepted) and its lift's doors,
+/// FireRed's dynamic warps (`Map::dynamic_warps`, the cells `SetDynamicWarp` sends on: a lift has no warp of its own). A warp event that
+/// does not fire (where the Mansion's holes land, the Game Corner's (11, 13), Lance's room's way in, the Hall of Fame's) is only where a
+/// warp arrives: FireRed draws plain floor there, and it is no way out, so nothing marks it.
 pub fn ways_out(map: &Map) -> Vec<Cell> {
-    map.warps.iter().filter(|w| w.source_index != LANE).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
+    map.warps.iter().filter(|w| w.source_index != LANE && map.fires(w)).map(|w| w.at).chain(map.dynamic_warps.iter().copied()).collect()
 }
 
-/// D-563: the warps of a room that show no FireRed marker (a mat, a door or an opening, the cell beside stairs or a way between floors, or
-/// a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
+/// D-563: the ways out of a room (`ways_out`: its warps that fire, D-1106) that show no FireRed marker (a mat, a door or an opening, the cell
+/// beside stairs or a way between floors, or a cell the room marks): None when the room is not built (its plan is not complete), else the cells of the warps with nothing drawn.
 /// The census test and the playtest's map tour share this one rule (the owner, 2026-12-07: "the warp point missing door ... make sure the
 /// playtest catches it"). The robbed Cerulean house's back wall is a hole by design (`is_broken_wall_warp`) and is not one.
 pub fn warps_without_marker(w: &crate::World, m: &Map) -> Option<Vec<Cell>> {
@@ -1267,9 +1269,9 @@ pub fn plan(map: &Map) -> Plan {
     // (the ship's warps nothing reaches: they get no mat below)
     let dead_warps = if map.source.starts_with("SSAnne_") { ship_doors(map, &mut out) } else { Vec::new() };
     out.dead_warps = dead_warps.clone();
-    // D-563: a warp nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s halls, a Hideout lift) gets the marker FireRed
-    // shows there: the cell itself is a mat when it is floor; when it stands in the wall band it is a door of that row with its mat on the
-    // floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
+    // D-563: a way out (`ways_out`: a warp that fires, D-1106) nothing above draws (a cabin door of the S.S. ANNE, a door of SILPH CO.'s
+    // halls, a Hideout lift) gets the marker FireRed shows there: the cell itself is a mat when it is floor; when it stands in the wall band
+    // it is a door of that row with its mat on the floor cell beside it. The hole in the robbed house's wall and a way marked bare carry no marker (their own rule).
     let steps = stair_steps(map, &out);
     // (stills8-missing-doors: a lift's way out is a dynamic warp (FireRed's SetDynamicWarp, `Map::dynamic_warps`), not in `warps`: the
     // Silph Co., Celadon store, Rocket Hideout and Trainer Tower lifts. The same rule marks it.)
@@ -3888,7 +3890,8 @@ mod tests {
 
     /// Silph Co 2F (pokefirered data/maps/SilphCo_2F): the warp to 3F at (28, 2) is MB_UP_LEFT_STAIR_WARP (0x6D, taken walking west) and leads onto
     /// the flight at x 26-27; the warp to 1F at (30, 2) is MB_DOWN_RIGHT_STAIR_WARP (0x6E, taken walking east) and leads onto the flight at x 31-32.
-    /// The one-wide column between them, (29, 1), has no warp leading onto it: it is set dressing. Each warp is its flight's step.
+    /// The one-wide column between them, (29, 1), has no warp leading onto it: it is the wall under the floor sign (D-1107), no stairs. Each warp is
+    /// its flight's step.
     #[test]
     fn silph_co_2f_has_its_up_flight_west_and_its_down_flight_east_by_its_warps() {
         let w = world();
@@ -3898,9 +3901,32 @@ mod tests {
         let way_of = |c: Cell| p.pieces.iter().find(|q| q.cells.contains(&c) && STAIRS.contains(&q.kind.as_str())).map(|q| q.stairs.map(|(up, _)| up));
         assert_eq!(way_of(Cell(27, 2)), Some(Some(true)), "the flight west of the 0x6D warp goes up");
         assert_eq!(way_of(Cell(31, 2)), Some(Some(false)), "the flight east of the 0x6E warp goes down");
-        assert_eq!(way_of(Cell(29, 1)), Some(None), "the column between them is set dressing");
+        assert_eq!(way_of(Cell(29, 1)), None, "the column between them is the wall with the floor sign, no stairs (D-1107)");
         let steps = stair_steps(m, &p);
         assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "each warp is its flight's step: {steps:?}");
+    }
+
+    /// D-1107: on every Silph Co. floor the cell FireRed's floor sign stands on (bg_event SilphCo_<n>F_EventScript_FloorSign, pokefirered
+    /// data/maps/SilphCo_<n>F/map.json) is Building metatile 0x271 with 0x269 above it, which draw Silph Co.'s own tiles: the sign plate. The plan
+    /// draws it as FireRed does: wall, no stairs piece of any kind on it, and one floor sign hung on the wall's face there, facing the room.
+    #[test]
+    fn every_silph_co_floor_sign_is_the_wall_with_its_sign_and_no_stairs() {
+        let w = world();
+        let building = |id: u16| ("primary/building".to_string(), id);
+        let mut floors = 0;
+        for m in w.maps.iter().filter(|m| m.source.starts_with("SilphCo_") && m.source.ends_with('F')) {
+            let sign = m.signs.iter().find(|s| s.script.ends_with("_EventScript_FloorSign")).unwrap_or_else(|| panic!("{}: no floor sign", m.source)).at;
+            assert_eq!((metatile(m, sign), metatile(m, Cell(sign.0, sign.1 - 1))), (building(0x271), building(0x269)), "{}: the sign's metatiles", m.source);
+            let p = plan(m);
+            let on = |c: Cell| p.pieces.iter().filter(|q| q.cells.contains(&c)).map(|q| q.kind.as_str()).collect::<Vec<_>>();
+            assert_eq!(on(sign), vec!["floor sign"], "{}: the sign's cell {sign:?} holds the floor sign alone, no stairs", m.source);
+            assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(sign)), "{}: the sign's cell {sign:?} is wall", m.source);
+            assert!(!p.floor.contains(&sign), "{}: no floor on the sign's cell {sign:?}", m.source);
+            let hung = p.pieces.iter().find(|q| q.kind == "floor sign").unwrap();
+            assert_eq!((hung.class, hung.front, hung.cells.clone()), (Class::Wall, Side::South, vec![Cell(sign.0, sign.1 - 1), sign]), "{}", m.source);
+            floors += 1;
+        }
+        assert_eq!(floors, 11, "Silph Co.'s eleven floors");
     }
 
     /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
@@ -3964,22 +3990,10 @@ mod tests {
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
         // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
         // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
-        // - SilphCo_1F..11F, the one cell of metatile 0x271 (behaviour 0x00, blocked) beside its stair warps: every Silph stair warp is 0x6C-0x6F and leads
-        //   onto the flight beside it, never onto this cell; it is the stairwell's back, not a way between floors.
         // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
+        // (Silph Co.'s one cell of metatile 0x271 between its stair warps on every floor is no stairs: it is the wall under the floor sign, D-1107.)
         let expected: Vec<&str> = vec![
             "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
-            "SilphCo_1F stairs at [Cell(30, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_2F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_3F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_4F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_5F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_6F stairs at [Cell(25, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_7F stairs at [Cell(20, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_8F stairs at [Cell(27, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_9F stairs at [Cell(17, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_10F stairs at [Cell(7, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_11F stairs at [Cell(8, 1)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",
@@ -4051,8 +4065,8 @@ mod tests {
         assert!(count(&bad) > 0, "the same room with no door, mat, opening, mark or stairs drawn: the census must find its warps bare ({})", count(&bad));
     }
 
-    /// D-563: every warp of a room shows its FireRed marker: it lies on a mat, in a door or an opening, on a way between floors (the cell
-    /// beside its stairs), or on a cell the room marks. A census over every room, built or not (D-624), and over the indoor side of every
+    /// D-563: every way out of a room (`ways_out`: a warp that fires, D-1106) shows its FireRed marker: it lies on a mat, in a door or an
+    /// opening, on a way between floors (the cell beside its stairs), or on a cell the room marks. A census over every room, built or not (D-624), and over the indoor side of every
     /// outdoor door; each list is printed whole and must be empty.
     #[test]
     fn every_warp_of_a_room_shows_its_marker() {
