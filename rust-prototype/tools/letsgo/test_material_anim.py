@@ -126,6 +126,14 @@ def test_seamless_when_last_equals_first_or_a_uv_translate_moves_whole_repeats()
     assert ma.failing(d) == []
 
 
+def test_the_wrap_is_whole_repeats_in_float32_arithmetic():
+    # 0.1 and 1.1 are float32 values whose float32 difference is exactly 1.0: seamless. One float32 step more is not.
+    d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1], [0, 99])], [])]))
+    assert ma.failing(d) == []
+    d = ma.decode(clip([('a', [track('Tex01_Translate_U', 3, [0.1, 1.1000001], [0, 99])], [])]))
+    assert ma.failing(d) == [('a', 'Tex01_Translate_U')]
+
+
 def test_a_clip_that_ends_elsewhere_fails_and_is_named():
     d = ma.decode(clip([('a', [track('Tex01_Translate_V', 3, [0.0, 0.5], [0, 99]), track('Transparent', 3, [0.0, 1.0], [0, 99]),
                                track('Tex01_Translate_U', 3, [0.0, 2.0], [0, 99])], [])]))
@@ -135,7 +143,7 @@ def test_a_clip_that_ends_elsewhere_fails_and_is_named():
 def test_moving_tracks_the_game_does_not_play_are_listed():
     d = ma.decode(clip([('a', [track('Tex01_Rotate', 3, [0.0, 1.0, 0.0], [0, 50, 99]), track('Emissive_Intensity', 3, [0.5, 1.0, 0.5], [0, 50, 99])],
                          [track('RimColor', 3, [(0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)], [0, 50, 99])])]))
-    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'RimColor')]
+    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'Emissive_Intensity'), ('a', 'RimColor')]
 
 
 def test_a_file_that_is_not_in_the_layout_is_named_and_not_decoded():
@@ -163,7 +171,7 @@ def test_a_colour_track_is_decoded_in_three_floats_per_key():
     assert ma.failing(d) == [('a', 'lightColor')]
 
 
-def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():
+def test_sidecar_is_written_beside_the_glb_when_the_clip_repeats_and_a_bad_clip_stops_by_name():
     log = []
     with tempfile.TemporaryDirectory() as t:
         good = os.path.join(t, 'good.gfbanm')
@@ -173,10 +181,54 @@ def test_sidecar_is_written_beside_the_glb_only_when_the_clip_repeats():
         assert json.load(open(out)) == {'frames': 100, 'fps': 30, 'materials': {'sea': {'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [99, 3.0]]}}}}
         bad = os.path.join(t, 'bad.gfbanm')
         open(bad, 'wb').write(clip([('sea', [track('Transparent', 3, [0.0, 1.0], [0, 99])], [])]))
-        assert ma.write_sidecar(bad, os.path.join(t, 'Other_scene.glb'), log.append) is None
+        try:
+            ma.write_sidecar(bad, os.path.join(t, 'Other_scene.glb'), log.append)
+            raise AssertionError('a clip that does not repeat must stop the import')
+        except ma.MaterialAnimError as x:
+            assert str(x) == "bad.gfbanm: not seamless at the wrap: [('sea', 'Transparent')]"
         assert not os.path.exists(os.path.join(t, 'Other_scene.anim.json'))
+        junk = os.path.join(t, 'junk.gfbanm')
+        open(junk, 'wb').write(b'\x00\x01\x02')
+        try:
+            ma.write_sidecar(junk, os.path.join(t, 'Junk_scene.glb'), log.append)
+            raise AssertionError('a file that does not decode must stop the import')
+        except ma.MaterialAnimError as x:
+            assert str(x).startswith('junk.gfbanm: not decoded: ')
         assert ma.write_sidecar(os.path.join(t, 'none.gfbanm'), os.path.join(t, 'X.glb'), log.append) is None
-    assert any('not seamless at the wrap' in x and 'Transparent' in x for x in log)
+    assert 'animation: none.gfbanm: no animation file beside the model, no sidecar' in log
+
+
+def test_a_fixed_uv_translate_of_a_moving_material_is_kept_as_one_key():
+    d = ma.decode(clip([('sea', [track('Tex01_Translate_U', 3, [0.0, 3.0], [0, 99]), track('Tex01_Translate_V', 1, 0.25), track('Tex02_Translate_U', 1, 0.5)], []),
+                        ('still', [track('Tex01_Translate_V', 1, 0.75)], [])]))
+    assert d['materials'] == {'sea': {'Tex01_Translate_V': {'kind': 3, 'keys': [[0, 0.25]]}, 'Tex01_Translate_U': {'kind': 3, 'keys': [[0, 0.0], [99, 3.0]]}}}
+    assert ma.failing(d) == []
+
+
+def glb_with(path, nodes, meshes, materials):
+    body = json.dumps({'asset': {'version': '2.0'}, 'nodes': nodes, 'meshes': meshes, 'materials': materials}, separators=(',', ':')).encode()
+    body += b' ' * (-len(body) % 4)
+    open(path, 'wb').write(b'glTF' + struct.pack('<II', 2, 20 + len(body)) + struct.pack('<I', len(body)) + b'JSON' + body)
+
+
+def test_a_material_no_drawn_mesh_uses_is_dropped_from_the_sidecar_and_named():
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        anm = os.path.join(t, 'a.gfbanm')
+        open(anm, 'wb').write(clip([('sea', [track('Tex01_Translate_U', 3, [0.0, 3.0], [0, 99])], []),
+                                    ('juice', [track('Tex01_Translate_V', 3, [0.0, 2.0], [0, 99])], [])]))
+        glb = os.path.join(t, 'Deck_scene.glb')
+        # node 1 (juice) has had its mesh left out: only the sea is drawn
+        glb_with(glb, [{'name': 'sea_node', 'mesh': 0}, {'name': 'juice_node'}], [{'primitives': [{'material': 0}]}, {'primitives': [{'material': 1}]}],
+                 [{'name': 'sea'}, {'name': 'juice'}])
+        assert ma.drawn_materials(glb) == {'sea'}
+        out = ma.write_sidecar(anm, glb, log.append)
+        assert ma.keep_drawn(out, glb, log.append) == out
+        assert sorted(json.load(open(out))['materials']) == ['sea']
+        assert 'animation: Deck_scene.anim.json: material juice is drawn by no mesh of the scene (its nodes are left out): its tracks are not kept' in log
+        glb_with(glb, [{'name': 'juice_node'}], [{'primitives': [{'material': 0}]}], [{'name': 'sea'}])
+        assert ma.keep_drawn(out, glb, log.append) is None and not os.path.exists(out)
+        assert 'animation: Deck_scene.anim.json: no material of the clip is drawn, no sidecar' in log
 
 
 def made_glb(path, material_names):
@@ -324,12 +376,29 @@ def test_the_importer_finds_a_models_own_file_and_a_kit_models_file_only_in_the_
 ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
 
 
+FILES = {
+    't006r0306/t006r0306_00': (2401, {
+        'wave_com': ['Tex01_Translate_U', 'Tex01_Translate_V', 'Tex02_Translate_U', 'Tex02_Translate_V'],
+        'sea_com': ['tex01_U', 'tex01_V', 'tex02_U', 'tex02_V', 'tex03_U', 'tex03_V'],
+        'cafejuice01_t006r0306_anm': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+    't006pc01/t006pc01_00': (601, {'bubble01_com_pc': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+    't002gym/t002gym01_00': (226, {
+        'rump01_01_t002gym': ['Emissive_Intensity', 'Tex01_Translate_U', 'Tex01_Translate_V'],
+        'panel_green01_02_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V'],
+        'panel_blue01_02_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V'],
+        'bm_comlight01_03': ['Emissive_Intensity', 'Tex01_Translate_U', 'Tex01_Translate_V'],
+        'screan01_03_t002gym1': ['Tex01_Translate_U', 'Tex01_Translate_V', 'Transparent'],
+        'screan01_04_t002gym': ['Tex01_Translate_U', 'Tex01_Translate_V']}),
+}
+
+
 @pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
-@pytest.mark.parametrize('name,frames,materials,moving', [('t006r0306/t006r0306_00', 2401, 3, 11), ('t006pc01/t006pc01_00', 601, 1, 2),
-                                                          ('t002gym/t002gym01_00', 226, 6, 6)])
-def test_the_three_files_read_in_step_0(name, frames, materials, moving):
+@pytest.mark.parametrize('name', sorted(FILES))
+def test_the_three_files_read_exactly_these_materials_and_tracks(name):
+    """The deck, the PC room and the gym: each file's frames, and every material with every track the decoder keeps (a track that moves,
+    and the fixed slot-1 translate of a material that moves, kept as one key), by name."""
+    frames, tracks = FILES[name]
     d = ma.decode(open(os.path.join(ROMFS, 'bin', 'field', 'model', name + '.gfbanm'), 'rb').read())
     assert d['frames'] == frames and d['fps'] == 30
-    assert len(d['materials']) == materials
-    assert sum(len(t) for t in d['materials'].values()) == moving
+    assert {m: sorted(t) for m, t in d['materials'].items()} == tracks
     assert ma.failing(d) == []

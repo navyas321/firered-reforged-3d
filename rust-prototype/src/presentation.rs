@@ -3032,7 +3032,7 @@ pub(super) fn squeeze_scale(want_w: f32, want_d: f32, own_w: f32, own_d: f32) ->
 /// instances, so all of them read one clock (start 0) and cannot pull a shared screen two ways.
 fn animate_piece(piece: &mut EntityCommands, art: &models::RoomPiece) {
     if let Some(d) = &art.anim {
-        piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: Some(0.) });
+        piece.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: Some(0.) }).observe(super::scene_anim::ready);
     }
 }
 fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_native_prototype::Map, look: &models::RoomLook, plan: &firered_native_prototype::rooms::Plan) {
@@ -3913,7 +3913,8 @@ fn spawn_scenery(
         if let Some((scene, at, turn)) = whole {
             let mut root = c.spawn((geo(), SceneRoot(scene.clone()), Transform::from_translation(*at + origin()).with_rotation(Quat::from_rotation_y(turn.to_radians()))));
             if let Some(d) = rooms.anims.get(&map.source) {
-                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), start: None });
+
+                root.insert(super::scene_anim::SceneAnimRoot { data: d.clone(), bound: None, clock_start: None }).observe(super::scene_anim::ready);
             }
             // Deck rule 3: FireRed's own pieces, cut from the scene's own parts, each over its FireRed cells.
             for piece in rooms.deck_pieces.get(&map.source).into_iter().flatten() {
@@ -4002,6 +4003,10 @@ fn spawn_scenery(
     // The Vermilion Gym's beams, from the map's own tiles (T-5, R4).
     if let Some(beams) = firered_native_prototype::gym_beams::Beams::of(map) {
         timed!(sp.scenery, spawn_gym_beams(c, a, &beams));
+    }
+    // The Cinnabar Gym's quiz gates, from the map's cells now: a low red panel on each cell FireRed still blocks, floor once opened.
+    for cell in firered_native_prototype::gym_gates::shut(map) {
+        block(c, a, Vec3::new(cell.0 as f32, 0.3, cell.1 as f32), Vec3::new(0.96, 0.6, 0.96), RED);
     }
 
 }
@@ -4877,9 +4882,10 @@ pub(super) fn rebuild(
     timed!(sp.terrain, match rooms.look(m).filter(|_| preferences.letsgo_scenery) {
         // A built room draws one mat per doorway itself (RC-16); the other ways through (stairs) keep theirs.
         Some((_, plan)) => {
-            // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat.
+            // RC-15: a stairs' own first step (the cell that warps beside the stairwell) is drawn as stairs, not as a mat; a cell an
+            // escalator piece stands on (an escalator's warp cell) is the piece's: no mat there.
             let steps = firered_native_prototype::rooms::stair_steps(m, &plan);
-            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).collect();
+            let door: Vec<Cell> = plan.door_mats.iter().flatten().chain(plan.openings.iter()).chain(plan.door_cells.iter()).copied().chain(steps.iter().map(|(c, _)| *c)).chain(plan.pieces.iter().filter(|p| p.kind.starts_with("escalator")).flat_map(|p| p.cells.iter().copied())).collect();
             // RC-15a: a way that leads to a place the game does not have gets no mat.
             let leads = |x: &firered_native_prototype::Mat| x.cells.iter().all(|c| m.warps.iter().filter(|w| w.at == *c).all(|w| s.world.maps.iter().any(|n| n.id == w.map)));
             let rest: Vec<firered_native_prototype::Mat> = firered_native_prototype::mats(m).into_iter().filter(|x| !x.cells.iter().any(|c| door.contains(c)) && leads(x) && !firered_native_prototype::rooms::room(m).is_some_and(|r| x.cells.iter().any(|c| r.bare.contains(c)))).collect();
@@ -6416,7 +6422,8 @@ mod piece_animation_tests {
         world.flush();
         let root = world.get::<super::super::scene_anim::SceneAnimRoot>(moving).expect("the piece with a clip plays it");
         assert_eq!(*root.data, *clip);
-        assert_eq!(root.start, Some(0.));
+        assert_eq!(root.clock_start, Some(0.));
+        assert!(root.bound.is_none(), "bound when the scene instance is ready, not before");
         assert!(world.get::<super::super::scene_anim::SceneAnimRoot>(still).is_none());
     }
 }

@@ -472,6 +472,8 @@ pub(super) struct StorySmoke {
     /// The trash cans read so far (Act::Cans) and where the keys for CUT's teaching (Act::Teach) stand.
     cans: Cans,
     teach: Teach,
+    /// D-1029: the MAX REPEL being used through the bag.
+    repel: RepelUse,
     /// The run has been to a Mart (Act::Buy): the first one passed is the only one shopped at.
     shopped: bool,
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
@@ -512,6 +514,12 @@ struct Cans {
     /// Frames waited for the can's line (the script starts a frame after A, so a reading taken at once sees nothing yet).
     wait: u32,
     done: bool,
+}
+
+#[derive(Default)]
+pub(super) struct RepelUse {
+    /// The bag is being worked for a REPEL (until its menus are shut again).
+    going: bool,
 }
 
 #[derive(Default)]
@@ -1372,6 +1380,12 @@ pub(super) fn drive(
         talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
         return;
     }
+    // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
+    // effect wears off the game says so and the next frame uses another). Never while teaching or training: a working repel keeps the wild battles
+    // training needs away.
+    if !matches!(act, Act::Teach | Act::Train(..)) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
+        return;
+    }
     match act {
         Act::Go(map, cell) => match (if sm.no_way.as_ref().is_some_and(|(m, c, _, last)| *m == at.map && *c == at.cell && sm.act_t < last + 240) { return } else { route(&s.world, &at, map, cell.map(|(x, y)| Cell(x, y))) }) {
             Some(path) if path.is_empty() => next(sm),
@@ -1902,6 +1916,77 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
         sm.cans.wait = 0;
     }
     false
+}
+
+/// FireRed's repel counter (VAR_REPEL_STEP_COUNT): above 0 a REPEL is active.
+const VAR_REPEL_STEP_COUNT: u16 = 0x4020;
+
+/// Whether a REPEL is active in the state.
+fn repel_active(session: &persistence::Session) -> bool {
+    session.state.events.var_get(VAR_REPEL_STEP_COUNT).unwrap_or_else(|e| panic!("VAR_REPEL_STEP_COUNT (0x4020) cannot be read: {e}")) != 0
+}
+
+/// Uses a MAX REPEL through the bag when none is active and the bag holds one (D-1029). True while it holds the frame (its keys, the menus it
+/// opened still to be shut); false when there is nothing to do. Each frame it reads the screens as they are and presses the one key that
+/// goes on from there (the keys are released every frame): no count of frames stands in for a screen. A screen the BAG should not be on, an
+/// item the ITEMS pocket does not list, or a USE that leaves no REPEL working stops the run with a named error.
+pub(super) fn repel(
+    state: &mut RepelUse,
+    session: &persistence::Session,
+    menu: &super::start_menu::StartMenu,
+    bag: &super::bag_screen::BagScreen,
+    team: &super::team_screen::Team,
+    keys: &mut ButtonInput<KeyCode>,
+) -> bool {
+    let shut = !menu.open && !bag.open && !team.open;
+    if !state.going {
+        if repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
+            return false;
+        }
+        state.going = true;
+    }
+    if repel_active(session) {
+        // Used: B leaves the line, the list, the pocket and the menu in turn.
+        if shut {
+            state.going = false;
+            return false;
+        }
+        keys.press(KeyCode::Escape);
+        return true;
+    }
+    if bag.open {
+        if let super::bag_screen::Mode::Message(line) = &bag.mode {
+            panic!("using MAX REPEL: USE in the BAG said {line:?} and VAR_REPEL_STEP_COUNT is still 0");
+        }
+        // The ITEMS pocket (0); the pockets turn with E.
+        if bag.pocket != 0 {
+            keys.press(KeyCode::KeyE);
+            return true;
+        }
+        let id = *session.data.ids.get("ITEM_MAX_REPEL").unwrap_or_else(|| panic!("using MAX REPEL: the game's data has no ITEM_MAX_REPEL"));
+        let want = super::bag_screen::items(session, 0)
+            .iter()
+            .position(|(item, _)| *item == id)
+            .unwrap_or_else(|| panic!("using MAX REPEL: the state holds one but the ITEMS pocket does not list it"));
+        match &bag.mode {
+            // A on the item opens its choices (USE first), A on USE uses it.
+            super::bag_screen::Mode::Actions(_) => keys.press(KeyCode::Space),
+            super::bag_screen::Mode::List if bag.cursors[0] < want => keys.press(KeyCode::ArrowDown),
+            super::bag_screen::Mode::List if bag.cursors[0] > want => keys.press(KeyCode::ArrowUp),
+            super::bag_screen::Mode::List => keys.press(KeyCode::Space),
+            other => panic!("using MAX REPEL: the BAG is on {other:?}, which the act never opens"),
+        }
+    } else if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::Bag) {
+            keys.press(KeyCode::Space);
+        } else {
+            keys.press(KeyCode::ArrowDown);
+        }
+    } else {
+        keys.press(KeyCode::Enter);
+    }
+    true
 }
 
 /// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
