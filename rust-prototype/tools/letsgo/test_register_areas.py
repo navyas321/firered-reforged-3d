@@ -138,21 +138,19 @@ def test_vermilion_and_its_routes_are_placed_in_their_own_frames():
 def test_the_stretch_4_and_5_rows_are_placed_and_every_map_is_known():
     """S45 (0.18.0): the outdoor maps of Celadon, Lavender, Rock Tunnel's outside, Routes 7 to 10 and 12 to 18, Fuchsia and the Safari Zone are in
     the field importer's MAPS; the rows with a model named from the RomFS folders were placed by register_areas.py beside the shipped rows (so
-    `pending` is empty), the maps no model is known for are in `todo`. A map is in exactly one of the two places."""
+    `pending` is empty); no map is left in `todo` (the Safari Zone's East, North and West took the GO Park model as the Center did, D-1012)."""
     import import_letsgo_field as f
     t = table()
     placed = {r['map'] for r in t['models']}
     pending = {r['map'] for r in t.get('pending', [])}
     todo = {r['map'] for r in t.get('todo', [])}
-    # (the Safari Zone's centre is both: a placed candidate row (the GO Park) and a TODO to confirm it)
-    assert pending <= {'route11'} | set(__import__('import_letsgo_field').K1_MAPS) and (placed & todo) <= {'safari_zone_center'}
+    assert pending <= {'route11'} | set(__import__('import_letsgo_field').K1_MAPS)
+    assert not todo, todo
     for r in t['models']:
         if r['map'] in f.S45_MAPS:
             assert r['model'].endswith('_00') and (r['area'].startswith('area') or r['area'] in ('r010d01', 'gogo_park')), r
     assert (placed & set(f.S45_MAPS)) | todo == set(f.S45_MAPS)
     assert set(f.S45_MAPS) <= set(f.MAPS) and not set(f.S45_MAPS) & set(f.V1_MAPS)
-    for r in t.get('todo', []):
-        assert 'TODO' in r['why'], r
     models = [(r['map'], r['area'], r['model']) for r in t.get('pending', [])]
     assert len(models) == len(set(models))
     # the older maps' stand-ins never come from a later generation (their files stay what they were)
