@@ -333,24 +333,37 @@ Remove-Item $mine -Force
     # -Preflight: the checks of the first seconds, alone. Exit 0 with 'preflight ok: ...' when the exe (a clean stamp), its shader (the file beside it), the assets folder and
     # the game data are there; exit 3 with 'FAIL: <the first miss>' when one is not; no game started, nothing written (no runs folder).
     $pfDir = Join-Path $top 'pf'
-    New-Item -ItemType Directory -Force (Join-Path $pfDir 'exe\shaders'), (Join-Path $pfDir 'import\assets'), (Join-Path $pfDir 'data') | Out-Null
+    # The runner as a copy in a tree of its own (tools next to data), so the data folder it checks is this test's and no runs folder is made in the real tree.
+    $pfTools = Join-Path $pfDir 'rp\tools'
+    New-Item -ItemType Directory -Force (Join-Path $pfDir 'exe\shaders'), (Join-Path $pfDir 'import\assets'), (Join-Path $pfDir 'rp\data'), $pfTools | Out-Null
+    foreach ($f in 'run-smoke.ps1', 'run-keep.ps1', 'run-shaders.ps1', 'pc-lock.ps1', 'exe-stamp.ps1') { Copy-Item -Force (Join-Path $PSScriptRoot $f) (Join-Path $pfTools $f) }
+    $pfRunner = Join-Path $pfTools 'run-smoke.ps1'
     $pfExe = Join-Path $pfDir 'exe\game.exe'
     [IO.File]::WriteAllBytes($pfExe, [Text.Encoding]::ASCII.GetBytes("padding FR3D-BUILD-STAMP[$commit] padding"))
     'struct U { a: vec4<f32> };' | Set-Content -Encoding ascii (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
-    '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfDir 'data\world.json')
-    $gameDataWas = $env:FR3D_GAME_DATA
-    $env:FR3D_GAME_DATA = Join-Path $pfDir 'data'
-    $pfArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $runner, '-Mode', 'team-smoke', '-Arguments', '--team-smoke', '-Exe', $pfExe, '-Assets', (Join-Path $pfDir 'import'), '-Preflight')
+    $pfArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $pfRunner, '-Mode', 'team-smoke', '-Arguments', '--team-smoke', '-Exe', $pfExe, '-Assets', (Join-Path $pfDir 'import'), '-Preflight')
     $pfOk = & $shell @pfArgs 2>&1 | Out-String
     $pfOkCode = $LASTEXITCODE
     Remove-Item -Force (Join-Path $pfDir 'exe\shaders\letsgo_field.wgsl')
     $pfNoShader = & $shell @pfArgs 2>&1 | Out-String
     $pfNoShaderCode = $LASTEXITCODE
-    $env:FR3D_GAME_DATA = $gameDataWas
     $pfOkRight = $pfOkCode -eq 0 -and $pfOk -match 'preflight ok: ' -and $pfNoShaderCode -eq 3 -and $pfNoShader -match '(?m)^FAIL: ' -and $pfNoShader -match 'letsgo_field' -and
-        -not (Test-Path -LiteralPath (Join-Path $runner '..\..\runs'))
+        -not (Test-Path -LiteralPath (Join-Path $pfDir 'rp\runs')) -and -not (Test-Path -LiteralPath (Join-Path $pfDir 'rp\output'))
     Write-Output ('{0,-12} {1}' -f 'preflight', $(if ($pfOkRight) { '-Preflight says ok, or FAIL for the first miss, and starts nothing' } else { "WRONG: ok: $pfOkCode $pfOk; no shader: $pfNoShaderCode $pfNoShader" }))
     if (-not $pfOkRight) { $wrong += '-Preflight did not say ok for a complete setup, or did not FAIL (exit 3) for a missing shader' }
+    # A job script that has no -Preflight must say so and stop, never run the whole job with the switch swallowed into $args (a script without [CmdletBinding()] does that).
+    # Each is run only when its text carries the guard (it is the first statement after the parameters, so nothing else starts).
+    $noSwitch = @('smokes', 'take-shots', 'readme-shots', 'real-setup-run', 'portraits-all', 'quick', 'run-named-tests', 'run-slow-tests', 'check', 'check-battle', 'setup', 'release-page', 'deploy_slice_models')
+    $swallowed = @()
+    foreach ($n in $noSwitch) {
+        $f = Join-Path $PSScriptRoot ($n + '.ps1')
+        if ((Get-Content -Raw -LiteralPath $f) -notmatch [regex]::Escape("if (`$args -contains '-Preflight') { Write-Host")) { $swallowed += "$n (no guard)"; continue }
+        $o = & $shell -NoProfile -ExecutionPolicy Bypass -File $f -Preflight 2>&1 | Out-String
+        # exit 3 with FAIL: from the guard, or PowerShell's own refusal of an unknown parameter (a script that declares its own switches fully)
+        if (-not (($LASTEXITCODE -eq 3 -and $o -match '(?m)^FAIL: .*has no -Preflight') -or ($LASTEXITCODE -ne 0 -and $o -match 'parameter cannot be found'))) { $swallowed += "$n (exit $LASTEXITCODE)" }
+    }
+    Write-Output ('{0,-12} {1}' -f 'no-switch', $(if (-not $swallowed) { 'a job script without -Preflight says so and stops' } else { 'WRONG: ' + ($swallowed -join ', ') }))
+    if ($swallowed) { $wrong += 'a job script without -Preflight did not stop when called with it: ' + ($swallowed -join ', ') }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top

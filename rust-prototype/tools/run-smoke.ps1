@@ -39,7 +39,7 @@ param(
     [string]$RunDir,
     [switch]$InPlace,
     # The checks of the first seconds, alone (the line's hand-in check, design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1): the arguments name a test mode, the exe is there
-    # with a clean stamp, the shader is the exe's commit's, the assets folder and the game data are there. Starts no game, takes no lock, writes nothing.
+    # with a clean stamp, the shader is the exe's commit's, the assets folder and the data folder are there. Starts no game, takes no lock, writes nothing.
     # Prints 'preflight ok: <what was checked>' and exits 0, or 'FAIL: <the first miss>' and exits 3.
     [switch]$Preflight,
     # Where a failed run's files are kept (default runs-failed beside runs; with -InPlace, nowhere unless this is given: tests).
@@ -165,14 +165,14 @@ if ($Preflight) {
         }
     }
     if (-not (Test-Path -LiteralPath (Join-Path $pfAssets 'assets') -PathType Container)) { $miss += "${Mode}: the assets folder $(Join-Path $pfAssets 'assets') is not there: give -Assets <an import>" }
-    $pfWorld = Join-Path $(if ($env:FR3D_GAME_DATA) { $env:FR3D_GAME_DATA } else { Join-Path $root 'data' }) 'world.json'
-    if (-not (Test-Path -LiteralPath $pfWorld -PathType Leaf)) { $miss += "${Mode}: the game data is not there: $pfWorld (make it with tools\make_data.ps1, then set FR3D_GAME_DATA)" }
+    # The run's own check (Assert-PcPreflight below) names this folder, whatever FR3D_GAME_DATA says.
+    if (-not (Test-Path -LiteralPath (Join-Path $root 'data'))) { $miss += "${Mode}: the data folder $(Join-Path $root 'data') is not there (make it with tools\make_data.ps1)" }
     if ($miss.Count) {
         Write-Host "FAIL: $($miss[0])"
         $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
         exit 3
     }
-    Write-Host "preflight ok: ${Mode}: the arguments name a test mode, the exe $pfExe and its stamp, the shader of the exe's commit, the assets folder, the game data (world.json)"
+    Write-Host "preflight ok: ${Mode}: the arguments name a test mode, the exe $pfExe and its stamp, the shader of the exe's commit, the assets folder, the data folder"
     exit 0
 }
 if (!$Exe) { $Exe = Join-Path $root 'target/release/firered-native-prototype.exe' }

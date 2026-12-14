@@ -762,7 +762,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     '{"id":"r2","was":2,"gains":"GAINS-TWO","at":1}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r2.json')
     '{"id":"r3","was":3,"at":2}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r3.json')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\join_recipes.py') -Destination (Join-Path $pfWt 'tools\join_recipes.py')
-    '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
+    '{ "legs": [ { "id": "L1", "start": "NEW GAME", "after": "", "end": "B", "proofs": [], "makes": { "flags": [] } }, { "id": "L2", "start": "L1", "after": "B", "end": "C", "proofs": [], "makes": { "flags": [] } } ], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
     $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
     & git -C $pfWt init -q
     & git -C $pfWt add installer/recipes tools/join_recipes.py rust-prototype/playtest-route.json
@@ -800,7 +800,11 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfOutSh = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 3 -and $pfOutSh -match '(?m)^FAIL: ' -and $pfOutSh -match 'letsgo_field\.wgsl') "-Preflight with no shader of the exe's commit is FAIL, exit 3, naming the shader ($(("$pfOutSh" -replace '\s+', ' ').Trim()))"
     Move-Item -LiteralPath (Join-Path $top 'letsgo_field.wgsl.moved') -Destination (Join-Path $pfShaderDir 'letsgo_field.wgsl')
-    # -Leg: a leg the route does not have is a FAIL; nothing was written by either preflight.
+    # -Leg: a leg that starts a new game is ok; one that starts from a leg with no state on disk, and one the route lacks, are FAIL; nothing was written.
+    $pfOutL1 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg L1 -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 0 -and $pfOutL1 -match 'preflight ok: .*leg L1') "-Preflight -Leg of a leg that starts a new game is ok ($(("$pfOutL1" -replace '\s+', ' ').Trim()))"
+    $pfOutL2 = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg L2 -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
+    Check ($LASTEXITCODE -eq 3 -and $pfOutL2 -match '(?m)^FAIL: leg L2 starts from L1 and has no start state') "-Preflight -Leg of a leg whose start state is not on disk is FAIL, exit 3 ($(("$pfOutL2" -replace '\s+', ' ').Trim()))"
     $pfOutLeg = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Preflight -Leg NOPE -Exe $pfExe -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($LASTEXITCODE -eq 3 -and $pfOutLeg -match '(?m)^FAIL: .*has no leg NOPE' -and -not (Test-Path -LiteralPath $pfDir)) "-Preflight -Leg of a leg the route lacks is FAIL, exit 3, and writes nothing ($(("$pfOutLeg" -replace '\s+', ' ').Trim()))"
     # A run that plays no build of its own is not stopped: a check of the made models (no exe), a round with no -Exe (waiting proofs only).

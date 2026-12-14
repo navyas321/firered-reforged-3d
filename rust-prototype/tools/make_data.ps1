@@ -8,7 +8,7 @@
 #                                     (fetch-reference.ps1, fetch-modern.ps1) and every tracked file of this tree outside src\ and tests\: any change to a generator makes a new folder. The last output line is FR3D_GAME_DATA=<folder>.
 # The game's build (build.rs) and its tests read FR3D_GAME_DATA; unset, they read rust-prototype\data. ASCII only.
 #   tools\make_data.ps1 -Preflight   (with or without -InPlace/-Store) the checks of its first seconds, alone: python and Pillow run, every importer script of the steps below and the two
-#                                     fetch scripts are there, a reference checkout that is already there has no changes, the store's folder is where the hash would put it. Fetches,
+#                                     fetch scripts are there, a reference checkout that is already there has no changes, the tree is in a git repository (the hash is taken over its tracked files). Fetches,
 #                                     imports and writes nothing. 'preflight ok: <what was checked>' and exit 0, or 'FAIL: <the first miss>' and exit 3.
 param([switch]$InPlace, [string]$Store = '', [switch]$Preflight)
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,8 @@ $proto = Split-Path $PSScriptRoot -Parent
 $steps = 'world', 'art', 'actors', 'field', 'core', 'encounters', 'battle', 'intro', 'shops', 'trainer_tower', 'easy_chat', 'braille'
 
 if ($Preflight) {
+    # Windows PowerShell 5.1 turns a native command's stderr into a thrown error under 'Stop': here a failed command is a miss to name, not a throw.
+    $ErrorActionPreference = 'Continue'
     $miss = @()
     $py = Get-Command python -ErrorAction SilentlyContinue
     if (-not $py) { $miss += 'python is not on the PATH' }
@@ -35,19 +37,15 @@ if ($Preflight) {
         }
     }
     if (-not $InPlace) {
-        $pfRepo = (& git -C $proto rev-parse --show-toplevel 2>$null)
-        if ($LASTEXITCODE -ne 0 -or -not $pfRepo) { $miss += "$proto is not in a git repository (the data's hash is taken over its tracked files)" }
-        else {
-            $pfStore = if ($Store) { $Store } elseif ($env:FR3D_DATA_STORE) { $env:FR3D_DATA_STORE } else { Join-Path (Split-Path -Parent ($pfRepo -replace '/', '\')) 'game-data' }
-            if (-not (Test-Path -LiteralPath (Split-Path -Parent $pfStore))) { $miss += "the folder for the data store $pfStore is not there: its parent does not exist" }
-        }
+        $null = & git -C $proto rev-parse --show-toplevel 2>&1
+        if ($LASTEXITCODE -ne 0) { $miss += "$proto is not in a git repository (the data's hash is taken over its tracked files)" }
     }
     if ($miss.Count) {
         Write-Host "FAIL: $($miss[0])"
         $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
         exit 3
     }
-    Write-Host "preflight ok: python and Pillow, the $($steps.Count) importer scripts and check_battle_source.py and import_modern.py, the two fetch scripts, the reference checkouts there have no changes$(if (-not $InPlace) { ', the data store folder can be made' })"
+    Write-Host "preflight ok: python and Pillow, the $($steps.Count) importer scripts and check_battle_source.py and import_modern.py, the two fetch scripts, the reference checkouts there have no changes$(if (-not $InPlace) { ', the tree is in a git repository' })"
     exit 0
 }
 

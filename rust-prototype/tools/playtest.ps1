@@ -1008,7 +1008,8 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
 # a seed registered with -Seed is one). Reads only: the table is read, never saved.
 function Get-LegMisses {
     if (-not $Leg) { return @() }
-    $rr = @(Get-Route) | Where-Object { $_.id -eq $Leg } | Select-Object -First 1
+    $route = Get-Route
+    $rr = $route | Where-Object { $_.id -eq $Leg } | Select-Object -First 1
     if (-not $rr) { return @("the route file ($(Get-RoutePath)) has no leg $Leg") }
     $start = "$($rr.start)"
     if (-not $start -or $start -eq 'NEW GAME') { return @() }
