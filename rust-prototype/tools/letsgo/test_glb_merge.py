@@ -120,3 +120,26 @@ def test_a_meshs_crown_owners_are_kept_in_the_numbers_of_the_vertices_it_keeps()
         _source(src, dict(lg_crowns=[[3, 1, 6]]))
         with pytest.raises(ValueError, match='trunk vertex 6, which no triangle uses'):
             glb_merge.merge([(src, [(1.0, 0.0, 2.0)])], dst)
+
+
+def test_a_points_scale_is_one_number_or_one_per_axis():
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, 'thing.glb'), os.path.join(d, 'fills.glb')
+        _source(src)
+        glb_merge.merge([(src, [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 2.0), (2.0, 0.0, 0.0, (1.05, 1.0, 1.0)), (3.0, 0.0, 0.0, (1.0, 1.0, 1.0))])], dst)
+        j, _ = glb_merge.read(dst)
+        fills = [n for n in j['nodes'] if n.get('name') == 'fill']
+        assert [n.get('scale') for n in fills] == [None, [2.0, 2.0, 2.0], [1.05, 1.0, 1.0], None]
+
+
+def test_merge_names_the_node_each_point_stands_in():
+    with tempfile.TemporaryDirectory() as d:
+        a, b, dst = os.path.join(d, 'a.glb'), os.path.join(d, 'b.glb'), os.path.join(d, 'out.glb')
+        _source(a)
+        _source(b)
+        nodes = glb_merge.merge([(a, [(1.0, 0.0, 2.0), (5.0, 0.0, 2.0)]), (b, [(9.0, 1.0, 3.0)])], dst)
+        j, _ = glb_merge.read(dst)
+        assert [len(n) for n in nodes] == [2, 1]
+        assert [[j['nodes'][n]['translation'] for n in ns] for ns in nodes] == [[[1.0, 0.0, 2.0], [5.0, 0.0, 2.0]], [[9.0, 1.0, 3.0]]]
+        assert all(j['nodes'][n]['name'] == 'fill' for ns in nodes for n in ns)
+        assert j['scenes'][0]['nodes'] == [n for ns in nodes for n in ns], 'the scene lists them in the order they are named'
