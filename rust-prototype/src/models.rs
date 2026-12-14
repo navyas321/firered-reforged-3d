@@ -4352,6 +4352,18 @@ mod tests {
         std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
         super::scenery_from(&dir.join("letsgo/scenery.json"));
     }
+    #[test]
+    #[should_panic(expected = "Let's Go scenery manifest: the door records of a (fit.door_panels.doors) are not a list")]
+    fn door_records_that_are_not_a_list_stop_by_name() {
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-notlist-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        for f in ["a_0.glb", "a_doors.glb"] {
+            std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
+        }
+        let manifest = serde_json::json!({"a": {"scenes": [{"path": "letsgo/a_0.glb"}, {"path": "letsgo/a_doors.glb", "doors": true}], "fit": {"door_panels": {"paired": 1, "doors": {"cell": [3, 4]}}}}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        super::scenery_from(&dir.join("letsgo/scenery.json"));
+    }
     /// S-1, S-2: a made-up height file through the loader the game uses, then `Scenery::ground` over a ledge (FireRed's drop
     /// is half a tile: terrace to terrace, checked against 0.5 itself), across the seam of two maps whose edges meet at
     /// the same height, and at the grid's own edge (no step, no extrapolation).
