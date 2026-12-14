@@ -1381,9 +1381,9 @@ pub(super) fn drive(
         return;
     }
     // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
-    // effect wears off the game says so and the next frame uses another). Never while teaching or training: a working repel keeps the wild battles
-    // training needs away.
-    if !matches!(act, Act::Teach | Act::Train(..)) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
+    // effect wears off the game says so and the next frame uses another). Never while teaching, and never in a beat that still has a Train act
+    // to play (this act or a later one): a repel lasts 250 steps and a working repel keeps away the wild battles training needs.
+    if repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
     match act {
@@ -1989,6 +1989,12 @@ pub(super) fn repel(
     true
 }
 
+/// Whether the Repel act may run at act `at` of a beat: not for the teaching, and not while the beat has a Train act still to play (at `at` or
+/// after), because a repel used by an earlier act lasts 250 steps into the training and keeps away the wild battles it needs.
+fn repel_allowed(acts: &[Act], at: usize) -> bool {
+    !matches!(acts.get(at), Some(Act::Teach)) && !acts.iter().skip(at).any(|a| matches!(a, Act::Train(..)))
+}
+
 /// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
 fn goal_met(lead: u8, level: u8) -> bool {
     lead >= level
@@ -2512,6 +2518,25 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// A repel used by an earlier act of a beat lasts into its Train act (it keeps the wild battles away for 250 steps): over every beat of the
+    /// story's own chain, the Repel act is allowed at an act exactly when the act is not a Teach and no Train act is at it or after it.
+    #[test]
+    fn the_repel_act_never_runs_in_a_beat_with_a_train_act_still_to_play() {
+        let mut trains = 0;
+        for beat in chain() {
+            let last_train = beat.acts.iter().rposition(|a| matches!(a, Act::Train(..)));
+            for (i, act) in beat.acts.iter().enumerate() {
+                let want = !matches!(act, Act::Teach) && last_train.is_none_or(|t| i > t);
+                assert_eq!(repel_allowed(beat.acts, i), want, "{} act {i} ({act:?})", beat.name);
+            }
+            if let Some(t) = last_train {
+                trains += 1;
+                assert!((0..=t).all(|i| !repel_allowed(beat.acts, i)), "{}: no act up to and including its last Train act", beat.name);
+            }
+        }
+        assert!(trains > 0, "the story's chain has beats that train");
     }
 
     /// The system itself: a due still is not taken while the box prints the line on it, and is taken, once, the frame the printer has printed
