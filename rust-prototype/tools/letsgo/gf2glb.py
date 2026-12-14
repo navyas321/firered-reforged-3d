@@ -33,6 +33,17 @@ def quat_xyz(rx, ry, rz):
 _FILES, _MODELS, _DECODED, _COMPS, _CANOPY = {}, {}, {}, {}, {}   # S-9: a run reads each picture, model, mesh and part list once
 
 
+_PICTURES = {}      # path -> the KTX2 bytes `mips.picture` made of it, once per map: every fill thing of a map is a convert of its own
+                    # and wrote the same pictures again (Viridian City: 418 encodes, 22 s of 266 s)
+
+
+def picture(path, name):
+    """mips.picture of the file at `path`, made once (the file's bytes are read once by `read_file`, so the picture is the same each time)."""
+    if path not in _PICTURES:
+        _PICTURES[path] = mips.picture(read_file(path), name)
+    return _PICTURES[path]
+
+
 def read_file(path):
     """A file's bytes, read once in a run (a texture is written into every scene that uses it)."""
     if path not in _FILES:
@@ -83,7 +94,7 @@ def narrowed_standing(m, mesh, gone0, leave_out=None):
 def clear_caches():
     """Every cache of this module, emptied (import_letsgo_field.reset_process_state, after each map): a model dropped must not be held by a cache keyed
     by id() (`_OWNERS` held every mesh of the map, with its owners, until the process ended)."""
-    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS):
+    for cache in (_FILES, _MODELS, _DECODED, _COMPS, _CANOPY, _OWNERS, _PICTURES):
         cache.clear()
     _WHOLE.clear()
 
@@ -318,7 +329,7 @@ class GLB:
         """The texture index of the picture at `path`, written once per file as a KTX2 file with its whole mip chain (mips.py)."""
         if path not in self.img_index:
             name = os.path.splitext(os.path.basename(path))[0]
-            iv = self.view(mips.picture(read_file(path), name))
+            iv = self.view(picture(path, name))
             self.j['images'].append(dict(bufferView=iv, mimeType=mips.MIME, name=name))
             self.j['textures'].append(dict(source=len(self.j['images']) - 1, sampler=0))
             self.img_index[path] = len(self.j['textures']) - 1
@@ -1055,6 +1066,10 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             continue
         mesh = m['meshes'][grp['mesh']]
         n, cols = decoded(mesh)
+        # A group every part of which is taken away (a fill keeps a few parts of a whole Let's Go model: SF-4, SF-5) draws nothing: it is
+        # passed over here instead of being worked through to an empty mesh (the fills' converts were most of a map's time).
+        if skip_parts and any(k[0] == gi for k in skip_parts) and all((gi, min(c)) in skip_parts for c in mesh_parts(mesh, len(cols[0]))):
+            continue
         pos = [tuple(v[:3]) for v in cols[0]]
         if clip:
             xs = [p[0] for p in pos]; zs = [p[2] for p in pos]

@@ -3000,6 +3000,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     rows_by_model.update({n: v[0] for n, v in near.items()})      # a neighbour's thing is drawn from its model at the root its file names
     rows_by_model.update({r['model']: r for r in rows})     # CE-8: a model that draws two maps (town004_00: Cerulean, Route 24) has this map's root here
     made_things = {}
+    # Each placement's seat (standing_glb.seat_fill: the file to place and its height), worked out once: the second pass after fills are dropped
+    # (fills_on_ways) seats the same thing on the same cell on the same ground, so it reads the first pass's answer (and its file) again.
+    seated = {}
 
     def place_fills(skip_cells):
         placed_at, sources = {}, []
@@ -3029,8 +3032,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             k = f.get('scale', 1.0)
             # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
-            path, y = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
-                                             os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+            at = (made_things[key], float(x), float(z), k)
+            if at not in seated:
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
+                                                    os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
+            path, y = seated[at]
             if path == made_things[key]:
                 placed_at[key].append((float(x), y, float(z), k))
             else:
