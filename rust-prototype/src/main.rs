@@ -75,6 +75,7 @@ mod sound_device;
 mod billboard;
 mod models;
 mod door_panels;
+mod scene_anim;
 mod files;
 mod imports;
 mod launcher;
@@ -274,6 +275,19 @@ struct SpeedBadgeText;
 /// Whether the field text box is on screen this frame (hud() decides, battle_stage::hud_style applies).
 #[derive(Resource)]
 struct TextBoxShown(bool);
+
+/// MOVE FREELY walks the player by `free::Controller`: only with the third-person camera. One place says it; the walking and OPTION both ask here.
+pub(crate) fn free_walk_active(free_move: bool, third_person: bool) -> bool {
+    free_move && third_person
+}
+/// DIAGONAL STEPS changes a step only on the grid walk (not while `free_walk_active`) with the third-person camera, whose direction it widens.
+pub(crate) fn diagonal_steps_apply(third_person: bool, free_active: bool) -> bool {
+    third_person && !free_active
+}
+/// SMOOTH MOVEMENT changes how a step is drawn only on the grid walk (not while `free_walk_active`).
+pub(crate) fn smooth_movement_applies(free_active: bool) -> bool {
+    !free_active
+}
 
 /// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
 /// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
@@ -1042,7 +1056,7 @@ fn main() {
             went_through: false,
             free,
             free_vector: [0., 0.],
-            free_active: prefs.free_move && prefs.third_person,
+            free_active: free_walk_active(prefs.free_move, prefs.third_person),
             free_prev: None,
             world,
             game,
@@ -1551,6 +1565,7 @@ fn main() {
         .init_resource::<scenery_loaded::SceneryLoaded>()
         .add_systems(Update, scenery_loaded::track.after(scenery_fit::fit).after(presentation::release_pieces))
         .add_systems(PostUpdate, display::pointer)
+        .add_systems(Update, scene_anim::play.after(letsgo_material::swap))
         .add_systems(Update, (letsgo_material::swap, letsgo_material::toggle, letsgo_material::look, letsgo_material::images, letsgo_material::sky, letsgo_material::fade, presentation::cut_wall_view, letsgo_material::fade_diag, letsgo_material::clear_near_eye).chain())
         .add_systems(
             Update,
@@ -2128,9 +2143,9 @@ fn input(
         x,
         z,
         if p.third_person { p.angle } else { 0. },
-        p.third_person && p.diagonal,
+        p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person)),
     );
-    s.game.allow_diagonal = p.third_person && p.diagonal;
+    s.game.allow_diagonal = p.diagonal && diagonal_steps_apply(p.third_person, free_walk_active(p.free_move, p.third_person));
     s.controls.run = keys.pressed(KeyCode::ShiftLeft) || keys.pressed(KeyCode::ShiftRight);
 }
 /// Runs the game ticks the clock holds (`advance`). On the tick a step ended, `step_events` runs at once, before the next tick moves anyone
@@ -2214,7 +2229,7 @@ fn advance(
     if up.0 || battle.active {
         return;
     }
-    let free_mode = p.free_move && p.third_person;
+    let free_mode = free_walk_active(p.free_move, p.third_person);
     if free_mode != s.free_active && !s.game.busy() {
         s.free = firered_native_prototype::free::Controller::new(&s.game);
         s.free_active = free_mode;
@@ -2263,7 +2278,7 @@ fn advance(
                 Some(a) => ((m.ticks as f32 + a) / m.duration as f32).min(1.),
                 None => m.progress(),
             };
-            let mut displayed = if p.smooth {
+            let mut displayed = if p.smooth && smooth_movement_applies(s.free_active) {
                 cell_position(m.from).lerp(cell_position(m.to), t)
             } else {
                 cell_position(m.to)

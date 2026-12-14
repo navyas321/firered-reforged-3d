@@ -15,7 +15,7 @@ $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
 $wt = Join-Path $top 'wt'
 $tools = Join-Path $wt 'rust-prototype\tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
+foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'run-keep.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
 $playtest = Join-Path $tools 'playtest.ps1'
 @'
 { "legs": [
@@ -297,7 +297,7 @@ try {
     $k2c = @($tc.rows) | Where-Object { $_.id -eq 'K02' }
     $k3c = @($tc.rows) | Where-Object { $_.id -eq 'K03' }
     $k2c.state = 'not-run'
-    $k3c.state = 'partial'; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
+    $k3c.state = 'partial'; $k3c.commit = $goodStamp; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
     (ConvertTo-Json -InputObject $tc -Depth 12) | Set-Content -Encoding ascii $tp
     $env:FR3D_TEST_K02 = 'good'
     [void](Run-Playtest @('-Round', '-Only', 'K02'))
@@ -561,6 +561,69 @@ try {
     $env:FR3D_TEST_CUT = $null
     $env:FR3D_TEST_LABEL = $null
 
+    # D-1033 (12-10, K05 on 6c05e96 resumed from a state the pin build wrote): a resume state belongs to the build that wrote it. A round on another
+    # build marks it void by name and plays the leg from its start; a round on the same build keeps it.
+    $tpv = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $statesV = Join-Path $env:FR3D_PLAYTEST_DIR 'states'; New-Item -ItemType Directory -Force $statesV | Out-Null
+    $resV = Join-Path $statesV 'K01.resume.json'
+    $setPartial = {
+        param($commit)
+        Set-Content -Encoding ascii $resV '{"state":{"map":"m1","position":[1,1]}}'
+        $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+        $kv = @($tv.rows) | Where-Object { $_.id -eq 'K01' }
+        $kv.state = 'partial'; $kv.resume_state = $resV; $kv.resume_after = 'Beat one'; $kv.commit = $commit; $kv.runs = 1
+        (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    }
+    $legRow = { param($id) @((Get-Content -Raw $tpv | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
+    $otherBuild = '1' * 40
+    & $setPartial $otherBuild
+    $vo = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1v = & $legRow 'K01'
+    Check ($vo -match 'leg K01: resume state .*K01\.resume\.json was written by build' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "a round on another build marks the resume state void by name ($resV.void)"
+    Check ([int]$k1v.runs -eq 2 -and "$($k1v.commit)" -eq $goodStamp) "and plays the leg again from its start on the round's build (runs $($k1v.runs), commit $($k1v.commit))"
+    Remove-Item -LiteralPath "$resV.void" -Force
+    & $setPartial $goodStamp
+    $vs = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vs -notmatch 'void' -and (Test-Path $resV)) 'a round on the build that wrote the resume state keeps it'
+    # A leg refuses to start, by name, when its start state stands on another map than the end of the leg it starts from (where its first act stands).
+    $env:FR3D_TEST_K02 = 'good'
+    $endV = Join-Path $statesV 'K01.end.json'; Set-Content -Encoding ascii $endV '{"state":{"map":"m1","position":[1,1]}}'
+    $wrongV = Join-Path $statesV 'K02.wrongmap.json'; Set-Content -Encoding ascii $wrongV '{"state":{"map":"zz","position":[1,1]}}'
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.state = 'reached'; $kk1.end_state = $endV; $kk1.resume_state = $null
+    $kk2.state = 'not-run'; $kk2.start_state = $wrongV; $kk2.start_after = "$($kk1.end)"; $kk2.start_made = $false; $kk2.resume_state = $null; $kk2.runs = 0
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rf = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2f = & $legRow 'K02'
+    Check ($rf -match 'K02: REFUSED, its start state .*K02\.wrongmap\.json stands on map zz but its first act stands on m1' -and [int]$k2f.runs -eq 0 -and $k2f.state -eq 'not-run') "a leg whose start state stands on another map than its first act is refused by name (runs $($k2f.runs), row $($k2f.state))"
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rg = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2g = & $legRow 'K02'
+    Check ($rg -notmatch 'REFUSED' -and [int]$k2g.runs -eq 1) "a start state on the right map plays (runs $($k2g.runs))"
+    # The end state of the leg it starts from is missing: refused by name, not played unchecked.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.end_state = (Join-Path $statesV 'K01.gone.json'); $kk2.state = 'not-run'; $kk2.runs = 0; $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rm = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2m = & $legRow 'K02'
+    Check ($rm -match 'K02: REFUSED, the end state of K01, where its first act stands, is missing' -and [int]$k2m.runs -eq 0) 'a leg whose start leg has no end state file is refused by name'
+    # A round for one leg leaves another leg's resume state alone, whatever build wrote it.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    & $setPartial $otherBuild
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k1o = & $legRow 'K01'
+    Check ((Test-Path $resV) -and $k1o.state -eq 'partial' -and "$($k1o.resume_state)" -eq $resV) "a round for K02 leaves K01's resume state alone (state $($k1o.state))"
+
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
 param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
@@ -667,7 +730,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
         [ordered]@{ id = 'C04'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T06:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest' }
     )
     [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
-    $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc)"
+    $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc; its files could NOT be copied to C:\someone\FB\runs-failed: Access to the path (C:\x) is denied)"
     [IO.File]::WriteAllText((Join-Path $pubDir 'queue\open\BUG-0pub0001.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0001'; kind = 'check-failed'; leg = 'K02'; text = $pubText }) -Depth 5))
     [IO.File]::WriteAllText((Join-Path $pubDir 'queue\closed\BUG-0pub0002.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0002'; kind = 'panic'; leg = 'K03'; text = 'device lost' }) -Depth 5))
     $keepPub = $env:FR3D_PLAYTEST_DIR
