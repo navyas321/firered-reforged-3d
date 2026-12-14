@@ -783,9 +783,9 @@ fn is_count(line: &str) -> bool {
 
 /// The line of a failed helper's output that says why it stopped. import_all.py runs stages (some at the same time), each prints its own message
 /// and ends with a code, and import_all.py then prints a traceback of its own that ends in `subprocess.CalledProcessError`; a killed stage may still
-/// print a line after the failing one. So, in this order: (1) the last line the failed stage printed with its own prefix ("rooms: <room>: ...",
-/// the stage's name before a colon) that is not a count; (2) the last line of the last Python traceback that is not import_all.py's own ("KeyError:
-/// ..."); (3) the last line that is not blank, a stage or progress line, or the chrome of a traceback. Folder names are hidden (`hide_paths`), control
+/// print a line after the failing one. So, in this order: (1) the last line of the last Python traceback that is not import_all.py's own ("KeyError:
+/// ..."): a stage prints many ordinary lines with its own prefix, so an exception comes first; (2) the last line the failed stage printed with its
+/// own prefix ("rooms: <room>: ...", the stage's name before a colon) that is not a count; (3) the last line that is not blank, a stage or progress line, or the chrome of a traceback. Folder names are hidden (`hide_paths`), control
 /// characters become spaces, the line is cut at 300 characters.
 fn stop_cause(lines: &[String]) -> Option<String> {
     let chrome = |l: &str| {
@@ -803,11 +803,11 @@ fn stop_cause(lines: &[String]) -> Option<String> {
             || (t.starts_with("pokemon ") && t.contains('/'))
             || is_count(t)
     };
-    // (1) The failed stage's own message.
+    // (2) The failed stage's own message (used when no stage traceback exists: a stage that ends with SystemExit prints none).
     let own = failed_script(lines)
         .and_then(|script| script.strip_prefix("import_letsgo_").and_then(|r| r.strip_suffix(".py")).map(|stem| format!("{stem}: ")))
         .and_then(|prefix| lines.iter().rev().find(|l| l.starts_with(&prefix) && !is_count(l.trim())));
-    // (2) The last traceback that is not import_all.py's: its first unindented line after the indented frames.
+    // (1) The last traceback that is not import_all.py's: its first unindented line after the indented frames.
     let from_traceback = || {
         let mut found: Option<&String> = None;
         let mut i = 0;
@@ -829,7 +829,7 @@ fn stop_cause(lines: &[String]) -> Option<String> {
         }
         found
     };
-    let line = own.or_else(from_traceback).or_else(|| lines.iter().rev().find(|l| !chrome(l.as_str())))?;
+    let line = from_traceback().or(own).or_else(|| lines.iter().rev().find(|l| !chrome(l.as_str())))?;
     Some(hide_paths(line.trim()).chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect())
 }
 
@@ -859,7 +859,7 @@ fn hide_paths(line: &str) -> String {
 fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
     let base = "Setup couldn't build the Let's Go models from your game files.";
     let named = stop.and_then(|s| s.script.as_deref()).and_then(|script| STAGES.iter().find(|(file, _)| *file == script)).map(|(_, area)| *area);
-    match named.or_else(|| stop.and_then(|s| letsgo_stage(&s.stages, scripts)).map(|(_, area)| area)) {
+    match named.or_else(|| stop.and_then(|s| letsgo_stage_of(&s.stages, scripts, false)).map(|(_, area)| area)) {
         Some(area) => format!("{base} It stopped while building the {area}."),
         None => base.to_string(),
     }
@@ -1365,6 +1365,11 @@ const FIELD_STAGE: &str = "scenery";
 /// "== <script> ..." as one begins and "== <script> took N s" as it ends, so the stage shown is the first of them that has begun
 /// and not ended (the long one; one after another, the only one running), else the last that was printed.
 fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)> {
+    letsgo_stage_of(output, running, true)
+}
+
+/// `letsgo_stage`; with `or_last` false only a stage that began and did not end is named (a stage that has ended is never the one that stopped).
+fn letsgo_stage_of(output: &str, running: &[&str], or_last: bool) -> Option<(usize, &'static str)> {
     let (mut began, mut ended, mut last) = (vec![false; running.len()], vec![false; running.len()], None);
     for line in output.lines().filter(|l| l.starts_with("== ")) {
         if let Some(i) = running.iter().position(|script| line.contains(script)) {
@@ -1376,7 +1381,7 @@ fn letsgo_stage(output: &str, running: &[&str]) -> Option<(usize, &'static str)>
             }
         }
     }
-    let i = (0..running.len()).find(|&i| began[i] && !ended[i]).or(last)?;
+    let i = (0..running.len()).find(|&i| began[i] && !ended[i]).or(if or_last { last } else { None })?;
     STAGES.iter().find(|(script, _)| script == &running[i]).map(|(_, name)| (i + 1, *name))
 }
 
@@ -1696,6 +1701,8 @@ mod tests {
         // import_all.py runs the scenery and the rooms at the same time: the stage that began first and did not end is the scenery, but the one it names as failed is the rooms.
         let both = Stop { cause: Some("rooms: x".into()), script: Some("import_letsgo_rooms.py".into()), stages: "== import_letsgo_field.py\n== import_letsgo_rooms.py".into() };
         assert_eq!(letsgo_stop_message(Some(&both), &scripts), format!("{base} It stopped while building the rooms."));
+        // import_all.py itself failed after every stage that began had ended: no stage is named (a finished stage did not stop).
+        assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py\n== import_letsgo_field.py took 40 s")), &scripts), base);
     }
 
     /// Stages that run at the same time: the rooms stage ends with its message while the scenery stage, not yet killed, prints a line of its own after
@@ -1717,6 +1724,18 @@ mod tests {
         assert_eq!(stop_cause(&out).as_deref(), Some("rooms: Route25_SeaCottage: the piece door has no cell"));
         assert!(is_count("rooms: Route25_SeaCottage (7 of 252)") && !is_count("rooms: a (b of c)") && !is_count("rooms: x"));
         assert_eq!(failed_script(&lines(&["rooms: x"])), None);
+        // A stage that ends in an exception after many ordinary lines with its own prefix: the exception is the cause, not the last census line.
+        let raised = lines(&[
+            "== import_letsgo_rooms.py",
+            "rooms: R: census: walkable cells without ground 0 of 12",
+            "Traceback (most recent call last):",
+            "  File \"import_letsgo_rooms.py\", line 425, in kit",
+            "KeyError: 'no kit model x'",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(stop_cause(&raised).as_deref(), Some("KeyError: 'no kit model x'"));
     }
 
     /// Through a real helper process: it prints a stage line and its message and ends with a failure; `run_tool_with` still returns the failure, the
