@@ -1550,6 +1550,41 @@ def opening_wanted(fm, entry):
     return next(iter(found)) if len(found) == 1 else None
 
 
+def exit_cells(fm, entry):
+    """SF-4d: the cells one comes out of an entry onto: each cell one walks on beside its cells (four ways), not one of them. Celadon Mansion's
+    back door (30, 4): (30, 3), the cell the game sets one down on out of it, and (29, 4), (31, 4) beside it."""
+    cells = {tuple(c) for c in entry['cells']}
+    return sorted({(x + dx, z + dz) for x, z in cells for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0))
+                   if (x + dx, z + dz) not in cells and area_rules.walkable(fm, x + dx, z + dz)})
+
+
+def one_building(fm, a, b):
+    """SF-4c: whether two of FireRed's entries are doors of ONE building: they lead into the same map (one room, one building), neither is
+    a cave's mouth (each mouth is an opening of its own in the rock: Rock Tunnel's two, Seafoam's two), and the cells FireRed blocks join
+    them: a walk, four ways, from a cell of one to a cell of the other over cells FireRed blocks ('X') inside the box their cells span.
+    pokefirered data/maps/CeladonCity/map.json:308-328: Celadon Mansion's back door is three warps into its 1F, (29, 5), (30, 4) and
+    (31, 5); data/layouts/CeladonCity/map.bin: (30, 4) is a south arrow warp (metatile 0x31B) in the mansion's own north edge (0x318..0x31E,
+    x 27..33, the mansion's own columns), joined to its front door (30, 11) by the mansion's blocked cells (30, 5..10)."""
+    if a['map'] != b['map'] or 'cave' in (a['kind'], b['kind']):
+        return False
+    ca, cb = {tuple(c) for c in a['cells']}, {tuple(c) for c in b['cells']}
+    both = ca | cb
+    x0, x1 = min(c[0] for c in both), max(c[0] for c in both)
+    z0, z1 = min(c[1] for c in both), max(c[1] for c in both)
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    seen, todo = set(ca), list(ca)
+    while todo:
+        x, z = todo.pop()
+        for n in ((x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)):
+            if n in cb:
+                return True
+            if (n not in seen and x0 <= n[0] <= x1 and z0 <= n[1] <= z1 and 0 <= n[0] < w and 0 <= n[1] < h
+                    and fm['tiles'][n[1]][n[0]] == 'X'):
+                seen.add(n)
+                todo.append(n)
+    return False
+
+
 def landmark(entry):
     """A building that must be itself (a gym, a Pokemon Center, a Mart, the museum, the lab): it keeps its own model."""
     return entry['kind'] in ('gym', 'pc', 'shop', 'museum') or 'lab' in entry['map']
@@ -1663,9 +1698,15 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
 
     `pinned` (D-595, maps batch 1): when no uniform scale clears every cell one walks on, the building is also scaled down along ONE axis by up to
     15% about its door face (the door and its face never move: area_rules.pinned_axes), and a building that still covers such a cell is NOT kept:
-    None, the kind's stand-in for that building alone (never cut). The cells of a door or warp are never counted. Each outcome is logged."""
+    None, the kind's stand-in for that building alone (never cut). The cells of a door or warp are never counted. Each outcome is logged.
+
+    SF-4d: a stand-in (any candidate but the entry's own building) never stands over or round a cell one comes out of the entry onto
+    (`exit_cells`): those cells count as under its walls when its walls close round them (area_rules.walled_in), and a placement that keeps
+    one is no fit and never D-617's building kept at its best (BUG-487cc81a: out of Celadon Mansion's back door one stood inside a Bill's
+    house stand-in at (30, 3), and the import listed no cell under its walls)."""
     own = bool(cands) and cands[0][2:3] == ('own',)
     entry0_cells = [tuple(c) for c in entry['cells']]
+    entry0, exits = entry, None      # SF-4d: the entry's way out (exit_cells), read when a stand-in is first judged
     if landmark(entry) and own:
         cands = cands[:1]
     def order():
@@ -1706,10 +1747,16 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
             src = (src[0] + ox * recess, src[1] + oz * recess)
             dst = (dst[0] - ox * depth, dst[1] - oz * depth)
         uniform_fit = False
+        if own and cand is cands[0]:
+            closed = {}      # the entry's own building keeps its own measure
+        else:
+            if exits is None:
+                exits = exit_cells(fm, entry0)
+            closed = dict(closed=exits) if exits else {}      # SF-4d: a stand-in's walls never close round the way out
         for k in area_rules.BUILDING_SCALES:
             keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
             kept = [p for p in parts if p['key'] in keep_k]
-            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'])
+            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed)
             if not cells:
                 item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
                 if own and cand is cands[0]:
@@ -1736,8 +1783,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False):
                 keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in area_rules.pinned_axes():
-                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz)
-                    if cells and (pin_best is None or len(cells) < len(pin_best['cells'])):
+                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed)
+                    if cells and not set(closed.get('closed', ())) & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
                         fitted = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False, axis=(kx, kz))
@@ -2418,8 +2465,23 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     area_rules.STRICT_PLACED = map_generation(mid) >= 4
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
+    own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
+    drawn = []      # SF-4c: (entry, model name, door node) of every entry a building was placed for, in order
     for e in all_entries:
         own = next((md['own_doors'][tuple(e['at'])] for md in md_list if tuple(e['at']) in md['own_doors']), None)
+        if own is None:
+            # SF-4c (BUG-487cc81a): one building for each of FireRed's buildings, not one for each of its doors. An entry with no door of its own
+            # that is another door of a building an entry has its building for (`one_building`) is drawn by that building: no stand-in stands
+            # on it (Celadon Mansion's back door took three, a Bill's house over the path and two rows of houses, for one back wall).
+            host = next(((h, own_tiles[tuple(h['at'])][0]['name'], own_tiles[tuple(h['at'])][1]['node']) for h in all_entries
+                         if h is not e and tuple(h['at']) in own_tiles and one_building(fm, h, e)), None) \
+                or next(((h, m_, n_) for h, m_, n_ in drawn if one_building(fm, h, e)), None)
+            if host is not None:
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): a door of the building of entry {host[0]["at"]} ({host[1]} {host[2]}): drawn by it, '
+                    f'no stand-in (SF-4c)')
+                report['buildings'].append(dict(tile=list(e['at']), kind=e['kind'], model=host[1], door=host[2], scale=None, own=False,
+                                                shared=True, host=list(host[0]['at']), moved=None, shrunk=False, walls_on_walkable=[]))
+                continue
         # BL-3285: a building with several doors of its own (the Pewter Museum's arch and its side door) is drawn once: an
         # entry whose own door is on a building already placed uses that building's door, and no second copy (a smaller
         # one, with its own door slab beside the first's) stands over it.
@@ -2468,6 +2530,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
             fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
         placed_buildings.append((rec, set(pl['keep'])))
+        drawn.append((e, rec['name'], d['node']))
         meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)

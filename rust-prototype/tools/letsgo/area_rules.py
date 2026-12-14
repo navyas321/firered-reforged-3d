@@ -815,14 +815,52 @@ def sunk_parts(parts, src_face, dst_face, k, dy, ground, kx=1.0, kz=1.0):
     return sorted(worst.items(), key=lambda kv: -kv[1])
 
 
-def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0):
+def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, closed=()):
     """SF-4a: the cells one walks on (other than `free`, the entry's own) that a building covers half or more of with
     its standing triangles, placed so its door's face `src_face` lands on `dst_face` and scaled by k on all axes
-    about it, standing on `ground`. Returns (cells, dy: the height to add after scaling)."""
+    about it, standing on `ground`. SF-4d: and each cell of `closed` (the cells one comes out of the entry onto) that its standing
+    triangles close round (`walled_in`): a house's walls stand round the cell, not on it, and it has no floor. Returns (cells, dy: the
+    height to add after scaling)."""
     samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
     free = set(free)
-    cells = sorted(c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2)
-    return cells, dy
+    cells = {c for c, ss in samples.items() if c not in free and walkable(fm, *c) and len(ss) >= world_fit.SUB ** 2 / 2}
+    if closed:
+        cells |= {c for c in walled_in(samples, closed) if c not in free and walkable(fm, *c)}
+    return sorted(cells), dy
+
+
+def walled_in(samples, cells=None):
+    """SF-4d: the cells a placed building's standing samples (`_placed_samples`: {cell: {(sample x, sample z)}}) close round: from outside
+    the box of every sample, a walk from sample to sample (four ways) that never crosses a standing sample; a cell half or more of whose
+    samples it cannot reach is inside the building, under its walls or between them (BUG-487cc81a: the cell one stepped out of Celadon
+    Mansion's back door onto stood inside a stand-in house's four walls, with no wall or floor on it, and SF-4a counted it free). An opening
+    in the walls at the ground (an arch, a gate's passage) lets the walk in. `cells`: only these are looked at (None: every cell of the box)."""
+    sub = world_fit.SUB
+    wall = set().union(*samples.values()) if samples else set()
+    if not wall:
+        return set()
+    x0, x1 = min(s[0] for s in wall) - 1, max(s[0] for s in wall) + 1
+    z0, z1 = min(s[1] for s in wall) - 1, max(s[1] for s in wall) + 1
+    if cells is not None:
+        cells = {tuple(c) for c in cells if x0 <= c[0] * sub + sub - 1 and c[0] * sub <= x1 and z0 <= c[1] * sub + sub - 1 and c[1] * sub <= z1}
+        if not cells:
+            return set()
+    seen = {(x0, z0)}
+    todo = [(x0, z0)]
+    while todo:
+        a, b = todo.pop()
+        for n in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
+            if x0 <= n[0] <= x1 and z0 <= n[1] <= z1 and n not in seen and n not in wall:
+                seen.add(n)
+                todo.append(n)
+    look = cells if cells is not None else {(sx // sub, sz // sub) for sx in range(x0, x1 + 1) for sz in range(z0, z1 + 1)}
+    out = set()
+    for cx, cz in look:
+        shut = sum(1 for sx in range(cx * sub, cx * sub + sub) for sz in range(cz * sub, cz * sub + sub)
+                   if x0 <= sx <= x1 and z0 <= sz <= z1 and (sx, sz) not in seen)
+        if shut >= sub * sub / 2:
+            out.add((cx, cz))
+    return out
 
 
 def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0):

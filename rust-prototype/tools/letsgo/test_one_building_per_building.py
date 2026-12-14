@@ -1,0 +1,212 @@
+"""BUG-487cc81a (Celadon Mansion's back door): one building for each of FireRed's buildings, never one for each of its doors (SF-4c), and no
+stand-in's walls over or round a cell one comes out of an entry onto (SF-4d).
+
+FireRed (pokefirered data/maps/CeladonCity/map.json:308-328, data/layouts/CeladonCity/map.bin; the same cells in world.json): the mansion's back
+door is three warps into its 1F, (29, 5), (30, 4) and (31, 5). (30, 4) is a south arrow warp in the mansion's own north edge (metatiles
+0x318..0x31E on x 27..33, the mansion's own columns), and the mansion's blocked cells (30, 5..10) join it to the front door (30, 11). The 0.20.2
+import gave each warp a stand-in of its own: a Bill's house over the path north of the mansion, whose four walls stood round (30, 3), the cell one
+steps out onto, with no wall or floor on it (so SF-4a listed nothing), and two rows of houses. Their one box covered the path.
+
+The FireRed facts read world.json (the game's made data, as test_field_footprints does). The last test reads a made import (FIRERED_LETSGO_ASSETS:
+the folder that holds letsgo/scenery.json) and is skipped without it."""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import area_rules  # noqa: E402
+import import_letsgo_field as imp  # noqa: E402
+import register_areas  # noqa: E402
+import world_fit  # noqa: E402
+from test_area_rules import made_map  # noqa: E402
+
+_WORLD = []
+
+
+def world():
+    if not _WORLD:
+        _WORLD.append(register_areas.world())
+    return _WORLD[0]
+
+
+def entries(mid):
+    maps = world()
+    return maps[mid], world_fit.entries(maps[mid], maps)
+
+
+def entry_at(es, at):
+    return next(e for e in es if tuple(e['at']) == at)
+
+
+# --- FireRed: which doors are one building's --------------------------------------------------------------------------------------------
+
+def test_celadon_mansion_s_back_door_is_three_warps_in_its_own_north_edge():
+    fm, es = entries('celadon')
+    w = len(fm['tiles'][0])
+    condo = [e for e in es if e['map'] == 'celadon_condo_1f']
+    assert sorted(tuple(e['at']) for e in condo) == [(29.0, 5.0), (30.0, 4.0), (30.0, 11.0), (31.0, 5.0)]
+    # the back door: a south arrow warp one walks onto from the path, on a notch of three cells one walks on in the mansion's top row
+    assert fm['behaviors'][4 * w + 30] == 0x65 and fm['tiles'][4][27:34] == 'XX...XX'
+    assert all(not area_rules.walkable(fm, x, 5) for x in (29, 30, 31))       # (29, 5) and (31, 5): warps on cells no one can stand on
+    assert all(fm['tiles'][z][30] == 'X' for z in range(5, 11))              # the mansion's body between the back door and the front
+    assert imp.exit_cells(fm, entry_at(es, (30.0, 4.0))) == [(29, 4), (30, 3), (31, 4)]
+    assert imp.exit_cells(fm, entry_at(es, (30.0, 11.0))) == [(30, 12)]
+
+
+def test_the_back_door_s_warps_and_the_front_door_are_one_building():
+    fm, es = entries('celadon')
+    front = entry_at(es, (30.0, 11.0))
+    for at in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0)):
+        assert imp.one_building(fm, front, entry_at(es, at)) and imp.one_building(fm, entry_at(es, at), front), at
+    assert imp.one_building(fm, entry_at(es, (29.0, 5.0)), entry_at(es, (31.0, 5.0)))
+    # the Department Store's two doors are one building too (BL-3285 draws it once by its own two doors)
+    assert imp.one_building(fm, entry_at(es, (11.0, 14.0)), entry_at(es, (15.0, 14.0)))
+    # a door of another building is not, however near: the Game Corner and its prize room, the Pokemon Center
+    assert not imp.one_building(fm, entry_at(es, (34.0, 21.0)), entry_at(es, (39.0, 20.0)))
+    assert not imp.one_building(fm, front, entry_at(es, (48.0, 11.0)))
+
+
+def test_the_other_back_doors_of_one_house_are_its_own_and_two_cave_mouths_are_two():
+    # Cerulean's two houses and Fuchsia's house 2 have their back door as Celadon Mansion has (a south arrow warp in the house's top row)
+    for mid, front, back in (('cerulean', (10.0, 11.0), (10.0, 8.0)), ('cerulean', (30.0, 11.0), (31.0, 8.5)), ('fuchsia', (38.0, 31.0), (39.0, 28.5))):
+        fm, es = entries(mid)
+        assert imp.one_building(fm, entry_at(es, front), entry_at(es, back)), (mid, back)
+    # Route 16's gate: one gate, four doors (its two lanes, each side); each lower door is joined to an upper one through the gate's body
+    # (x 21..26; the box between the two west doors holds the open road, x 20, so those two are joined only through the east ones)
+    fm, es = entries('route16')
+    gate = {tuple(e['at']): e for e in es if e['map'] == 'route16_gate_1f'}
+    assert sorted(gate) == [(20.0, 6.0), (20.0, 13.0), (27.0, 6.0), (27.0, 13.0)]
+    assert imp.one_building(fm, gate[(20.0, 6.0)], gate[(27.0, 6.0)])
+    assert imp.one_building(fm, gate[(27.0, 6.0)], gate[(20.0, 13.0)]) and imp.one_building(fm, gate[(20.0, 6.0)], gate[(27.0, 13.0)])
+    assert not imp.one_building(fm, gate[(20.0, 6.0)], gate[(20.0, 13.0)])
+    # Rock Tunnel's two mouths on Route 10 lead into one cave and are two openings in the rock, far apart: never one building
+    fm, es = entries('route10')
+    tunnel = [e for e in es if e['map'] == 'rock_tunnel_1f']
+    assert len(tunnel) == 2 and not imp.one_building(fm, tunnel[0], tunnel[1])
+    # nor are two doors whose cells FireRed's blocked cells do not join
+    fm = made_map(['X.X', 'X.X', 'X.X'])
+    a, b = dict(map='h', kind='house', cells=[(0, 0)]), dict(map='h', kind='house', cells=[(2, 2)])
+    assert not imp.one_building(fm, a, b)
+    fm = made_map(['XXX', 'X.X', 'XXX'])
+    assert imp.one_building(fm, a, b) and not imp.one_building(fm, a, dict(b, map='other'))
+
+
+# --- SF-4d: a stand-in never closes round the way out -----------------------------------------------------------------------------------
+
+def walls(x0, x1, z0, z1, y1=1.0):
+    """Four walls (vertical quads, no floor, no roof below head height) round a box, in cells: a house as SF-4a reads it."""
+    quads = [((x0, z0), (x1, z0)), ((x1, z0), (x1, z1)), ((x1, z1), (x0, z1)), ((x0, z1), (x0, z0))]
+    tris = []
+    for (ax, az), (bx, bz) in quads:
+        tris += [((ax, 0.0, az), (bx, 0.0, bz), (bx, y1, bz)), ((ax, 0.0, az), (bx, y1, bz), (ax, y1, az))]
+    return [('bm_comwall01', t) for t in tris]
+
+
+def house(name, opening):
+    """A house of four walls x 1.6..4.4, z 0.6..3.5 with its door in its south wall (opening 'down') or its north wall ('up')."""
+    tris = walls(1.6, 4.4, 0.6, 3.5)
+    part = dict(key=(1, 0), kind='building', tris=tris, bbox=(1.6, 4.4, 0.6, 3.5))
+    bbox = (2.6, 3.4, 3.3, 3.5) if opening == 'down' else (2.6, 3.4, 0.6, 0.8)
+    door = dict(opening=opening, bbox=bbox, centre=((bbox[0] + bbox[1]) / 2, (bbox[2] + bbox[3]) / 2), node='door_' + name, parts=[(1, 0)], kind='house')
+    return dict(doors=[door], name=name, aparts=[part]), door
+
+
+class Models:
+    def aparts(self, rec, trees=True):
+        return rec['aparts']
+    boxes = aparts
+
+    def lighten(self, rec):
+        pass
+
+
+def back_door_map():
+    """A path (rows 0..2) north of a building FireRed blocks (rows 3..7) with a south arrow warp at (3, 3) in its top row, as the mansion's."""
+    fm = made_map(['........', '........', '........', 'XXX.XXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX', 'XXXXXXXX'])
+    fm['behaviors'][3 * 8 + 3] = 0x65
+    return fm, dict(at=(3, 3), cells=[(3, 3)], kind='house', map='m', arrow='down')
+
+
+def test_walls_close_round_the_cells_inside_them_and_an_opening_lets_the_walk_in():
+    samples = {}
+    for _, t in walls(1.6, 4.4, 0.6, 3.5):
+        for s in world_fit.low_samples(t, 0.0):
+            samples.setdefault((s[0] // world_fit.SUB, s[1] // world_fit.SUB), set()).add(s)
+    inside = area_rules.walled_in(samples)
+    assert {(2, 1), (3, 1), (3, 2), (2, 2)} <= inside and (0, 0) not in inside and (6, 2) not in inside
+    assert area_rules.walled_in(samples, [(3, 2), (6, 6)]) == {(3, 2)}
+    # SF-4a alone: a wall's foot is a line, under half of any cell: the house stands round (3, 2) and on no cell
+    assert not any(len(ss) >= world_fit.SUB ** 2 / 2 for ss in samples.values())
+    # an arch in the south wall at the ground (x 2.6..3.4 open): the walk goes in
+    arch = [(n, t) for n, t in walls(1.6, 4.4, 0.6, 3.5) if not (min(v[2] for v in t) == max(v[2] for v in t) == 3.5)]
+    arch += walls(1.6, 2.6, 3.5, 3.5) + walls(3.4, 4.4, 3.5, 3.5)
+    open_samples = {}
+    for _, t in arch:
+        for s in world_fit.low_samples(t, 0.0):
+            open_samples.setdefault((s[0] // world_fit.SUB, s[1] // world_fit.SUB), set()).add(s)
+    assert area_rules.walled_in(open_samples, [(3, 2)]) == set()
+
+
+def test_placed_cells_count_the_way_out_a_building_closes_round_only_when_asked():
+    fm, entry = back_door_map()
+    rec, door = house('a', 'down')
+    src, dst = world_fit.door_face(door), world_fit.entry_face(entry, 'down')
+    assert (src, dst) == ((3.0, 3.5), (3, 3.5))
+    parts = rec['aparts']
+    assert area_rules.placed_cells(parts, src, dst, 1.0, lambda x, z: 0.0, fm, entry['cells'])[0] == []
+    cells, _ = area_rules.placed_cells(parts, src, dst, 1.0, lambda x, z: 0.0, fm, entry['cells'], closed=imp.exit_cells(fm, entry))
+    assert cells == [(3, 2)]
+
+
+def place(cands, pinned):
+    fm, entry = back_door_map()
+    strict = area_rules.STRICT_PLACED
+    area_rules.STRICT_PLACED = False
+    imp.reset_map_state()
+    lines = []
+    try:
+        return imp.place_building(Models(), cands, entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned), lines
+    finally:
+        area_rules.STRICT_PLACED = strict
+        imp.reset_map_state()
+
+
+def test_a_stand_in_whose_walls_close_round_the_way_out_is_never_placed():
+    for pinned in (False, True):
+        # the house that stands north of its door, on the path: SF-4a found no cell under its walls; it is no fit, and never kept at its best
+        chosen, lines = place([house('a', 'down')], pinned)
+        assert chosen is None, (pinned, chosen and chosen['rec']['name'], lines)
+        # the same house with its door to the path stands on the blocked cells behind it and is placed
+        chosen, _ = place([house('a', 'down'), house('b', 'up')], pinned)
+        assert chosen is not None and chosen['rec']['name'] == 'b' and chosen['cells'] == [], pinned
+
+
+def test_the_entry_s_own_building_is_judged_as_before():
+    # SF-4d is a stand-in's rule: the entry's own building, paired with it by its door, keeps its own measure (S-23, D-617)
+    rec, d = house('a', 'down')
+    chosen, _ = place([(rec, d, 'own')], False)
+    assert chosen is not None and chosen['rec']['name'] == 'a'
+
+
+# --- a made import ----------------------------------------------------------------------------------------------------------------------
+
+def test_a_made_celadon_has_one_building_for_the_mansion_and_nothing_round_its_back_door():
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    if not assets:
+        try:
+            import pytest
+            pytest.skip('FIRERED_LETSGO_ASSETS is not set')
+        except ImportError:
+            return
+    folder = os.path.join(assets, 'letsgo')
+    fit = json.load(open(os.path.join(folder, 'scenery.json'), encoding='utf-8'))['celadon']['fit']
+    by_tile = {tuple(b['tile']): b for b in fit['buildings']}
+    for at in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0)):
+        b = by_tile[at]
+        assert b.get('shared') and b.get('host') == [30.0, 11.0] and (b['model'], b['door']) == (by_tile[(30.0, 11.0)]['model'], by_tile[(30.0, 11.0)]['door']), b
+    assert not [b for b in fit['standins'] if tuple(b['tile']) in ((29.0, 5.0), (30.0, 4.0), (31.0, 5.0))]
+    # the boxes the camera reads: none holds a cell of the path behind the mansion (x 27..41, rows 2 and 3)
+    boxes = json.load(open(os.path.join(folder, 'celadon_height.json'), encoding='utf-8'))['buildings']
+    held = [(x, z) for x in range(27, 42) for z in (2, 3) for x0, x1, z0, z1, _ in boxes if x0 <= x <= x1 and z0 <= z <= z1]
+    assert held == [], held
