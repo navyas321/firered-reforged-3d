@@ -30,9 +30,10 @@ const STUCK_FRAMES: u32 = 4000;
 const SLOW_FRAME_MS: f32 = 50.;
 
 /// What a frame cost the machine, read from Windows each frame (the check's own evidence for a slow frame, 0.18.2: a 50 ms frame that built nothing is
-/// named by these numbers, not guessed): this process's CPU time (user + kernel, every thread) and the whole PC's busy share, both since the last frame.
+/// named by these numbers, not guessed): this process's CPU time (user + kernel, every thread) and the whole PC's busy share, both since the last frame. The play
+/// test's watcher reads the same numbers for its slow frames (story_watch.rs).
 #[derive(Clone, Copy, Default)]
-struct Cost {
+pub(super) struct Cost {
     /// Hundreds of nanoseconds of this process's CPU, and of the PC's busy and total CPU (all cores), at the reading.
     process: u64,
     busy: u64,
@@ -40,7 +41,7 @@ struct Cost {
 }
 /// None when Windows could not give the numbers (the check then fails, named: a frame's cost is never made up).
 #[cfg(windows)]
-fn read_cost() -> Option<Cost> {
+pub(super) fn read_cost() -> Option<Cost> {
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetCurrentProcess() -> isize;
@@ -54,13 +55,13 @@ fn read_cost() -> Option<Cost> {
     ok.then(|| Cost { process: pk + pu, busy: (sk + su).saturating_sub(idle), total: sk + su })
 }
 #[cfg(not(windows))]
-fn read_cost() -> Option<Cost> {
+pub(super) fn read_cost() -> Option<Cost> {
     None
 }
 /// The frame's cost between two readings: (this process's CPU in ms, the share of the whole PC's CPU that was busy). Both move in Windows' clock
 /// ticks (about 15.6 ms): a frame's CPU is a whole number of ticks, 0 when the process ran less than one, and the busy share of one short frame can
 /// pass 100 (a tick counted in it that began before it). The share is None when Windows' system clock did not move between the readings.
-fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
+pub(super) fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
     let total = now.total - before.total;
     let busy = (total > 0).then(|| (now.busy - before.busy) as f32 / total as f32 * 100.);
     ((now.process - before.process) as f32 / 10_000., busy)

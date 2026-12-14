@@ -115,7 +115,7 @@ if ($leg -eq 'K02' -and $env:FR3D_TEST_K02 -ne 'good') {
         Set-Content -Encoding ascii (Join-Path $dir ('story-{0:D2}.png' -f ($n + 1))) 'not really a picture'
         Set-Content -Encoding ascii (Join-Path $dir ('story-state-{0:D2}.json' -f ($n + 1))) '{"state":{"map":"m1","position":[1,1]}}'
     }
-    if ($leg -eq 'K01') { Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"B1"}]' }
+    if ($leg -eq 'K01') { Set-Content -Encoding ascii (Join-Path $dir 'story-spikes.json') '[{"map":"m1","ms":900,"frame":12,"cell":[1,1],"beat":"B1","own_ms":640,"slowest":"letsgo_swap","slowest_ms":702,"cpu_ms":640,"busy_pct":31,"walker_ms":0,"machine":"own 900 MiB of a budget of 11200 MiB; game instances running 1"}]' }
 }
 $json = [ordered]@{ passed = $passed; picture_run = $false; leg = $false; beats = $beats; reached = $reached; stopped_at = $stopped; pictures = @(); frames = 500; error = $null; log = @('a line'); commit = $commit; started = $started }
 (ConvertTo-Json -InputObject $json -Depth 6) | Set-Content -Encoding ascii (Join-Path $dir 'story-smoke-result.json')
@@ -219,6 +219,8 @@ try {
     Check (@(Get-ShaderErrors $dirB).Count -eq 1) 'a .wgsl that does not compile is a shader fault'
     $spikeRec = @(Get-ChildItem (Join-Path $env:FR3D_PLAYTEST_DIR 'queue\open') -Filter 'BUG-*.json' | Where-Object { (Get-Content -Raw $_.FullName) -match '"signature":\s*"spike\|m1"' })
     Check ($spikeRec.Count -eq 1) 'story-spikes.json is read: one spike record for map m1'
+    $spikeText = if ($spikeRec.Count) { "$((Get-Content -Raw $spikeRec[0].FullName | ConvertFrom-Json).text)" } else { '' }
+    Check ($spikeText -match "the worst frame on m1 took 900 ms \(frame 12\); the game's own work in it 640 ms: its slowest timed system letsgo_swap 702 ms, the process's CPU 640 ms, the PC 31% busy; machine: .*game instances running 1") "a spike record carries the game's own work in the frame and the numbers it is judged by (T1): $spikeText"
     $t0 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     $k4 = @($t0.rows) | Where-Object { $_.id -eq 'K04' }
     Check ($k4.state -eq 'not-run' -and [int]$k4.runs -eq 0) 'a leg whose route row says written false is never played'

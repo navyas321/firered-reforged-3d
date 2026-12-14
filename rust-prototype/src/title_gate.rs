@@ -55,8 +55,10 @@ pub fn note(text: impl AsRef<str>) {
     lock(&LINES).push(line);
 }
 
-/// A guarded system ran for `ms` milliseconds: kept when it was in one of the first `TIMED_FRAMES` frames, for the start's log.
+/// A guarded system ran for `ms` milliseconds: kept when it was in one of the first `TIMED_FRAMES` frames, for the start's log, and given
+/// to the play test's watcher (the slowest system of a frame is the game's own work in it: story_watch.rs).
 pub fn system_time(name: &'static str, ms: f32) {
+    super::story_watch::note_system(name, ms);
     let frame = FRAME.load(std::sync::atomic::Ordering::Relaxed);
     if frame < TIMED_FRAMES {
         lock(&TIMED).push((frame + 1, name, ms));
