@@ -3369,9 +3369,11 @@ def make_rooms(run, rooms, log=print, announce=None):
             counted = (squeeze_pairs(e_c, q_c, room_kinds.groups, kind, joins_kind) if joins_kind else squeeze(e_c, q_c, want))[:2] if e_c else (1.0, 1.0)
             # RC-16: what stands on the floor touches it: a floor piece (not a wall piece, not stairs) whose lowest point
             # Let's Go raised (a floor cushion on its alcove step, the Pewter rock's lump from the upper heap) is lowered
-            # to the floor. A piece with a base is cut with it, so its lowest point is the base's.
+            # to the floor. A piece with a base is cut with it, so its lowest point is the base's. One whose lowest point lies
+            # below its model's floor (the Pokemon Mansion 3F's flower bed, 0.10 down; a sea rock at the water line, 7.2 down)
+            # sinks, and is raised to the floor the same way, as a way up is (below).
             lowest = e_c[1][0] if e_c else e[1][0]   # of the piece as cut (tidied), not of the part with its floating bits
-            lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and FLOAT_TOLERANCE < lowest < ON_WALL else 0.0
+            lowered = lowest if info["class"] in ("piece", "cushion", "cover") and not stairs and (FLOAT_TOLERANCE < lowest < ON_WALL or lowest < -FLOAT_TOLERANCE) else 0.0
             if stairs and e_c and not kind.endswith("down") and abs(lowest) > FLOAT_TOLERANCE:
                 # 0.17.2: a way up stands on the floor by its lowest step: a staircase cut from a house between two floors has its
                 # bottom step below the model's origin (the t009r02 flight: -2.13 to 1.12) and would show only the part above it.
@@ -3525,7 +3527,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             continue
         # 0.17.2: a cell that blocks the player is never drawn as open floor. Where a piece's own geometry leaves a blocking cell of
         # its cells open (a counter shorter than its group, a sparse desk), the game stands the room's own piece of that kind over that cell (a counter's run lengthened with its own mesh); a way up that still leaves one is a fault, said here.
-        bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest)
+        # (A piece the game leaves out, RC-19 `unbound`, covers none of its cells: they are covered with blocks, as its own log says.)
+        bare = room_cover.bare_cells(fr, laid, entry, table["kinds"], dest, frozen(name))
         bare = {c: v for c, v in bare.items() if v[0] not in room_cover.NOT_FILLED}
         # A counter with cells to cover, or drawn round a corner, gets its straight bar (counter_bars).
         counter_bars(name, laid, entry, {k for c, (k, share) in bare.items()}, dest, frozen(name))

@@ -22,6 +22,10 @@ KNOWN = {}
 # height and stands whole, so it keeps the nearest one (the import says so in the room's `why`).
 WAYS_KNOWN = {"SSAnne_CaptainsOffice": "no stairs part reaches 2.5 m and stands whole; the 1.2 m flight is kept (a short cabin ladder-stair)"}
 
+# The rooms whose telephone the import leaves out (RC-19: no Let's Go phone it may take fits FireRed's two cells within the bound): their
+# telephone cells show blocks until a corrections row (FA-9) names a phone, as the Rocket Hideout's do. Named, never skipped silently.
+PHONES_LEFT_OUT = ["SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_5F", "SilphCo_6F", "SilphCo_7F", "SilphCo_8F", "SilphCo_10F", "SilphCo_11F"]
+
 
 def load(name):
     with open(os.path.join(PROTO, name), encoding="utf-8") as f:
@@ -42,11 +46,13 @@ class NoInvisibleWalls(unittest.TestCase):
         plans = load("room-plans.json")["rooms"]
         kinds = load("room-kinds.json")["kinds"]
         world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        # A released room keeps a piece scaled below the bound (models.rs); any other room leaves it out, and its cells must be covered.
+        released = {r["map"] for r in load("rooms.json")["rooms"] if r.get("released")}
         checked = 0
         for name, entry in sorted(rooms.items()):
             if "pieces" not in entry or name not in plans or name not in world:
                 continue
-            bare = room_cover.bare_cells(world[name], plans[name], entry, kinds, folder)
+            bare = room_cover.bare_cells(world[name], plans[name], entry, kinds, folder, name in released)
             filled = {tuple(f["at"]) for f in entry.get("fill", [])}
             left = sorted(c for c in bare if c not in filled and (name, c) not in KNOWN and bare[c][0] not in room_cover.NOT_FILLED)
             for c in sorted(c for c in bare if bare[c][0] in room_cover.NOT_FILLED):
@@ -60,6 +66,26 @@ class NoInvisibleWalls(unittest.TestCase):
                 self.assertNotIn("color", f, f"{name}: a fill carries a flat colour")
             checked += 1
         self.assertGreater(checked, 50)
+
+    def test_every_built_rooms_telephone_is_a_piece_of_its_own(self):
+        """Let's Go names its phone an "extension" (bm_extension01 in the Celadon Condominiums, bm_extension01_grp on each Silph Co. floor):
+        a word of the telephone kind. Over the import, every built room whose plan has a telephone has a piece of the kind, never none (the
+        game stood flat blocks on the cells of a kind with no piece): 17 rooms. FireRed's telephone is two cells (a phone on its table); a
+        phone found with a table under it that fits is drawn. Where none fits its cells within the bound (RC-19) the piece is left out
+        (`unbound`) and its cells show blocks, as every unbound piece's do, until a corrections row (FA-9) names one: a Silph Co. floor's own
+        phones stand on desks the importer does not take as their base, and RC-3 offers no other Silph Co. floor's (one Let's Go folder).
+        The Rocket Hideout's four floors and the Celadon Department Store 1F take a phone alone by corrections row (the store's two by two
+        telephone: a phone on a table would stand against the wall and leave its south row open)."""
+        folder = import_folder()
+        rooms = json.load(open(os.path.join(folder, "rooms.json"), encoding="utf-8"))["rooms"]
+        plans = load("room-plans.json")["rooms"]
+        self.assertIn("extension", load("room-kinds.json")["kinds"]["telephone"]["letsgo"])
+        phones = sorted(n for n, e in rooms.items() if "pieces" in e and any(p["kind"] == "telephone" for p in plans.get(n, [])))
+        self.assertEqual([n for n in phones if not rooms[n]["pieces"].get("telephone", {}).get("path")], [])
+        self.assertEqual(len(phones), 17, phones)
+        left_out = sorted(n for n in phones if "unbound" in rooms[n]["pieces"]["telephone"])
+        self.assertEqual(left_out, sorted(PHONES_LEFT_OUT), "a room's telephone left out (RC-19) is named in PHONES_LEFT_OUT")
+        print("telephones drawn:", [n for n in phones if n not in left_out], "left out (RC-19, FA-9 rows wanted):", left_out)
 
     def test_every_way_up_reaches_its_height_and_is_whole(self):
         folder = import_folder()
@@ -114,6 +140,34 @@ class NoInvisibleWalls(unittest.TestCase):
         self.assertTrue(all(k == "counter" for k, _ in bare.values()))
         # the cells it falls short of are those at the group's ends, away from the centre rows
         self.assertIn((15, 2), bare)
+
+    def test_a_piece_the_game_leaves_out_covers_none_of_its_cells(self):
+        """RC-19: a piece scaled below the bound (`unbound`) is left out of a room that is not released (models.rs): it stands on none of
+        its cells, so every blocking cell of it is bare and the import covers each (they show blocks, as the import's log says), where its
+        footprint used to count as drawn (the Celadon Gym's trees, Silph Co. 1F's counter: open floor that blocks). A released room keeps it."""
+        plans = load("room-plans.json")["rooms"]
+        world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
+        kinds = load("room-kinds.json")["kinds"]
+        name = "PewterCity_Museum_1F"
+        box = lambda x0, x1, z0, z1, h: [((x0, 0.0, z0), (x1, 0.0, z0), (x1, h, z1)), ((x0, 0.0, z0), (x1, h, z1), (x0, h, z1))]
+        tris = box(-0.5, 0.5, -2.5, 2.5, 0.7)
+        real = room_cover.read_glb
+        room_cover.read_glb = lambda path: tris
+        try:
+            entry = {"pieces": {"counter": {"path": "x/counter.glb", "size": [2.8, 0.7, 5.0], "whole": True, "squeeze": [1.0, 1.0]}}}
+            only = [p for p in plans[name] if p["kind"] == "counter"]
+            drawn = room_cover.bare_cells(world[name], only, entry, kinds, "x")
+            entry["pieces"]["counter"]["unbound"] = 0.3
+            left = room_cover.bare_cells(world[name], only, entry, kinds, "x")
+            kept = room_cover.bare_cells(world[name], only, entry, kinds, "x", released=True)
+        finally:
+            room_cover.read_glb = real
+        blocked = room_cover.blocked_cells(world[name])
+        cells = {tuple(c) for p in only for c in p["cells"] if tuple(c) in blocked}
+        self.assertLess(len(drawn), len(cells))
+        self.assertEqual(set(left), cells)
+        self.assertTrue(all(v == ("counter", 0.0) for v in left.values()))
+        self.assertEqual(kept, drawn)
 
 
 if __name__ == "__main__":
