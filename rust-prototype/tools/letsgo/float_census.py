@@ -12,6 +12,12 @@ every piece with that ground (one offset), so a foot stands where Let's Go stood
 the scene draws at its place (the height grid where the scene draws none). The map's ramp is not applied to either side: the game turns the
 scene and tilts the grid by the same ramp about the same centre (models.rs scene_transform, Heights::tilt).
 
+A card grove (a mesh node of tree cards with no trunk: nothing in the file says which cards are one tree, so each card is not a tree) is ONE standing
+piece per node, its foot the node's lowest vertex, on every map: the importer keeps each card's height over the ground (scenery_kinds.standing_seats),
+so the grove is judged as authored, as a whole, by the ground the scene draws (above_ground; the height grid where it draws none). The report names
+every such node as "card grove, judged as one piece" and gives the gap of one whose lowest vertex Let's Go authored above the scene's ground: that is not a
+seat fault and is not counted as off the ground.
+
 usage: python float_census.py <assets dir>     (the folder that holds letsgo/scenery.json)
 Prints one line per piece off the ground: map, cell, kind, node, gap (tiles). Exit 1 when any piece is off the ground. `on_the_grid`,
 `above_ground` and `inside` take plain pieces and run anywhere (test_float_census.py).
@@ -78,24 +84,38 @@ class SceneGround:
         return out or [self.grid(x, z)]
 
 
+def grove(got, places, name, m):
+    """The card grove of a mesh node's pieces `got` as one piece (kind, name, foot, world matrix), its cards counted in `name`: its foot is the lowest
+    vertex of all its cards (of the lowest the one of least x, then z); None when the node has no card (a tree piece of a mesh with no trunk)."""
+    verts = {v for p in got if p['card'] for v in p['verts']}
+    if not verts:
+        return None
+    foot = min(verts, key=lambda v: (places[v][1], places[v][0], places[v][2]))
+    return ('tree', f'{name} [card grove, {sum(p["card"] for p in got)} cards]', places[foot], m)
+
+
 def read_scene(path):
-    """([(kind, node, foot, world matrix)] of the scene's standing pieces that stand on a foot (a crown hangs from its trunk), [ground
-    triangles]) in the file's world (tiles)."""
+    """([(kind, node, foot, world matrix)] of the scene's standing pieces that stand on a foot (a crown hangs from its trunk; a card of a card
+    grove is not one), [ground triangles], [the card groves, one piece per node (`grove`)]) in the file's world (tiles)."""
     import world_fit
     g = standing_glb.Glb(path)
-    pieces = []
+    pieces, groves = [], []
     for nodes, names, m in g.mesh_nodes():
         got, places, _ = g.pieces(nodes[-1], m)
-        pieces += [(p['kind'], names.rsplit('/', 1)[-1] + '#' + str(nodes[-1]), places[p['foot']], m) for p in got if p['foot'] is not None]
+        name = names.rsplit('/', 1)[-1] + '#' + str(nodes[-1])
+        pieces += [(p['kind'], name, places[p['foot']], m) for p in got if p['foot'] is not None and not p['card']]
+        one = grove(got, places, name, m)
+        if one is not None:
+            groves.append(one)
     ground = [tri for _, mat, tri in world_fit.glb_triangles(path, materials=True)
               if scenery_kinds.standing_piece(mat) is None and scenery_kinds.is_ground(mat)]
-    return pieces, ground
+    return pieces, ground, groves
 
 
 def main(assets, listing=True):
     import terrain
     manifest = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
-    total, bad = 0, 0
+    total, bad, grove_nodes, authored = 0, 0, 0, 0
     for mid in sorted(manifest):
         hp = os.path.join(assets, 'letsgo', mid + '_height.json')
         if not os.path.exists(hp):
@@ -104,19 +124,27 @@ def main(assets, listing=True):
         grid = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
         firered = manifest[mid].get('ground') == 'firered'
         for e in manifest[mid].get('scenes', []):
-            pieces, gv = read_scene(os.path.join(assets, e['path']))
-            pieces = inside(pieces, hj['width'], hj['height'])
-            if not pieces:
+            pieces, gv, groves = read_scene(os.path.join(assets, e['path']))
+            pieces, groves = inside(pieces, hj['width'], hj['height']), inside(groves, hj['width'], hj['height'])
+            if not pieces and not groves:
                 continue
-            total += len(pieces)
+            total += len(pieces) + len(groves)
             exact = firered or e.get('fills')
             off = on_the_grid(pieces, grid) if exact else above_ground(pieces, SceneGround(gv, grid).at)
+            hover = {g[1]: g[3] for g in above_ground(groves, SceneGround(gv, grid).at)}
+            for kind, name, (x, y, z), m in groves:
+                grove_nodes += 1
+                authored += name in hover
+                if listing:
+                    print(f'{mid} cell ({round(x)}, {round(z)}) card grove, judged as one piece'
+                          + (f", authored above the scene's ground by {hover[name]:.6f} tile(s)" if name in hover else '')
+                          + f': node {name} (scene {os.path.basename(e["path"])})')
             for kind, name, (x, y, z), gap in off:
                 bad += 1
                 if listing:
                     print(f'{mid} cell ({round(x)}, {round(z)}) {kind} node {name}: {gap:+.6f} tile(s) {"off the grid" if exact else "over the"}'
                           f' ground (scene {os.path.basename(e["path"])})')
-    print(f'float census: {total} tree/hedge/boulder pieces, {bad} off the ground')
+    print(f'float census: {total} tree/hedge/boulder pieces ({grove_nodes} of them card groves, each judged as one piece; {authored} authored above the scene\'s ground, not counted below), {bad} off the ground')
     return 1 if bad else 0
 
 

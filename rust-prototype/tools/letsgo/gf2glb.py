@@ -881,7 +881,7 @@ def band_positions(pos, polys, material_names, band, band_ground):
 
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
-            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, band=None, band_ground=None):
+            skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, band=None, band_ground=None):
     """moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -910,7 +910,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (Route 24: Nugget Bridge is drawn by two models of one Let's Go frame, each registered at a root of its own; the second model's bridge pieces
     are moved onto the first model's root so that the two halves are one bridge, C37).
     stand(x, z): with `lift`, the height (model units) of the ground the game draws under (x, z): each tree, hedge and boulder is set down
-    on it by its foot, whatever `lift` and `thing_lift` say for it (C39, `standing_seats`).
+    on it by its foot, whatever `lift` and `thing_lift` say for it (C39, `standing_seats`). A card of a tree mesh with no trunk is not set down
+    by its foot: `authored(x, z)`, the height (model units) of the model's own ground there (None where it draws none), is what it keeps its height
+    over, so the cards of a grove land and stay as the model has them (a mesh of such cards with no `authored` or no ground stops with CardNoGround).
     building: True for the scene of one building (a house, a Center, a gym): its materials carry `building` and the cutaway rule is the building's (cutaway.rs).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier)."""
@@ -1012,7 +1014,12 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                     bent = set(range(len(comps))) - solid
             exact = {}
             if stand is not None:
-                seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand)
+                try:
+                    seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand, authored)
+                except scenery_kinds.CardNoGround as e:
+                    tx_, tz_, sc_ = root if root else (0.0, 0.0, 1.0)
+                    raise scenery_kinds.CardNoGround(e.x, e.z, e.why, f'; node {os.path.basename(mdl_path)} mesh {grp["mesh"]} (group {gi}), '
+                                                     f'cell ({round(e.x * sc_ + tx_)}, {round(e.z * sc_ + tz_)})') from None
                 dy.update(seats)
                 scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
             if bridge is not None and bridge_dy is not None:

@@ -872,6 +872,17 @@ def stairs_slope(fm, grid, res, log=print):
 DECK_UP = 0.7    # CE-3: a deck's walking surface is made of the triangles that face up (normal y of at least this)
 
 
+def authored_ground(res, grid, holes, x, z):
+    """The height (tiles) of the model's own ground at (x, z) (tiles), as `terrain.sample` reads it, or None where the model draws no ground there:
+    the sample nearest the point is one of `holes` (terrain.heightmap: the samples no ground triangle covers, whose heights are copies). The point
+    beyond the map's edge is read at the edge sample, as the game's own height read clamps it."""
+    gx = min(max((x + 0.5) * res - 0.5, 0), len(grid[0]) - 1)
+    gz = min(max((z + 0.5) * res - 0.5, 0), len(grid) - 1)
+    if holes[int(math.floor(gz + 0.5))][int(math.floor(gx + 0.5))]:
+        return None
+    return terrain.sample(res, grid, x, z)
+
+
 def deck_surface(parts, fm, res, skip=None):
     """CE-3: the walking surface of a bridge: for each sample of the grid (j, i) over a cell one walks on, the height of the highest
     up-facing triangle of a bridge's deck (a part of kind 'bridge', a material of `bridge_deck`) that covers it. {(j, i): height}.
@@ -2765,6 +2776,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # there, not the model's ground moved by the change under the piece's middle (a Route 1 tree whose own ground the model's height map
         # does not hold stood 0.5 to 2.8 tiles over FireRed's; tools/letsgo/float_census.py checks every foot).
         stand_at = (lambda x, z, tx=tx, tz=tz: terrain.sample(res, stand_grid, x * s + tx, z * s + tz) / s) if firered else None
+        # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
+        # it, None where the model draws none (a named stop, CardNoGround).
+        authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
+            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered else None
         # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
         thing_lift = None
         if terrace is not None and bent:
@@ -2864,7 +2879,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
-                              thing_lift=thing_lift, stand=stand_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
+                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),

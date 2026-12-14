@@ -315,7 +315,8 @@ def standing_pieces(tris, place, owner=None):
     vertex key: a vertex key of its trunk}, decided from the file's own places): `follows` is that trunk's piece index, and the crown has no
     foot. With no trunk in the mesh (a small tree drawn by its crown shader alone) any piece without a foot part stands on its own lowest
     vertex. A crown vertex `owner` does not name, or a trunk not among the pieces, stops with TreeCrownOwner.
-    Returns [dict(kind, foot, verts, follows)] in the order the triangles first meet each piece."""
+    Returns [dict(kind, foot, verts, follows, card)] in the order the triangles first meet each piece; `card` is True for a tree piece of a mesh
+    with no trunk (a grove of cards: nothing says which cards are one tree)."""
     parent = {}
 
     def find(a):
@@ -345,7 +346,7 @@ def standing_pieces(tris, place, owner=None):
 
     def lowest(keys):
         return min(keys, key=lambda k: (place(k)[1], place(k)[0], place(k)[2], k))
-    out = [dict(kind=g['kind'], foot=lowest(g['feet']) if g['feet'] else None, verts=g['verts'], follows=None) for g in groups.values()]
+    out = [dict(kind=g['kind'], foot=lowest(g['feet']) if g['feet'] else None, verts=g['verts'], follows=None, card=False) for g in groups.values()]
     trunk_at = {}
     for i, p in enumerate(out):
         if p['kind'] == 'tree' and p['foot'] is not None:
@@ -369,11 +370,21 @@ def standing_pieces(tris, place, owner=None):
             p['follows'] = got.pop()
         else:
             p['foot'] = lowest(p['verts'])
+            p['card'] = p['kind'] == 'tree'      # a tree of a mesh with no trunk: one card (or a few joined) of a grove, standing_seats keeps its height over the ground
     return out
 
 
 class TreeCrownOwner(Exception):
     """A crown that standing_pieces cannot hang from its trunk: no owner, or an owner trunk that is not drawn."""
+
+
+class CardNoGround(Exception):
+    """A card of a trunkless tree mesh with no authored ground under its lowest vertex (the scene draws none there, or the caller gave none):
+    standing_seats cannot keep its height over the ground. `x`, `z`: its lowest vertex (model units)."""
+
+    def __init__(self, x, z, why, where=''):
+        super().__init__(f'CardNoGround: a card of a mesh with no trunk has {why} under its lowest vertex at model place ({x:.3f}, {z:.3f}){where}')
+        self.x, self.z, self.why = x, z, why
 
 
 class StandingClash(Exception):
@@ -396,12 +407,15 @@ def piece_feet(pieces):
     return out
 
 
-def standing_seats(pieces, pos, comps, stand):
+def standing_seats(pieces, pos, comps, stand, authored=None):
     """C39: where the standing pieces of one mesh (scenery_kinds.standing_pieces over its drawn triangles, `pos` their places) are set down:
     each piece's foot goes onto the ground the game draws, stand(x, z) in model units, and the parts its triangles are in move with it (a
     crown by its trunk's foot). Returns ({part index: dy}, {vertex: y}, {parts two pieces moved differently}): the vertices of a piece at its
     foot's height are given stand's own value, so the scene keeps the foot on the ground to the last bit; every other vertex moves by its
-    part's dy."""
+    part's dy. A card (a tree piece of a mesh with no trunk, `card`) is not set down by its foot: it keeps its authored height over the scene's own
+    ground, so its part moves by stand(x, z) less `authored(x, z)`, the height (model units) of the ground the model itself has under the card's
+    lowest vertex (None where it draws none: stops with CardNoGround, and so does a call that gives no `authored`); the bottom cards of a grove land
+    on the ground the game draws and the cards above them keep their place over them."""
     owner = {}
     for ci, comp in enumerate(comps):
         for v in comp:
@@ -411,14 +425,20 @@ def standing_seats(pieces, pos, comps, stand):
         if p['foot'] is not None:
             x, y, z = pos[p['foot']]
             g = stand(x, z)
-            seat[i] = (g - y, y, g)
+            if p['card']:
+                a = None if authored is None else authored(x, z)
+                if a is None:
+                    raise CardNoGround(x, z, 'no authored ground' if authored is not None else 'no authored ground given')
+                seat[i] = (g - a, None, None)
+            else:
+                seat[i] = (g - y, y, g)
     dy, exact, clash = {}, {}, set()
     for i, p in enumerate(pieces):
         d = seat[i if p['foot'] is not None else p['follows']][0]
         for v in p['verts']:
             if dy.setdefault(owner[v], d) != d:
                 clash.add(owner[v])
-        if p['foot'] is not None:
+        if p['foot'] is not None and not p['card']:
             _, y, g = seat[i]
             for v in p['verts']:
                 if pos[v][1] == y:

@@ -1,0 +1,158 @@
+"""Card groves: a tree mesh with no trunk (nothing says which cards are one tree). The importer keeps each card's authored height over the model's
+own ground on FireRed's ground (scenery_kinds.standing_seats), and the census judges the grove of a mesh node as ONE piece (float_census.grove).
+The real-model checks need your own Let's Go files (FIRERED_LETSGO_ROMFS: route2's models) and, for the census, the folder of a made import
+(FIRERED_CENSUS_ASSETS: the folder that holds letsgo/scenery.json, with celadon and route13 in it); they are skipped without them.
+"""
+import json
+import os
+import sys
+import tempfile
+
+import numpy as np
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import float_census  # noqa: E402
+import gf2glb  # noqa: E402
+import scenery_kinds  # noqa: E402
+import standing_glb  # noqa: E402
+
+CARD, CARD_SHADER = 'tree007', 'FieldTreeShader05'
+TRUNK, TRUNK_SHADER = 'area02_tree2_tree_miki', 'FieldObjectShader'
+ROMFS = os.environ.get('FIRERED_LETSGO_ROMFS')
+ASSETS = os.environ.get('FIRERED_CENSUS_ASSETS')
+needs_romfs = pytest.mark.skipif(not ROMFS or not os.path.isdir(ROMFS or ''), reason="FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+needs_assets = pytest.mark.skipif(not ASSETS or not os.path.isdir(ASSETS or ''), reason='FIRERED_CENSUS_ASSETS is not set: needs a made import')
+
+
+def f32(v):
+    return float(np.float32(v))
+
+
+def card(x, y, h=0.5):
+    """One card standing at x, its corners at heights y and y + h."""
+    return [(x, y, 0.0), (x + 0.4, y, 0.0), (x, y + h, 0.0), (x + 0.4, y + h, 0.0)]
+
+
+def grove():
+    """Three cards of one grove (the lowest at x 0, a higher one over it at x 0.125, one far off at x 9) as vertex places and triangles."""
+    pos = card(0.0, 0.5) + card(0.125, 0.875) + card(9.0, 0.7)
+    tris = [(CARD, CARD_SHADER, (4 * c, 4 * c + 1, 4 * c + 2)) for c in range(3)] + [(CARD, CARD_SHADER, (4 * c + 1, 4 * c + 3, 4 * c + 2)) for c in range(3)]
+    return pos, tris
+
+
+def test_the_pieces_of_a_mesh_with_no_trunk_are_cards_and_those_of_a_mesh_with_a_trunk_are_not():
+    pos, tris = grove()
+    got = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})
+    assert [p['card'] for p in got] == [True, True, True]
+    trunk = [(TRUNK, TRUNK_SHADER, (12, 13, 14))]
+    pos2 = pos + [(2.0, 0.3, 3.0), (2.2, 0.3, 3.0), (2.0, 2.0, 3.0)]
+    owner = {v: 12 for t in tris for v in t[2]}
+    kept = scenery_kinds.standing_pieces(tris + trunk, lambda v: pos2[v], owner)
+    assert [p['card'] for p in kept] == [False, False, False, False]
+
+
+def seats(authored, stand=lambda x, z: 10.0 + x):
+    pos, tris = grove()
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})
+    comps = gf2glb.components(len(pos), [t[2] for t in tris])
+    return pos, comps, scenery_kinds.standing_seats(pieces, pos, comps, stand, authored)
+
+
+def test_a_card_keeps_its_authored_height_over_the_ground_and_no_card_is_set_on_its_foot():
+    ground = {0.0: 0.5, 0.125: 0.5, 9.0: 0.25}
+    pos, comps, (dy, exact, clash) = seats(lambda x, z: ground[x])
+    part = {v: ci for ci, comp in enumerate(comps) for v in comp}
+    # stand(x) = 10 + x: the card at x 0 moves by 10 - 0.5, the one over it (foot y 0.875) by 10.125 - 0.5, the far one by 19 - 0.25.
+    assert dy[part[0]] == 10.0 - 0.5 and dy[part[4]] == 10.125 - 0.5 and dy[part[8]] == 19.0 - 0.25
+    assert pos[4][1] + dy[part[4]] - 10.125 == pos[4][1] - 0.5, 'the card over the first keeps its height over the ground'
+    assert exact == {} and not clash, 'no vertex of a card is set to the ground'
+
+
+def test_a_card_with_no_authored_ground_under_it_stops_by_name():
+    with pytest.raises(scenery_kinds.CardNoGround, match=r'CardNoGround: a card of a mesh with no trunk has no authored ground under its lowest vertex at model place \(0\.000, 0\.000\)'):
+        seats(lambda x, z: None)
+    with pytest.raises(scenery_kinds.CardNoGround, match='no authored ground given'):
+        seats(None)
+
+
+def test_the_census_judges_the_grove_of_a_node_as_one_piece_on_its_lowest_vertex():
+    pos, tris = grove()
+    got = scenery_kinds.standing_pieces(tris, lambda v: pos[v], {})
+    m = (None, 1.0, None, 0.0)
+    one = float_census.grove(got, dict(enumerate(pos)), 'node#7', m)
+    assert one == ('tree', 'node#7 [card grove, 3 cards]', (0.0, 0.5, 0.0), m)
+    assert float_census.grove([p for p in got if not p['card']], dict(enumerate(pos)), 'node#7', m) is None
+
+
+def test_the_model_ground_under_a_point_is_none_where_the_nearest_sample_is_a_hole():
+    import import_letsgo_field as imp
+    grid = [[1.0, 1.0, 2.0, 2.0], [1.0, 1.0, 2.0, 2.0]]
+    holes = [[False, False, True, False], [False, False, False, False]]
+    res = 4      # sample i is the tile span [(i - 0.5) / 4 - 0.5, (i + 0.5) / 4 - 0.5)
+    assert imp.authored_ground(res, grid, holes, -0.4, -0.4) == 1.0
+    assert imp.authored_ground(res, grid, holes, 0.1, -0.4) is None, 'sample 2 of row 0 is a hole'
+    assert imp.authored_ground(res, grid, holes, 5.0, -0.4) == 2.0, 'past the edge: read at the edge sample, as the game clamps it'
+
+
+# --- On the real models (your own Let's Go files) ---
+
+def route2(area, name):
+    import import_letsgo_field as imp
+    work = tempfile.mkdtemp()
+    rows = [r for r in imp.plan()['route2'] if r['model'] == name]
+    r = rows[0]
+    root = (r['root'][0], r['root'][1], imp.SCALE)
+    rec = imp.Models(ROMFS, work).get(area, name, root)
+    fm = imp.world()['route2']
+    res, grid, holes = imp.terrain.heightmap(rec['m'], root, len(fm['tiles'][0]), len(fm['tiles']), holes=True)
+    return imp, rec, root, work, res, grid, holes
+
+
+@needs_romfs
+@pytest.mark.parametrize('area,name', [('area02', 'road002_1_00'), ('area03', 'road002_2_00')])
+def test_the_real_route2_cards_keep_their_authored_height_over_the_ground_exactly(area, name):
+    imp, rec, root, work, res, grid, holes = route2(area, name)
+    tx, tz, s = root
+
+    def authored(x, z):
+        a = imp.authored_ground(res, grid, holes, x * s + tx, z * s + tz)
+        return None if a is None else a / s
+    # A ground of FireRed's that is not the model's (rising along z from 0.25 tile), so every card has to move.
+    stand = lambda x, z: 25.0 + 0.01 * z
+    before, after = os.path.join(work, 'before.glb'), os.path.join(work, 'after.glb')
+    gf2glb.convert(rec['tmp'], rec['texdir'], before, root=root, lift=lambda x, z: 0.0)
+    gf2glb.convert(rec['tmp'], rec['texdir'], after, root=root, lift=lambda x, z: 0.0, stand=stand, authored=authored)
+    a, b = standing_glb.Glb(before), standing_glb.Glb(after)
+    seen = 0
+    for nodes, _, m in a.mesh_nodes():
+        got, _, _ = a.pieces(nodes[-1], m)
+        if not any(p['card'] for p in got):
+            continue
+        for p in (p for p in got if p['card']):
+            ai, vi = p['foot']
+            x, y0, z = a.read(ai)[vi][0], a.read(ai)[vi][1], a.read(ai)[vi][2]
+            dy = stand(f32(x), f32(z)) - authored(f32(x), f32(z))
+            for (aj, vj) in p['verts']:
+                assert b.read(aj)[vj][1] == f32(a.read(aj)[vj][1] + dy), 'every vertex of a card moves by stand less the authored ground at its lowest vertex'
+            seen += 1
+    assert seen > 0, 'the model has trunkless card meshes (road002_1_00 meshes 57 and 58, road002_2_00 meshes 32 and 33)'
+
+
+# --- The census of made files ---
+
+@needs_assets
+def test_the_route13_groves_float_by_the_gaps_lets_go_authored_them_and_celadons_does_not():
+    import terrain
+    got = {}
+    for mid, scene in (('celadon', 'celadon_12.glb'), ('route13', 'route13_0.glb')):
+        hj = json.load(open(os.path.join(ASSETS, 'letsgo', mid + '_height.json'), encoding='utf-8'))
+        grid = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
+        _, ground, groves = float_census.read_scene(os.path.join(ASSETS, 'letsgo', scene))
+        got[mid] = {g[1]: gap for g in float_census.above_ground(float_census.inside(groves, hj['width'], hj['height']), float_census.SceneGround(ground, grid).at)
+                    for gap in [g[3]]}
+        got[mid + '/groves'] = [g[1] for g in groves]
+    assert [n for n in got['celadon/groves'] if '#132 ' in n] == [n for n in got['celadon/groves'] if n.endswith('#132 [card grove, 1169 cards]')]
+    assert not any('#132 ' in n for n in got['celadon']), 'celadon_12 node 132: 0 floating'
+    assert {n.split(' ')[0][-3:]: gap for n, gap in got['route13'].items()} == {'#45': 0.021247808283034797, '#46': 0.031689416198730225}
+    assert len(got['route13/groves']) == 2
