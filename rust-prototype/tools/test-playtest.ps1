@@ -1,5 +1,5 @@
 # Proves tools/playtest.ps1 (the play test runner and its queue) through its real path, with a stand-in program for the
-# game, so it needs no game, GPU or ROM (CI runs it). The runner's own rounds are played in a temporary folder:
+# game, so it needs no game, GPU or ROM (no CI job runs it since D-1069). The runner's own rounds are played in a temporary folder:
 #   round 1  K01 in one place, a game stopped on purpose (a timeout) in the other: K01 is reached, the queue holds one
 #            game-died record
 #   round 2  the same again: K01 stays reached, the game-died record is the SAME file with count 2 (the design's proof of piece 3)
@@ -420,6 +420,43 @@ try {
     $h3 = Run-Playtest @('-Release', '-Leg', 'K03')
     $tH2 = Get-Content -Raw (Join-Path $env:FR3D_PLAYTEST_DIR 'table.json') | ConvertFrom-Json
     Check ((@($tH2.rows) | Where-Object { $_.id -eq 'K03' }).state -eq 'not-run') '-Release -Leg frees a held row'
+    # D-1033, a leg proven once stays proven: K02 is reached on the build `$routeCommit`; the route's proofs for it then change in a later commit, and -Init must NOT set it back.
+    # It keeps state, commit and runs, and a separate field `proof_older_than` names the change; -Publish carries the field; a run's route that cannot be read leaves it reached too.
+    $tp0 = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $routeFile = Join-Path $wt 'rust-prototype\playtest-route.json'
+    $routeText = [IO.File]::ReadAllText($routeFile)
+    $tt0 = Get-Content -Raw $tp0 | ConvertFrom-Json
+    $k2z = @($tt0.rows) | Where-Object { $_.id -eq 'K02' }
+    foreach ($kv in @(@('state', 'reached'), @('commit', $routeCommit), @('runs', 2))) {
+        if ($k2z.PSObject.Properties[$kv[0]]) { $k2z.($kv[0]) = $kv[1] } else { $k2z | Add-Member -NotePropertyName $kv[0] -NotePropertyValue $kv[1] }
+    }
+    [IO.File]::WriteAllText($tp0, ($tt0 | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($routeFile, $routeText.Replace('"proofs": ["FLAG_TWO"]', '"proofs": ["FLAG_TWO", "FLAG_TWO_MORE"]'))
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'K02 asks one more proof'
+    $changeCommit = (& git -C $wt rev-parse HEAD).Trim()
+    [void](Run-Playtest @('-Init'))
+    $k2z1 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z1.state -eq 'reached' -and "$($k2z1.commit)" -eq $routeCommit -and [int]$k2z1.runs -eq 2) "D-1033: -Init keeps K02 reached with its commit and runs when the route's proofs for it changed ($($k2z1.state) $($k2z1.commit) runs $($k2z1.runs))"
+    Check ("$($k2z1.proof_older_than)" -eq $changeCommit -and "$($k2z1.note)" -notmatch 'stale') "D-1033: the separate field proof_older_than names the change commit, the note is not rewritten ($($k2z1.proof_older_than))"
+    $pubF = Join-Path $top 'published-d1033.json'
+    [void](Run-Playtest @('-Publish', '-Out', $pubF))
+    $pubK2 = @((Get-Content -Raw $pubF | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($pubK2.state -eq 'reached' -and "$($pubK2.commit)" -eq $routeCommit -and "$($pubK2.proof_older_than)" -eq $changeCommit -and (@($pubK2.proofs) -join ',') -eq 'FLAG_TWO') "D-1033: -Publish keeps K02 reached on its commit with the proofs it was run on, and names proof_older_than"
+    # the route put back as it was: the proofs match again, and the field goes
+    [IO.File]::WriteAllText($routeFile, $routeText)
+    & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/playtest-route.json
+    & git -c user.name=t -c user.email=t@example.com -C $wt commit -q -m 'the route again'
+    [void](Run-Playtest @('-Init'))
+    $k2z2 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z2.state -eq 'reached' -and -not "$($k2z2.proof_older_than)") "D-1033: with the proofs equal again the field is cleared and K02 is still reached"
+    # a commit whose route cannot be read: still reached, and proof_unchecked says why
+    $tt1 = Get-Content -Raw $tp0 | ConvertFrom-Json
+    ($tt1.rows | Where-Object { $_.id -eq 'K02' }).commit = ('ab' * 20)
+    [IO.File]::WriteAllText($tp0, ($tt1 | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding $false))
+    [void](Run-Playtest @('-Init'))
+    $k2z3 = @((Get-Content -Raw $tp0 | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'K02' }
+    Check ($k2z3.state -eq 'reached' -and [int]$k2z3.runs -eq 2 -and "$($k2z3.proof_unchecked)" -match 'cannot be read') "D-1033: a run whose route cannot be read leaves K02 reached and says so in proof_unchecked ($($k2z3.proof_unchecked))"
     # -Rerun -Leg sets a reached leg back to not-run, keeps its start, clears its beats, and says so in the note and the log.
     # The row carries what a played leg leaves (a resume point, a bug, an outside count); -Rerun must clear each of them.
     $tp = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'

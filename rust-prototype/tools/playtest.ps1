@@ -326,26 +326,29 @@ function Invoke-Init {
             Set-Prop $row 'start_leg' "$($r.start)"; Set-Prop $row 'after' "$($r.after)"; Set-Prop $row 'end' "$($r.end)"
         }
         $t.rows = $rows
-        # A reached leg whose proofs in the route have changed since its run is not reached any more (tests/readme_facts.rs counts it
-        # stale): it goes back to not-run, keeping its start state, so the next -Round plays it again against the proofs as they are now.
+        # D-1033: a leg proven once stays proven. A reached leg keeps "reached", its commit and its run (the exe it was reached on). Where the route's proofs for it
+        # have changed since its run, a SEPARATE field `proof_older_than` names the change (the newest commit of the route file in this tree); where its run's route
+        # cannot be read, `proof_unchecked` says why. Neither changes the result: only -Rerun -Leg sets a reached leg back.
         foreach ($r in @($t.rows | Where-Object { $_.kind -eq 'leg' -and $_.state -eq 'reached' -and "$($_.commit)" -match '^[0-9a-f]{40}$' })) {
             $now = @($route | Where-Object { "$($_.id)" -eq "$($r.id)" })
             if ($now.Count -ne 1) { throw "init: leg $($r.id) is reached in the table but the route holds it $($now.Count) times (it must be once)" }
             try { $ran = @((Get-RouteAt "$($r.commit)").legs | Where-Object { "$($_.id)" -eq "$($r.id)" }) }
             catch {
-                # Its proofs cannot be compared, so it is not known to be reached against the route as it is now: played again, the reason its note.
-                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared; played again"
-                Say "init: leg $($r.id): $why"
-                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null; Set-Prop $r 'note' $why
+                # Its proofs cannot be compared: the leg stays reached (D-1033) and the field says the proofs were not compared, and why.
+                $why = "the route at its run's commit $($r.commit) cannot be read here ($($_.Exception.Message)), so its proofs cannot be compared"
+                Say "init: leg $($r.id) stays reached at $($r.commit): $why"
+                Set-Prop $r 'proof_unchecked' $why
                 continue
             }
             $was = if ($ran.Count -eq 1) { ConvertTo-Json -Compress -Depth 6 @($ran[0].proofs) } else { '' }
             $is = ConvertTo-Json -Compress -Depth 6 @($now[0].proofs)
+            Set-Prop $r 'proof_unchecked' $null
             if ($was -ne $is) {
-                Set-Prop $r 'state' 'not-run'; Set-Prop $r 'runs' 0; Set-Prop $r 'resume_state' $null; Set-Prop $r 'resume_after' $null
-                Set-Prop $r 'note' "stale: its proofs changed after its run at $($r.commit); played again"
-                Say "init: leg $($r.id) was reached at $($r.commit) with other proofs than the route's now: back to not-run"
-            }
+                $change = (& git -C $Wt log -1 --format=%H -- rust-prototype/playtest-route.json | Out-String).Trim()
+                if ($change -notmatch '^[0-9a-f]{40}$') { throw "init: leg $($r.id)'s proofs changed since its run at $($r.commit), and the commit of the route file that changed them cannot be named (git log in $Wt)" }
+                Set-Prop $r 'proof_older_than' $change
+                Say "init: leg $($r.id) stays reached at $($r.commit); its proofs are older than the route change $change"
+            } else { Set-Prop $r 'proof_older_than' $null }
         }
         Update-Starts $t
     }
@@ -2085,6 +2088,7 @@ function Invoke-Publish {
                 $ran = @((Get-RouteAt $commit).legs | Where-Object { "$($_.id)" -eq "$($r.id)" })
                 if ($ran.Count -ne 1) { throw "-Publish: leg $($r.id) is not in the route at its commit $commit" }
                 $o['proofs'] = @($ran[0].proofs)
+                if ($r.PSObject.Properties['proof_older_than'] -and "$($r.proof_older_than)") { $o['proof_older_than'] = "$($r.proof_older_than)" }
             }
         }
         if ($state -eq 'bug') {
