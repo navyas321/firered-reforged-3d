@@ -1032,24 +1032,24 @@
    "how": "registration",
    "band": [
     0,
-    30,
+    40,
     0,
     20
    ],
    "cave": false,
-   "score": 0.058,
+   "score": 0.565,
    "registration": [
     8.5,
     -180.5
    ],
    "sharpness": 0.048,
    "strip_scores": [
-    0.042,
-    0.0,
-    0.056,
-    0.125,
-    0.0,
-    0.019
+    0.034,
+    0.268,
+    0.219,
+    0.389,
+    0.593,
+    0.388
    ]
   },
   {
@@ -1860,12 +1860,12 @@
     23
    ],
    "cave": true,
-   "score": 1.409,
+   "score": 1.411,
    "registration": [
     -2.5,
     -0.5
    ],
-   "sharpness": 0.385
+   "sharpness": 0.387
   },
   {
    "map": "cerulean_cave_2f",
