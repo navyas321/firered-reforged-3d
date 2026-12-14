@@ -75,6 +75,8 @@ def extract_pfs0(nsp, folder):
             raise RomfsError('this is not a Switch game file (.nsp)')
         count = int.from_bytes(head[4:8], 'little')
         strsize = int.from_bytes(head[8:12], 'little')
+        if count == 0 or count > 4096 or strsize > 1 << 20:      # the limits installer/src/files.rs pfs0_entries holds
+            raise RomfsError('this is not a Switch game file (.nsp), or it is damaged')
         table = f.read(24 * count)
         names = f.read(strsize)
         if len(table) < 24 * count or len(names) < strsize:
@@ -84,19 +86,22 @@ def extract_pfs0(nsp, folder):
             off, size, noff = int.from_bytes(table[24 * i:24 * i + 8], 'little'), int.from_bytes(table[24 * i + 8:24 * i + 16], 'little'), int.from_bytes(table[24 * i + 16:24 * i + 20], 'little')
             end = names.find(b'\0', noff)
             name = names[noff:end if end >= 0 else len(names)].decode('utf-8', 'replace')
-            if not name or '/' in name or '\\' in name or name in ('.', '..'):
+            if not name or '/' in name or '\\' in name or ':' in name or name in ('.', '..'):
                 raise RomfsError('this game file holds a file with a name Setup will not open')
             if not (name.endswith('.tik') or (name.endswith('.nca') and not name.endswith('.cnmt.nca'))):
                 continue
-            f.seek(data + off)
-            left = size
-            with open(os.path.join(folder, name), 'wb') as out:
-                while left > 0:
-                    chunk = f.read(min(left, 4 << 20))
-                    if not chunk:
-                        raise RomfsError('this game file is incomplete: copy it from your Switch again')
-                    out.write(chunk)
-                    left -= len(chunk)
+            try:
+                f.seek(data + off)
+                left = size
+                with open(os.path.join(folder, name), 'wb') as out:
+                    while left > 0:
+                        chunk = f.read(min(left, 4 << 20))
+                        if not chunk:
+                            raise RomfsError('this game file is incomplete: copy it from your Switch again')
+                        out.write(chunk)
+                        left -= len(chunk)
+            except OSError:
+                raise RomfsError('a game file could not be copied into the work folder: is there enough free space, and is the drive still connected?')
 
 
 def hactool_args(has_update):

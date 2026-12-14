@@ -164,3 +164,27 @@ def test_a_file_name_with_a_path_in_it_is_refused(tmp_path):
     (tmp_path / 'q.nsp').write_bytes(nsp_bytes(b'', files=[('a/b.nca', b'e')]))
     with pytest.raises(rf.RomfsError, match='a name Setup will not open'):
         rf.extract_pfs0(str(tmp_path / 'q.nsp'), str(tmp_path))
+
+
+def test_a_header_that_says_pfs0_but_is_damaged_is_refused_by_name_not_read_into_memory(tmp_path):
+    folder = tmp_path / 'f'
+    folder.mkdir()
+    (tmp_path / 'huge.nsp').write_bytes(b'PFS0' + (0xFFFFFFFF).to_bytes(4, 'little') + (16).to_bytes(4, 'little') + b'\0' * 4)
+    with pytest.raises(rf.RomfsError, match='damaged'):
+        rf.extract_pfs0(str(tmp_path / 'huge.nsp'), str(folder))
+    (tmp_path / 'none.nsp').write_bytes(b'PFS0' + b'\0' * 12)
+    with pytest.raises(rf.RomfsError, match='damaged'):
+        rf.extract_pfs0(str(tmp_path / 'none.nsp'), str(folder))
+
+
+def test_a_file_name_with_a_drive_or_stream_colon_is_refused(tmp_path):
+    for name in ('D:x.nca', 'x.nca:s'):
+        (tmp_path / 'c.nsp').write_bytes(nsp_bytes(b'', files=[(name, b'e')]))
+        with pytest.raises(rf.RomfsError, match='a name Setup will not open'):
+            rf.extract_pfs0(str(tmp_path / 'c.nsp'), str(tmp_path))
+
+
+def test_a_copy_that_cannot_be_written_is_a_named_error_not_a_traceback(tmp_path):
+    (tmp_path / 'g.nsp').write_bytes(nsp_bytes(ticket()))
+    with pytest.raises(rf.RomfsError, match='could not be copied into the work folder'):
+        rf.extract_pfs0(str(tmp_path / 'g.nsp'), str(tmp_path / 'no-such-folder'))
