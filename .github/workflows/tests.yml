@@ -1,0 +1,100 @@
+name: Tests (temporary)
+
+# TEMPORARY (owner 12-14: "Keep them local as a process overall but for now to lessen the load and to increase parallelization
+# you can make use of ci"). The test suites run on the PC as the process; while the PC is overloaded, an agent may run them here
+# instead by pushing its commit to a branch named ci-tests/<topic>. Nothing else starts this, nothing waits on it, and it is no
+# check of any pull request. Remove this file when the PC's load is back to normal.
+# It only RESTORES the build cache that build.yml saved on main (never saves one), so the release build's warm cache in the
+# repository's 10 GB is never pushed out.
+#   git push origin HEAD:ci-tests/<topic>         then: gh run list --workflow tests.yml --branch ci-tests/<topic>
+#   git push origin --delete ci-tests/<topic>     when read
+
+on:
+  push:
+    branches: ['ci-tests/**']
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  suites:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: rust-prototype
+    env:
+      CARGO_HOME: ${{ github.workspace }}\rust-prototype\tools\cargo
+      RUSTUP_HOME: ${{ github.workspace }}\rust-prototype\tools\rustup
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Python packages (the data step and the importer tests)
+        run: python -m pip install --disable-pip-version-check pillow numpy lz4 texture2ddecoder pytest
+
+      - name: MinGW-w64 GCC and binutils (MSYS2, C:\msys64)
+        run: |
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+          if ($LASTEXITCODE) { throw 'pacman install failed' }
+
+      - name: Rust toolchain (stable GNU, project-local)
+        id: rust
+        run: |
+          ./tools/setup.ps1
+          Add-Content $env:GITHUB_PATH "$env:CARGO_HOME\bin"
+          "version=$(& "$env:CARGO_HOME\bin\rustc.exe" -V)" >> $env:GITHUB_OUTPUT
+
+      - name: Restore the build cache (main's, from build.yml; never saved here)
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            rust-prototype/tools/cargo/registry/index
+            rust-prototype/tools/cargo/registry/cache
+            rust-prototype/tools/cargo/git/db
+            rust-prototype/target
+            installer/target
+          key: rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-${{ hashFiles('rust-prototype/Cargo.lock', 'installer/Cargo.lock') }}
+          restore-keys: |
+            rust-build-${{ runner.os }}-${{ steps.rust.outputs.version }}-
+
+      - name: Make the game's data from the decomp, no ROM (tools/make_data.ps1)
+        run: ./tools/make_data.ps1 -InPlace
+
+      - name: Library suite
+        id: lib
+        continue-on-error: true
+        run: cargo test --release --lib --no-default-features
+
+      - name: Game program suite
+        id: bin
+        continue-on-error: true
+        run: cargo test --release --bin firered-native-prototype
+
+      - name: Setup suite
+        id: setup
+        continue-on-error: true
+        working-directory: installer
+        run: cargo test --release
+
+      - name: Importer tests without the Let's Go files
+        id: importer
+        continue-on-error: true
+        run: python -m pytest -q -p no:cacheprovider tools/letsgo
+
+      - name: Result
+        working-directory: .
+        run: |
+          $r = [ordered]@{ library = '${{ steps.lib.outcome }}'; 'game program' = '${{ steps.bin.outcome }}'; setup = '${{ steps.setup.outcome }}'; importer = '${{ steps.importer.outcome }}' }
+          $lines = $r.GetEnumerator() | ForEach-Object { "- $($_.Key): $($_.Value)" }
+          ("## Suites on $env:GITHUB_SHA", '') + $lines | Add-Content $env:GITHUB_STEP_SUMMARY
+          $lines
+          if ($r.Values -contains 'failure') { throw 'a suite failed: read its step' }
