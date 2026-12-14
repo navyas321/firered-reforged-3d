@@ -82,8 +82,10 @@ def test_an_older_import_is_named_in_one_line():
 
 def map_names():
     """Every map a row's `areas` may name: the maps of the Let's Go table (letsgo_roots.json), the field importer's own (MAPS,
-    HARBOURS) and FireRed's (data/world.json, when the data steps have run here)."""
+    HARBOURS) and FireRed's (data/world.json, when the data steps have run here). D-1108: a letsgo_rooms row names the rooms it
+    changes by their room names, the `map` of rust-prototype/rooms.json (SSAnne_2F_Corridor), the names Setup rebuilds rooms by."""
     names = {r['map'] for r in json.load(open(os.path.join(HERE, 'letsgo_roots.json'), encoding='utf-8'))['models']}
+    names.update(r['map'] for r in json.load(open(os.path.join(HERE, '..', '..', 'rooms.json'), encoding='utf-8'))['rooms'])
     text = open(os.path.join(HERE, 'import_letsgo_field.py'), encoding='utf-8').read()
     for start in ('MAPS = {', 'HARBOURS = {'):
         body = text[text.index(start):text.index('}\n', text.index(start))]
@@ -99,7 +101,7 @@ def test_the_rows_are_setups():
     What holds instead: every row id is in the table once, and every `areas` entry names a map that exists (or kit, battle,
     spawns, "all")."""
     maps = map_names()
-    assert {'pallet', 'route1', 'vermilion', 'ssanne_exterior'} <= maps
+    assert {'pallet', 'route1', 'vermilion', 'ssanne_exterior', 'SSAnne_2F_Corridor', 'SilphCo_4F'} <= maps
     # The check itself, on a table that is sound and on three that are not.
     good = {'recipes': [{'group': 'a', 'rows': [{'id': 'a-1', 'was': 1, 'areas': 'all'}, {'id': 'look-route-1', 'areas': ['route1', 'kit']}]},
                         {'group': 'b', 'rows': [{'id': 'b-1', 'was': 1, 'areas': ['battle', 'spawns']}]}]}
