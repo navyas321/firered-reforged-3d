@@ -1731,8 +1731,8 @@ def object_of(name):
     model has one ('t002pc01_table01_glass_1' and 't002pc01_table01_base_1', as the Safari Zone Office's rooms.log names them, are the glass top
     and the base of table01; so are 'table01_glass_1' and 'table01_base_1'). A name that does not end so ('plant16', 'bm_tv011') has none."""
     words = name.lower().split("_")
-    if len(words) >= 3 and words[-1].isdigit() and words[-2].isalpha() and re.match(r"^[a-z]+[0-9]+$", words[-3]):
-        return words[-3]
+    if len(words) >= 3 and words[-1].isdigit() and words[-2].isalpha() and re.match(r"^[a-z]+[0-9]+$", words[-3]) and not words[-3].startswith("objset"):
+        return words[-3]      # (an `objset<NN>_a_01` / `objset<NN>_b_01` is the pack's SET of separate objects, the marts' shelves of room-kinds.json: no one object)
     return None
 
 
@@ -1746,7 +1746,10 @@ def support(model, bone, e):
     if y0 < 20:
         return None
     mx, mz = (x0 + x1) / 2, (z0 + z1) / 2
-    mine = object_of(model.name(bone))
+    owner, objects = bone, getattr(model, "objects", {})
+    while owner in objects:
+        owner = objects[owner][0]      # a lump, a twin or a group cut from a part is of the part's object (its name there is 'part#lumps0')
+    mine = object_of(model.m["bones"][owner]["name"])
     best, own = None, None
     for i, b in enumerate(model.m["bones"]):
         if i == bone or HASH.match(b["name"]) or b["parent"] < 0:

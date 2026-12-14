@@ -512,6 +512,8 @@ class Rules(unittest.TestCase):
         self.assertEqual(R.object_of("t002pc01_table01_base_1"), "table01")
         self.assertIsNone(R.object_of("plant16"), "a name without an object word of its own")
         self.assertIsNone(R.object_of("bm_tv011"))
+        self.assertIsNone(R.object_of("objset05_a_01"), "a set of separate objects (the marts' shelves) is no one object")
+        self.assertIsNone(R.object_of("objset05_b_01"))
 
         class Fake:
             def __init__(self, parts):
@@ -532,6 +534,10 @@ class Rules(unittest.TestCase):
         both = Fake([("table01_glass_1", glass), ("table01_base_1", base), ("plant16", plant)])
         real = Fake([("t002pc01_table01_glass_1", glass), ("t002pc01_table01_base_1", base), ("plant16", plant)])
         self.assertEqual(R.support(real, 1, glass), 2, "the Office's real names: the table's base, not the taller plant")
+        lumpy = Fake([("t002pc01_table01_glass_1", glass), ("t002pc01_table01_base_1", base), ("plant16", plant)])
+        lumpy.objects = {4: (1, [], "lumps0")}      # a lump group cut from the glass top: its name is 'part#lumps0', its object is the part's
+        lumpy.name = lambda i: "t002pc01_table01_glass_1#lumps0" if i == 4 else lumpy.m["bones"][i]["name"]
+        self.assertEqual(R.support(lumpy, 4, glass), 2, "a lump group of the glass top stands on the table's base too, not on the taller plant")
         self.assertEqual(R.support(both, 1, glass), 2, "the table's base, not the taller plant")
         no_base = Fake([("table01_glass_1", glass), ("plant16", plant)])
         self.assertEqual(R.support(no_base, 1, glass), 2, "no part of its own object: the tallest of the others")
