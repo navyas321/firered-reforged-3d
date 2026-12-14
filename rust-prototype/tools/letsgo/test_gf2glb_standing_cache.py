@@ -106,3 +106,19 @@ def test_the_crown_owners_of_a_mesh_are_searched_once_and_kept(tmp_path, monkeyp
         raise SystemExit('a damaged file was read')
     except AssertionError as e:
         assert 'searched again' in str(e)
+
+
+def test_the_kept_owners_name_reads_the_kinds_table_and_a_naming_failure_only_searches(tmp_path, monkeypatch):
+    """The search reads the kinds table (scenery_kinds.TABLE) through scenery_kinds: a changed table is another name. A mesh whose name cannot
+    be made is searched as without the folder, never stops the import."""
+    m, mesh, cols = forest()
+    slim = gf2glb.whole_standing(m, mesh)[1]
+    first = gf2glb.owners_name(slim, cols)
+    table = tmp_path / 'letsgo_kinds.json'
+    table.write_bytes(open(scenery_kinds.TABLE, 'rb').read() + b'\n')
+    monkeypatch.setattr(scenery_kinds, 'TABLE', str(table))
+    assert gf2glb.owners_name(slim, cols) != first
+    monkeypatch.setenv('FR3D_CROWN_OWNERS', str(tmp_path / 'kept'))
+    monkeypatch.setattr(gf2glb, 'owners_name', lambda *a: (_ for _ in ()).throw(ValueError('ragged')))
+    assert gf2glb.kept_owners(slim, cols, 'w') == tree_crowns.owners(slim, cols, 'w')
+    assert not (tmp_path / 'kept').exists()

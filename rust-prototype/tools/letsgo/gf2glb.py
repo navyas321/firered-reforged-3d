@@ -90,12 +90,13 @@ def clear_caches():
 
 def owners_name(slim, cols):
     """A name for everything tree_crowns.owners reads of a mesh: its standing triangles (material, shader, corners, in order), the columns of
-    its vertices the search reads (place, uv0, uv1, colour) number for number, and the search's own code (tree_crowns.py and what it asks
-    scenery_kinds). Two meshes with one name have the same owners; a change to any of it is another name."""
+    its vertices the search reads (place, uv0, uv1, colour) number for number, and the search's own code and table (tree_crowns.py,
+    scenery_kinds.py and the kinds table it reads, letsgo_kinds.json). Two meshes with one name have the same owners; a change to any of it
+    is another name."""
     import numpy as np
     h = hashlib.blake2b(digest_size=20)
-    for module in (tree_crowns, scenery_kinds):
-        with open(module.__file__, 'rb') as f:
+    for path in (tree_crowns.__file__, scenery_kinds.__file__, scenery_kinds.TABLE):
+        with open(path, 'rb') as f:
             h.update(hashlib.blake2b(f.read().replace(b'\r\n', b'\n'), digest_size=20).digest())
     runs = []
     for name, shader, _ in slim:
@@ -120,9 +121,13 @@ def kept_owners(slim, cols, where=''):
     (TreeCrownError) is never kept. FR3D_CROWN_OWNERS names the folder, one for every process of an import (import_letsgo_field.main sets it
     beside its work folder; each map's process has a work folder of its own); without it the search is not kept."""
     kept = os.environ.get('FR3D_CROWN_OWNERS')
-    if not kept:
+    try:
+        name = owners_name(slim, cols) if kept else None
+    except Exception:
+        name = None      # a mesh the name cannot be made for is searched, never stops the import (the keeping is only a saving)
+    if not name:
         return tree_crowns.owners(slim, cols, where)
-    path = os.path.join(kept, owners_name(slim, cols) + '.json')
+    path = os.path.join(kept, name + '.json')
     try:
         with open(path, encoding='ascii') as f:
             pairs = json.load(f)
