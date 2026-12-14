@@ -1100,7 +1100,10 @@ pub(super) fn drive(
         if m != s.game.map {
             let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
             sm.note(format!("left {m} {c:?} for {} {:?} (act {act}, elevation {})", s.game.map, s.game.position, s.game.elevation));
-            sm.ways.changed(&m, &s.game.map);
+            // A door, stair, ladder, hole or pad, not a walk across a map's edge (main.rs `seam`: the same test, no fade, no way through).
+            if !s.world.map(&m).connections.iter().any(|k| k.map == s.game.map) {
+                sm.ways.changed(&m, &s.game.map);
+            }
             sm.beat_t = 0;
         }
     }
