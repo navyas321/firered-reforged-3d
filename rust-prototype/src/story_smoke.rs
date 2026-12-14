@@ -689,9 +689,14 @@ impl StorySmoke {
 
 /// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
 /// (input's `camera_direction` at the camera's angle), so the arrow is the one whose step at this angle is `d`.
-/// The team is whole: every Pokémon at its most HP (none fainted).
+/// The team is whole, as a Center's nurse leaves it (HealPlayerParty, script_pokemon_util.c 17; core.rs `heal_party`): every
+/// Pokémon at its most HP (an egg's HP is not healed, so not asked), no status, and every move at its full PP with its PP UPs
+/// (CalculatePPWithBonus). HP alone is not whole (K11, BUG-7395570d): "Healed at Fuchsia's Center" counted at the door with
+/// MEWTWO's HP full and CONFUSION at 4 of 25 PP, no nurse was asked, and MEWTWO met KOGA with no PP left.
 pub(super) fn healthy(session: &persistence::Session) -> bool {
-    session.state.party.iter().all(|m| m.hp == m.stats[0])
+    session.state.party.iter().all(|m| {
+        (m.is_egg || m.hp == m.stats[0]) && m.status == 0 && (0..4).all(|slot| m.pp[slot] >= session.data.max_pp(m.moves[slot], m.pp_bonuses, slot))
+    })
 }
 
 /// The lead needs healing before it fights again: below half its HP, any Pokémon fainted, or the lead's damaging moves
@@ -775,6 +780,12 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
 #[derive(Clone, Copy)]
 enum Who<'a> {
     Listed(&'a str),
+    /// Of the people the map lists with a script ending so, the one whose talk spot the walk reaches in the fewest steps (`first_reached`):
+    /// what the way-opener walks to, as a player goes to the tree in front of him. K10 on a79354b19b (12-14, BUG-8967bb0f again): out of
+    /// ERIKA's gym into its yard, shut by the Cut tree at (40, 35) (CeladonCity/map.json: CUT_TREE at (52, 22), listed first, and (40, 35)),
+    /// the walk went for the first listed, at the city's east edge, found no spot of it to walk to and stood at the gym's door, (11, 31),
+    /// until the watcher's 7200 frames ran out.
+    Reachable(&'a str),
     Now(&'a field_screen::Field, &'a str),
     Sign(&'a str),
     /// A sign by its script at one cell (the Mansion's statues share one script).
@@ -784,7 +795,7 @@ enum Who<'a> {
 impl Who<'_> {
     fn label(&self) -> &str {
         match self {
-            Who::Listed(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
+            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
         }
     }
 }
@@ -807,6 +818,26 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
 fn spot_faces(spot: (Cell, Cell), person: Cell) -> bool {
     let (at, face) = spot;
     at.offset(face) == person || at.offset(Cell(2 * face.0, 2 * face.1)) == person
+}
+
+/// The cells a person is talked to from and the way faced there: beside them, or across a counter (two cells off); only from the side
+/// FireRed gives (`only_face`) when it gives one.
+fn talk_spots(m: &firered_native_prototype::Map, person: Cell, only_face: Option<Cell>) -> Vec<(Cell, Cell)> {
+    [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+        .into_iter()
+        .flat_map(|d| {
+            let face = Cell(-d.0, -d.1);
+            let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
+            std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
+        })
+        .filter(|(_, face)| only_face.is_none_or(|f| f == *face))
+        .collect()
+}
+
+/// Of several people (`people`), the one a walk-up goes to (`Who::Reachable`): the one with a talk spot (`spots`) the walk reaches in the
+/// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
+fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
+    people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
 }
 
 /// A Go act's frame at the cell of its last no-way search, under 240 frames after it (`no_way`): None, search again; Some(None), stand;
@@ -900,6 +931,14 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     // Where the person (or sign) is, and the side the player must face when FireRed gives one.
     let found: Option<(Cell, Option<Cell>)> = match who {
         Who::Listed(l) => m.npcs.iter().find(|n| n.script.ends_with(l)).map(|n| (n.at, None)),
+        Who::Reachable(l) => {
+            // The one the kept spot faces while it stands there (one search, not one a frame); else the one reached first.
+            let people = || m.npcs.iter().filter(|n| n.script.ends_with(l)).map(|n| n.at);
+            let kept = sm.talk_spot.and_then(|spot| people().find(|c| spot_faces(spot, *c)));
+            kept.or_else(|| first_reached(people(), |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(), |c| route(&s.world, at, map, Some(c)).map(|w| w.len())))
+                .or_else(|| people().next())
+                .map(|c| (c, None))
+        }
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
         Who::Sign(l) => m.signs.iter().find(|g| g.script.ends_with(l)).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
@@ -913,19 +952,18 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     // A spot kept from another person (spot_faces) is found again now: the way-opener's turn comes one frame in 240 while the player
     // stands (the Go act's no-way wait), so the 120-frame refresh alone may never fall on it.
     if sm.talk_spot.is_none_or(|spot| !spot_faces(spot, person)) || sm.act_t % 120 == 1 {
-        sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+        sm.talk_spot = talk_spots(m, person, only_face)
             .into_iter()
-            .flat_map(|d| {
-                let face = Cell(-d.0, -d.1);
-                let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
-                std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
-            })
-            .filter(|(_, face)| only_face.is_none_or(|f| f == *face))
             .filter_map(|(spot, face)| route(&s.world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
             .min_by_key(|x| x.0)
             .map(|(_, spot, face)| (spot, face));
     }
-    let Some((spot, face)) = sm.talk_spot else { return false };
+    let Some((spot, face)) = sm.talk_spot else {
+        if sm.act_t % 600 == 1 {
+            sm.note(format!("no spot to talk to {script} at {person:?} on {map} is reached from {:?} (elevation {})", at.cell, at.elevation));
+        }
+        return false;
+    };
     if sm.act_t % 600 == 1 {
         let way = route(&s.world, at, map, Some(spot));
         sm.note(format!("walking to talk to {script} on {map}: from {:?} (elevation {}) to {spot:?}, first steps {:?}", at.cell, at.elevation, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
@@ -1479,12 +1517,13 @@ pub(super) fn drive(
         }
         return;
     }
-    // The beat's acts, one after another; when all are done, the beat waits to be reached.
-    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
-    sm.act_t += 1;
-    // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's.
+    // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's (never past
+    // MAX_LEVEL). Read before the acts below: a leader's fight is its beat's last act, a Talk that is done when the talk ends and the
+    // battle begins, so a loss there came with every act done and was never seen (K11.2, BUG-7395570d: white-out at KOGA, and the run
+    // stood in Fuchsia's Center). The act that fought is played again; with every act done, that is the beat's last.
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
+        (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -1494,13 +1533,16 @@ pub(super) fn drive(
         // No Train act in this beat: the same fight at the same level is lost again, for ever. The lead trains where the story last
         // trained before this beat, two levels past his own, and then the act is played again.
         if let Some((map, center)) = last_training(beat.name) {
-            let lead = session.state.party.first().map_or(0, |m| m.level);
-            sm.retrain = Some(Act::Train(map, Goal::Level(lead.saturating_add(2)), center));
-            (sm.act_t, sm.goal_level, sm.no_way, sm.talk_spot) = (0, None, None, None);
-            sm.note(format!("lost a trainer battle ({} in this beat, which has no training of its own): training on {map} to level {} first", sm.losses, lead.saturating_add(2)));
+            let level = retrain_level(session.state.party.first().map_or(0, |m| m.level));
+            sm.retrain = Some(Act::Train(map, Goal::Level(level), center));
+            (sm.goal_level, sm.no_way) = (None, None);
+            sm.note(format!("lost a trainer battle ({} in this beat, which has no training of its own): training on {map} to level {level} first", sm.losses));
             return;
         }
     }
+    // The beat's acts, one after another; when all are done, the beat waits to be reached.
+    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
+    sm.act_t += 1;
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     // Turned back: the last free frame asked for a step, a script ran, and the player stands where he stood. A guard's "you can't pass"
     // is that; the world's collision does not know it, so the walk would ask for the same step for ever. The second time, the cell is
@@ -1541,6 +1583,10 @@ pub(super) fn drive(
         Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
         _ => {}
     }
+    if sm.center.is_none() {
+        let index = sm.act;
+        sm.center = sm.chain_index().and_then(|i| last_center(i, index));
+    }
     // A player who is weak (below half, a Pokémon down, the damaging moves nearly out of PP) goes to the Center before the next
     // fight, whatever he was doing: a battle is only won with moves that have PP left.
     let weak = needs_heal(&session) && sm.center.is_some() && !matches!(act, Act::Heal(_) | Act::Train(..) | Act::Answer(_) | Act::Teach);
@@ -1571,7 +1617,7 @@ pub(super) fn drive(
     match act {
         Act::Go(map, cell) => match (if let Some(pick) = no_way_wait(sm.no_way.as_ref(), sm.opening.as_ref(), &at.map, at.cell, sm.act_t) {
             if let Some((here, script)) = pick.cloned() {
-                talk(sm, &s, &at, &here, &script, &mut keys, &p);
+                talk_who(sm, &s, &at, &here, Who::Reachable(&script), &mut keys, &p);
             }
             return;
         } else {
@@ -1630,7 +1676,7 @@ pub(super) fn drive(
                     if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
-                    talk(sm, &s, &at, &here, &script, &mut keys, &p);
+                    talk_who(sm, &s, &at, &here, Who::Reachable(&script), &mut keys, &p);
                 }
             }
         },
@@ -1935,7 +1981,7 @@ pub(super) fn drive(
                     Ok((l, line)) => {
                         // After a loss the lead is trained two levels past what lost.
                         let lead = session.state.party.first().map_or(0, |m| m.level);
-                        let l = if sm.losses > 0 { l.max(lead.saturating_add(2)) } else { l };
+                        let l = if sm.losses > 0 { l.max(retrain_level(lead)) } else { l };
                         sm.note(line);
                         sm.goal_level = Some(l);
                         l
@@ -2206,6 +2252,16 @@ fn repel_allowed(acts: &[Act], at: usize) -> bool {
     !matches!(acts.get(at), Some(Act::Teach)) && !acts.iter().skip(at).any(|a| matches!(a, Act::Train(..)))
 }
 
+/// The highest level a Pokémon reaches (include/constants/pokemon.h 187, MAX_LEVEL).
+const MAX_LEVEL: u8 = 100;
+
+/// The level the lead trains to after a lost battle: two past his own, never past MAX_LEVEL. A level-100 lead (the fast team's MEWTWO) can
+/// gain none, so his goal is met at once and the fight is played again with the team the white-out healed (K11.2, BUG-7395570d: 102 was
+/// a goal no training meets).
+fn retrain_level(lead: u8) -> u8 {
+    lead.saturating_add(2).min(MAX_LEVEL)
+}
+
 /// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
 fn goal_met(lead: u8, level: u8) -> bool {
     lead >= level
@@ -2319,6 +2375,23 @@ fn teach(
         sm.teach.wait = 20;
     }
     false
+}
+
+/// The Center a run that played the chain from its start holds when it reaches act `act` of the chain's beat `at`: the Center of the
+/// last Heal or Train act before that act (the beat's own earlier acts, then the beats before it). A resumed run starts with none, so a
+/// weak player never went to heal (K11.2, BUG-7395570d: resumed in "Into Fuchsia's Gym" past its Heal acts, MEWTWO spent its PP on the
+/// gym's six trainers and met KOGA with STRUGGLE). By the beat's place, not its name: "Healed at Fuchsia's Center" is two beats.
+fn last_center(at: usize, act: usize) -> Option<&'static str> {
+    let all = chain();
+    if at >= all.len() {
+        return None;
+    }
+    let center = |a: &Act| match a {
+        Act::Heal(c) | Act::Train(_, _, c) => Some(*c),
+        _ => None,
+    };
+    let acts = all[at].acts;
+    acts[..act.min(acts.len())].iter().rev().find_map(center).or_else(|| all[..at].iter().rev().find_map(|b| b.acts.iter().rev().find_map(center)))
 }
 
 /// The last training place the chain names before the beat of this name: the map and the Center of the last Train act of the beats before it.
@@ -2813,6 +2886,54 @@ mod tests {
         assert_eq!(way_opener("celadon", false, &[]), None, "nothing to open");
     }
 
+    /// first_reached: of several people, the one a spot of which the walk reaches in the fewest steps; a person no spot of which is reached
+    /// is never the pick, whatever its place in the list.
+    #[test]
+    fn of_several_people_the_walk_goes_to_the_one_it_reaches_first() {
+        let spots = |c: Cell| vec![c.offset(Cell(0, 1)), c.offset(Cell(0, -1))];
+        let steps = |c: Cell| match c {
+            Cell(40, 36) => Some(30),
+            Cell(5, 6) => Some(3),
+            Cell(5, 4) => Some(8),
+            _ => None,
+        };
+        assert_eq!(first_reached([Cell(52, 22), Cell(40, 35)], spots, steps), Some(Cell(40, 35)), "the first listed is reached by no spot");
+        assert_eq!(first_reached([Cell(40, 35), Cell(5, 5)], spots, steps), Some(Cell(5, 5)), "the fewest steps");
+        assert_eq!(first_reached([Cell(52, 22)], spots, steps), None, "no spot reached");
+    }
+
+    /// K10 on a79354b19b (12-14, BUG-8967bb0f again) through the game's own map: out of ERIKA's gym into its yard at (11, 31), with
+    /// Celadon's two Cut trees standing again (CeladonCity/map.json 158-184: (52, 22) listed first, FLAG_TEMP_14; (40, 35), FLAG_TEMP_13;
+    /// temporary flags are cleared at every map load, event_data.c 49-51 from overworld.c 762). No spot of the first listed is reached
+    /// from the yard; the way-opener's pick is the yard's own tree, and with it cut a way leads on to Lavender Town.
+    #[test]
+    fn the_way_opener_walks_to_the_cut_tree_the_walk_reaches() {
+        use firered_native_prototype::{Npc, World, game_data};
+        let mut w = World::load(&game_data("world.json")).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(game_data("world.json")).unwrap()).unwrap();
+        let celadon = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "celadon").unwrap();
+        let trees: Vec<Npc> = celadon["npcs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["script"].as_str().is_some_and(|s| s.ends_with("CutTree")))
+            .map(|n| serde_json::from_value(n.clone()).unwrap())
+            .collect();
+        assert_eq!(trees.iter().map(|n| n.at).collect::<Vec<_>>(), vec![Cell(52, 22), Cell(40, 35)], "FireRed lists the east tree first");
+        w.maps.iter_mut().find(|m| m.id == "celadon").unwrap().npcs.extend(trees);
+        let mut cut = w.clone();
+        cut.maps.iter_mut().find(|m| m.id == "celadon").unwrap().npcs.retain(|n| n.at != Cell(40, 35));
+        let m = w.map("celadon");
+        let yard = At { map: "celadon".into(), cell: Cell(11, 31), elevation: m.elevation(Cell(11, 31)) };
+        let spots = |c: Cell| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect::<Vec<_>>();
+        let steps = |c: Cell| route(&w, &yard, "celadon", Some(c)).map(|way| way.len());
+        assert!(route(&w, &yard, "lavender", None).is_none(), "the yard is shut");
+        assert!(spots(Cell(52, 22)).into_iter().all(|c| steps(c).is_none()), "no spot of the east tree is reached from the yard");
+        let listed = m.npcs.iter().filter(|n| n.script.ends_with("CutTree")).map(|n| n.at);
+        assert_eq!(first_reached(listed, spots, steps), Some(Cell(40, 35)), "the yard's own tree");
+        assert!(route(&cut, &yard, "lavender", None).is_some(), "with it cut a way leads on");
+    }
+
     #[test]
     fn a_resumed_run_plays_on_training_to_the_level_its_cut_run_trained_to() {
         let all = chain();
@@ -3122,5 +3243,62 @@ mod tests {
         written.borrow_mut().push("story-02.png");
         assert!(!super::hold_for_stills(false, &shots, dir, recorded), "every picture is written: the run goes on");
         assert!(!super::hold_for_stills(false, &[], dir, recorded), "no picture asked for: the run goes on");
+    }
+
+    /// BUG-7395570d (K11): the team is whole as the nurse leaves it (script_pokemon_util.c 17 HealPlayerParty: HP, every move's PP with
+    /// its PP UPs, no status), not by HP alone. One PP spent or a status keeps a Center's beat unreached and its Heal act asking the nurse.
+    #[test]
+    fn the_team_is_whole_only_with_full_pp_and_no_status() {
+        use firered_native_prototype::core::{self, OtId, Pokemon};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "fuchsia_center");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mewtwo = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_MEWTWO"], 100, 31, Some(0), OtId::Player, 1).unwrap();
+        session.state.party = vec![mewtwo];
+        session.state.heal_party(&session.data).unwrap();
+        assert!(healthy(&session), "as the nurse leaves it: whole");
+        let slot = session.state.party[0].moves.iter().position(|m| *m != 0).unwrap();
+        session.state.party[0].pp[slot] -= 1;
+        assert_eq!(session.state.party[0].hp, session.state.party[0].stats[0], "the HP is full");
+        assert!(!healthy(&session), "HP full but one PP spent: not whole (K11's CONFUSION at 4 of 25)");
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[0].status = 0x40; // STATUS1_PARALYSIS (include/constants/battle.h)
+        assert!(!healthy(&session), "paralyzed: not whole");
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[0].hp -= 1;
+        assert!(!healthy(&session), "one HP down: not whole");
+    }
+
+    /// BUG-7395570d (K11.2): a run resumed past a beat's Heal acts knows the Center a run from the chain's start would hold, so a weak
+    /// player goes to heal. KOGA's beats name none of their own: the Center is Fuchsia's, the last the chain named before them.
+    #[test]
+    fn a_resumed_run_knows_the_center_of_the_last_heal_or_train_act() {
+        let all = chain();
+        let at = |name: &str| all.iter().position(|b| b.name == name).unwrap();
+        let gym = at("Into Fuchsia's Gym");
+        assert_eq!(last_center(gym, 4), Some("fuchsia_center"), "resumed at its Go into the gym, after its own Heal acts");
+        assert_eq!(last_center(at("The Fuchsia Gym's six trainers beaten"), 0), Some("fuchsia_center"));
+        assert_eq!(last_center(at("KOGA's SOULBADGE and TM06"), 0), Some("fuchsia_center"));
+        assert_eq!(last_center(0, 0), None, "before the chain's first Heal or Train act there is no Center");
+        assert_eq!(last_center(all.len(), 0), None);
+        // The beat's own acts come first: at every act after a Heal or Train act of its own beat, that act's Center.
+        for (i, beat) in all.iter().enumerate() {
+            for (a, act) in beat.acts.iter().enumerate() {
+                if let Act::Heal(c) | Act::Train(_, _, c) = act {
+                    assert_eq!(last_center(i, a + 1), Some(*c), "{} act {a}", beat.name);
+                }
+            }
+        }
+    }
+
+    /// BUG-7395570d (K11.2): after a lost battle the lead trains two levels past his own, but never past MAX_LEVEL: a level-100 lead's goal
+    /// is met at once and the fight is played again (102 was a goal no training meets).
+    #[test]
+    fn the_training_after_a_loss_stops_at_level_100() {
+        assert_eq!(retrain_level(10), 12);
+        assert_eq!(retrain_level(99), 100);
+        assert_eq!(retrain_level(100), 100);
+        assert!(goal_met(100, retrain_level(100)));
     }
 }

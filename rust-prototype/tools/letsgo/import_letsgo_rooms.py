@@ -1772,12 +1772,14 @@ def own_flights(own, words):
 
 
 def alike(own, objs):
-    """Whether flights are one flight made again (Rocket Hideout B1F's two wells, one per way down): the same size as made, to a centimetre,
-    and the same count of triangles."""
+    """Whether flights are one flight made again (Rocket Hideout B1F's two wells, one per way down): the same steps (treads at the same heights,
+    `tread_levels`), the same size on the floor as made, to a centimetre, and the same count of triangles. How high the flight stands over its
+    top tread may differ: Rocket Hideout B2F's two flights up are one flight, vertex for vertex, but for the six corners of their casing's top
+    (2.94 m in one, 2.77 m in the other)."""
     shapes = set()
     for o in objs:
         tris, e, q, _ = made(own, [o], True)
-        shapes.add((len(tris), tuple(round(e[k][1] - e[k][0]) for k in range(3))))
+        shapes.add((len(tris), round(e[0][1] - e[0][0]), round(e[2][1] - e[2][0]), tuple(tread_levels(tris))))
     return len(shapes) == 1
 
 
@@ -3360,6 +3362,15 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if min(gx, gz) < 0.5 or (name, kind) in unbound:
                     unbound.pop((name, kind), None)
                     floor_rule["why"] += f"; {line}, below half (RC-19)"
+                    entry.setdefault("left_out", {})[kind] = floor_rule
+                    log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
+                    continue
+                if kind == "stairs up" and not way_up_whole(mdl, bone, kind, squeeze(e_c, q_c, want), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len)):
+                    # 0.17.2: a way up is kept only as one, by the test the line's own pick passes (`way_ok`: it reaches the height it leads to and its
+                    # body stands over half its cells), the test `fitting_flight` puts to another room's flight. The Celadon Hotel's line pick is the
+                    # line's fallback, a house's 1.2 m flight: no way up, the fault the way-up test names. No piece, as where it is drawn below half.
+                    floor_rule["why"] += (f"; {line}, but it is no way up: it does not reach the height a way up leads to or stand over half its "
+                                          f"cells (0.17.2)")
                     entry.setdefault("left_out", {})[kind] = floor_rule
                     log(f"rooms: {name}: {kind}: no piece, its cells the room's floor: {floor_rule['why']}")
                     continue

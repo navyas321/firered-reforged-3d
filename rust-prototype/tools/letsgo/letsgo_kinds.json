@@ -14,8 +14,8 @@
   {"kind": "sign", "patterns": ["signboard", "^sign\\d"]},
   {"kind": "fence", "patterns": ["fence"]},
   {"kind": "prop", "patterns": ["^lamp", "^plant", "^roadbench", "^fountain", "^bm_container", "^bm_plant", "^light_lamp", "^roadlight", "^torch", "^skydome", "^drumcan", "^obj0[12]_area09", "^truck0", "^ship", "^dustbox", "^post\\d"]},
-  {"kind": "rock", "patterns": ["^cliff", "^(common_land_komono_)?rockmask", "^rock", "^column", "^crystal", "^tenjo"]},
-  {"kind": "paving", "patterns": ["^tile", "^flagstones", "^stone", "^asphalt", "^(common_land_komono_)?roadstone", "roadtile", "^stairs"]},
+  {"kind": "rock", "patterns": ["^cliff", "^rockmask", "^common_land_komono_rockmask", "^rock", "^column", "^crystal", "^tenjo"]},
+  {"kind": "paving", "patterns": ["^tile", "^flagstones", "^stone", "^asphalt", "^roadstone", "^common_land_komono_roadstone", "roadtile", "^stairs"]},
   {"kind": "ground", "patterns": ["^grass", "^soil", "^greenblend", "^block", "^grd"]}
  ],
  "sign_nodes": ["signboard"],
