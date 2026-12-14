@@ -781,13 +781,32 @@ class Model:
             raise SystemExit(f"rooms: {self.m['bones'][bone]['name']} has no pieces to cut into twins")
         return (min(lo for lo, _ in spans) + max(hi for _, hi in spans)) / 2
 
+    def joint_pieces(self, bone):
+        """The pieces (by id of their triangles) that join the two twins of a part whose hand row carries a "joint": [x0, x1] (Route25_SeaCottage's pod part: the tube
+        between the pods, 645.1 to 796.8 by the probe of 12-13). A tube piece lies wholly inside the range and has width inside it; a piece that ends at x0 or begins at x1 is a pod's own end wall. The numbers are
+        CHECKED against the model: x0 must be the end (to 0.1) of a piece left of the mirror plane, x1 the start of a piece right of it, and the plane must lie between them; else the import stops by name with
+        the numbers found, so a changed model is seen, not cut wrong. A part with no "joint" has none."""
+        row = JOINTS.get((getattr(self, "key", None), self.name(bone)))
+        if row is None:
+            return set()
+        where, (x0, x1) = row
+        cut = self.twin_cut(bone)
+        pieces = self.pieces_of(bone)
+        ends = sorted({round(hi, 1) for g, cx, lo, hi in pieces if hi <= cut})
+        starts = sorted({round(lo, 1) for g, cx, lo, hi in pieces if lo >= cut})
+        if not (x0 < cut < x1) or x0 not in ends or x1 not in starts:
+            raise SystemExit(f"rooms: {where}: the hand row's joint [{x0}, {x1}] for {self.name(bone)} does not fit the model: the mirror plane is at {round(cut, 1)}, "
+                             f"the pieces left of it end at {ends}, the pieces right of it start at {starts}")
+        return {id(g) for g, cx, lo, hi in pieces if round(lo, 1) >= x0 and round(hi, 1) <= x1 and round(hi, 1) > x0 and round(lo, 1) < x1}
+
     def half(self, bone, side, cut, only=(), leave=(), via=None):
         """The triangles of the twin on `side` ("left": smaller x) of x = `cut` in the part `bone` (or in `via`, another
         part cut at the same x), keeping only the materials named in `only` or leaving those named in `leave`."""
         out = []
+        joint = self.joint_pieces(bone)
         for g, cx, lo, hi in self.pieces_of(bone if via is None else via):
-            if (cx < cut) != (side == "left") or lo <= cut <= hi:
-                continue    # (the other twin's, or a tube that crosses the plane and joins the two, left to the cable)
+            if (cx < cut) != (side == "left") or lo <= cut <= hi or id(g) in joint:
+                continue    # (the other twin's, or a tube that crosses the plane or lies in the hand row's joint and joins the two, left to the cable)
             for t in g:
                 mat = self.m["materials"][t[0]]["name"]
                 if (only and mat not in only) or mat in leave:
@@ -819,8 +838,9 @@ class Model:
             cut = self.twin_cut(bone)
             # A piece that crosses the plane is a tube that joins the twins (BILL's machine): neither twin's, as `half` leaves it out. Every
             # other piece lies wholly on one side of it.
-            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if hi < cut or lo > cut]
-            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi]
+            joint = self.joint_pieces(bone)
+            twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if (hi < cut or lo > cut) and id(g) not in joint]
+            tubes = [(lo, hi) for g, cx, lo, hi in pieces if lo <= cut <= hi or id(g) in joint]
             lefts = [hi for _, _, lo, hi in twin_pieces if hi < cut]
             rights = [lo for _, _, lo, hi in twin_pieces if lo > cut]
             # ...and a tube must lie BETWEEN the twins (right of the left twin's far edge, left of the right twin's near edge): one that reaches
@@ -1235,6 +1255,9 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
+COLLECT = os.environ.get("FR3D_ROOMS_COLLECT") == "1"   # a proof job lists every room that stops instead of ending at the first (make_one_room); Setup never sets it
+JOINTS = {}   # (model key, part name) -> (map, (x0, x1)): the hand row's "joint" for a part of two mirror twins (the Sea Cottage's pod part): the x-range of the tube that joins them
+WAY_NOTES = []   # D-956: each flight whose way by its whole part differs from its way as made (written by `made`, logged by `make_rooms`)
 ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
 QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
@@ -1328,7 +1351,11 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
         else:
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
-            q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
+            # D-956: a flight's way is read on the WHOLE part (`mdl.extent`, its wall panel included), the one extent the pick reads it on; the piece as made (`e`) has the
+            # panel left out and can read the other way (PewterCity_Museum_1F stairs_03: -213.4 to 294.0 whole, -213.4 to 70.0 as made).
+            q = stairs_entry(mdl, tris, e, flight_way(mdl.extent([bones[0]]))) if stairs else front_of(mdl, e, room_box(mdl))
+            if stairs and flight_way(mdl.extent([bones[0]])) != flight_way(e):
+                WAY_NOTES.append(f"rooms: {ROOM[0]}: {mdl.name(bones[0])}: a way {flight_way(mdl.extent([bones[0]]))} by its whole extent {mdl.extent([bones[0]])[1]} and {flight_way(e)} as made {e[1]}: the whole part's way is the one used")
             q = QUARTER.get((ROOM[0], mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
@@ -1368,14 +1395,21 @@ def way_up_whole(mdl, bone, kind, sq, side, group):
     return sum(cov.values()) / len(cov) >= 0.5
 
 
-def stairs_entry(model, tris, e):
+def stairs_entry(model, tris, e, way):
     """Quarter turns so the side one steps on from faces south: for stairs going up the lowest edge, for stairs
-    going down (below the floor) the highest."""
-    (x0, x1), (y0, y1), (z0, z1) = e
-    way = flight_way(e)   # D-956: the flight's own extents decide, the same rule that picks it (here the extents of the piece as made: its wall panel left out)
+    going down (below the floor) the highest. `way`: the flight's way, `flight_way` of the whole part's extent (the pick's own reading); `e` is the extent of the piece as made."""
     if way is None:
-        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (heights {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
+        raise ValueError(f"stairs_entry: a flight that descends and rises by the same (its whole part's heights; the piece as made runs {e[1][0]} to {e[1][1]}) has no way up or down, so no side to step on from")
     down = way == "down"
+    mean = edge_means(tris, e)
+    edge = max(mean, key=mean.get) if down else min(mean, key=mean.get)
+    # edge 0 (+z) already faces south; +x needs a quarter turn one way, -x the other, -z a half turn.
+    return {0: 0, 1: 1, 2: 2, 3: 3}[edge]
+
+
+def edge_means(tris, e):
+    """The mean height of each outer quarter of a piece: edge 0 the +z side, 1 the +x side, 2 the -z side, 3 the -x side."""
+    (x0, x1), (y0, y1), (z0, z1) = e
     strips = {0: [], 1: [], 2: [], 3: []}
     for t in tris:
         for v in t[1]:
@@ -1388,10 +1422,16 @@ def stairs_entry(model, tris, e):
                 strips[2].append(p[1])     # -z edge
             if p[0] < x0 + (x1 - x0) * 0.25:
                 strips[3].append(p[1])     # -x edge
-    mean = {k: (sum(v) / len(v) if v else 0.0) for k, v in strips.items()}
-    edge = max(mean, key=mean.get) if down else min(mean, key=mean.get)
-    # edge 0 (+z) already faces south; +x needs a quarter turn one way, -x the other, -z a half turn.
-    return {0: 0, 1: 1, 2: 2, 3: 3}[edge]
+    return {k: (sum(v) / len(v) if v else 0.0) for k, v in strips.items()}
+
+
+def placed_way(tris, e, quarter):
+    """D-956: the way a flight goes AS PLACED: the side one steps on from is the one the quarter turns to face south (edge `quarter`, as
+    `stairs_entry` numbers them); the flight is a way up when that side is lower than the far side (edge `quarter` + 2), a way down when it
+    is higher, None when both are level."""
+    mean = edge_means(tris, e)
+    near, far = mean[quarter % 4], mean[(quarter + 2) % 4]
+    return "up" if near < far else "down" if near > far else None
 
 
 def turned(tris, quarter, centre):
@@ -2355,7 +2395,10 @@ class RoomRun:
         self.proto = proto
         self.rooms_data = load_json(os.path.join(proto, "rooms.json"))
         QUARTER.clear()
+        JOINTS.clear()
         for c_ in self.rooms_data["corrections"]:
+            if "joint" in c_ and c_.get("piece"):
+                JOINTS[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = (c_["map"], tuple(c_["joint"]))
             if "quarter" in c_ and c_.get("piece"):
                 QUARTER[(c_["map"], c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
         self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
@@ -2438,6 +2481,8 @@ def make_rooms(run, rooms, log=print, announce=None):
         # objects it split or joined, numbered by how many there were; the parts it narrowed; its candidates), so a room's pieces
         # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
         # other rooms (rooms-pool-memory-each). Its memory is let go with it.
+        while WAY_NOTES:
+            log(WAY_NOTES.pop(0))
         cache.clear()
         ROOM[0] = name
         if announce:
@@ -2642,7 +2687,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                     # as a pinned room replays it (RC-24): the pin must hold the size the shipped import makes
                     mdl.narrow_pairs.add((bone, under))
                 ext =mdl.extent([bone] + ([under] if under is not None else []))
-                _, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
+                tris_h, ext_h, qh, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, True)
+                if stairs and placed_way(tris_h, ext_h, qh) != ("down" if kind.endswith("down") else "up"):
+                    # D-956: FireRed's own cells decide the kind (up or down); a hand-picked flight AS PLACED (after the row's own quarter turn) must go that way, else the import stops by name.
+                    raise ValueError(f"rooms: {name}: {kind}: the hand row's {mdl.name(bone)}, turned {qh} quarter(s), is a way {placed_way(tris_h, ext_h, qh)} as placed (stepped on from edge {qh}), not the way FireRed's cells make this {kind}")
                 sqh = squeeze(ext_h, qh, want)
                 sc = min(sqh[0], sqh[1])
                 if info["class"] == "piece" and sc < 0.5:
@@ -2756,8 +2804,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if stairs:
                                 way = flight_way(e)
                                 if way is None:
-                                    # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A piece
-                                    # whose made piece (below) has no way, or another way than the whole part, stops the import by name (`stairs_entry`, the check after `made`).
+                                    # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A flight
+                                    # whose whole part has a way is turned by that way (`made`), and `made` logs it where the piece as made reads the other way.
                                     log(f"rooms: {name}: {kind}: {mdl.name(bone)} is neither a way up nor a way down (it descends {-e[1][0]} and rises {e[1][1]}), not used")
                                     continue
                                 if (way == "down") != kind.endswith("down"):
@@ -2786,10 +2834,6 @@ def make_rooms(run, rooms, log=print, announce=None):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
-                            if stairs and flight_way(ext_m) != way:
-                                # D-956: the pick read the whole part's extent, `stairs_entry` reads the piece as made (its wall panel left out): one rule, and the
-                                # two must agree on this flight, else the import stops here by name rather than turn a way down as a way up.
-                                raise ValueError(f"rooms: {name}: {kind}: {mdl.name(bone)} is a way {way} by its whole extent {e[1]} but {flight_way(ext_m)} as made {ext_m[1]}")
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))
@@ -3025,6 +3069,8 @@ def make_rooms(run, rooms, log=print, announce=None):
             log(f"rooms: {name}: {len(bare)} blocking cells the pieces leave open are covered by the room's own piece of their kind: {sorted(bare)}")
         manifest["rooms"][name] = entry
 
+    while WAY_NOTES:
+        log(WAY_NOTES.pop(0))
     return dict(rooms=manifest["rooms"], scaled=scaled, walls=walls, left=left, unbound=unbound, copies=copies)
 
 
@@ -3037,10 +3083,22 @@ def _start_worker(romfs, out, proto, work):
     _RUN = RoomRun(romfs, out, proto, os.path.join(work, "rooms-%d" % os.getpid()))
 
 
+def make_one_room(run, room, lines):
+    """One room, made by `make_rooms`. With FR3D_ROOMS_COLLECT=1 (a proof job's switch, never Setup's) a room's stop is caught and comes back as made["stop"],
+    the line "STOP <room>: <message>", with nothing made for that room, so one run lists every room that stops; without it the stop is raised as it always was."""
+    try:
+        return make_rooms(run, [room], lines.append)
+    except (SystemExit, Exception) as stop:
+        if not COLLECT:
+            raise
+        WAY_NOTES.clear()
+        return dict(rooms={}, scaled=[], walls=[], left=[], unbound={}, copies=[], stop=f"STOP {room['map']}: {stop}")
+
+
 def _make_one(room):
     """One room, made in a worker process; its log lines come back with it, for the caller to print in the rooms' order."""
     lines = []
-    made = make_rooms(_RUN, [room], lines.append)
+    made = make_one_room(_RUN, room, lines)
     made["log"] = lines
     made["name"] = room["map"]
     return made
@@ -3066,7 +3124,18 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         print(f"rooms: {name} ({count[0]} of {len(rows)})", flush=True)
 
     n = par.workers(len(rows))      # the cores; how many rooms are made at once within it is measured as they are made (par.MemoryGate)
-    if n <= 1:
+    if n <= 1 and COLLECT:
+        run = RoomRun(romfs, out, proto, work)
+        results = []
+        for row in rows:
+            said(row["map"])
+            lines = []
+            made = make_one_room(run, row, lines)
+            for line in lines:
+                log(line)
+            made["name"] = row["map"]
+            results.append(made)
+    elif n <= 1:
         results = [make_rooms(RoomRun(romfs, out, proto, work), rows, log, said)]
     else:
         def finished(i, row, made):
@@ -3074,6 +3143,12 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
                 log(line)
             said(row["map"])
         results = par.run_ordered(_make_one, rows, n, finished=finished, initializer=_start_worker, initargs=(romfs, out, proto, work), memory=True)
+    stops = [made["stop"] for made in results if made.get("stop")]
+    if stops:
+        for line in stops:
+            log(line)
+        log(f"rooms: {len(stops)} of {len(rows)} rooms stop (FR3D_ROOMS_COLLECT=1 lists them all; Setup stops at the first)")
+        raise SystemExit(4)
     manifest = {"rooms": {}}
     scaled, walls, left, unbound, copies = [], [], [], {}, []
     for made in results:

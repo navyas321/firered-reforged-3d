@@ -45,7 +45,7 @@ class MadeModels(REAL_MODELS):
         rec.update(m=None, placed=None, wparts=list(MADE[rec['name']][0]))
         return b'model of ' + rec['name'].encode()
 
-    def aparts(self, rec):
+    def aparts(self, rec, trees=True):
         return MADE[rec['name']][1]
 
     def texdir(self, area):

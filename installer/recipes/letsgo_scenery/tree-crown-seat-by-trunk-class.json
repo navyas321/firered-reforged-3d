@@ -1,0 +1,7 @@
+{
+  "id": "tree-crown-seat-by-trunk-class",
+  "areas": "all",
+  "changes": "Each tree's leaves are set down with its own trunk, read from how Let's Go copied each tree, never with the nearest trunk: where trees stand close on a slope no crown hangs off another tree, and a tree at a map's edge is drawn whole by one side",
+  "gains": "every tree's leaves on its own trunk",
+  "at": "0.20.0"
+}
