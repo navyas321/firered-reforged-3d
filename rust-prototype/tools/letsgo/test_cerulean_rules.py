@@ -270,6 +270,37 @@ def test_ce9_a_building_of_a_carried_model_is_drawn_by_exactly_one_map():
     assert area_rules.parts_beyond(parts, west) == {(1, 1), (2, 1)}          # ground and bridge pieces keep their own rules
 
 
+def test_ce9_a_tree_of_a_carried_model_goes_or_stays_whole_by_where_its_trunk_stands():
+    """town004_00 mesh 66 (0.20.2 Setup candidate): a tree on the edge between Cerulean and Route 24, its trunk's middle on Route 24's side and
+    some crown cards' middles on Cerulean's. Judged part by part, Cerulean took the trunk and kept those cards (TreeCrownOwner). Now each map
+    takes or keeps the whole tree by its trunk; a tree no part of which is a trunk (cards alone) by any of its parts; a part that knows no tree
+    is judged alone, as before."""
+    import area_rules
+    tri = ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 0.0, 1.0))
+    trunk = [('area02_tree2_tree_miki', tri)]      # a part's triangles: (material, corners), as model_parts lists them
+    crown = [('tree005_sha', tri)]
+    parts = [dict(key=(66, 2799), kind='tree', centre=(24.0, 5.0), tree=(66, 2799), tris=trunk),
+             dict(key=(66, 0), kind='tree', centre=(23.0, 5.0), tree=(66, 2799), tris=crown),
+             dict(key=(66, 40), kind='tree', centre=(25.0, 5.0), tree=(66, 2799), tris=crown),
+             dict(key=(66, 900), kind='tree', centre=(30.0, 5.0), tree=(66, 900), tris=crown),
+             dict(key=(66, 950), kind='tree', centre=(23.0, 6.0), tree=(66, 900), tris=crown),
+             dict(key=(5, 1), kind='prop', centre=(24.0, 7.0), tris=[('bench', tri)])]
+    west = lambda c: -0.5 <= c[0] <= 23.5
+    east = lambda c: 23.5 < c[0] <= 47.5
+    gone_west, gone_east = area_rules.parts_beyond(parts, west), area_rules.parts_beyond(parts, east)
+    # the trunk stands east: the whole tree is east's, none of it west's
+    assert {(66, 2799), (66, 0), (66, 40)} <= gone_west and not {(66, 2799), (66, 0), (66, 40)} & gone_east
+    # cards with no trunk: drawn by every map one of its cards stands on (never cut)
+    assert not {(66, 900), (66, 950)} & gone_west and not {(66, 900), (66, 950)} & gone_east
+    # a part with no tree: alone, by its own middle
+    assert (5, 1) in gone_west and (5, 1) not in gone_east
+    # every tree is whole on each side
+    for gone in (gone_west, gone_east):
+        for t in {p['tree'] for p in parts if p.get('tree')}:
+            keys = {p['key'] for p in parts if p.get('tree') == t}
+            assert keys <= gone or not keys & gone, (t, keys & gone)
+
+
 def test_ce10_a_bridge_piece_is_never_cut_at_a_seam_between_two_models():
     import area_rules
     assert area_rules.seam_cuts('tree', True) and not area_rules.seam_cuts('tree', False)

@@ -10,8 +10,12 @@ use crate::encounter;
 
 /// The three starters of OAK's lab and the roamers the SAPPHIRE's scene starts (InitRoamer picks one by the starter).
 const FIXED: [&str; 6] = ["BULBASAUR", "CHARMANDER", "SQUIRTLE", "RAIKOU", "ENTEI", "SUICUNE"];
-/// Friendship by day or night and beauty: no clock and no contest in the game.
-const NEVER_HERE: [&str; 3] = ["EVO_FRIENDSHIP_DAY", "EVO_FRIENDSHIP_NIGHT", "EVO_BEAUTY"];
+/// Beauty: no contest in the game, under either preset.
+const NEVER_HERE: [&str; 1] = ["EVO_BEAUTY"];
+/// Friendship by day or night: FireRed has no clock (pokemon.c 5061), so under FireRed original they are never here; Modern's evolution
+/// reads the game's clock (`Rules::evo_world`: `daynight::rules_hour` always gives Modern an hour, even under ALWAYS DAY, which then follows
+/// the PC's clock) and the National POKeDEX gate (`item_use::evolution_gated`) is the one the player opens in play, as for every kind past 151.
+const CLOCK_ONLY: [&str; 2] = ["EVO_FRIENDSHIP_DAY", "EVO_FRIENDSHIP_NIGHT"];
 const TRADE: [&str; 2] = ["EVO_TRADE", "EVO_TRADE_ITEM"];
 
 /// The kinds of the 386: numbers 1 to 251 and 277 to 411 (252 to 276 are the unused OLD UNOWN).
@@ -97,7 +101,7 @@ pub fn reachable(data: &Data, wild: &encounter::Data, modern: bool) -> BTreeSet<
             for (method, param, to) in &kind.evolutions {
                 // MILOTIC comes by the PRISM SCALE's EVO_ITEM row (added_items.rs), Modern only; EVO_BEAUTY's own row stays unreachable.
                 let scale = method == "EVO_ITEM" && !modern && data.ids.get(crate::added_items::PRISM_SCALE) == Some(param);
-                if NEVER_HERE.contains(&method.as_str()) || (TRADE.contains(&method.as_str()) && !modern) || scale {
+                if NEVER_HERE.contains(&method.as_str()) || (CLOCK_ONLY.contains(&method.as_str()) && !modern) || (TRADE.contains(&method.as_str()) && !modern) || scale {
                     continue;
                 }
                 if all.contains(to) {
@@ -165,5 +169,28 @@ mod tests {
         let stale: Vec<u16> = allowed.iter().copied().filter(|k| !modern.contains(k)).collect();
         assert!(stale.is_empty(), "kinds Modern now reaches: delete them from tools/reach-allow.json: {}", names(&data, &stale));
         assert!(modern.iter().all(|k| firered.contains(k)), "Modern reaches everything FireRed does");
+    }
+
+    /// TD-12, TD-13: ESPEON and UMBREON are Modern's, by EEVEE's friendship on the game's clock (core.rs `evolution_target_in`); FireRed original
+    /// has no clock (pokemon.c 5061), so the census keeps them unreachable there. The rule is asked at a day hour and a night hour, with the
+    /// National POKeDEX on and off and with no hour (FireRed original's ALWAYS DAY), over the real species data.
+    #[test]
+    fn espeon_and_umbreon_come_by_the_clock_under_modern_only() {
+        use crate::core::{EvoWorld, OtId, Pokemon, Rng};
+        let data = Data::source();
+        let wild = encounter::Data::source();
+        let (espeon, umbreon) = (id(&data, "ESPEON"), id(&data, "UMBREON"));
+        let firered = unreachable(&data, &wild, false);
+        let modern = unreachable(&data, &wild, true);
+        assert!(firered.contains(&espeon) && firered.contains(&umbreon), "FireRed original has no clock: {}", names(&data, &firered));
+        assert!(!modern.contains(&espeon) && !modern.contains(&umbreon), "Modern's clock reaches both: {}", names(&data, &modern));
+        let mut rng = Rng { state: 3, calls: 0 };
+        let mut eevee = Pokemon::create(&data, &mut rng, id(&data, "EEVEE"), 20, 31, Some(0), OtId::Player, 1).unwrap();
+        eevee.friendship = 220;
+        let at = |national: bool, hour: Option<f32>| data.evolution_target_in(&eevee, EvoWorld { national, hour });
+        assert_eq!(at(true, Some(12.0)), Some(espeon), "friendship 220 at noon");
+        assert_eq!(at(true, Some(0.0)), Some(umbreon), "friendship 220 at midnight");
+        assert_eq!(at(false, Some(12.0)), None, "not before the National POKeDEX (D-149)");
+        assert_eq!(at(true, None), None, "no hour, no time-of-day evolution");
     }
 }
