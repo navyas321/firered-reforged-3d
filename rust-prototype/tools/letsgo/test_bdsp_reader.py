@@ -290,9 +290,9 @@ def test_the_cli_reads_kind_lists():
 
 def test_the_recipe_is_on_and_names_what_it_adds():
     """The recipe row for the importer exists, is switched on (0.20.0), and Setup's and the README's words match it."""
-    import json
+    import scenery_kinds
     here = os.path.dirname(os.path.abspath(__file__))
-    table = json.load(open(os.path.join(here, '..', '..', '..', 'installer', 'recipes.json'), encoding='utf-8'))['recipes']
+    table = scenery_kinds.recipe_table()['recipes']
     row = next(r for r in table if r['group'] == 'bdsp_pokemon')
     assert row.get('enabled', True) is True and row['from'] == 'Brilliant Diamond' and row['stages'] == ['bdsp_import.py']
     readme = open(os.path.join(here, '..', '..', '..', 'README.md'), encoding='utf-8').read()

@@ -132,7 +132,8 @@ mod tests {
         let home = &world.respawns[usize::from(state.respawn) - 1];
         assert_eq!(home.fly_map.as_deref(), Some("pallet"));
         assert_eq!(teleport(&world, &route, &state), Ok(Destination { map: "pallet".into(), cell: Cell(home.fly_x, home.fly_y) }));
-        assert_ne!(teleport(&world, &route, &state).map(|d| d.map), Ok(world.respawn(state.respawn).0), "not the whiteout's cell indoors");
+        let wake_map = world.respawn(state.respawn).expect("a loaded respawn map").0;
+        assert_ne!(teleport(&world, &route, &state).map(|d| d.map), Ok(wake_map), "not the whiteout's cell indoors");
         let center = world.respawns.iter().position(|r| r.map.as_deref() == Some("viridian_center")).expect("a heal place") as u16 + 1;
         state.respawn = center;
         let spot = &world.respawns[usize::from(center) - 1];

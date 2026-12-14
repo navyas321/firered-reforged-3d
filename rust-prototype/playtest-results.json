@@ -1,14 +1,14 @@
 {
     "about":  "The automatic play test (tools/playtest.ps1, design/PLAYTEST-0.18.0.md): each leg and check of its table, as it stands. Written by playtest.ps1 -Publish; read by tests/readme_facts.rs.",
-    "published":  "2026-12-08",
+    "published":  "2026-12-10",
     "rows":  [
                  {
                      "id":  "K01",
                      "kind":  "leg",
                      "state":  "reached",
                      "made_start":  false,
-                     "commit":  "eb4d5ff8ee3ff70ac99d37cc897acd5d71f00474",
-                     "date":  "2026-12-05",
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
                      "proofs":  [
                                     {
                                         "kind":  "flag",
@@ -28,8 +28,8 @@
                      "kind":  "leg",
                      "state":  "reached",
                      "made_start":  false,
-                     "commit":  "022d020bf9017f50aedf2ab6674fc364c162bc90",
-                     "date":  "2026-12-08",
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
                      "proofs":  [
                                     {
                                         "kind":  "flag",
@@ -46,10 +46,10 @@
                  {
                      "id":  "K03",
                      "kind":  "leg",
-                     "state":  "reached",
+                     "state":  "bug",
                      "made_start":  false,
-                     "commit":  "022d020bf9017f50aedf2ab6674fc364c162bc90",
-                     "date":  "2026-12-08",
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
                      "proofs":  [
                                     {
                                         "kind":  "any",
@@ -64,14 +64,24 @@
                                                       }
                                                   ]
                                     }
-                                ]
+                                ],
+                     "bug":  "BUG-74870235",
+                     "cause":  "nothing changed in 7200 frames: map mt_moon_1f (35, 12), act 2 of 2 (Take(\"DomeFossil\")), script running false [MtMoon_1F_OnTransition], locked false, battle..."
                  },
                  {
                      "id":  "K04",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "reached",
+                     "made_start":  true,
+                     "commit":  "17fb4c6dc59cf14afd0fd6b3c0b51a7f8b320dff",
+                     "date":  "2026-12-10",
+                     "proofs":  [
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_BADGE02_GET",
+                                        "number":  "0x821"
+                                    }
+                                ]
                  },
                  {
                      "id":  "K05",
@@ -216,16 +226,49 @@
                  {
                      "id":  "P02",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "bug",
+                     "made_start":  true,
+                     "commit":  "e258a46fa8b862c702f00f1f543923c1cf2a14ae",
+                     "date":  "2026-12-09",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_MT_EMBER_EXTERIOR",
+                                        "number":  "0x407F",
+                                        "min":  2,
+                                        "note":  "FireRed sets 2 at the password scene (MtEmber_Exterior/scripts.inc 106)"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_GOT_RUBY",
+                                        "number":  "0x2DD"
+                                    },
+                                    {
+                                        "kind":  "flag",
+                                        "name":  "FLAG_SYS_SEVII_MAP_4567",
+                                        "number":  "0x846"
+                                    }
+                                ],
+                     "bug":  "BUG-48bc5fcc",
+                     "cause":  "nothing changed in 7200 frames: map cinnabar_island (21, 7), act 2 of 2 (Talk(\"one_island_center\", \"Celio\")), script running false [CinnabarIsland_EventScrip..."
                  },
                  {
                      "id":  "P03",
                      "kind":  "leg",
-                     "state":  "not-run",
-                     "commit":  null,
-                     "date":  null
+                     "state":  "bug",
+                     "made_start":  true,
+                     "commit":  "e258a46fa8b862c702f00f1f543923c1cf2a14ae",
+                     "date":  "2026-12-09",
+                     "proofs":  [
+                                    {
+                                        "kind":  "var",
+                                        "name":  "VAR_MAP_SCENE_ICEFALL_CAVE_BACK",
+                                        "number":  "0x4080",
+                                        "value":  1
+                                    }
+                                ],
+                     "bug":  "BUG-0c4286c8",
+                     "cause":  "nothing changed in 7200 frames: map one_island_harbor (8, 5), act 3 of 2 (none), script running false [OneIsland_Harbor_EventScript_Sailor], locked false, ba..."
                  },
                  {
                      "id":  "P04",
@@ -315,49 +358,50 @@
                      "id":  "C01",
                      "kind":  "check",
                      "state":  "owes",
-                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
-                     "date":  "2026-12-07",
+                     "commit":  null,
+                     "date":  "2026-12-08",
                      "owes":  "ran what exists; still owes: the team screen chip (FOLLOW / WALK ALONE on the card) and the field-move cases"
                  },
                  {
                      "id":  "C02",
                      "kind":  "check",
-                     "state":  "not-run",
+                     "state":  "bug",
                      "commit":  null,
-                     "date":  null
+                     "date":  "2026-12-08",
+                     "bug":  "BUG-c6f0443f",
+                     "cause":  "C02 (Flight, low and high; landing; the shore): failed on the CHARIZARD, a metre up (None lift 0); high in the sky (None lift 0); over the pond, nothing in t..."
                  },
                  {
                      "id":  "C03",
                      "kind":  "check",
                      "state":  "owes",
-                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
-                     "date":  "2026-12-07",
+                     "commit":  null,
+                     "date":  "2026-12-08",
                      "owes":  "ran what exists; still owes: the PC CLOCK and ALWAYS DAY settings, and a night in the bed"
                  },
                  {
                      "id":  "C04",
                      "kind":  "check",
                      "state":  "owes",
-                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
-                     "date":  "2026-12-07",
+                     "commit":  null,
+                     "date":  "2026-12-08",
                      "owes":  "ran what exists; still owes: the egg taken and hatched, friendship from breeding (from P03's end state)"
                  },
                  {
                      "id":  "C05",
                      "kind":  "check",
                      "state":  "owes",
-                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
-                     "date":  "2026-12-07",
+                     "commit":  null,
+                     "date":  "2026-12-08",
                      "owes":  "ran what exists; still owes: a fixed seed that gives a shiny and a large wild Pokemon, in battle and in the summary"
                  },
                  {
                      "id":  "C06",
                      "kind":  "check",
-                     "state":  "bug",
-                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
-                     "date":  "2026-12-07",
-                     "bug":  "BUG-479523d4",
-                     "cause":  "C06 (The JUDGE, the EV chart, POKeRUS; the world's random stream): failed B leaves REMEMBER A MOVE for the small menu (Actions(0)); B again goes back to the ..."
+                     "state":  "owes",
+                     "commit":  "0924eaba6f76c75843434309678056854cf005c8",
+                     "date":  "2026-12-10",
+                     "owes":  "ran what exists; still owes: JUDGE and the chart opened; then the packaged --check"
                  },
                  {
                      "id":  "C07",
@@ -377,10 +421,10 @@
                      "id":  "C09",
                      "kind":  "check",
                      "state":  "bug",
-                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
-                     "date":  "2026-12-07",
-                     "bug":  "BUG-2636598a",
-                     "cause":  "C09 (Move animations and battle looks, whole): battle-looks-smoke failed: the result says it did not pass"
+                     "commit":  null,
+                     "date":  "2026-12-09",
+                     "bug":  "BUG-450d72f0",
+                     "cause":  "C09 (Move animations and battle looks, whole): battle-looks-smoke: no end after 1140 s (stopped)"
                  },
                  {
                      "id":  "C10",
@@ -399,20 +443,18 @@
                  {
                      "id":  "C12",
                      "kind":  "check",
-                     "state":  "bug",
-                     "commit":  "da3addb06ad0720abfcb909b4c9f789569dc6252",
-                     "date":  "2026-12-07",
-                     "bug":  "BUG-ded4cd16",
-                     "cause":  "C12 (One tour run that pictures each named place from C11's import): failed the scenery of celadon is loaded (0 scene(s) of this map, 0 fitted, after 1801 fr..."
+                     "state":  "not-run",
+                     "commit":  null,
+                     "date":  null
                  },
                  {
                      "id":  "C13",
                      "kind":  "check",
                      "state":  "bug",
-                     "commit":  "75367773db575920fc9b901ad227b295d2a37503",
-                     "date":  "2026-12-07",
-                     "bug":  "BUG-5f634f36",
-                     "cause":  "C13 (The stutter from Pallet Town onto Route 1; the ring maps loaded before the crossing): stutter-smoke failed: exit code -1073741571; no result file from t..."
+                     "commit":  null,
+                     "date":  "2026-12-08",
+                     "bug":  "BUG-e402990e",
+                     "cause":  "C13 (The stutter from Pallet Town onto Route 1; the ring maps loaded before the crossing): failed every crossing's slowest frame is within 4 ms of the averag..."
                  },
                  {
                      "id":  "C14",

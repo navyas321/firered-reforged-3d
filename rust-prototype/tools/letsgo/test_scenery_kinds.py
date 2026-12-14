@@ -110,10 +110,10 @@ def test_the_rows_are_setups():
     assert len(scenery_kinds.row_faults(nowhere, maps)) == 1 and "'route99'" in scenery_kinds.row_faults(nowhere, maps)[0]
     assert len(scenery_kinds.row_faults({'recipes': [{'group': 'a', 'rows': [{'id': 'x', 'areas': []}, {'id': 'y'}]}]}, maps)) == 2
     # Setup's own table.
-    if not os.path.exists(scenery_kinds.RECIPES):
-        if skip('no installer/recipes.json beside these tools (a staged copy)'):
+    table = scenery_kinds.recipe_table()
+    if table is None:
+        if skip('no installer/recipes beside these tools (a staged copy)'):
             return
-    table = json.load(open(scenery_kinds.RECIPES, encoding='utf-8'))
     assert scenery_kinds.row_faults(table, maps) == []
     rows = scenery_kinds.scenery_rows()
     assert rows and rows[0]['id'] == 'letsgo_scenery-1' and all('id' in r and 'areas' in r for r in rows)
