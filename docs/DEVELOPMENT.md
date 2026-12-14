@@ -10,8 +10,7 @@ releasing. Background on the three projects in this repository is in [PROJECTS.m
 | `rust-prototype/` | The game: Rust + Bevy 0.17 (`src/`), data importers (`tools/import_*.py`), Let's Go importers (`tools/letsgo/`) |
 | `installer/` | The setup program (Rust + egui) and the script that packs the game into it |
 | `FireRedLeafGreenRecomp/` | The C++ Remaster; its `variants/firered/symbols/*.tsv` symbol tables are used by the importers |
-| `.github/workflows/build.yml` | CI: builds the game and the setup, tests them, publishes releases |
-| `.github/workflows/game-exe.yml` | CI: a pull request's release game exe (the `game-exe` artifact), built only while it carries the label `game-exe` |
+| `.github/workflows/build.yml` | Builds the game and the setup on a version tag or a run started by hand; a tag publishes the release. No tests run there |
 
 ## Build the game from source
 
@@ -183,8 +182,7 @@ Rules that hold for every change:
 - **Independent review only at milestones, right before a release.** Someone other than the author
   audits everything since the last release against what was asked, and its findings are fixed before
   the tag. Individual commits and fixes between releases are not sent for review.
-- **A green CI run is not the test.** CI builds, unit-tests and smoke-tests the setup on a runner
-  without a GPU or game files; in-game behaviour is verified on a real PC with real files.
+- **In-game behaviour is verified on a real PC with real files.** The GitHub build runs no tests.
 - **Never ship a red check.** If a smoke test or capture fails, fix it or revert; never commit around it.
 - Capture runs exit 0 even when a system panics, so always check their stderr for `panicked`.
 
@@ -197,25 +195,17 @@ result, an old one, another build's or a crash all fail. Every smoke but the con
 
 | Where | What runs |
 |---|---|
-| CI (no GPU, no game files) | Unit tests, the core check, the battle reference vectors, Setup's own tests and `test-setup.ps1`, the wording check, and `tools/test-run-smoke.ps1` (the runner refuses old and foreign results). No in-game smoke test. |
 | `build.ps1 -Release` on a PC | `--check`, the field, scene and controller smoke tests |
 | `tools/quick.ps1` on a PC | The smokes the changed files need, on the development build (`runs-quick/<build>`) |
 | `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow (in three parts, `--battle-flow-cases`; together they must play every case once), Team, services and shop smoke tests |
 
-`tools/smokes.ps1` runs before every milestone pull request; its summary goes in the pull request.
-Before a release, the release's author runs it on the release build of the release commit and sends its
-run folder (`rust-prototype/runs/<build>`) with the request for the release review.
-
 ## Builds and releases
 
-[`build.yml`](../.github/workflows/build.yml) runs on every push and pull request to `main` (docs-only
-changes skip it): it builds the game and the setup, runs the setup's unattended install/check/uninstall
-test and uploads `FireRed-Reforged-3D-Setup.exe` as a workflow artifact.
+[`build.yml`](../.github/workflows/build.yml) builds the game and the setup and uploads
+`FireRed-Reforged-3D-Setup.exe` as a workflow artifact. It runs on a version tag and when started by
+hand (Actions, "Build", Run workflow); it runs no tests.
 
-Releases are standard tags, and each one is a large wave: a minor release (0.2.0 → 0.3.0) collects
-many finished backlog items around a theme, never a single change. A patch release (0.2.1) is only for
-fixes to the last release. Versions stay below 1.0 until the project is called stable. `VERSION` holds
-the version being released; the tag must match it or the build fails.
+`VERSION` holds the version being released; the tag must match it or the build fails.
 
 ```powershell
 git tag vX.Y.Z      # same as VERSION
@@ -223,37 +213,13 @@ git push origin vX.Y.Z
 ```
 
 The tag build publishes a GitHub release with only the setup exe and the notes from
-[`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
-pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
-Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
-
-**What counts as a release pull request:** one from a `release/...` branch, or any pull request into
-`main` whose `VERSION` has no published tag yet. Either way CI compiles the game's and Setup's own code
-fresh and takes Bevy and the other crates from the build cache that the last push to `main` saved, gives it
-and the release's own version. Only pushes to `main` and to the working line save a
-build cache; a pull request (and a run started by hand) only reads one, and the run's summary says so when none was read (the build then
-takes about twenty minutes longer). `keep-cache.yml` reads `main`'s entry every third day so that GitHub
-keeps it between releases. The same commit in two pull requests carries the first one's green check.
-
-**Every release pull request also brings the README up to date.** Read it from the first line to the
-last, every section, and change whatever this release adds, changes or removes: what is new moves from
-"What's coming" into "What makes it special", and controls, questions, pictures and captions that the
-release changed are redone. The pull request's text lists each section with what changed, or "read,
-nothing to change". A release is not tagged without that list.
-
-## Contributing
-
-- One feature or fix per branch and pull request, against `main` of this repository only.
-- Commit messages: `type: short description`, then what and why (`feat`, `fix`, `docs`, `chore`,
-  `test`, `refactor`).
-- Fill in the pull request's test checklist (build, smoke, regression, negative) with what you ran.
-- Keep the README a present-tense, non-technical description of what the game is and does; technical
-  detail belongs here.
+[`.github/release/NOTES.md`](../.github/release/NOTES.md). A run started by hand calls itself
+`<VERSION>-dev.<run>` and publishes nothing.
 
 ## Writing for players
 
 README, release notes and every line setup or the game shows are read by players, not developers.
-CI runs `.github/scripts/check_wording.py` on them.
+`tools/quick.ps1` runs `.github/scripts/check_wording.py` on them.
 
 - Say a fact once, plainly, where the reader needs it. "Setup only reads these files." is enough;
   stacking reassurances ("Nothing is downloaded, your files never leave your PC, no files are
