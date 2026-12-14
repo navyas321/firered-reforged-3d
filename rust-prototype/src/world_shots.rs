@@ -21,6 +21,10 @@
 //! - `surf`: optional, a kind's name (LAPRAS): the party is that one Pokemon and the player rides it on the water at the shot's place, as a
 //!   player who comes into a map standing on surfable water is surfing (overworld.c GetAdjustedInitialTransitionFlags, surf.rs `keep`); the
 //!   place must be surfable water;
+//! - `door`: optional, `{"cell": [x, z], "step": 0 to 3}`: the panel of the door at that cell of the shot's map is held at that drawn step of
+//!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
+//! - `face`: optional, a compass direction in degrees like `look`: the player faces it instead of the way the camera looks (a picture of him
+//!   coming out of a door towards the camera: `look` 0, `face` 180);
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -61,6 +65,10 @@ pub(super) struct Shot {
     pub follower: Option<String>,
     /// The kind the player rides on the water in this picture (`SPECIES_` name without the prefix).
     pub surf: Option<String>,
+    /// A door held at one drawn step of its opening (0 shut to 3 open, `door_anim::Door::step`): the cell of the door and the step.
+    pub door: Option<(Cell, u32)>,
+    /// The compass direction the player faces, when it is not the camera's (`look`).
+    pub face: Option<f32>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -89,6 +97,8 @@ pub(super) struct WorldShots {
     /// Every picture is taken and the run's end is asked for.
     done: bool,
     probe: bool,
+    /// The door the placed shot holds at a step of its opening: the map, the door's cell and the step (door_panels::animate draws it).
+    pub held_door: Option<(String, Cell, u32)>,
     /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
     failed: bool,
     /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
@@ -178,7 +188,16 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 ship: s["ship"].as_bool().unwrap_or(false),
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                door: match s.get("door").filter(|d| !d.is_null()) {
+                    None => None,
+                    Some(d) => {
+                        let at = |i: usize| d["cell"][i].as_i64().ok_or(format!("shot door without a cell: {s}"));
+                        let step = d["step"].as_u64().filter(|n| *n < u64::from(firered_native_prototype::door_anim::STEPS));
+                        Some((Cell(at(0)? as i32, at(1)? as i32), step.ok_or(format!("shot door without a step 0 to 3: {s}"))? as u32))
+                    }
+                },
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
+                face: s["face"].as_f64().map(|v| v as f32),
             })
         })
         .collect()
@@ -345,6 +364,7 @@ pub(super) fn drive(
             s.game.warps = s.game.warps.wrapping_add(1);
         }
         w.fades = fade.count;
+        w.held_door = shot.door.map(|(cell, step)| (map.clone(), cell, step));
         s.free.position = [x, z];
         // No slide from where the last shot stood (main.rs draws between two ticks of a short move): he stands at the shot's place.
         s.free_prev = None;
@@ -354,8 +374,8 @@ pub(super) fn drive(
         s.game.position = Cell(x.round() as i32, z.round() as i32);
         p.angle = camera_angle(shot.look);
         p.pitch = shot.pitch;
-        // The player faces the way the camera looks, as when walking away from it.
-        s.free.yaw = p.angle + std::f32::consts::PI;
+        // The player faces the way the camera looks, as when walking away from it, or the shot's own `face`.
+        s.free.yaw = camera_angle(shot.face.unwrap_or(shot.look)) + std::f32::consts::PI;
         view.boom = shot.boom;
         // A shot's follower or ride that cannot be made ends the run by name: its picture would show something else.
         if let Some(kind) = &shot.follower {
@@ -835,6 +855,25 @@ mod tests {
         let surf = game.surf.expect("he rides on the water");
         assert_eq!((surf.species, surf.slot), (party[0].species, 0));
         assert!(surf.still(party), "the game keeps him on it: the Pokemon in that slot is the one he rides");
+    }
+
+    /// A shot's `door` is the door's cell and a drawn step 0 to 3; a step past the open one, or no cell, is named and ends the run.
+    #[test]
+    fn a_shot_holds_a_door_at_a_step_of_its_opening() {
+        let shot = |door: &str| format!(r#"[{{"name": "d", "map": "pallet", "x": 6, "z": 8, "look": 0, "pitch": 0.5{door}}}]"#);
+        assert_eq!(parse(&shot("")).unwrap()[0].door, None);
+        assert_eq!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 1}"#)).unwrap()[0].door, Some((Cell(6, 7), 1)));
+        assert_eq!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 3}"#)).unwrap()[0].door, Some((Cell(6, 7), 3)));
+        assert!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 4}"#)).unwrap_err().contains("without a step 0 to 3"));
+        assert!(parse(&shot(r#", "door": {"step": 1}"#)).unwrap_err().contains("without a cell"));
+    }
+
+    /// A shot's `face` turns the player to its compass direction, not the camera's; without it he faces the way the camera looks.
+    #[test]
+    fn a_shot_may_turn_the_player_to_face_the_camera() {
+        let shot = |face: &str| format!(r#"[{{"name": "d", "map": "pallet", "x": 6, "z": 8, "look": 0, "pitch": 0.5{face}}}]"#);
+        assert_eq!(parse(&shot("")).unwrap()[0].face, None);
+        assert_eq!(parse(&shot(r#", "face": 180"#)).unwrap()[0].face, Some(180.0));
     }
 
     #[test]
