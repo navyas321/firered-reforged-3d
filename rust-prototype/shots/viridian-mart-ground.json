@@ -1,0 +1,21 @@
+[
+ {
+  "name": "viridian-mart-front",
+  "map": "viridian",
+  "x": 36,
+  "z": 24,
+  "look": 0,
+  "pitch": 0.42,
+  "must": "the playtest's way-005 spot (RED out of the Mart, looking north at it): the plaza in front of the Mart is one soil, no flat green square on it (SF-5b)"
+ },
+ {
+  "name": "viridian-mart-front-above",
+  "map": "viridian",
+  "x": 35,
+  "z": 25,
+  "look": 0,
+  "pitch": 1.1,
+  "boom": 9,
+  "must": "from above: where Let's Go's flower bed stood (x 33-37, z 22-25) the ground is the plaza's soil, as round it; the lawn beside the Mart is Let's Go's own"
+ }
+]

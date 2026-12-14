@@ -1,0 +1,9 @@
+{
+  "id": "viridian-ground-one-kind",
+  "areas": [
+    "viridian"
+  ],
+  "changes": "A thing of Let's Go that lay over the ground and is taken off cells FireRed walks (a flower bed) no longer leaves bare the ground Let's Go painted under it: where that ground is of another kind than the ground round it, it wears the ground round it. In front of Viridian City's Mart the lawn under Let's Go's flower bed drew a flat green square on the plaza's soil",
+  "gains": "Viridian City's plaza in front of the Mart as one ground, without the flat green square",
+  "at": "0.20.3"
+}

@@ -4,6 +4,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - model_parts(): every connected part of a model with its own triangles, materials, kind and box (in tiles).
 - seams(): where each model of a map stops (SF-3: the middle of the overlap of two bands).
 - cull(): the things standing on a cell one walks on, taken away (SF-5), and the things with no FireRed place.
+- covered_ground(): the boxes of the things SF-5 took away that lay over the ground (a flower bed): what Let's Go paints under them (SF-5b).
 - grass_drop / water_keep: Let's Go encounter grass only on FireRed's tall grass (SF-8); water only on FireRed's water
   cells (SF-9).
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
@@ -625,6 +626,35 @@ def cull(parts, fm, ground, keep=(), log=print, shifts=None, lift=None, by_cell=
     if on_blocked:
         raise RuntimeError(f"{fm['id']}: cull took {len(on_blocked)} thing(s) whose middle stands on a cell FireRed blocks: {[t['centre'] for t in on_blocked][:6]}")
     return {p['key'] for t in gone for p in t['parts']}, kept, len(gone)
+
+
+SHEET_FLAT = 0.01   # SF-5b: tiles; a sheet's vertices all lie within this of one height
+SHEET_MIN = 1.0     # SF-5b: square tiles; a sheet over less than a cell (a bench's slat, a plinth's top, a can's lid) covers no ground
+
+
+def is_sheet(p, ground):
+    """SF-5b: a part that is a sheet lying on the ground: its vertices at one height (SHEET_FLAT), no more than world_fit.HIGH above or below the
+    ground under its middle (`ground(x, z)`, tiles), over at least SHEET_MIN (a flower bed's soil; never a bench's slat or a plinth's top)."""
+    ys = [v[1] for _, tri in p['tris'] for v in tri]
+    x0, x1, z0, z1 = p['bbox']
+    return (max(ys) - min(ys) <= SHEET_FLAT and (x1 - x0) * (z1 - z0) >= SHEET_MIN
+            and abs(min(ys) - ground(*p['centre'])) <= world_fit.HIGH)
+
+
+def covered_ground(parts, taken, ground):
+    """SF-5b: the boxes (x0, x1, z0, z1, tiles) of the props SF-5 took away (every part's key in `taken`; a prop is its stacked parts, S-30, as
+    `things` makes it) that lay over the ground: a part of the prop is a sheet lying on it (`is_sheet`, `ground` the model's own). Viridian's
+    flower bed in front of the Mart (kadan02_002_00: a ring of logs round a sheet of soil) is one; Let's Go paints its ground under such a
+    thing for the thing and never shows it (lawn under the bed, the plaza's soil round it). gf2glb.repaint_under gives that ground the paint
+    of the ground round it, where it is of a kind no ground round it is."""
+    props = [p for p in parts if p['kind'] == 'prop']
+    if not any(p['key'] in taken and is_sheet(p, ground) for p in props):
+        return []
+    out = []
+    for ps in stacked(props):
+        if all(p['key'] in taken for p in ps) and any(is_sheet(p, ground) for p in ps):
+            out.append((min(p['bbox'][0] for p in ps), max(p['bbox'][1] for p in ps), min(p['bbox'][2] for p in ps), max(p['bbox'][3] for p in ps)))
+    return out
 
 
 BUILDING_SCALES = (1.0, 0.95, 0.9, 0.85, 0.8, 0.75)                 # SF-4a: one scale within a quarter

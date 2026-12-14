@@ -2591,6 +2591,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         up = lambda x, z, old=old, mres=md['res']: terrain.sample(res, grid, x, z) - terrain.sample(mres, old, x, z)
         culled, kept, n_culled = area_rules.cull(aparts, fm, ground_final, keep=set(placed) | ladder_keep, log=log, lift=up, by_cell=north)
         culled_total += n_culled
+        # SF-5b: a thing taken away that lay over the ground (a flower bed) leaves the ground Let's Go painted under it for it: where that is of a
+        # kind no ground round it is, convert paints it as the ground round it (gf2glb.repaint_under), in model units.
+        covers = area_rules.covered_ground(aparts, culled, ground)
+        for x0, x1, z0, z1 in covers:
+            log(f'{mid} {md["row"]["model"]}: the ground under a thing taken away that lay over it (x {x0:.2f}..{x1:.2f} z {z0:.2f}..{z1:.2f}) '
+                f'reads as the ground round it where it is of another kind (SF-5b)')
+        under = [((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s) for x0, x1, z0, z1 in covers]
         if fm.get('rails'):
             rail_fenced |= {area_rules.cell_of(*t['centre']) for t in kept if t['kind'] == 'fence'} & fm['rails']
         # CE-5: a fountain's water belongs to its fountain: it stays or goes with it, and SF-9 does not judge it.
@@ -2738,7 +2745,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
-                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None)
+                                         (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
+                              under=under or None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
