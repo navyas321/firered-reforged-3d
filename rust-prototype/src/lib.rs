@@ -3146,6 +3146,7 @@ mod tests {
                 g.tick(&w, Input::default());
                 ticks += 1;
             }
+            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 57), "{inside}: the walk in ends in the room, 57 frames after the key's");
             assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
         }
     }

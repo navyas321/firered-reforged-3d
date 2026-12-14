@@ -127,7 +127,7 @@ mod tests {
         assert_eq!(*app.world().get::<Transform>(panel).unwrap(), shut, "the first frame only keeps the shut pose");
         app.update();
         // step 3 of 4 is the open door: a sliding door's full width to the west
-        assert_eq!(app.world().get::<Transform>(panel).unwrap().translation, Vec3::new(9.5, 0.5, 5.0));
+        assert_eq!(*app.world().get::<Transform>(panel).unwrap(), Transform { translation: Vec3::new(9.5, 0.5, 5.0), ..shut });
         assert_eq!(*app.world().get::<Transform>(neighbour).unwrap(), other, "a node no record names stays as it was");
     }
 
