@@ -967,6 +967,47 @@ class Rules(unittest.TestCase):
         surface = [tuple((p[0] / R.UNIT, p[1] / R.UNIT, p[2] / R.UNIT) for p in (t[2][0][v] for v in t[1])) for t in R.turned(tris, q, centre)]
         self.assertAlmostEqual(piece_tops.rest(surface), 0.70, places=2)
 
+    def test_the_safari_zone_entrances_counter_is_a_counter_standing_over_its_cells(self):
+        """BUG-e80b5066: the Safari Zone's own model (s001r01) holds no counter. Its part named counter is one mesh of the zone's ground layers
+        and low tilted wall panels, and the lump the rules took for the entrance's two counters (#lumps4) stood 0.26 m high at its top, in
+        tilted shards. The hand row's piece, as the row takes it, is one counter: it stands on the floor, its top at a counter's 0.64 m, and
+        it fits both counters (six cells long) at half or more."""
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t008fs01")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        import piece_tops
+        R = self.R
+        name = "FuchsiaCity_SafariZone_Entrance"
+        row = [c for c in load("rooms.json")["corrections"] if c["map"] == name and c.get("piece")]
+        self.assertEqual([c["piece"] for c in row], ["t008fs01/t008fs01_00:counter_01"])
+        key, part = row[0]["piece"].split(":")
+        m = R.Model(romfs, key)
+        R.ROOM[0] = name
+        R.TIDY[0] = True
+        bone = R.hand_part(m, part, row[0].get("piece_cells"), True)
+        tris, e, q, _ = R.made(m, [bone], False)
+        sizes = [tuple(p["size"]) for p in load("room-plans.json")["rooms"][name] if p["kind"] == "counter"]
+        self.assertEqual(sizes, [(5.92, 0.92)] * 2)
+        worst = min(min(R.repeat_squeeze(e, q, w)[:2]) for w in sizes)
+        self.assertGreaterEqual(worst, 0.5, f"{row[0]['piece']} on the entrance's counters: {worst:.3f}")
+        self.assertLess(abs(e[1][0]) / R.UNIT, 0.05, "it stands on the floor")
+        centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+        surface = [tuple((p[0] / R.UNIT, p[1] / R.UNIT, p[2] / R.UNIT) for p in (t[2][0][v] for v in t[1])) for t in R.turned(tris, q, centre)]
+        self.assertAlmostEqual(piece_tops.rest(surface), 0.64, places=2)
+
+    def test_the_last_import_draws_the_safari_zone_entrances_counter_over_every_counter_cell(self):
+        """BUG-e80b5066, over the last room import: the entrance's counter is the hand row's, and it stands over every counter cell, so the
+        import covers none of them with a block (no counter `fill`; with the shards every counter cell had one)."""
+        rooms = last_import()
+        name = "FuchsiaCity_SafariZone_Entrance"
+        if name not in rooms:
+            self.skipTest(f"the last room import has no {name}")
+        art = rooms[name]["pieces"]["counter"]
+        self.assertEqual(art["source"], "t008fs01/t008fs01_00:counter_01")
+        self.assertNotIn("unbound", art)
+        self.assertGreaterEqual(art["worst"], 0.5)
+        self.assertEqual([f["at"] for f in rooms[name].get("fill", []) if f["kind"] == "counter"], [])
+
     def test_rc19_a_staircase_keeps_its_height_and_is_squeezed_no_further_than_0_45(self):
         # A way up must reach the height it leads to: a staircase none of whose kind fits is fitted along its run at its full
         # height, squeezed to no less than 0.45 (the listed fault); below that its room is not built.
