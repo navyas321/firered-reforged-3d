@@ -2120,7 +2120,7 @@ def panel_jobs(placed):
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
         why = 'its building is scaled along one axis' if (pl.get('axis') or (1.0, 1.0)) != (1.0, 1.0) else None
         # the entry's tile is a whole cell (the world data indexes by it): a fraction is not rounded, the import stops naming it
-        if any(c != int(c) for c in e['at']):
+        if any(not (isinstance(c, (int, float)) and math.isfinite(c) and c == int(c)) for c in e['at']):
             raise door_panels.DoorPanelError('the entry at %s of %s is not a whole cell' % (list(e['at']), rec['name']))
         jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why, tuple(int(c) for c in e['at'])))
     return jobs

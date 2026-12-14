@@ -378,6 +378,8 @@ def test_an_entry_given_in_whole_number_floats_is_a_whole_cell_and_a_fraction_st
     assert jobs[0][5] == (3, 4) and all(type(c) is int for c in jobs[0][5])
     with pytest.raises(field.door_panels.DoorPanelError, match=r'\[3.5, 4.0\].*town001_00.*not a whole cell'):
         field.panel_jobs([(pl, rec, dict(at=(3.5, 4.0), kind='house'), rec['doors'][0])])
+    with pytest.raises(field.door_panels.DoorPanelError, match=r'nan.*town001_00.*not a whole cell'):
+        field.panel_jobs([(pl, rec, dict(at=(float('nan'), 4.0), kind='house'), rec['doors'][0])])
 
 
 def test_a_building_drawn_at_twice_the_size_gets_its_panels_at_twice_the_size():
