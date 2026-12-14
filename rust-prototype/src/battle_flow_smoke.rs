@@ -66,6 +66,11 @@ enum Case {
     /// BL-2967, D-57: level 25 teaches SWEET SCENT. Every FireRed move runs since E-1d, so none is owed any
     /// more: it is asked like any other, B keeps the four moves, and nothing is remembered for later.
     Owed,
+    /// 0.20.1, #1047's play proof (only by name: `--battle-flow-cases espeon,umbreon`): MODERN rules with the National POKeDEX on, an EEVEE of friendship
+    /// 220 one point of experience short of LV. 21, the game's clock at noon (ESPEON) or at midnight (UMBREON); the foe on 1 HP falls to TACKLE and the
+    /// evolution scene is let run: a picture of the new kind on the stage and one of "Congratulations!", and the lead is the new kind afterwards.
+    Espeon,
+    Umbreon,
     Lose,
     /// BL-2951: Bug Catcher Rick (Weedle, Caterpie): "WEEDLE fainted!", "BUG CATCHER RICK sent out
     /// CATERPIE!", the win, and FireRed's prize (3 x 6 x 4).
@@ -122,7 +127,7 @@ enum Case {
 }
 /// Cases that only a run naming them plays (they are not part of the full set).
 // Contact before Intimidate: the party the first case leaves is the next case's (Intimidate's EKANS is a POISON type, which POISON POINT cannot poison).
-const NAMED_ONLY: [Case; 8] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate, Case::Mega];
+const NAMED_ONLY: [Case; 10] = [Case::Film, Case::Oak, Case::Twins, Case::Dstage, Case::Sleep, Case::Contact, Case::Intimidate, Case::Mega, Case::Espeon, Case::Umbreon];
 
 /// One of the D-9 picture runs (`--battle-flow-dstage`): the route whose stage it is on, where the player stands there, the double
 /// trainer and the pictures of the two people the field would draw (the map's own: GFX names), and the player's pair (species numbers).
@@ -781,7 +786,7 @@ pub(super) fn drive(
             // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON), and so does C07's Mega case (MEGA EVOLUTION is
             // on only with MODERN BATTLES' numbers, field_screen::set_mega); every other case under FireRed's.
             {
-                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega) {
+                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega | Case::Espeon | Case::Umbreon) {
                     firered_native_prototype::core::Rules::modern()
                 } else {
                     firered_native_prototype::core::Rules::firered()
@@ -905,6 +910,27 @@ pub(super) fn drive(
                     m.owed_moves.clear();
                     sm.level_before = m.level;
                     sm.max_hp_before = m.stats[0];
+                }
+                let _ = state.heal_party(data);
+            }
+            // The clock cases (#1047): the lead alone, an EEVEE of friendship 220 one point of experience short of LV. 21, MODERN rules, the National
+            // POKeDEX on, the game's clock at noon (ESPEON) or midnight (UMBREON); TACKLE only.
+            if matches!(case, Case::Espeon | Case::Umbreon) {
+                let persistence::Session { data, state, .. } = &mut *session;
+                state.rules = Some(firered_native_prototype::core::Rules::modern());
+                let _ = state.enable_national_pokedex();
+                state.day_time = if case == Case::Espeon { 12 * 3600 } else { 0 };
+                if let Ok(mut eevee) = firered_native_prototype::core::Pokemon::create(data, &mut state.rng, data.ids["SPECIES_EEVEE"], 20, 31, Some(0), firered_native_prototype::core::OtId::Player, state.trainer_id) {
+                    eevee.friendship = 220;
+                    if let Some(info) = data.species.get(&eevee.species) {
+                        eevee.experience = data.experience[info.growth][21] - 1;
+                    }
+                    let _ = eevee.recalculate(data);
+                    eevee.moves = [data.ids["MOVE_TACKLE"], 0, 0, 0];
+                    eevee.pp = [35, 0, 0, 0];
+                    sm.level_before = eevee.level;
+                    sm.max_hp_before = eevee.stats[0];
+                    state.party = vec![eevee];
                 }
                 let _ = state.heal_party(data);
             }
@@ -1188,7 +1214,7 @@ pub(super) fn drive(
                     b.mons[1].stages[5] = 12;
                 }
                 Case::Switch | Case::Refused | Case::LevelUp => {}
-                Case::Forget | Case::Jump | Case::Keep | Case::Owed => b.mons[1].hp = 1,
+                Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Espeon | Case::Umbreon => b.mons[1].hp = 1,
                 // A foe that outlasts five turns and does not hurt: the film's scenes are about the show.
                 Case::Film | Case::Sleep => {
                     b.mons[1].hp = 500;
@@ -1754,7 +1780,7 @@ pub(super) fn drive(
                 (Case::Catch | Case::CatchFull | Case::Mark | Case::FailCatch | Case::Ball, _) => KeyCode::KeyC,
                 (Case::Win | Case::Lose | Case::TeamShare | Case::TeamShareTrainer | Case::Intimidate | Case::Contact, _) => KeyCode::Digit1,
                 (Case::Switch | Case::Refused | Case::Choose | Case::LoseAfterSwitch | Case::LevelUp, _) => KeyCode::Digit1,
-                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage | Case::Sleep, _) => KeyCode::Digit1,
+                (Case::Forget | Case::Jump | Case::Keep | Case::Owed | Case::Espeon | Case::Umbreon | Case::Trainer | Case::Film | Case::Oak | Case::Twins | Case::Dstage | Case::Sleep, _) => KeyCode::Digit1,
                 (Case::Red | Case::RedEnd | Case::Status, _) => KeyCode::Digit1,
             });
         }
@@ -1766,6 +1792,25 @@ pub(super) fn drive(
             // A level-up past the kind's evolution level evolves it after the battle (BL-3010; the owed case's
             // Bulbasaur reaches 25): B stops it in the hold, A closes FireRed's "stopped evolving" line.
             if let Some(run) = &evo.run {
+                // The clock cases let the scene run (#1047): a picture of the new kind on the stage, then of "Congratulations!", and A closes it.
+                if matches!(case, Case::Espeon | Case::Umbreon) {
+                    use super::evolution_screen::Phase;
+                    match run.phase {
+                        Phase::Hold(t) if t >= super::evolution_screen::REVEAL_AT + 1.0 => shot(&mut c, sm, format!("{tag}-evolving")),
+                        Phase::Done => {
+                            // The picture is asked on the first frame of "Congratulations!"; A comes on a later one.
+                            if sm.shots.contains(&format!("{tag}-evolved")) {
+                                if sm.stage_frames % 10 == 0 {
+                                    keys.press(KeyCode::Space);
+                                }
+                            } else {
+                                shot(&mut c, sm, format!("{tag}-evolved"));
+                            }
+                        }
+                        _ => {}
+                    }
+                    return;
+                }
                 // STOP is a tap made in the scene (BL-3229): the button goes down and up until it has stopped.
                 match run.phase {
                     super::evolution_screen::Phase::Stopped | super::evolution_screen::Phase::Done => {
@@ -1990,6 +2035,14 @@ pub(super) fn drive(
                         let before_next = case == Case::TeamShare || matches!((grew, sent), (Some(g), Some(s)) if g < s);
                         let on_screen = case == Case::TeamShare || sent.is_some();
                         order && fanfare_between && before_next && on_screen && gain(1) == half && party.get(1).is_some_and(|m| m.level > sm.level_before)
+                    }
+                    // #1047: EEVEE grew to LV. 21, the scene was shown and the lead is the kind the clock gives.
+                    Case::Espeon | Case::Umbreon => {
+                        let want = if case == Case::Espeon { "SPECIES_ESPEON" } else { "SPECIES_UMBREON" };
+                        has("EEVEE grew to LV. 21!")
+                            && has("EXP. Points!")
+                            && session.state.party.first().is_some_and(|m| m.species == session.data.ids[want] && m.level == 21)
+                            && ["evolving", "evolved"].iter().all(|n| sm.shots.iter().any(|s| *s == format!("{tag}-{n}")))
                     }
                     // Every scene was played and the last blow won it.
                     Case::Film => sm.film_scene == FILM_SCENES.len() && has(" fainted!"),

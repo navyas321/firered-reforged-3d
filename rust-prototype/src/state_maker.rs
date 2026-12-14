@@ -43,6 +43,9 @@ pub struct Recipe {
     pub starter: Option<String>,
     #[serde(default)]
     pub money: Option<u32>,
+    /// The game's clock at this hour, 0 to 23 (`State::day_time` is seconds into the day).
+    #[serde(default)]
+    pub hour: Option<u8>,
     #[serde(default)]
     pub steps: Vec<Step>,
     /// The team, replacing the one the state in held.
@@ -107,6 +110,9 @@ pub struct Give {
     /// Moves taught after the level's own: each takes the last slot a move it does not know and is not itself leaves (a machine's move).
     #[serde(default)]
     pub teach: Vec<String>,
+    /// Its friendship, 0 to 255; none keeps the kind's own base (`Pokemon::create`).
+    #[serde(default)]
+    pub friendship: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -209,6 +215,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         seed: 1,
         starter: None,
         money: None,
+        hour: None,
         steps: Vec::new(),
         party: None,
         lead_level: None,
@@ -221,15 +228,16 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.steps.push(step_of(makes, &format!("leg {l}")));
         level = makes.team.as_ref().map(team_level).transpose()?.or(level);
         place = makes.place.as_ref().map(|p| p.map.clone()).or(place);
-        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone() }).collect()).or(party);
+        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship }).collect()).or(party);
         recipe.money = makes.money.or(recipe.money);
+        recipe.hour = makes.hour.or(recipe.hour);
         recipe.healed_at = makes.healed_at.clone().or(recipe.healed_at.take());
     }
     if let Some(seed) = seed {
         let kind = seed.lead.trim_start_matches("SPECIES_");
         recipe.starter = starter::var_of(kind).map(|_| kind.to_string());
         // The team a leg's `makes` names (the last leg that names one), else the seed's lead alone at the leg's level.
-        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new() }]));
+        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new(), friendship: None }]));
         if let Some(n) = seed.dex_owned {
             recipe.steps.push(Step { beat: "the POKeDEX of the seed".into(), dex_owned: Some(n), ..Step::default() });
         }
@@ -269,9 +277,9 @@ fn fast_plan(spec: &str) -> Result<FastPlan, String> {
     let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
     let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
     let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
-    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new() }).collect();
+    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }).collect();
     Ok(FastPlan {
-        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new() },
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new(), friendship: None },
         members,
         bag: fast.bag.clone(),
         text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
@@ -540,7 +548,7 @@ impl Maker<'_> {
         let gives = {
             let data = &self.session.data;
             let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
-            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new() }, 0)];
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new(), friendship: None }, 0)];
             let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
             while let Some(mv) = data.tm_hm_move(item) {
                 let held = self.session.state.bag.has(data, item, 1);
@@ -575,7 +583,7 @@ impl Maker<'_> {
                         if party.len() == PARTY_SLOTS {
                             return Err(format!("{move_name} needs {} in a party that already holds {PARTY_SLOTS}", m.species));
                         }
-                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new() }, 0));
+                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }, 0));
                         party.len() - 1
                     }
                 };
@@ -621,6 +629,9 @@ impl Maker<'_> {
                 taught[slot] = true;
                 moves[slot] = id;
                 mon.set_moves(data, moves);
+            }
+            if let Some(friendship) = give.friendship {
+                mon.friendship = friendship;
             }
             let personality = mon.personality;
             state.give_mon(data, mon)?;
@@ -674,6 +685,13 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     if let Some(money) = recipe.money {
         maker.session.state.money = money;
         maker.changes.push(format!("money {money}"));
+    }
+    if let Some(hour) = recipe.hour {
+        if hour > 23 {
+            return Err(format!("hour {hour}: the game's clock has hours 0 to 23"));
+        }
+        maker.session.state.day_time = u32::from(hour) * 3600;
+        maker.changes.push(format!("clock at hour {hour}"));
     }
     if let Some(center) = &recipe.healed_at {
         let index = world.respawns.iter().position(|r| r.map.as_deref() == Some(center.as_str())).ok_or_else(|| format!("{center} is no healing place"))?;
@@ -743,7 +761,7 @@ mod tests {
         let mut game = Game::new_game(&world, &intro);
         let mut session = Session::open(Default::default(), false, &mut game, &world);
         let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
-        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect() };
+        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect(), friendship: None };
         maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"])]).unwrap();
         let moves = maker.session.state.party[0].moves;
         let ids = |names: &[&str]| names.iter().map(|n| maker.session.data.ids[*n]).collect::<Vec<u16>>();
@@ -1063,6 +1081,65 @@ mod tests {
         assert!(loaded.error.is_empty() && loaded.state.events.flag_get(0x820) && loaded.state.party[0].level == 14);
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&skip)).unwrap()).unwrap();
         assert_eq!((marker["skipped_leg"].as_str(), marker["bug"].as_str()), (Some("A"), Some("BUG-12345678")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1047's play proof needs a state with an EEVEE of friendship 220 and the game's clock at a chosen hour: the route's `makes` keys `party[].friendship`
+    /// and `hour` make them (a Pokemon without `friendship` keeps its kind's base; an hour past 23 stops the maker by name), the made state loads as LOAD GAME
+    /// loads it, and under MODERN with the National POKeDEX the evolution rule gives UMBREON at hour 0 and ESPEON at hour 12 from it.
+    #[test]
+    fn a_made_state_holds_the_friendship_and_the_hour_the_route_names() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("clock");
+        let make = |name: &str, makes: serde_json::Value, seed_id: &str| -> (i32, PathBuf) {
+            let route = dir.join(format!("{name}-route.json"));
+            let leg = serde_json::json!({"id": "A", "title": "A", "start": "NEW GAME", "after": null, "end": "A", "written": false, "proofs": [], "makes": makes});
+            let doc = serde_json::json!({
+                "_about": "a test route",
+                "legs": [leg],
+                "seeds": [{"id": seed_id, "for_leg": "A", "from": "NEW GAME", "lead": "SPECIES_BULBASAUR", "apply": ["A"], "made": true}],
+            });
+            std::fs::write(&route, serde_json::to_vec(&doc).unwrap()).unwrap();
+            let spec = format!("{}#{seed_id}", route.display());
+            let out = dir.join(format!("{name}.json"));
+            let args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            (run(&args, &world, &intro).unwrap(), out)
+        };
+        let makes = |hour: serde_json::Value| {
+            serde_json::json!({"flags": [], "vars": [], "items": [], "hour": hour,
+                "party": [{"species": "SPECIES_EEVEE", "level": 20, "friendship": 220}, {"species": "SPECIES_PIKACHU", "level": 5}]})
+        };
+        let load = |out: &PathBuf| {
+            let mut game = Game::new(&world, "pallet");
+            let loaded = Session::open(out.clone(), true, &mut game, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            loaded
+        };
+        let ids = |loaded: &Session, n: &str| loaded.data.ids[n];
+        // Hour 0: the clock stands at midnight, EEVEE holds 220, PIKACHU (no friendship named) keeps its own base.
+        let (code, out) = make("night", makes(serde_json::json!(0)), "N");
+        assert_eq!(code, 0);
+        let mut night = load(&out);
+        assert_eq!(night.state.day_time, 0);
+        assert_eq!(night.state.party[0].friendship, 220);
+        assert_ne!(night.state.party[1].friendship, 220, "a Pokemon with no friendship named keeps its kind's base");
+        night.state.rules = Some(firered_native_prototype::core::Rules::modern());
+        night.state.enable_national_pokedex().unwrap();
+        let (eevee, umbreon) = (night.state.party[0].clone(), ids(&night, "SPECIES_UMBREON"));
+        assert_eq!(night.state.evolves_into(&night.data, &eevee, 0), Some(umbreon), "friendship 220 at midnight");
+        // Hour 12: noon, and the same EEVEE becomes ESPEON.
+        let (code, out) = make("day", makes(serde_json::json!(12)), "D");
+        assert_eq!(code, 0);
+        let mut day = load(&out);
+        assert_eq!(day.state.day_time, 12 * 3600);
+        day.state.rules = Some(firered_native_prototype::core::Rules::modern());
+        day.state.enable_national_pokedex().unwrap();
+        let (eevee, espeon) = (day.state.party[0].clone(), ids(&day, "SPECIES_ESPEON"));
+        assert_eq!(day.state.evolves_into(&day.data, &eevee, 0), Some(espeon), "friendship 220 at noon");
+        // Hour 24 is no hour of the game's clock: the maker stops and writes no state.
+        let (code, out) = make("late", makes(serde_json::json!(24)), "L");
+        assert_eq!(code, 1);
+        assert!(!out.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
