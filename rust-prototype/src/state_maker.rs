@@ -871,7 +871,8 @@ mod tests {
         let repels = data.ids["ITEM_MAX_REPEL"];
         let held: u32 = k13.state.bag.pockets[data.pocket(repels).expect("MAX REPEL has a pocket")].iter().filter(|slot| slot.item == repels).map(|slot| u32::from(slot.quantity)).sum();
         assert_eq!(held, 99, "the bag holds exactly 99 MAX REPELs");
-        assert_eq!((k13.state.rules().text_speed(), k13.state.rules().battle_scenes()), (2, 2), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
+        let stored = k13.state.rules();
+        assert_eq!((stored.text_speed, stored.battle_scenes), (Some(2), Some(2)), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
         assert_eq!(marker["team"].as_str(), Some("fast"));
     }

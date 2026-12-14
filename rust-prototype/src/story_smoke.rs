@@ -1381,8 +1381,9 @@ pub(super) fn drive(
         return;
     }
     // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
-    // effect wears off the game says so and the next frame uses another).
-    if !matches!(act, Act::Teach) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
+    // effect wears off the game says so and the next frame uses another). Never while teaching or training: a working repel keeps the wild battles
+    // training needs away.
+    if !matches!(act, Act::Teach | Act::Train(..)) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
     match act {
