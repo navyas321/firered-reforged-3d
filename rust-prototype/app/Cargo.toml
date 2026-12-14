@@ -35,3 +35,6 @@ bevy_hanabi = { version = "=0.17.0", optional = true, default-features = false, 
 [dev-dependencies]
 # Reads the embedded menu font's glyph table in tests (already in the build through bevy_text).
 ttf-parser = "=0.21.1"
+# The vendored wgpu-hal's step after the wait for an acquired swapchain image (BUG-158b6dfa), tested in gpu_surface.rs (already in the
+# build through wgpu).
+wgpu-hal = { version = "=26.0.6", default-features = false, features = ["vulkan"] }
