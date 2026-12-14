@@ -2097,7 +2097,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     for job in jobs:
         key = (door_key(job[0], job[1]), tuple(job[2]))
         if key in drawn_at:      # one panel per drawn door: a door given twice at one place would stand doubled
-            raise door_panels.DoorPanelError(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
+            raise door_panels.DoorPanelBug(f"{mid}: the door {job[1]['node']} of {job[0]['name']} is given two panels at one place")
         drawn_at.add(key)
         by_rec.setdefault(id(job[0]), (job[0], []))[1].append(job)
     sources = {}
@@ -2115,7 +2115,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
             fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
             if fi is None:
-                raise door_panels.DoorPanelError('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
+                raise door_panels.DoorPanelBug('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
             if why:
                 rep['not_drawn'].append([rec['name'], list(d['centre']), why])
                 continue
@@ -2161,7 +2161,7 @@ def shared_panel_job(meet_jobs, own, keep, mid, entry):
     one; if it has none the import stops, naming the entry: a door with no panel is never left silently."""
     host = next((j for j in meet_jobs if j[1] is own[0] and keep & set(j[0]['keep'])), None)
     if host is None:
-        raise door_panels.DoorPanelError('%s: the door %s of %s (entry %s) is on a building already placed, but that building has no placement' % (mid, own[1]['node'], own[0]['name'], list(entry['at'])))
+        raise door_panels.DoorPanelBug('%s: the door %s of %s (entry %s) is on a building already placed, but that building has no placement' % (mid, own[1]['node'], own[0]['name'], list(entry['at'])))
     return (host[0], own[0], entry, own[1])
 
 
@@ -2193,7 +2193,7 @@ def add_door_panels(out, mid, models, root, area, name, fm, log=print):
     moved by the fit (scenery.json fit.doors: the entry tile, the side it opens to and the move in cells of the building whose door
     opens there) and are not lifted (no FireRed ground): a door's frame is the model's own whose face, moved, lies on the entry's face, and its
     transform is the model's root plus that move. The scene is written by door_panel_entry, as for every map. A map whose ground is lifted
-    (Route 1) with a door instance stops, naming it."""
+    (Route 1) with a door instance is named (DoorPanelError): released_door_panels then leaves it with no door panels."""
     mpath = os.path.join(out, 'scenery.json')
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
@@ -2216,6 +2216,47 @@ def add_door_panels(out, mid, models, root, area, name, fm, log=print):
         entry['scenes'].append(scene)
     entry['fit']['door_panels'] = rep
     json.dump(manifest, open(mpath, 'w'), indent=1)
+
+
+def door_step(who, step, fn, log=print):
+    """Review 12-14: no door step stops a map or the field stage. Runs `fn` (one door step of `who`, a map or every map) and returns (its value,
+    None); on an error returns (None, why) after ONE plain line naming the step and the cause, and the map is made with no door panels (the
+    game opens no door it has no record for). Only a DoorPanelBug (the importer's own wiring is wrong: door_panels.DoorPanelBug) and a
+    MemoryError still stop."""
+    try:
+        return fn(), None
+    except (door_panels.DoorPanelBug, MemoryError):
+        raise
+    except Exception as e:
+        why = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+        log(f"door panels: {who}: {step} failed, so no door panels: {why}")
+        return None, why
+
+
+def export_door_pictures(romfs, work, log=print):
+    """find-building-doors-black-holes: the door models' pictures, exported once in each process (the maps are made in processes of their own).
+    A failure is one line; the run goes on and each map then says it has no door panels (door_panels.export_models names the failure)."""
+    door_step('every map', 'exporting the door pictures', lambda: door_panels.export_textures(romfs, os.path.join(work, 'tex', 'doors')), log)
+
+
+def map_door_panels(mid, placed, models, out, log, fm):
+    """The door panels of a map made here (import_map): door_panel_entry over panel_jobs(placed), as a door step. (the scene's manifest entry or
+    None, the report). On an error the map has no door scene (a file an earlier run left is removed) and its report is {'failed': why}."""
+    got, why = door_step(mid, 'the door panels of the map', lambda: door_panel_entry(mid, panel_jobs(placed), models, out, log, fm), log)
+    if why is None:
+        return got
+    path = os.path.join(out, '%s_doors.glb' % mid)
+    if os.path.exists(path):
+        os.remove(path)
+    return None, dict(failed=why)
+
+
+def released_door_panels(out, models, fms, log=print):
+    """The door panels of each released map (add_door_panels), each a door step of its own: a map whose step fails keeps its entry as the
+    released importer wrote it (no door scene, no records) and the next map is still done."""
+    for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+        door_step(mid, "the released map's door panels",
+                  lambda: add_door_panels(out, mid, models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], fms[mid], log=log), log)
 
 
 def move_ladders_with_their_openings(mid, md, lads, moves, cave_warps, sruns, w, h, log, ladder_keep, ladders_kept, open_cells, ladder_cells, listed):
@@ -3242,7 +3283,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         os.remove(fills_path)
     clock.mark('fill_meshes')
     # find-building-doors-black-holes: the doors' panels, one more scene of the map.
-    panel_scene, report['door_panels'] = door_panel_entry(mid, panel_jobs(meet_jobs + shared_panel_jobs), models, out, log, fm)
+    panel_scene, report['door_panels'] = map_door_panels(mid, meet_jobs + shared_panel_jobs, models, out, log, fm)
     if panel_scene:
         entries_out.append(panel_scene)
     # S-15: a blocked cell never ends bare. A cell a Let's Go fill is drawn on counts as covered (the game's filler stays
@@ -3964,7 +4005,7 @@ def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
-    door_panels.export_textures(romfs, os.path.join(work, 'tex', 'doors'))
+    export_door_pictures(romfs, work, log)
     if only is None:
         # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
         # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
@@ -4016,9 +4057,7 @@ def main(romfs, out, work, only=None, log=print):
             for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
                 add_roof_heights(out, mid)
             # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
-            released_models = Models(romfs, work)
-            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-                add_door_panels(out, mid, released_models, RELEASED_ROOT, 'area02', RELEASED_MODEL[mid], world()[mid], log=lambda *a: print(*a, flush=True))
+            released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
             # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
             # entries kept the released bytes' hashes).
             for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):

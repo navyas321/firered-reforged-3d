@@ -599,3 +599,112 @@ def test_a_gate_with_no_door_cell_has_no_record_and_a_sliding_and_a_normal_door_
                 dp.entry_door_sound(door_fm(), [])
             with pytest.raises(dp.DoorPanelError, match=r'town: the warp cells of one entry are a sliding and a normal door.*\[3, 4\], .normal.*\[4, 4\], .sliding'):
                 field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)], sliding=[(4, 4)]))
+
+
+# Review 12-14: no door step stops a map or the field stage. A step that fails on the player's files is one line naming the step and the cause,
+# and the map is made with no door panels; only a fault of the importer's own wiring (door_panels.DoorPanelBug) still stops.
+
+def town_placed():
+    """One building of Pallet's model placed for the entry at (3, 4), as import_map hands it to map_door_panels."""
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    pl = dict(scale=1.0, src=(0.5, 0.5), dst=(11.0, 22.0), dy=0.0)
+    return [(pl, rec, dict(at=(3, 4), cells=[(3, 4)], kind='house'), rec['doors'][0])]
+
+
+def test_a_broken_door_picture_is_one_line_and_the_map_is_made_with_no_door_panels():
+    import tempfile
+    real = dp.gfpak.read
+    # buildmodel.gfpak holds a picture that is broken (a BNTX header and nothing a picture needs): bntx.export fails on it
+    dp.gfpak.read = lambda path: [(1, b'BNTX' + bytes(40))]
+    try:
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as out:
+            log = []
+            field.export_door_pictures('romfs', work, log.append)
+            assert len(log) == 1 and log[0].startswith('door panels: every map: exporting the door pictures failed, so no door panels: '), log
+            models = field.Models('romfs', work)
+            models.door_instances_of_model = lambda name: PALLET_DOORS
+            open(os.path.join(out, 'town_doors.glb'), 'wb').write(b'an earlier run')
+            log.clear()
+            scene, rep = field.map_door_panels('town', town_placed(), models, out, log.append, door_fm(normal=[(3, 4)]))
+            assert scene is None and 'the door pictures were not exported' in rep['failed'], rep
+            assert len(log) == 1 and log[0].startswith('door panels: town: the door panels of the map failed, so no door panels: DoorPanelError: the door pictures were not exported'), log
+            assert not os.path.exists(os.path.join(out, 'town_doors.glb')), 'no door scene of an earlier run is left'
+            dp._NOT_EXPORTED.pop(os.path.join(work, 'tex', 'doors'), None)
+    finally:
+        dp.gfpak.read = real
+
+
+def test_a_map_whose_world_data_has_no_door_table_is_made_with_no_door_panels_and_a_line_says_why():
+    import tempfile
+    log, seen = [], {}
+    with merging(seen), tempfile.TemporaryDirectory() as out:
+        scene, rep = field.map_door_panels('town', town_placed(), FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=[(3, 4)], table=False))
+        assert scene is None and 'no door table (door_metatiles)' in rep['failed'], rep
+        assert [line for line in log if line.startswith('door panels:')] == [
+            'door panels: town: the door panels of the map failed, so no door panels: DoorPanelError: ' + rep['failed'].split(': ', 1)[1]]
+        assert not os.path.exists(os.path.join(out, 'town_doors.glb'))
+        # the same map with the table: its panel and record, as before
+        scene, rep = field.map_door_panels('town', town_placed(), FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=[(3, 4)]))
+        assert scene['doors'] is True and rep['paired'] == 1 and [r['cells'] for r in rep['doors']] == [[[3, 4]]]
+
+
+def test_a_released_map_whose_door_step_fails_keeps_its_entry_and_the_next_map_still_gets_its_panels():
+    import json
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+
+    class Models(FakeModels):
+        def get(self, area, name, root):
+            return rec
+
+    fx, fz = field.world_fit.door_face(rec['doors'][1])
+    tile = (3, 4)
+    move = [round(w - a, 3) for a, w in zip((fx, fz), field.world_fit.tile_face(tile, 'down'))]
+    log, seen = [], {}
+    with merging(seen), tempfile.TemporaryDirectory() as out:
+        entry = lambda: dict(scenes=[dict(path='letsgo/x_0.glb')], fit=dict(doors=[dict(tile=list(tile), opening='down', move=move)]))
+        json.dump({'pallet': entry(), 'route1': entry()}, open(os.path.join(out, 'scenery.json'), 'w'))
+        # Pallet's world data has no door table (a world.json made before it): Pallet is left as the released importer wrote it, Route 1 is done
+        field.released_door_panels(out, Models(PALLET_DOORS), {'pallet': door_fm(normal=[tile], table=False), 'route1': door_fm(normal=[tile])}, log.append)
+        manifest = json.load(open(os.path.join(out, 'scenery.json')))
+    assert manifest['pallet'] == entry(), 'the failed map keeps its entry: no door scene, no records'
+    assert [sc.get('doors') for sc in manifest['route1']['scenes']] == [None, True] and manifest['route1']['fit']['door_panels']['paired'] == 1
+    assert [line for line in log if line.startswith('door panels:')] == [
+        "door panels: pallet: the released map's door panels failed, so no door panels: DoorPanelError: the world data of town has no door table "
+        "(door_metatiles): make the game data again (tools/import_world.py)"]
+
+
+def test_a_released_map_with_a_door_scene_already_or_no_frame_for_its_door_is_one_line_not_a_stop():
+    import json
+    import tempfile
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+
+    class Models(FakeModels):
+        def get(self, area, name, root):
+            return rec
+
+    log = []
+    with tempfile.TemporaryDirectory() as out:
+        held = {'pallet': dict(scenes=[dict(doors=True)], fit=dict(doors=[])), 'route1': dict(scenes=[], fit=dict(doors=[dict(tile=[3, 4], opening='down', move=[0.5, 0.5])]))}
+        json.dump(held, open(os.path.join(out, 'scenery.json'), 'w'))
+        field.released_door_panels(out, Models(PALLET_DOORS), {'pallet': door_fm(normal=[(3, 4)]), 'route1': door_fm(normal=[(3, 4)])}, log.append)
+        assert json.load(open(os.path.join(out, 'scenery.json'))) == held
+    assert len(log) == 2 and 'pallet' in log[0] and 'already holds a door scene' in log[0] and 'route1' in log[1] and 'doorway frame' in log[1], log
+
+
+def test_a_fault_of_the_importers_own_wiring_still_stops_the_map():
+    """The raises that stay: each is reached only by a wrong importer, never by the player's files. door_panel_entry is handed jobs by panel_jobs
+    from import_map's placements, one per entry (the test above with a building placed for another proves that wiring): the same placement
+    twice, or a door that is not a copy of its own model's frame, is the program's fault; shared_panel_job's host is put in the same two
+    statements as its building, so a missing one is too."""
+    import pytest
+    import tempfile
+    placed = town_placed()
+    with tempfile.TemporaryDirectory() as out:
+        with pytest.raises(dp.DoorPanelBug, match='is given two panels at one place'):
+            field.map_door_panels('town', placed + placed, FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)]))
+        pl, rec, e, d = placed[0]
+        with pytest.raises(dp.DoorPanelBug, match="on none of the model's doorway frames"):
+            field.map_door_panels('town', [(pl, rec, e, dict(d, centre=(1.0, 2.0)))], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)]))
+    with pytest.raises(dp.DoorPanelBug, match='no placement'):
+        field.shared_panel_job([], (rec, rec['doors'][1]), {(2, 0)}, 'town', dict(at=(5, 4), cells=[(5, 4)], kind='house'))

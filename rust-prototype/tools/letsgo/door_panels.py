@@ -25,7 +25,14 @@ _FILES = {}   # buildmodel.gfpak read once per Let's Go folder
 
 
 class DoorPanelError(Exception):
-    pass
+    """A door panel step cannot be done from the player's files (a picture, a model, the placement file, the world data): the import says so in one
+    line and makes that map with no door panels (import_letsgo_field.door_step). Never a stop of the map or of the field stage."""
+
+
+class DoorPanelBug(DoorPanelError):
+    """A door panel fault that only a wrong importer makes (never the player's files): it still stops the import, as any fault of the program
+    does. Raised where the importer's own wiring is broken (a door given two panels at one place, a door that is not one of its own model's
+    frames, an entry on a building placed for another with no placement)."""
 
 
 def zone_names(romfs):
@@ -128,7 +135,7 @@ def door_sound(fm, cell):
     """How the door at `cell` of the map `fm` is animated by FireRed's door table (the world data's `door_metatiles`, read from field_door.c
     sDoorGraphics by tools/import_world.py): 'sliding' (DOOR_SOUND_SLIDING) or 'normal' (DOOR_SOUND_NORMAL), by the metatile at the cell
     (GetDoorGraphics keys the table by the cell's metatile number alone), or None where the table names the metatile in neither (no
-    animation). A map whose data has no table stops the import, naming it."""
+    animation). A map whose data has no table is named (DoorPanelError): that map is made with no door panels."""
     table = fm.get('door_metatiles')
     if table is None:
         raise DoorPanelError('the world data of %s has no door table (door_metatiles): make the game data again (tools/import_world.py)' % fm.get('id'))
@@ -203,18 +210,30 @@ def check_rotation(inst):
         raise DoorPanelError('door instance %s at (%.0f, %.0f) is turned %s: not placed' % (inst['model'], inst['x'], inst['z'], inst['rot']))
 
 
+_NOT_EXPORTED = {}   # texdir: why export_textures did not export its pictures in this process (export_models then makes no door from them)
+
+
 def export_textures(romfs, texdir):
-    """The pictures of buildmodel.gfpak, exported once (before any map is made: maps are made in processes of their own) to `texdir`."""
+    """The pictures of buildmodel.gfpak, exported once (before any map is made: maps are made in processes of their own) to `texdir`. When it
+    fails (a broken picture, a file that cannot be read) the error is raised and kept: export_models of this process makes no door from
+    `texdir` after that, so no map is given a door with a picture missing."""
     import bntx
-    for _, d in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')):
-        if d[:4] == b'BNTX':
-            bntx.export(d, texdir)
+    _NOT_EXPORTED.pop(texdir, None)
+    try:
+        for _, d in gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak')):
+            if d[:4] == b'BNTX':
+                bntx.export(d, texdir)
+    except Exception as e:
+        _NOT_EXPORTED[texdir] = '%s: %s' % (type(e).__name__, e) if str(e) else type(e).__name__
+        raise
 
 
 def export_models(romfs, texdir, out, names, prefix=''):
     """Each door model in `names` as <out>/<prefix>door_<name>.glb (its own origin kept, 0.01 scale: import_letsgo_kit.whole_model).
     {name: dict(file, centre_x (model units), size, bounds (the box from the origin, [low, high] of x, y, z in model units), unit (the file's size of a model unit))}."""
     import import_letsgo_kit as kit
+    if texdir in _NOT_EXPORTED:
+        raise DoorPanelError('the door pictures were not exported to %s (%s)' % (texdir, _NOT_EXPORTED[texdir]))
     if romfs not in _FILES:
         _FILES[romfs] = gfpak.read(os.path.join(romfs, 'bin', 'archive', 'field', 'buildmodel.gfpak'))
     files = _FILES[romfs]
