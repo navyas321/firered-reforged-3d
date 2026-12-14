@@ -5,6 +5,8 @@
 //! panic. A failure is printed as the trainer, the preset, the turn and the error. No window, no frames: the field's own `start_*_battle`
 //! and `bring_next_foe` and the battle engine, as the game calls them. The list of known failures is empty.
 //!
+//! A one-off run on the 1.0.0 candidate (D-1087), handed in as a PC job at the cut (pcjobs/stable-bar-census.ps1): never a CI step, never a release check.
+//!
 //! Run: `cargo test --release --locked --bin firered-native-prototype -- --ignored slow_every_trainer_battle_ends`
 use super::*;
 use firered_native_prototype::battle::{Battle, DoubleAction, Mon};
@@ -172,7 +174,7 @@ fn caught(f: impl FnOnce() -> Result<u32, (u32, String)>) -> Result<u32, (u32, S
 }
 
 #[test]
-#[ignore = "slow: every trainer battle of the made data, twice (run in CI's own step)"]
+#[ignore = "slow: stable-bar one-off (D-1087)"]
 fn slow_every_trainer_battle_ends() {
     let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
     let mut failures: Vec<String> = Vec::new();

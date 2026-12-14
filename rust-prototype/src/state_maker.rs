@@ -43,6 +43,9 @@ pub struct Recipe {
     pub starter: Option<String>,
     #[serde(default)]
     pub money: Option<u32>,
+    /// The game's clock at this hour, 0 to 23 (`State::day_time` is seconds into the day).
+    #[serde(default)]
+    pub hour: Option<u8>,
     #[serde(default)]
     pub steps: Vec<Step>,
     /// The team, replacing the one the state in held.
@@ -107,6 +110,9 @@ pub struct Give {
     /// Moves taught after the level's own: each takes the last slot a move it does not know and is not itself leaves (a machine's move).
     #[serde(default)]
     pub teach: Vec<String>,
+    /// Its friendship, 0 to 255; none keeps the kind's own base (`Pokemon::create`).
+    #[serde(default)]
+    pub friendship: Option<u8>,
 }
 
 #[derive(Deserialize)]
@@ -146,8 +152,8 @@ pub fn run(args: &[String], world: &World, intro: &Intro) -> Option<i32> {
         }
         None => return None,
     };
-    let (skipped, bug) = (option(args, "--skipped-leg"), option(args, "--bug"));
-    Some(match make(&from, &recipe, &out, skipped, bug, world, intro) {
+    let (skipped, bug, team) = (option(args, "--skipped-leg"), option(args, "--bug"), option(args, "--team"));
+    Some(match make(&from, &recipe, &out, skipped, bug, team, world, intro) {
         Ok(line) => {
             println!("[make-state] {line}");
             0
@@ -209,6 +215,7 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         seed: 1,
         starter: None,
         money: None,
+        hour: None,
         steps: Vec::new(),
         party: None,
         lead_level: None,
@@ -221,15 +228,16 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
         recipe.steps.push(step_of(makes, &format!("leg {l}")));
         level = makes.team.as_ref().map(team_level).transpose()?.or(level);
         place = makes.place.as_ref().map(|p| p.map.clone()).or(place);
-        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone() }).collect()).or(party);
+        party = makes.party.as_ref().map(|p| p.iter().map(|g| Give { species: g.species.clone(), level: g.level, teach: g.teach.clone(), friendship: g.friendship }).collect()).or(party);
         recipe.money = makes.money.or(recipe.money);
+        recipe.hour = makes.hour.or(recipe.hour);
         recipe.healed_at = makes.healed_at.clone().or(recipe.healed_at.take());
     }
     if let Some(seed) = seed {
         let kind = seed.lead.trim_start_matches("SPECIES_");
         recipe.starter = starter::var_of(kind).map(|_| kind.to_string());
         // The team a leg's `makes` names (the last leg that names one), else the seed's lead alone at the leg's level.
-        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new() }]));
+        recipe.party = Some(party.unwrap_or_else(|| vec![Give { species: seed.lead.clone(), level: level.unwrap_or(5), teach: Vec::new(), friendship: None }]));
         if let Some(n) = seed.dex_owned {
             recipe.steps.push(Step { beat: "the POKeDEX of the seed".into(), dex_owned: Some(n), ..Step::default() });
         }
@@ -247,6 +255,42 @@ fn route_recipe(spec: &str, has_state_in: bool, world: &World) -> Result<Recipe,
     }
     Ok(recipe)
 }
+
+/// The options menu's own words (main.rs: TEXT SPEED SLOW, MID, FAST, INSTANT; BATTLE SCENES FULL, PLAIN, OFF): the fast team's options are written
+/// as the menu writes them, and a word the menu cannot produce stops the state maker.
+const TEXT_SPEEDS: [&str; 4] = ["SLOW", "MID", "FAST", "INSTANT"];
+const BATTLE_SCENES: [&str; 3] = ["FULL", "PLAIN", "OFF"];
+
+/// The route's fast team (D-1029) ready for the maker: the lead, the species that may join it, the bag's extras and the two options as the menu
+/// writes them.
+pub struct FastPlan {
+    lead: Give,
+    members: Vec<Give>,
+    bag: Vec<(String, u16)>,
+    text_speed: u8,
+    battle_scenes: u8,
+}
+
+fn fast_plan(spec: &str) -> Result<FastPlan, String> {
+    let (file, _) = spec.rsplit_once('#').ok_or("the route form is <route file>#<leg or seed id>")?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("the route {file} could not be read: {e}"))?;
+    let route: Route = serde_json::from_str(&text).map_err(|e| format!("{file} is not a route file: {e}"))?;
+    let fast = route.fast.as_ref().ok_or_else(|| format!("{file} has no `fast` team"))?;
+    let word = |names: &[&str], what: &str, value: &str| names.iter().position(|n| *n == value).map(|i| i as u8).ok_or_else(|| format!("{what} {value}: the options menu has {}", names.join(", ")));
+    let members = fast.members.iter().map(|m| Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }).collect();
+    Ok(FastPlan {
+        lead: Give { species: fast.lead.clone(), level: fast.level, teach: Vec::new(), friendship: None },
+        members,
+        bag: fast.bag.clone(),
+        text_speed: word(&TEXT_SPEEDS, "TEXT SPEED", &fast.text_speed)?,
+        battle_scenes: word(&BATTLE_SCENES, "BATTLE SCENES", &fast.battle_scenes)?,
+    })
+}
+
+/// A Pokemon knows four moves and the fast team lets each keep one of its own: at most this many field moves to a member.
+const FIELD_MOVES_PER_MEMBER: usize = 3;
+/// The party's size (PARTY_SIZE).
+const PARTY_SLOTS: usize = 6;
 
 /// Where the marker of a made state is: `<state>.made.json`.
 pub fn marker_of(state: &Path) -> PathBuf {
@@ -495,6 +539,72 @@ impl Maker<'_> {
         Ok(())
     }
 
+    /// The fast team (D-1029): the lead, and for every HM the made bag holds (in the game's own order, HM01 on) the member that carries its move,
+    /// read from the game's own TM/HM compatibility table: a member already in the party that can learn it, the one with the fewest field moves so
+    /// far (the lead first on a tie), else the first species of the route's `members` that can, joining the party. A move no species of the lead and
+    /// the members can learn, or a seventh party member, stops the maker by name. The bag's extras (MAX REPEL) by the bag's own add; the two options
+    /// as the options menu writes them.
+    fn fast(&mut self, plan: &FastPlan) -> Result<(), String> {
+        let gives = {
+            let data = &self.session.data;
+            let first_machine = *data.ids.get("ITEM_TM01").ok_or("the data has no ITEM_TM01")?;
+            let mut party: Vec<(Give, usize)> = vec![(Give { species: plan.lead.species.clone(), level: plan.lead.level, teach: Vec::new(), friendship: None }, 0)];
+            let mut item = *data.ids.get("ITEM_HM01").ok_or("the data has no ITEM_HM01")?;
+            while let Some(mv) = data.tm_hm_move(item) {
+                let held = self.session.state.bag.has(data, item, 1);
+                let machine = usize::from(item - first_machine);
+                item += 1;
+                if !held {
+                    continue;
+                }
+                let move_name = data.ids.iter().filter(|(name, id)| **id == mv && name.starts_with("MOVE_")).map(|(name, _)| name.clone()).min().ok_or_else(|| format!("move {mv} has no name"))?;
+                let able = |give: &Give| -> Result<bool, String> { Ok(data.can_learn_tmhm(data.id(&give.species)?, machine)) };
+                let mut pick: Option<usize> = None;
+                for (i, (give, carried)) in party.iter().enumerate() {
+                    let fewer = match pick {
+                        Some(p) => *carried < party[p].1,
+                        None => true,
+                    };
+                    if *carried < FIELD_MOVES_PER_MEMBER && fewer && able(give)? {
+                        pick = Some(i);
+                    }
+                }
+                let at = match pick {
+                    Some(i) => i,
+                    None => {
+                        let mut joiner = None;
+                        for m in &plan.members {
+                            if !party.iter().any(|(g, _)| g.species == m.species) && able(m)? {
+                                joiner = Some(m);
+                                break;
+                            }
+                        }
+                        let m = joiner.ok_or_else(|| format!("no species of the fast team can learn {move_name}: the game's TM/HM table refuses the lead and every member"))?;
+                        if party.len() == PARTY_SLOTS {
+                            return Err(format!("{move_name} needs {} in a party that already holds {PARTY_SLOTS}", m.species));
+                        }
+                        party.push((Give { species: m.species.clone(), level: m.level, teach: Vec::new(), friendship: None }, 0));
+                        party.len() - 1
+                    }
+                };
+                party[at].0.teach.push(move_name.clone());
+                party[at].1 += 1;
+                self.changes.push(format!("{} carries {move_name}", party[at].0.species));
+            }
+            party.into_iter().map(|(g, _)| g).collect::<Vec<_>>()
+        };
+        self.party(&gives)?;
+        for row in &plan.bag {
+            self.item(row)?;
+        }
+        let mut rules = self.session.state.rules();
+        rules.text_speed = Some(plan.text_speed);
+        rules.battle_scenes = Some(plan.battle_scenes);
+        self.session.state.rules = Some(rules);
+        self.changes.push(format!("options: TEXT SPEED {}, BATTLE SCENES {}", TEXT_SPEEDS[usize::from(plan.text_speed)], BATTLE_SCENES[usize::from(plan.battle_scenes)]));
+        Ok(())
+    }
+
     /// The team the recipe names, made as the game makes a Pokemon at a level (`Pokemon::create`: random IVs, the level's own moves) and
     /// given as a script gives one (`State::give_mon`), with the machines' moves taught.
     fn party(&mut self, gives: &[Give]) -> Result<(), String> {
@@ -503,16 +613,25 @@ impl Maker<'_> {
         for give in gives {
             let species = data.id(&give.species)?;
             let mut mon = Pokemon::create(data, &mut state.rng, species, give.level, 32, None, OtId::Player, state.trainer_id)?;
+            // The slots a move taught here has taken: none is taught over again.
+            let mut taught = [false; 4];
             for name in &give.teach {
                 let id = data.id(name)?;
                 if mon.moves.contains(&id) {
                     continue;
                 }
                 let mut moves = mon.moves;
-                // The last slot: a free one first, else the newest of the level's own moves goes.
-                let slot = moves.iter().position(|&m| m == 0).unwrap_or(3);
+                // A free slot first, else the last slot no move taught here has taken goes; with every slot taken, a move cannot be taught.
+                let slot = match moves.iter().position(|&m| m == 0) {
+                    Some(free) => free,
+                    None => (0..4).rev().find(|&s| !taught[s]).ok_or_else(|| format!("{} Lv{}: {name} cannot be taught, the four slots already hold moves taught here", give.species, give.level))?,
+                };
+                taught[slot] = true;
                 moves[slot] = id;
                 mon.set_moves(data, moves);
+            }
+            if let Some(friendship) = give.friendship {
+                mon.set_friendship(friendship);
             }
             let personality = mon.personality;
             state.give_mon(data, mon)?;
@@ -524,9 +643,15 @@ impl Maker<'_> {
 }
 
 /// Makes the state and returns the line that says what was made.
-fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
+#[allow(clippy::too_many_arguments)]
+fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: Option<&str>, team: Option<&str>, world: &World, intro: &Intro) -> Result<String, String> {
     check_out(from, out)?;
     let recipe = route_recipe(recipe_spec, from != "new", world)?;
+    let fast = match team {
+        Some("fast") => Some(fast_plan(recipe_spec)?),
+        Some(other) => return Err(format!("--team {other}: the route knows the team `fast` only")),
+        None => None,
+    };
     // The game's own load, or a new Story game as NEW GAME starts one.
     let mut game = Game::new(world, "pallet");
     let mut session = if from == "new" {
@@ -549,7 +674,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     for step in &recipe.steps {
         maker.step(step)?;
     }
-    if let Some(gives) = &recipe.party {
+    if let Some(plan) = &fast {
+        maker.fast(plan)?;
+    } else if let Some(gives) = &recipe.party {
         maker.party(gives)?;
     }
     if let Some(level) = recipe.lead_level {
@@ -558,6 +685,13 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     if let Some(money) = recipe.money {
         maker.session.state.money = money;
         maker.changes.push(format!("money {money}"));
+    }
+    if let Some(hour) = recipe.hour {
+        if hour > 23 {
+            return Err(format!("hour {hour}: the game's clock has hours 0 to 23"));
+        }
+        maker.session.state.day_time = u32::from(hour) * 3600;
+        maker.changes.push(format!("clock at hour {hour}"));
     }
     if let Some(center) = &recipe.healed_at {
         let index = world.respawns.iter().position(|r| r.map.as_deref() == Some(center.as_str())).ok_or_else(|| format!("{center} is no healing place"))?;
@@ -582,6 +716,9 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     }
     // What a load does after it, so the state is the one the game would hold: the shoes by the rules, the team healed.
     session.follow_shoes(&mut game);
+    // And the numbers by the rules (the game does it every frame, Session::follow_rules): a fresh session holds FireRed's numbers whatever the
+    // save's rules say, so the heal below would write FireRed's full PP (Growth 40, not Modern's 20) into a Modern state.
+    session.follow_rules();
     let data = &session.data;
     session.state.heal_party(data)?;
     session.write_made(out, &game)?;
@@ -594,6 +731,7 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
         "bug": bug,
         "build": env!("CARGO_PKG_VERSION"),
         "set": changes,
+        "team": team,
     });
     std::fs::write(marker_of(out), serde_json::to_vec_pretty(&marker).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     Ok(format!("{} made from {from} -> {} ({} changes; {})", recipe.leg, out.display(), changes.len(), marker_of(out).display()))
@@ -615,6 +753,26 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// A machine's move is taught to a free slot first, else the last slot no move taught here has taken: three machines on a PIKACHU (two level moves)
+    /// leave its first move and all three machine moves; a fourth machine on a full set of taught slots stops by name, it does not overwrite a move just taught.
+    #[test]
+    fn a_taught_move_never_overwrites_one_taught_just_before() {
+        let (world, intro) = (world(), intro());
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        let give = |teach: &[&str]| Give { species: "SPECIES_PIKACHU".into(), level: 5, teach: teach.iter().map(|m| m.to_string()).collect(), friendship: None };
+        maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"])]).unwrap();
+        let moves = maker.session.state.party[0].moves;
+        let ids = |names: &[&str]| names.iter().map(|n| maker.session.data.ids[*n]).collect::<Vec<u16>>();
+        for id in ids(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH"]) {
+            assert!(moves.contains(&id), "{id} is not among {moves:?}");
+        }
+        assert_ne!(moves[0], 0, "its first move is kept: {moves:?}");
+        let e = maker.party(&[give(&["MOVE_CUT", "MOVE_SURF", "MOVE_STRENGTH", "MOVE_FLASH", "MOVE_ROCK_SMASH"])]).unwrap_err();
+        assert!(e.contains("MOVE_ROCK_SMASH cannot be taught"), "{e}");
+    }
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fr3d-state-maker-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -704,6 +862,91 @@ mod tests {
         assert!(p09.lead_level >= k13.lead_level, "a later seed's lead is not lower than an earlier one's");
     }
 
+    /// D-1029: `--team fast` makes the same state with the route's fast team: MEWTWO leads at the route's level; for every HM the made bag holds the
+    /// member the game's own TM/HM table lets learn it carries its move (K13's bag has CUT, SURF and STRENGTH: VENUSAUR and BLASTOISE join for CUT and
+    /// SURF, MEWTWO takes STRENGTH); the bag holds the MAX REPELs; the options are the menu's FAST and OFF; the marker names the team.
+    #[test]
+    fn the_fast_team_leads_with_mewtwo_and_each_hm_the_bag_holds_has_an_able_carrier() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast");
+        let made = |seed: &str| {
+            let out = dir.join(format!("{seed}.json"));
+            let args: Vec<String> = ["--make-state", route_spec(seed).as_str(), "--out", out.to_str().unwrap(), "--team", "fast"].iter().map(|s| s.to_string()).collect();
+            assert_eq!(run(&args, &world, &intro), Some(0), "{seed} is made with the fast team");
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out.clone(), true, &mut game, &world);
+            assert!(session.error.is_empty(), "{}", session.error);
+            (session, out)
+        };
+        let team = |s: &Session| s.state.party.iter().map(|m| (s.data.species_id_name(m.species), m.level)).collect::<Vec<_>>();
+        let route: serde_json::Value = serde_json::from_slice(&std::fs::read(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap()).unwrap();
+        let level = route["fast"]["level"].as_u64().unwrap() as u8;
+
+        let (k13, out) = made("K13");
+        assert_eq!(team(&k13), [("MEWTWO".to_string(), level), ("VENUSAUR".to_string(), 50), ("BLASTOISE".to_string(), 50)]);
+        let data = &k13.data;
+        for (member, mv) in [(1, "MOVE_CUT"), (2, "MOVE_SURF"), (0, "MOVE_STRENGTH")] {
+            assert!(k13.state.party[member].moves.contains(&data.ids[mv]), "{} carries {mv}", member);
+        }
+        assert!(!k13.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead cannot learn CUT, the table says so");
+        let repels = data.ids["ITEM_MAX_REPEL"];
+        let held: u32 = k13.state.bag.pockets[data.pocket(repels).expect("MAX REPEL has a pocket")].iter().filter(|slot| slot.item == repels).map(|slot| u32::from(slot.quantity)).sum();
+        assert_eq!(held, 99, "the bag holds exactly 99 MAX REPELs");
+        let stored = k13.state.rules();
+        assert_eq!((stored.text_speed, stored.battle_scenes), (Some(2), Some(2)), "TEXT SPEED FAST, BATTLE SCENES OFF as the menu writes them");
+        let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&out)).unwrap()).unwrap();
+        assert_eq!(marker["team"].as_str(), Some("fast"));
+    }
+
+    /// D-1029: a move no species of the fast team can learn stops the state maker by the move's name; a word the options menu cannot produce stops it
+    /// too.
+    #[test]
+    fn a_move_no_species_can_learn_and_an_option_the_menu_lacks_stop_the_maker() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-refuse");
+        let text = std::fs::read_to_string(format!("{}/playtest-route.json", firered_native_prototype::PROJECT_ROOT)).unwrap();
+        let try_route = |name: &str, edited: String| {
+            let file = dir.join(format!("{name}.json"));
+            std::fs::write(&file, edited).unwrap();
+            let spec = format!("{}#K13", file.display());
+            make("new", &spec, &dir.join(format!("{name}-out.json")), None, None, Some("fast"), &world, &intro)
+        };
+        let e = try_route("pidgeot", text.replace("\"SPECIES_BLASTOISE\"", "\"SPECIES_PIDGEOT\"")).unwrap_err();
+        assert!(e.contains("no species of the fast team can learn MOVE_SURF"), "{e}");
+        let e = try_route("speed", text.replace("\"text_speed\": \"FAST\"", "\"text_speed\": \"WARP\"")).unwrap_err();
+        assert!(e.contains("TEXT SPEED WARP"), "{e}");
+        let e = make("new", &route_spec("K13"), &dir.join("other.json"), None, None, Some("slow"), &world, &intro).unwrap_err();
+        assert!(e.contains("`fast` only"), "{e}");
+    }
+
+    /// D-1029: the state maker is run with `--team fast` for each of the route's four seeds; each made state holds, for every HM its bag holds,
+    /// a party member that carries that move, so no leg's made start stops for
+    /// want of a carrier.
+    #[test]
+    fn every_seed_made_with_the_fast_team_has_a_carrier_for_each_hm_its_bag_holds() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("fast-hms");
+        for seed in ["K13", "S01", "P01", "P09"] {
+            let out = dir.join(format!("{seed}.json"));
+            make("new", &route_spec(seed), &out, None, None, Some("fast"), &world, &intro).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out, true, &mut game, &world);
+            assert!(session.error.is_empty(), "{seed}: {}", session.error);
+            let data = &session.data;
+            let mut held_hms = 0;
+            let mut item = data.ids["ITEM_HM01"];
+            while let Some(mv) = data.tm_hm_move(item) {
+                if session.state.bag.has(data, item, 1) {
+                    held_hms += 1;
+                    assert!(session.state.party.iter().any(|m| m.moves.contains(&mv)), "{seed}: the bag holds the HM for move {mv} and no party member carries it");
+                }
+                item += 1;
+            }
+            assert!(held_hms > 0, "{seed}: the bag holds HMs");
+            assert!(session.state.party.len() <= PARTY_SLOTS, "{seed}: {} members", session.state.party.len());
+        }
+    }
+
     /// The K13 seed, made from a new game and loaded the way the game loads a save (`Session::open`, what LOAD GAME runs): FireRed's own
     /// flags say the game has been played to the warden's HM04 and no further, the team and the bag are what the story gives, the player
     /// stands where the recipe puts him, and the marker says it is made. The state in never being written, a made state is made again
@@ -745,6 +988,19 @@ mod tests {
         assert_eq!(session.state.party.iter().map(|m| (data.species_id_name(m.species), m.level)).collect::<Vec<_>>(), [("VENUSAUR".to_string(), 43), ("EEVEE".to_string(), 25)]);
         assert!(session.state.party.iter().all(|m| m.hp == m.stats[0] && m.hp > 0), "healed");
         assert!(session.state.party[0].moves.contains(&data.ids["MOVE_CUT"]), "the lead knows CUT");
+        // A made state holds the PP of its own rules (the K05.3 fault: Growth showed 40 of 20): read back from the file, every move's PP is
+        // the full PP under the numbers the state says its PP were counted under, and those are the rules'.
+        {
+            let saved: firered_native_prototype::core::State = serde_json::from_value(serde_json::from_slice::<serde_json::Value>(&std::fs::read(&out).unwrap()).unwrap()["state"].clone()).unwrap();
+            assert_eq!(saved.pp_modern, saved.rules().split, "the PP were counted under the rules' numbers");
+            let mut numbers = firered_native_prototype::core::Data::source();
+            numbers.use_modern_numbers(saved.pp_modern);
+            for (n, m) in saved.party.iter().enumerate() {
+                for slot in (0..4).filter(|s| m.moves[*s] != 0) {
+                    assert_eq!(m.pp[slot], numbers.max_pp(m.moves[slot], m.pp_bonuses, slot), "party {n} move {} PP", m.moves[slot]);
+                }
+            }
+        }
         let has = |item: &str| session.state.bag.has(data, data.ids[item], 1);
         assert!(has("ITEM_HM04") && has("ITEM_POKE_FLUTE") && has("ITEM_SILPH_SCOPE") && has("ITEM_TM06"));
         assert!(!has("ITEM_GOLD_TEETH") && !has("ITEM_TEA"));
@@ -825,6 +1081,65 @@ mod tests {
         assert!(loaded.error.is_empty() && loaded.state.events.flag_get(0x820) && loaded.state.party[0].level == 14);
         let marker: serde_json::Value = serde_json::from_slice(&std::fs::read(marker_of(&skip)).unwrap()).unwrap();
         assert_eq!((marker["skipped_leg"].as_str(), marker["bug"].as_str()), (Some("A"), Some("BUG-12345678")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #1047's play proof needs a state with an EEVEE of friendship 220 and the game's clock at a chosen hour: the route's `makes` keys `party[].friendship`
+    /// and `hour` make them (a Pokemon without `friendship` keeps its kind's base; an hour past 23 stops the maker by name), the made state loads as LOAD GAME
+    /// loads it, and under MODERN with the National POKeDEX the evolution rule gives UMBREON at hour 0 and ESPEON at hour 12 from it.
+    #[test]
+    fn a_made_state_holds_the_friendship_and_the_hour_the_route_names() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("clock");
+        let make = |name: &str, makes: serde_json::Value, seed_id: &str| -> (i32, PathBuf) {
+            let route = dir.join(format!("{name}-route.json"));
+            let leg = serde_json::json!({"id": "A", "title": "A", "start": "NEW GAME", "after": null, "end": "A", "written": false, "proofs": [], "makes": makes});
+            let doc = serde_json::json!({
+                "_about": "a test route",
+                "legs": [leg],
+                "seeds": [{"id": seed_id, "for_leg": "A", "from": "NEW GAME", "lead": "SPECIES_BULBASAUR", "apply": ["A"], "made": true}],
+            });
+            std::fs::write(&route, serde_json::to_vec(&doc).unwrap()).unwrap();
+            let spec = format!("{}#{seed_id}", route.display());
+            let out = dir.join(format!("{name}.json"));
+            let args: Vec<String> = ["--make-state", spec.as_str(), "--out", out.to_str().unwrap()].iter().map(|s| s.to_string()).collect();
+            (run(&args, &world, &intro).unwrap(), out)
+        };
+        let makes = |hour: serde_json::Value| {
+            serde_json::json!({"flags": [], "vars": [], "items": [], "hour": hour,
+                "party": [{"species": "SPECIES_EEVEE", "level": 20, "friendship": 220}, {"species": "SPECIES_PIKACHU", "level": 5}]})
+        };
+        let load = |out: &PathBuf| {
+            let mut game = Game::new(&world, "pallet");
+            let loaded = Session::open(out.clone(), true, &mut game, &world);
+            assert!(loaded.error.is_empty(), "{}", loaded.error);
+            loaded
+        };
+        let ids = |loaded: &Session, n: &str| loaded.data.ids[n];
+        // Hour 0: the clock stands at midnight, EEVEE holds 220, PIKACHU (no friendship named) keeps its own base.
+        let (code, out) = make("night", makes(serde_json::json!(0)), "N");
+        assert_eq!(code, 0);
+        let mut night = load(&out);
+        assert_eq!(night.state.day_time, 0);
+        assert_eq!(night.state.party[0].friendship, 220);
+        assert_ne!(night.state.party[1].friendship, 220, "a Pokemon with no friendship named keeps its kind's base");
+        night.state.rules = Some(firered_native_prototype::core::Rules::modern());
+        night.state.enable_national_pokedex().unwrap();
+        let (eevee, umbreon) = (night.state.party[0].clone(), ids(&night, "SPECIES_UMBREON"));
+        assert_eq!(night.state.evolves_into(&night.data, &eevee, 0), Some(umbreon), "friendship 220 at midnight");
+        // Hour 12: noon, and the same EEVEE becomes ESPEON.
+        let (code, out) = make("day", makes(serde_json::json!(12)), "D");
+        assert_eq!(code, 0);
+        let mut day = load(&out);
+        assert_eq!(day.state.day_time, 12 * 3600);
+        day.state.rules = Some(firered_native_prototype::core::Rules::modern());
+        day.state.enable_national_pokedex().unwrap();
+        let (eevee, espeon) = (day.state.party[0].clone(), ids(&day, "SPECIES_ESPEON"));
+        assert_eq!(day.state.evolves_into(&day.data, &eevee, 0), Some(espeon), "friendship 220 at noon");
+        // Hour 24 is no hour of the game's clock: the maker stops and writes no state.
+        let (code, out) = make("late", makes(serde_json::json!(24)), "L");
+        assert_eq!(code, 1);
+        assert!(!out.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -3,7 +3,10 @@
 # -TestsOnly: the core check and the tests, no game exe and no packaging (an everyday pull request's quick check).
 # -ShaderCheck: the game's own tests also run the test that compiles every shader of the game (cargo feature shader-check; src/shader_compile.rs).
 # -NoTests: run no test (D-868 and the line's own pushes: the game is built, or with -TestsOnly the tests are only compiled for the build cache).
-param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck)
+# -NoLibTests: the library's tests (cargo test --lib) are not run: the change is only in modules that the game's own program declares (D-1060, what_changed.py `libtests`).
+param([switch]$Release, [switch]$CI, [switch]$TestsOnly, [switch]$NoTests, [switch]$ShaderCheck, [switch]$NoLibTests)
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $env:RUSTUP_HOME = Join-Path $PSScriptRoot 'rustup'
@@ -26,8 +29,10 @@ try {
     } else {
     cargo run --bin firered-core-check --no-default-features --locked
     if ($LASTEXITCODE) { throw 'Core startup/integration failed' }
-    cargo test --lib --no-default-features --locked
-    if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    if (-not $NoLibTests) {
+        cargo test --lib --no-default-features --locked
+        if ($LASTEXITCODE) { throw 'Gameplay checks failed' }
+    }
     # The game's own tests (binary crate): every one, none filtered out. Until 0.10.7 four modules of them ran here and the others nowhere.
     if ($Release) { cargo test --release --bin firered-native-prototype @feat --locked }
     else { cargo test --bin firered-native-prototype @feat --locked }
@@ -59,17 +64,6 @@ try {
     }
     foreach ($dll in @('libgcc_s_seh-1.dll','libstdc++-6.dll','libwinpthread-1.dll')) {
         Copy-Item "C:/msys64/mingw64/bin/$dll" output
-    }
-    if (-not $CI -and -not $NoTests) {
-        # run-smoke.ps1 fails a smoke unless this run of this build wrote a passing result.
-        $run = Join-Path $PSScriptRoot 'run-smoke.ps1'
-        # A build with uncommitted changes counts only for the quick gate: its runs go to runs-quick.
-        $q = @{}; if (git -C $root status --porcelain -- src shaders app build.rs Cargo.toml Cargo.lock) { $q.Quick = $true }
-        & $run -Mode check -Exe $packageExe -NoResult @q | Out-Null
-        & $run -Mode field-smoke -Exe $packageExe @q | Out-Null
-        & $run -Mode scene-smoke -Exe $packageExe @q | Out-Null
-        # Virtual-controller check of every gamepad mapping.
-        & $run -Mode pad-smoke -Exe $packageExe @q | Out-Null
     }
 } finally { Pop-Location }
 

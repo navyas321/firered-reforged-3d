@@ -233,10 +233,11 @@ def test_d740_a_town_keeps_its_model_s_ground_a_route_may_take_firered_s():
 
 def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_own_at_the_best_scale_of_a_quarter():
     class Models:
-        def aparts(self, rec):
+        def aparts(self, rec, trees=True):
             return [dict(kind='building', key=(0, 1), bbox=(0, 1, 0, 1), tris=[('wall01', [(0, 0, 0), (1, 0, 0), (0, 1, 0)])])]
 
         boxes = aparts      # (Models.boxes: building_of and building_area read the boxes of the parts)
+        lighten = staticmethod(lambda rec: None)      # (Models.lighten: place_building lets go a model it read only to judge it)
     rec = dict(name='r')
     door = dict(node='n', centre=(0.5, 0.5), bbox=(0, 1, 0, 1), opening=(0, 1), parts=[(0, 1)])
     saved = (world_fit.door_face, world_fit.tile_face, area_rules.placed_cells)
@@ -276,10 +277,11 @@ def test_s17_a_pond_lies_one_rim_below_the_lowest_ground_beside_it():
 
 def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand_in():
     class Models:
-        def aparts(self, rec):
+        def aparts(self, rec, trees=True):
             return [dict(kind='building', key=(0, 1), bbox=(0, 1, 0, 1), tris=[('wall01', [(0, 0, 0), (1, 0, 0), (0, 1, 0)])])]
 
         boxes = aparts      # (Models.boxes: building_of and building_area read the boxes of the parts)
+        lighten = staticmethod(lambda rec: None)      # (Models.lighten: place_building lets go a model it read only to judge it)
     rec = dict(name='r')
     door = dict(node='n', centre=(0.5, 0.5), bbox=(0, 1, 0, 1), opening=(0, 1), parts=[(0, 1)])
     saved = (world_fit.door_face, world_fit.tile_face, area_rules.placed_cells)

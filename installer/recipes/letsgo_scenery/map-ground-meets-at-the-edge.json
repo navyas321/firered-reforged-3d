@@ -1,0 +1,7 @@
+{
+  "id": "map-ground-meets-at-the-edge",
+  "areas": "all",
+  "changes": "Where two maps meet, the map that holds a cell draws its ground: a map's own ground, paving, grass and soil that ran past its edge over ground the next map draws is cut at the edge, and its ground near the edge is lifted by the same amount as the ground the game draws there",
+  "gains": "no jagged line along a map's edge where its ground and the next map's ground used to trade places (Pewter City's south edge at Route 2, and the same seams at Lavender Town, Route 7, Route 24)",
+  "at": "0.20.0"
+}

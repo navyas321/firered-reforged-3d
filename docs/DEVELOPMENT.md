@@ -10,8 +10,7 @@ releasing. Background on the three projects in this repository is in [PROJECTS.m
 | `rust-prototype/` | The game: Rust + Bevy 0.17 (`src/`), data importers (`tools/import_*.py`), Let's Go importers (`tools/letsgo/`) |
 | `installer/` | The setup program (Rust + egui) and the script that packs the game into it |
 | `FireRedLeafGreenRecomp/` | The C++ Remaster; its `variants/firered/symbols/*.tsv` symbol tables are used by the importers |
-| `.github/workflows/build.yml` | CI: builds the game and the setup, tests them, publishes releases |
-| `.github/workflows/game-exe.yml` | CI: a pull request's release game exe (the `game-exe` artifact), built only while it carries the label `game-exe` |
+| `.github/workflows/build.yml` | Builds the game and the setup on a version tag or a run started by hand; a tag publishes the release. No tests run there |
 
 ## Build the game from source
 
@@ -81,14 +80,22 @@ Command line, for tests and for Windows' Add/Remove Programs:
 
 ```
 Setup.exe --unattended --dir <folder> [--rom <gba>] [--letsgo <nsp> --keys <prod.keys> [--update <nsp>]]
-          [--no-shortcuts] [--no-register] [--fullscreen] --result <json>
+          [--no-shortcuts] [--no-register | --register-as <name>] [--fullscreen] --result <json>
 Setup.exe --unattended --uninstall --dir <folder> [--keep-save] --result <json>
 Setup.exe --uninstall          # opens on the remove page
 ```
 
+A test or proof run of Setup never writes the player's Add/Remove Programs entry: it passes `--register-as <name>` (with `--unattended`),
+which registers, reads and removes the entry HKCU\Software\FR3DSetupTest-<name> through the same code the player's run uses, or `--no-register`
+(no entry). The player's key is read by no other name.
+
+### Setup speed
+
+The one timed first install on record is the published v0.19.4 Setup on 12-10 (a first install, from Setup's own log; PC job `20261210-035823-4487-install-copy-0194`, one install running alone). It finished: Setup ran 5558 s, 92.6 minutes. FireRed part 94 s (1.6 minutes); copying the game's program out of the files 84 s; Let's Go unpacking 238 s (4.0 minutes); the Let's Go import until 5501 s, in which the rooms stage took 5084 s (84.7 minutes, `== import_letsgo_rooms.py took 5084 s`; the other stages ran beside it and printed no time); copying the result into the game's folder 57 s. The PC was not idle: Windows' System Restore task ran beside the install from 04:32. Setup writes `setup-log.txt` in the install folder with a `[ N s]` mark per step and a `== <script> took N s` line per stage; time a Setup from those lines, not from a stopwatch.
+
 ### When an import changes what it makes: add a row
 
-`installer/recipes.json` lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
+Setup's recipe table lists, per group of imported files (scenery, rooms, people, Pokémon, music ...),
 the `rows` its import is made by. Setup writes the ids of those rows into the group's note
 (`import.json` beside the files) and makes a group again for a player when the table has a row the
 note lacks. So when a change to an importer changes what a group's files are, add **one row file**,
@@ -100,11 +107,11 @@ and nothing else:
 {"id": "look-route-24-ledges", "areas": ["route24"], "changes": "Route 24's ledges are Let's Go's own cliffs", "gains": "Route 24's ledges as Let's Go's own cliffs", "at": "0.20.0"}
 ```
 
-then run `python tools/join_recipes.py` and commit the file it writes, `installer/recipes.json`. That is the
-table every reader (Setup, the game, the tools) reads, and it is **never edited by hand**: a test fails when
-it is not the join of the row files (`python tools/join_recipes.py --check` says the same). Two pull requests
-that add rows never conflict in the row files (different names). The rule at a merge: on a conflict in
-`installer/recipes.json` take the line's side, make your row a file, run `tools/join_recipes.py`.
+and that is all. The table every reader (Setup, the game, the tools) reads is made from the row files by the
+build (`tools/join_recipes.py`, run by the game's and Setup's `build.rs` into their own output folder, and by the
+Python tools through `join()`); it is in no commit and nothing joins it by hand, so a pull request that adds a row
+touches only its own file and never conflicts with another. Python must be on the PATH of every build; a build
+without it stops with "recipes: ...", never with an empty or old table.
 
 - `id` is the id of your board piece, and the file is `<id>.json`. It is unique, so two branches never pick the
   same one and the order they merge in does not matter. Never a number.
@@ -175,8 +182,7 @@ Rules that hold for every change:
 - **Independent review only at milestones, right before a release.** Someone other than the author
   audits everything since the last release against what was asked, and its findings are fixed before
   the tag. Individual commits and fixes between releases are not sent for review.
-- **A green CI run is not the test.** CI builds, unit-tests and smoke-tests the setup on a runner
-  without a GPU or game files; in-game behaviour is verified on a real PC with real files.
+- **In-game behaviour is verified on a real PC with real files.** The GitHub build runs no tests.
 - **Never ship a red check.** If a smoke test or capture fails, fix it or revert; never commit around it.
 - Capture runs exit 0 even when a system panics, so always check their stderr for `panicked`.
 
@@ -189,25 +195,17 @@ result, an old one, another build's or a crash all fail. Every smoke but the con
 
 | Where | What runs |
 |---|---|
-| CI (no GPU, no game files) | Unit tests, the core check, the battle reference vectors, Setup's own tests and `test-setup.ps1`, the wording check, and `tools/test-run-smoke.ps1` (the runner refuses old and foreign results). No in-game smoke test. |
 | `build.ps1 -Release` on a PC | `--check`, the field, scene and controller smoke tests |
 | `tools/quick.ps1` on a PC | The smokes the changed files need, on the development build (`runs-quick/<build>`) |
 | `tools/smokes.ps1` on a PC | All of them: `--check`, the replay (`--smoke`, `--diagonal-smoke`, `--free-smoke`), field, scene, battle, controller, grass, roam, battle flow (in three parts, `--battle-flow-cases`; together they must play every case once), Team, services and shop smoke tests |
 
-`tools/smokes.ps1` runs before every milestone pull request; its summary goes in the pull request.
-Before a release, the release's author runs it on the release build of the release commit and sends its
-run folder (`rust-prototype/runs/<build>`) with the request for the release review.
-
 ## Builds and releases
 
-[`build.yml`](../.github/workflows/build.yml) runs on every push and pull request to `main` (docs-only
-changes skip it): it builds the game and the setup, runs the setup's unattended install/check/uninstall
-test and uploads `FireRed-Reforged-3D-Setup.exe` as a workflow artifact.
+[`build.yml`](../.github/workflows/build.yml) builds the game and the setup and uploads
+`FireRed-Reforged-3D-Setup.exe` as a workflow artifact. It runs on a version tag and when started by
+hand (Actions, "Build", Run workflow); it runs no tests.
 
-Releases are standard tags, and each one is a large wave: a minor release (0.2.0 → 0.3.0) collects
-many finished backlog items around a theme, never a single change. A patch release (0.2.1) is only for
-fixes to the last release. Versions stay below 1.0 until the project is called stable. `VERSION` holds
-the version being released; the tag must match it or the build fails.
+`VERSION` holds the version being released; the tag must match it or the build fails.
 
 ```powershell
 git tag vX.Y.Z      # same as VERSION
@@ -215,45 +213,13 @@ git push origin vX.Y.Z
 ```
 
 The tag build publishes a GitHub release with only the setup exe and the notes from
-[`.github/release/NOTES.md`](../.github/release/NOTES.md). `VERSION` is bumped only in the release
-pull request, once the wave's planned items are done and tested (that PR also updates NOTES.md).
-Until then work merges with `VERSION` unchanged; CI builds call themselves `<VERSION>-dev.<run>`.
-
-**What counts as a release pull request:** one from a `release/...` branch, or any pull request into
-`main` whose `VERSION` has no published tag yet. Either way CI compiles the game's and Setup's own code
-fresh and takes Bevy and the other crates from the build cache that the last push to `main` saved, gives it
-the release's own version, and runs the update test. Only pushes to `main` and to the working line save a
-build cache; a pull request (and a run started by hand) only reads one, and the run's summary says so when none was read (the build then
-takes about twenty minutes longer). `keep-cache.yml` reads `main`'s entry every third day so that GitHub
-keeps it between releases. The reviewer names the run whose update-test step passed: the same
-commit in two pull requests carries the first one's green check.
-
-**The update test runs in CI, not on the development PC.** On every release pull request and tag
-build, CI downloads the last published release, lets that version's own game write a save, updates
-over it with the file just built, and fails unless the save and settings come through byte-identical
-and read the same in the new game (`installer\test-update.ps1`). Nobody has to fetch a file or
-approve a download for a release. To carry a real save through as well, run the same script locally:
-`installer\test-update.ps1 -Previous <last release's setup> -Setup <new setup> -Save <native-state.json> -Config <config.ini>`.
-
-**Every release pull request also brings the README up to date.** Read it from the first line to the
-last, every section, and change whatever this release adds, changes or removes: what is new moves from
-"What's coming" into "What makes it special", and controls, questions, pictures and captions that the
-release changed are redone. The pull request's text lists each section with what changed, or "read,
-nothing to change". A release is not tagged without that list.
-
-## Contributing
-
-- One feature or fix per branch and pull request, against `main` of this repository only.
-- Commit messages: `type: short description`, then what and why (`feat`, `fix`, `docs`, `chore`,
-  `test`, `refactor`).
-- Fill in the pull request's test checklist (build, smoke, regression, negative) with what you ran.
-- Keep the README a present-tense, non-technical description of what the game is and does; technical
-  detail belongs here.
+[`.github/release/NOTES.md`](../.github/release/NOTES.md). A run started by hand calls itself
+`<VERSION>-dev.<run>` and publishes nothing.
 
 ## Writing for players
 
 README, release notes and every line setup or the game shows are read by players, not developers.
-CI runs `.github/scripts/check_wording.py` on them.
+`tools/quick.ps1` runs `.github/scripts/check_wording.py` on them.
 
 - Say a fact once, plainly, where the reader needs it. "Setup only reads these files." is enough;
   stacking reassurances ("Nothing is downloaded, your files never leave your PC, no files are

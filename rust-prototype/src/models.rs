@@ -698,6 +698,9 @@ pub(super) struct Scenery {
     /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
     /// stands its signpost on every other signpost.
     pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// D-1020: the cells a solid Let's Go prop (a fountain) covers that FireRed lets one walk (the import's <map>_blocks.json, a file of its own
+    /// beside <map>_walls.json): the game refuses a step onto them while it draws the scenery (`follow_scenery_blocks`).
+    pub blocks: HashMap<String, Vec<firered_native_prototype::Cell>>,
     /// FA-8: where one stands on a piece in a built room (a bed), by map id: the piece's floor rectangle (x0, z0,
     /// x1, z1) and the height one stands at. Filled with the bases.
     pub stands: HashMap<String, Vec<([f32; 4], f32)>>,
@@ -1152,6 +1155,29 @@ pub(super) struct RoomArt {
     pub scenes: HashMap<String, (Handle<Scene>, Vec3, f32)>,
     /// D-587: the deck's own handrail, hung along the edges where a walkable cell meets scene floor that FireRed blocks, by the map's source name.
     pub rails: HashMap<String, DeckRail>,
+    /// The scene's own material animation (the deck's sea), by the map's source name: read from the sidecar the room import names in `scene.anim`.
+    pub anims: HashMap<String, std::sync::Arc<super::scene_anim::SceneAnimData>>,
+    /// Deck rule 3: FireRed's own pieces (a table) cut from the scene's own parts, by the map's source name, each drawn at its cell's middle with its scale.
+    pub deck_pieces: HashMap<String, Vec<DeckPiece>>,
+}
+/// One piece of the deck cut from the scene (`rooms::DeckPieceEntry`) with its model loaded.
+pub(super) struct DeckPiece {
+    pub scene: Handle<Scene>,
+    pub x: f32,
+    pub z: f32,
+    pub turn: f32,
+    pub scale: f32,
+}
+impl DeckPiece {
+    /// The piece of a manifest entry with its model loaded (`scene`).
+    pub fn from_entry(e: firered_native_prototype::rooms::DeckPieceEntry, scene: Handle<Scene>) -> Self {
+        Self { scene, x: e.x, z: e.z, turn: e.turn, scale: e.scale }
+    }
+    /// Where the game puts the piece: over its FireRed cells (cell units from the map's origin, `origin` the map's place), turned as the scene is turned
+    /// (the piece was cut in the scene's own frame), at the one scale that fits it into its cells, standing on y = 0. The scene's own `at` is not read.
+    pub fn placed(&self, origin: Vec3) -> Transform {
+        Transform::from_translation(Vec3::new(self.x, 0., self.z) + origin).with_rotation(Quat::from_rotation_y(self.turn.to_radians())).with_scale(Vec3::splat(self.scale))
+    }
 }
 /// The scene's handrail as the importer cut it (`import_letsgo_rooms.deck_rail`): one cell of the straight stern run (`bar`, made lying
 /// along x with its outside to the north), a thin end post (`cap`), and the edges it hangs on: (x, z, side) with the side 0 north, 1 east,
@@ -1160,6 +1186,26 @@ pub(super) struct DeckRail {
     pub bar: Handle<Scene>,
     pub cap: Option<Handle<Scene>>,
     pub edges: Vec<(i32, i32, u8)>,
+}
+/// look-cerulean-gym-pool-water-black: a room's water as the Let's Go water material makes it: a flat body in the material's own colour
+/// (Base_Color2, as the importer's glTF colour) with the net map (WaterNetTex01, a black picture with light ripple lines) laid over it
+/// as added light in the material's own net colour (WaterNetTex01_Color), `cells` cells to one repeat of the net.
+pub struct RoomWater {
+    pub body: Handle<StandardMaterial>,
+    pub net: Handle<StandardMaterial>,
+    pub cells: f32,
+}
+/// A room's `water` record: (body colour, net colour), both linear RGB as the importer reads them from the water material. A colour the record
+/// lacks is an error by name, never white.
+pub fn water_record(w: &serde_json::Value) -> Result<(Color, Color, String, f32), String> {
+    let colour = |key: &str| -> Result<Color, String> {
+        let a = w[key].as_array().filter(|a| a.len() == 3).ok_or_else(|| format!("the water record has no `{key}` (three numbers): run Setup again"))?;
+        let n = |i: usize| a[i].as_f64().map(|v| v as f32).ok_or_else(|| format!("the water record's `{key}` holds a non-number"));
+        Ok(Color::linear_rgb(n(0)?, n(1)?, n(2)?))
+    };
+    let texture = w["texture"].as_str().ok_or("the water record has no `texture`: run Setup again")?.to_owned();
+    let cells = w["cells"].as_f64().ok_or("the water record has no `cells` (a number): run Setup again")? as f32;
+    Ok((colour("color")?, colour("net_color")?, texture, cells))
 }
 pub(super) struct RoomLook {
     /// A material and how many cells one repeat of its picture covers.
@@ -1172,8 +1218,8 @@ pub(super) struct RoomLook {
     pub pieces: HashMap<String, RoomPiece>,
     /// Let's Go's own panel pictures for FireRed's spin and stop tiles, by kind ("spin arrow", "stop pad").
     pub panels: HashMap<String, Handle<StandardMaterial>>,
-    /// stills10-cerulean-gym-no-pool: the room's own water picture and its repeat in cells (Misty's pool), laid on FireRed's water cells (RC-27).
-    pub water: Option<(Handle<StandardMaterial>, f32)>,
+    /// stills10-cerulean-gym-no-pool: the room's own water (Misty's pool), laid on FireRed's water cells (RC-27).
+    pub water: Option<RoomWater>,
     /// 0.17.2: blocking cells whose piece leaves them open (the room import's measure, tools/letsgo/room_cover.py), each with the kind
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
@@ -1198,6 +1244,9 @@ pub(super) struct RoomPiece {
     /// across the piece (-1 left, +1 right, facing it).
     pub joins: Option<String>,
     pub mirror: Option<Handle<Scene>>,
+    /// The piece's own material animation (row letsgo-animations-built-rooms-and-packs): the sidecar the room import wrote for the tracks of the
+    /// materials that came from its source model (`anim.path` in rooms.json); the mirror image uses the same one. None for a piece with none.
+    pub anim: Option<std::sync::Arc<super::scene_anim::SceneAnimData>>,
     pub react: f32,
     /// RC-11k: one piece over a group's bounding box, with its squeeze (width, depth; height kept).
     pub whole: Option<(f32, f32)>,
@@ -1283,7 +1332,8 @@ impl RoomArt {
         if !map.indoor || rooms::room(map).is_none() {
             return None;
         }
-        let plan = rooms::plan(map);
+        let mut plan = rooms::plan(map);
+        plan.close_undrawn_stairwells(|kind| look.pieces.contains_key(kind));
         // One missing or unbound piece never drops the room to blocks: the rest is drawn and `missing` names the pieces left out (the caller logs them).
         plan.complete().then_some((look, plan))
     }
@@ -1296,9 +1346,28 @@ fn box_of(v: &serde_json::Value) -> Option<(Vec3, Vec3)> {
     };
     Some((v3("lo")?, v3("hi")?))
 }
+/// The sidecar of a cut piece (assets/<anim path>, next to rooms.json's `letsgo/rooms` folder): one that cannot be read or is off the layout is an
+/// error that names the piece (load_rooms stops with it; no piece is drawn still in its place). Tracks the game does not play are listed.
+fn read_piece_anim(rooms_json: &std::path::Path, kind: &str, anim: &str) -> Result<std::sync::Arc<super::scene_anim::SceneAnimData>, String> {
+    let Some(assets) = rooms_json.ancestors().nth(3) else {
+        return Err(format!("piece animation {kind}: {} has no assets folder above it", rooms_json.display()));
+    };
+    let file = assets.join(anim);
+    match std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)) {
+        Ok(d) => {
+            for (m, t) in &d.unplayed {
+                info!("piece animation {kind}: {m} {t} moves in the file and is not played");
+            }
+            Ok(std::sync::Arc::new(d))
+        }
+        Err(e) => Err(format!("piece animation {kind}: {}: {e}", file.display())),
+    }
+}
+
 fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) -> RoomArt {
     let base = std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.join("assets")));
-    let path = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into()).join("letsgo/rooms/rooms.json");
+    let assets = base.filter(|b| b.is_dir()).unwrap_or_else(|| "assets".into());
+    let path = assets.join("letsgo/rooms/rooms.json");
     let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) else {
         return RoomArt::default();
     };
@@ -1314,17 +1383,37 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
         // A whole scene: one model for the room, no floor, wall or pieces.
         if let (Some(f), Some(at)) = (r["scene"]["path"].as_str(), r["scene"]["at"].as_array().filter(|a| a.len() == 3)) {
             let at = Vec3::new(at[0].as_f64().unwrap_or(0.) as f32, at[1].as_f64().unwrap_or(0.) as f32, at[2].as_f64().unwrap_or(0.) as f32);
-            // A scene that stands under too little of its map is not drawn: the stand-in's blocks are (rooms::scene_covers).
-            if let Some(c) = r["scene"]["covers"].as_array().filter(|c| c.len() == 2) {
-                if !firered_native_prototype::rooms::scene_covers(c[0].as_u64().unwrap_or(0), c[1].as_u64().unwrap_or(0)) {
-                    continue;
-                }
+            // A scene whose census leaves a walkable cell without ground is not drawn: the stand-in's blocks are (rooms::scene_stands).
+            let without = r["scene"]["without_ground"].as_u64();
+            if !firered_native_prototype::rooms::scene_stands(without) {
+                bevy::log::warn!("{map}: the scene is not drawn, the stand-in is: its census says walkable cells without ground = {without:?} (0 is needed)");
+                continue;
             }
             out.scenes.insert(map.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned())), at, r["scene"]["turn"].as_f64().unwrap_or(0.) as f32));
+            if let Some(anim) = r["scene"]["anim"]["path"].as_str() {
+                // The sidecar the import wrote beside the scene (assets/<anim path>), named in rooms.json: one that cannot be read or is off the
+                // layout stops the game by name (a still sea that looks like a working one is the fault this is not allowed to be).
+                let file = assets.join(anim);
+                let d = std::fs::read_to_string(&file).map_err(|e| e.to_string()).and_then(|t| super::scene_anim::parse(&t)).unwrap_or_else(|e| panic!("scene animation {map}: {}: {e}", file.display()));
+                for (m, t) in &d.unplayed {
+                    info!("scene animation {map}: {m} {t} moves in the file and is not played");
+                }
+                out.anims.insert(map.clone(), std::sync::Arc::new(d));
+            }
             if let (Some(bar), Some(edges)) = (r["scene"]["rail"]["path"].as_str(), r["scene"]["rail_edges"].as_array()) {
                 let load = |f: &str| server.load(GltfAssetLabel::Scene(0).from_asset(f.to_owned()));
                 let edges = edges.iter().filter_map(|e| Some((e[0].as_i64()? as i32, e[1].as_i64()? as i32, e[2].as_u64()? as u8))).collect();
                 out.rails.insert(map.clone(), DeckRail { bar: load(bar), cap: r["scene"]["rail_cap"]["path"].as_str().map(load), edges });
+            }
+            if !r["deck_pieces"].is_null() {
+                match firered_native_prototype::rooms::deck_piece_entries(&r["deck_pieces"]) {
+                    Ok(list) => {
+                        let pieces = list.into_iter().map(|e| { let scene = server.load(GltfAssetLabel::Scene(0).from_asset(e.path.clone())); DeckPiece::from_entry(e, scene) }).collect();
+                        out.deck_pieces.insert(map.clone(), pieces);
+                    }
+                    // The import cut these parts out of the whole scene: a list that cannot be read would leave the furniture drawn nowhere.
+                    Err(why) => panic!("{map}: the manifest's deck_pieces cannot be read ({why}); run the import again"),
+                }
             }
             continue;
         }
@@ -1342,7 +1431,31 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             }), cells))
         };
         let (Some(floor), Some(wall)) = (surface("floor"), surface("wall")) else { continue };
-        let water = surface("water");
+        // look-cerulean-gym-pool-water-black: a record with no colours is an old import (or a broken one): the room is not built, as with no floor
+        // picture, and the line is the error by name.
+        let water = match r.get("water") {
+            None => None,
+            Some(w) => {
+                let (body, net, t, cells) = match water_record(w) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        eprintln!("rooms: {map}: {e}");
+                        continue;
+                    }
+                };
+                Some(RoomWater {
+                    body: materials.add(StandardMaterial { base_color: body, perceptual_roughness: 0.05, reflectance: 0.9, ..default() }),
+                    net: materials.add(StandardMaterial {
+                        base_color: net,
+                        base_color_texture: Some(server.load_with_settings(t, repeat)),
+                        alpha_mode: AlphaMode::Add,
+                        unlit: true,
+                        ..default()
+                    }),
+                    cells,
+                })
+            }
+        };
         // A piece below the squeeze bound (RC-19) is left out, not drawn scaled whole: the room is still built (`RoomArt::missing` names it) and its cells show blocks. A released room keeps its own.
         let released = firered_native_prototype::rooms::rooms().rooms.iter().any(|x| x.map == *map && x.released);
         let pieces = r["pieces"]
@@ -1356,7 +1469,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     return None;
                 }
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, anim: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -1364,6 +1477,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     scene: Some(scene("path")?),
                     joins: p["joins"].as_str().map(String::from),
                     mirror: scene("mirror"),
+                    anim: p["anim"]["path"].as_str().map(|f| read_piece_anim(&path, kind, f).unwrap_or_else(|why| panic!("{map}: {why}; run the import again"))),
                     react: p["react"].as_f64().unwrap_or(0.) as f32,
                     whole: p["whole"].as_bool().filter(|w| *w).and_then(|_| Some((p["squeeze"][0].as_f64()? as f32, p["squeeze"][1].as_f64()? as f32))),
                     size: Vec3::new(f(0), f(1), f(2)),
@@ -1593,6 +1707,48 @@ pub(super) fn shared_edge(m: &firered_native_prototype::Map, nb: &firered_native
     out
 }
 
+/// D-1020: the cells of a map's <map>_blocks.json (`{"cells": [[x, z], ...]}`); none when the map has no such file. A file that is there and is
+/// not that (not JSON, no `cells`, a cell that is not two whole numbers) stops the game with its name: the import made it.
+fn blocks_from(path: &std::path::Path) -> Vec<firered_native_prototype::Cell> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => panic!("{}: cannot be read: {e}", path.display()),
+    };
+    let file: serde_json::Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{}: not JSON: {e}", path.display()));
+    let cells = file["cells"].as_array().unwrap_or_else(|| panic!("{}: no `cells` list", path.display()));
+    cells.iter().map(|c| match (c[0].as_i64(), c[1].as_i64()) {
+        (Some(x), Some(z)) => firered_native_prototype::Cell(x as i32, z as i32),
+        _ => panic!("{}: a cell that is not [x, z]: {c}", path.display()),
+    }).collect()
+}
+/// The cells (map index, cell, blocked) whose collision differs from what it should be: while the game draws Let's Go's scenery on a map that
+/// has a blocks file every listed cell is blocked; otherwise it is FireRed's own (the import lists only cells FireRed lets one walk, so a cell
+/// put back is walkable). A listed cell outside its map stops with its name.
+pub(super) fn blocks_to_set(world: &firered_native_prototype::World, scenery: &Scenery, scenery_on: bool) -> Vec<(usize, firered_native_prototype::Cell, bool)> {
+    let mut out = Vec::new();
+    for (i, m) in world.maps.iter().enumerate() {
+        for &c in scenery.blocks.get(&m.id).into_iter().flatten() {
+            assert!(m.in_bounds(c), "{}: the blocks file lists ({}, {}), outside the map", m.id, c.0, c.1);
+            let wanted = scenery_on && scenery.scenes.contains_key(&m.id);
+            if m.terrain_walkable(c) == wanted {
+                out.push((i, c, wanted));
+            }
+        }
+    }
+    out
+}
+/// Run every frame before the field, as `follow_scenery_flag` does: writes only on a difference.
+pub(super) fn follow_scenery_blocks(mut s: ResMut<super::Simulation>, scenery: Res<Scenery>, preferences: Res<super::Preferences>) {
+    let wanted = blocks_to_set(&s.world, &scenery, preferences.letsgo_scenery);
+    if wanted.is_empty() {
+        return;
+    }
+    for (i, c, blocked) in wanted {
+        s.world.maps[i].set_prop_block(c, blocked);
+    }
+    s.dirty = true;
+}
 /// 0.17.1: a map FireRed marks indoor that the import drew outdoor scenery on stops being treated as a room (every gate that hides outdoor
 /// scenery on an indoor map reads this one flag): the manifest's own entry decides (`Scenery::draws_outdoors`), never a map's name.
 ///
@@ -1698,6 +1854,11 @@ impl SceneResidency {
                 self.handles.insert(id.clone(), files.iter().map(|f| load(f)).collect());
             }
         }
+    }
+    /// Whether `map` has scene files (`paths`) that `keep` has not asked for yet: a rebuild of the map now would draw it without them, so it waits
+    /// (it stays dirty) and builds on the frame they are asked for. A map with no scene files never waits.
+    pub fn awaits_pieces(&self, map: &str, paths: &HashMap<String, Vec<String>>) -> bool {
+        paths.get(map).is_some_and(|files| self.handles.get(map).map_or(0, Vec::len) < files.len())
     }
     /// The scenes of the drawn maps that will never load (`failed` says it of a scene: its file, or a file it needs, failed), by map and path.
     pub fn failed(&self, failed: &dyn Fn(&Handle<Scene>) -> bool) -> Vec<String> {
@@ -1931,6 +2092,10 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
             .collect();
         out.signs.insert(map.clone(), signs);
+        let blocks = entry["heights"].as_str().map(|p| blocks_from(&root.join(p.replace("_height.json", "_blocks.json")))).unwrap_or_default();
+        if !blocks.is_empty() {
+            out.blocks.insert(map.clone(), blocks);
+        }
         let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
             .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
         if let Some(h) = heights {
@@ -2343,13 +2508,6 @@ fn portrait_moment(entry: &serde_json::Value) -> f32 {
     let idle = entry["idle_s"].as_f64().unwrap_or(f64::MAX) as f32;
     if t.is_finite() && t > 0. { t.min(idle) } else { 0. }
 }
-/// Whether a battle's person is drawn. RED (side 0) stands in the foreground behind the player's Pokemon for the opening's throw only; once the buttons come up
-/// his back and shoes fill the lower left and show under the move menu (owner photos battle-shoes-in-view), so he is put away for the rest of the battle.
-/// The foe's people stay. A battle not directed (no opening to play) keeps him as it always did.
-fn person_shown(side: usize, directed: bool, in_opening: bool) -> bool {
-    !(side == 0 && directed && !in_opening)
-}
-
 fn preview_origin(index: usize) -> Vec3 {
     Vec3::new(2000. + index as f32 * 10., 0., 2000.)
 }
@@ -2853,7 +3011,8 @@ pub(super) fn update(
                         root.action = Some((LOSE_START, f32::MAX));
                     }
                 }
-                person_shown(side, directed, director.player.in_opening())
+                // Every person of a battle stays in view for all of it, RED too (D-1051, Let's Go): the main view frames him (battle_stage::main_subjects).
+                true
             }
         };
         // (a person made ahead of a border stays hidden until the crossing: `presentation::AheadPerson`)
@@ -3433,7 +3592,7 @@ pub(super) fn follower_ball(
 }
 
 impl Character {
-    fn new(key: &str, role: Role) -> Self {
+    pub(super) fn new(key: &str, role: Role) -> Self {
         Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
@@ -3771,11 +3930,23 @@ pub(super) fn sleep_zzz(
 #[cfg(test)]
 mod tests {
     #[test]
-    fn red_is_put_away_once_the_buttons_are_up_and_the_foes_people_stay() {
-        assert!(super::person_shown(0, true, true), "RED throws in the opening");
-        assert!(!super::person_shown(0, true, false), "his shoes must not show under the move menu");
-        assert!(super::person_shown(0, false, false), "an undirected battle keeps him");
-        assert!(super::person_shown(1, true, false) && super::person_shown(2, true, false), "the foe's people stay");
+    fn a_water_record_gives_both_colours_the_picture_and_the_cells_and_each_missing_one_is_named() {
+        let ok = serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]});
+        let (body, net, texture, cells) = super::water_record(&ok).unwrap();
+        assert_eq!(body, bevy::prelude::Color::linear_rgb(0.25, 0.5, 1.0));
+        assert_eq!(net, bevy::prelude::Color::linear_rgb(0.9, 0.9, 0.9));
+        assert_eq!((texture.as_str(), cells), ("t.png", 6.0));
+        for (what, key, rec) in [
+            ("no colour", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "net_color": [0.9, 0.9, 0.9]})),
+            ("no net colour", "`net_color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0]})),
+            ("two numbers", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5], "net_color": [0.9, 0.9, 0.9]})),
+            ("a word", "`color`", serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, "x", 1.0], "net_color": [0.9, 0.9, 0.9]})),
+            ("no picture", "`texture`", serde_json::json!({"cells": 6.0, "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]})),
+            ("no cells", "`cells`", serde_json::json!({"texture": "t.png", "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]})),
+        ] {
+            let e = super::water_record(&rec).unwrap_err();
+            assert!(e.starts_with("the water record") && e.contains(key), "{what}: {e}");
+        }
     }
     use super::bow_clip_frame;
 
@@ -3850,6 +4021,58 @@ mod tests {
         let missing = art.missing(map);
         assert!(!missing.is_empty(), "the kinds left out are named");
         assert!(firered_native_prototype::rooms::plan(map).pieces.iter().all(|p| missing.contains(&p.kind)));
+    }
+
+    /// Silph Co. 2F/4F black hole: a way-down stairs piece the room does not draw (left out by RC-19) leaves no hole: its stairwell cells
+    /// get the room's floor. With the piece drawn, the well stays open. Every built room, through the real plan and `look`.
+    #[test]
+    fn a_stairwell_whose_stairs_piece_is_left_out_keeps_the_rooms_floor() {
+        use super::{RoomArt, RoomLook, RoomPiece};
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        use firered_native_prototype::rooms;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
+        let mut wells = 0;
+        let mut seen: Vec<String> = Vec::new();
+        for map in world.maps.iter().filter(|m| rooms::built(m)) {
+            let plan = rooms::plan(map);
+            let down: Vec<&rooms::Piece> = plan.pieces.iter().filter(|p| p.stairs.is_some_and(|(up, _)| !up)).collect();
+            if down.is_empty() {
+                continue;
+            }
+            let look_with = |drawn: bool| {
+                let mut art = RoomArt::default();
+                let pieces: HashMap<String, RoomPiece> = if drawn {
+                    down.iter()
+                        .map(|p| (p.kind.clone(), RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
+                        .collect()
+                } else {
+                    HashMap::new()
+                };
+                art.rooms.insert(
+                    map.source.clone(),
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() },
+                );
+                art.look(map).expect("a look").1
+            };
+            let (left_out, drawn) = (look_with(false), look_with(true));
+            for p in &down {
+                for c in &p.cells {
+                    assert!(left_out.floor.contains(c), "{} {c:?}: a way-down stairs piece left out leaves the room's floor, not a hole", map.source);
+                    if p.kind.starts_with("escalator") && plan.floor.contains(c) {
+                        continue;      // an escalator's own open cell (its warp, stepped on to be carried) stays floor by design (rooms.rs `hole`)
+                    }
+                    assert!(!plan.floor.contains(c), "{} {c:?}: the plan itself keeps the well open for a drawn piece", map.source);
+                    assert!(!drawn.floor.contains(c), "{} {c:?}: a room that draws its stairs piece keeps the well open", map.source);
+                    wells += 1;
+                }
+            }
+            seen.push(map.source.clone());
+        }
+        for room in ["SilphCo_2F", "SilphCo_4F"] {
+            assert!(seen.iter().any(|s| s == room), "{room} is a built room with a way-down stairs piece: seen {seen:?}");
+        }
+        assert!(wells > 0, "a built room has a stairwell");
     }
 
     /// People are never seen as blocks while their model loads. Through the real pieces: a person whose model file is still being
@@ -3933,6 +4156,25 @@ mod tests {
         held.keep(&ids(&["viridian", "route1", "route2"]), &[], &paths, &load);
         assert_eq!(asked.get(), 5, "going back out reads nothing");
         assert!(held.kept.is_empty() && !held.handles.contains_key("center"));
+    }
+
+    /// look-viridian-forest-drawn-without-trees: a map whose scene files have not been asked for is awaited (the rebuild stays dirty); once `keep`
+    /// asks for them it is not; a map with no scene files is never awaited.
+    #[test]
+    fn a_map_with_pieces_not_yet_asked_for_is_awaited() {
+        use super::SceneResidency;
+        use bevy::prelude::Handle;
+        let paths: std::collections::HashMap<String, Vec<String>> =
+            [("viridian_forest", 3), ("pallet_town", 0)].into_iter().map(|(m, n)| (m.to_string(), (0..n).map(|i| format!("letsgo/{m}_{i}.glb")).collect())).collect();
+        let load = |_: &str| Handle::default();
+        let mut held = SceneResidency::default();
+        assert!(held.awaits_pieces("viridian_forest", &paths), "pieces on disk, none asked for: waits");
+        assert!(!held.awaits_pieces("pallet_town", &paths), "a key with no files never waits");
+        assert!(!held.awaits_pieces("route_without_scenery", &paths), "a map the manifest does not list never waits");
+        held.keep(&["viridian_forest".to_string()], &[], &paths, &load);
+        assert!(!held.awaits_pieces("viridian_forest", &paths), "all three asked for: builds");
+        held.handles.get_mut("viridian_forest").unwrap().pop();
+        assert!(held.awaits_pieces("viridian_forest", &paths), "two of three: still waits");
     }
 
     /// BL-3287, held-map-set: only the wanted maps' scenes are held; a map left behind is let go (its handle dropped), a map that stays
@@ -4324,9 +4566,8 @@ mod tests {
     /// the lower case makes something else than a model key (a script label's spelling).
     #[test]
     fn no_kind_s_name_is_lower_cased_into_a_key_by_hand() {
-        let dir = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");
         let mut found = Vec::new();
-        for entry in std::fs::read_dir(&dir).unwrap() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()) {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("rs") {
                 continue;
@@ -5038,5 +5279,123 @@ mod foe_hiding_tests {
             }
         }
     }
+
+    /// D-1020: the cells a map's <map>_blocks.json lists (Celadon City's three cells under its fountain's basin, which FireRed lets one walk)
+    /// refuse a step, for the player (`collision`) and for people (`meets`), while the game draws the scenery; the cells beside them do not, a map
+    /// with no such file is as before, the Little Girl's walk round the plaza still has its whole ring, and with the scenery off the cells are
+    /// FireRed's own again.
+    #[test]
+    fn the_cells_a_prop_blocks_refuse_a_step_and_the_cells_round_them_do_not() {
+        use super::{blocks_to_set, scenery_from};
+        use firered_native_prototype::{actors::{Data, Meets}, collision, Cell, Collision, World};
+        let dir = std::env::temp_dir().join(format!("fr3d-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = serde_json::json!({"res": 1, "width": 2, "height": 2, "grid": vec![vec![0.0; 2]; 2], "trees": [], "holes": [],
+            "cover": vec![vec![1.0; 2]; 2], "buildings": [], "edge_tints": {}});
+        std::fs::write(dir.join("letsgo/celadon_height.json"), height.to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/celadon_blocks.json"), r#"{"cells": [[12, 21], [13, 21], [14, 21]]}"#).unwrap();
+        std::fs::write(dir.join("letsgo/pallet_height.json"), height.to_string()).unwrap();
+        let manifest = serde_json::json!({"celadon": {"scenes": [], "heights": "letsgo/celadon_height.json"},
+            "pallet": {"scenes": [], "heights": "letsgo/pallet_height.json"}});
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        std::fs::remove_dir_all(&dir).ok();
+        let mut world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let walkable = |w: &World, c: Cell| w.map("celadon").terrain_walkable(c);
+        let (basin, rim, below) = ([Cell(12, 21), Cell(13, 21), Cell(14, 21)], Cell(11, 20), [Cell(12, 22), Cell(13, 22), Cell(14, 22)]);
+        assert!(basin.iter().chain([&rim]).chain(below.iter()).all(|&c| walkable(&world, c)), "FireRed lets these walk");
+        assert!(blocks_to_set(&world, &sc, false).is_empty(), "scenery off: nothing to change");
+        let before = world.maps.iter().map(|m| m.cells.clone()).collect::<Vec<_>>();
+        let set = blocks_to_set(&world, &sc, true);
+        assert_eq!(set.iter().map(|(_, c, b)| (*c, *b)).collect::<Vec<_>>(), basin.iter().map(|&c| (c, true)).collect::<Vec<_>>(), "exactly the listed cells; pallet has no file");
+        for (i, c, blocked) in set {
+            world.maps[i].set_prop_block(c, blocked);
+        }
+        assert!(basin.iter().all(|&c| !walkable(&world, c)));
+        assert!(std::iter::once(&rim).chain(below.iter()).all(|&c| walkable(&world, c)), "the rim's edge and the paving stay walkable");
+        for (i, m) in world.maps.iter().enumerate() {
+            if m.id != "celadon" {
+                assert_eq!(m.cells, before[i], "{}: a map with no blocks file is as before", m.id);
+            }
+        }
+        // The player at (13, 22) stepping north into the basin cell is refused; stepping west along the paving is not.
+        assert_eq!(collision(&world, "celadon", Cell(13, 22), 3, Cell(0, -1)), Collision::Impassable);
+        assert_eq!(collision(&world, "celadon", Cell(13, 22), 3, Cell(-1, 0)), Collision::None);
+        // People: the Little Girl (local id 4, at (11, 18), range 4 by 4) walks the ring x 11..15, y 18..22: every step of it is still free.
+        let data = Data::source();
+        let girl = data.maps["celadon"].objects.iter().find(|o| o.local_id == 4).expect("the Little Girl");
+        assert_eq!((girl.at, girl.range), (Cell(11, 18), [4, 4]));
+        // The ring's last step lands on her own home cell, which her own record claims in this world (an NPC collision, whatever the blocks are):
+        // the walk is checked up to the cell beside it.
+        let mut at = girl.at;
+        for (d, steps) in [(Cell(1, 0), 4), (Cell(0, 1), 4), (Cell(-1, 0), 4), (Cell(0, -1), 3)] {
+            for _ in 0..steps {
+                assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, at, d, &|_| false), Meets::Nothing, "{at:?} {d:?}");
+                at = at.offset(d);
+            }
+        }
+        assert_eq!(at, girl.at.offset(Cell(0, 1)));
+        // The home cell itself: the world holds her at it, so the walk cannot land there (collision answers Npc for her own claim). It must still be
+        // a cell her step is free to take: walkable terrain, none of the blocked cells, and the step into it refused by nothing but her own claim
+        // (the collision check puts terrain, direction and elevation before the NPC claim, so Npc here means those passed) and by no other person.
+        assert!(walkable(&world, girl.at) && !basin.contains(&girl.at), "her home cell is walkable and not a blocked cell");
+        assert_eq!(collision(&world, "celadon", at, girl.elevation, Cell(0, -1)), Collision::Npc, "only her own claim stands in the step into her home cell");
+        assert_eq!(world.map("celadon").npcs.iter().filter(|n| n.claims(girl.at)).map(|n| n.local_id).collect::<Vec<_>>(), vec![girl.local_id], "nobody but her claims her home cell");
+        assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
+        // With the scenery off again the cells are FireRed's own.
+        for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
+            world.maps[i].set_prop_block(c, blocked);
+        }
+        assert!(basin.iter().all(|&c| walkable(&world, c)));
+        assert!(world.maps.iter().enumerate().all(|(i, m)| m.cells == before[i]));
+    }
 }
 
+#[cfg(test)]
+mod piece_anim_tests {
+    /// A cut piece's sidecar is read from assets/<anim path> (rooms.json lies in assets/letsgo/rooms): its moving screen track is the piece's, a
+    /// file that is off the layout or missing is an error that names the piece.
+    #[test]
+    fn a_piece_reads_its_own_sidecar_and_a_broken_or_missing_one_is_a_named_error() {
+        let dir = std::env::temp_dir().join(format!("fr3d-piece-anim-{}", std::process::id()));
+        let rooms = dir.join("assets").join("letsgo").join("rooms");
+        std::fs::create_dir_all(&rooms).unwrap();
+        std::fs::write(
+            rooms.join("viridiancity_pokemoncenter_1f_pc.anim.json"),
+            r#"{"frames":100,"fps":30,"materials":{"pc02_r025r01_anime":{"Tex01_Translate_U":{"kind":3,"keys":[[0,0.0],[99,3.0]]}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(rooms.join("broken.anim.json"), "{\"frames\":0}").unwrap();
+        let json = rooms.join("rooms.json");
+        let d = super::read_piece_anim(&json, "PC", "letsgo/rooms/viridiancity_pokemoncenter_1f_pc.anim.json").expect("the piece's sidecar");
+        assert_eq!((d.frames, d.fps), (100, 30));
+        assert_eq!(d.materials["pc02_r025r01_anime"].u.as_ref().unwrap().keys, vec![(0, 0.0), (99, 3.0)]);
+        let broken = super::read_piece_anim(&json, "PC", "letsgo/rooms/broken.anim.json").unwrap_err();
+        assert!(broken.starts_with("piece animation PC: ") && broken.contains("broken.anim.json"), "{broken}");
+        let missing = super::read_piece_anim(&json, "PC", "letsgo/rooms/missing.anim.json").unwrap_err();
+        assert!(missing.starts_with("piece animation PC: ") && missing.contains("missing.anim.json"), "{missing}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod deck_piece_tests {
+    use super::*;
+    use firered_native_prototype::rooms::deck_piece_entries;
+
+    /// A made manifest with a turned piece: read by the game's own reader, made into a piece, placed: the transform is the cell's middle plus the
+    /// map's origin, the scene's quarter turn about y, the piece's scale, and nothing of the scene's own `at`.
+    #[test]
+    fn a_turned_piece_of_a_made_manifest_is_placed_over_its_cell_turned_as_the_scene() {
+        let list = serde_json::json!([{"kind": "table", "cells": [[12, 7], [13, 7]], "part": "p", "at": [12.5, 7.0], "turn": 90, "scale": 0.5, "path": "letsgo/rooms/x_piece_00_table.glb"}]);
+        let e = deck_piece_entries(&list).unwrap().remove(0);
+        let piece = DeckPiece::from_entry(e, Handle::default());
+        assert_eq!((piece.x, piece.z, piece.turn, piece.scale), (12.5, 7.0, 90., 0.5));
+        let t = piece.placed(Vec3::new(1., 0., 2.));
+        assert_eq!(t.translation, Vec3::new(13.5, 0., 9.));
+        assert_eq!(t.scale, Vec3::splat(0.5));
+        assert!(t.rotation.abs_diff_eq(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), 1e-6));
+        // Turned a quarter, the piece's own +x points where the scene's +x goes: along -z.
+        assert!((t.rotation * Vec3::X).abs_diff_eq(Vec3::new(0., 0., -1.), 1e-6));
+    }
+}

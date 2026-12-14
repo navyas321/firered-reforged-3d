@@ -1,0 +1,9 @@
+{
+  "id": "rooms-rc19-pieces-drawn-below-bound",
+  "areas": [
+    "all"
+  ],
+  "changes": "In the rooms, a piece is never drawn squeezed below half of its size (stairs 0.45): the S.S. Anne kitchen's food counter, the cupboards of the four Safari Zone rest houses and any other piece that fitted nowhere are now chosen again or left out",
+  "gains": "room pieces drawn at their proper size",
+  "at": "0.20.0"
+}

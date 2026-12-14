@@ -199,11 +199,36 @@ pub fn route_surfing(world: &World, from: &At, map: &str, cell: Option<Cell>) ->
     route_by(world, from, map, cell, &step_surfing)
 }
 
+thread_local! {
+    /// The cells a walker was turned back at (`shut`): no way found by `route` or `route_surfing` on this thread steps onto one.
+    static SHUT: std::cell::RefCell<Vec<(String, Cell)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A cell the game turned the walker back at, by a script the world's collision does not know (a gate's guard before the drink, the
+/// Cycling Road's gate without the bicycle on): no way is found over it until `open_all`. True when the cell was not shut before.
+pub fn shut(map: &str, cell: Cell) -> bool {
+    SHUT.with(|s| {
+        let mut s = s.borrow_mut();
+        let new = !s.iter().any(|(m, c)| m == map && *c == cell);
+        if new {
+            s.push((map.to_string(), cell));
+        }
+        new
+    })
+}
+
+/// Every cell `shut` closed is open again (the story smoke: at each beat, since what a guard wanted may have been given).
+pub fn open_all() {
+    SHUT.with(|s| s.borrow_mut().clear());
+}
+
 fn route_by(world: &World, from: &At, map: &str, cell: Option<Cell>, step: &dyn Fn(&World, &At, Cell) -> Option<At>) -> Option<Vec<Cell>> {
     let there = |a: &At| a.map == map && cell.map_or(true, |c| c == a.cell);
     if there(from) {
         return Some(vec![]);
     }
+    let shut: Vec<(String, Cell)> = SHUT.with(|s| s.borrow().clone());
+    let step = |world: &World, at: &At, d: Cell| step(world, at, d).filter(|next| !shut.iter().any(|(m, c)| *m == next.map && *c == next.cell));
     let mut came: HashMap<At, (At, Cell)> = HashMap::new();
     let mut queue = VecDeque::from([from.clone()]);
     while let Some(at) = queue.pop_front() {
@@ -320,5 +345,54 @@ mod tests {
         let by_land = route(&w, &start, "cinnabar_island", None);
         let by_sea = route_surfing(&w, &start, "cinnabar_island", None).expect("Route 21 joins Pallet Town to Cinnabar Island by sea");
         assert!(by_land.is_none() && !by_sea.is_empty(), "the sea is the only way, and it is a way only with SURF");
+    }
+
+    /// K15 (story_smoke_marsh.rs): the Power Plant's two doors stand on Route 10's far bank, so a walk from Route 10's Center finds no way to it
+    /// (`Act::Go` stood at "no way" for ever), and with SURF a way over the water exists (`Act::Sail`, as the P15 beat of story_smoke_after.rs does).
+    #[test]
+    fn the_power_plant_is_reached_from_route_10_by_sea_and_not_on_foot() {
+        let w = world();
+        let door = w.map("route10").warps.iter().find(|x| x.map == "route10_center").expect("Route 10's Center door").at;
+        let start = At { map: "route10".into(), cell: door, elevation: w.map("route10").elevation(door) };
+        let by_land = route(&w, &start, "power_plant", None);
+        let by_sea = route_surfing(&w, &start, "power_plant", None).expect("the plant's door is a way over Route 10's water");
+        assert!(by_land.is_none() && !by_sea.is_empty(), "the plant is reached over the water only, so the K15 beat sails");
+    }
+
+    /// The maps a way passes, in order.
+    fn maps_of(w: &World, start: &At, path: &[Cell]) -> Vec<String> {
+        let mut at = start.clone();
+        let mut maps = vec![at.map.clone()];
+        for d in path {
+            at = step(w, &at, *d).expect("each step can be taken");
+            if maps.last() != Some(&at.map) {
+                maps.push(at.map.clone());
+            }
+        }
+        maps
+    }
+
+    /// K07, K11, K13: Saffron's gate guards turn a player back until they have had a drink, and the world's collision does not know it.
+    /// With the cells the guard of Route 8's gate turns him back at shut (`shut`, what the story smoke does when it is turned back), the way
+    /// from Lavender Town to Celadon City goes round Saffron City, by the Underground Path; `open_all` opens them again.
+    #[test]
+    fn a_shut_gate_sends_the_way_round_by_the_underground_path() {
+        let w = world();
+        let door = w.map("lavender").warps.iter().find(|x| x.map == "lavender_center").expect("Lavender's Center door").at;
+        let start = At { map: "lavender".into(), cell: door, elevation: w.map("lavender").elevation(door) };
+        let gate = w.map("route8_gate_west");
+        for x in 0..gate.width() as i32 {
+            for y in 0..gate.height() as i32 {
+                shut("route8_gate_west", Cell(x, y));
+            }
+        }
+        let round = route(&w, &start, "celadon", None).expect("a way to Celadon City that does not pass Route 8's gate");
+        let maps = maps_of(&w, &start, &round);
+        assert!(!maps.iter().any(|m| m == "saffron" || m == "route8_gate_west"), "the way goes round Saffron: {maps:?}");
+        assert!(maps.iter().any(|m| m.starts_with("underground_path")), "by the Underground Path: {maps:?}");
+        assert!(!shut("route8_gate_west", Cell(0, 0)), "a cell shut before is not new");
+        open_all();
+        let open = route(&w, &start, "celadon", None).expect("a way to Celadon City");
+        assert!(open.len() <= round.len(), "with the gate open the way is no longer");
     }
 }

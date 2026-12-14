@@ -9,6 +9,7 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
+import collections
 import math
 from fractions import Fraction
 import re
@@ -183,6 +184,10 @@ class LadderOpeningError(Exception):
     pass
 
 
+class LadderPairingError(Exception):
+    pass
+
+
 def check_left_openings(floor, lefts, listed):
     """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
     (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
@@ -196,37 +201,28 @@ def check_left_openings(floor, lefts, listed):
         raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s%s' % (floor, got, want, (' (why: ' + whys + ')') if whys else ''))
 
 
-def ladder_moves(ladders, warps):
-    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
-    to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go
-    has as many ladders on a floor as FireRed has ladder warps, and a ladder taken for no warp is taken away). A ladder stands ON its warp's cell
-    (D-890: a ladder and its opening are one thing, both go to the warp cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its
-    foot on the cell)}, [warps with no ladder])."""
-    n, m = len(ladders), len(warps)
-    dist = [[math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]) for c, _ in warps] for t in ladders]
-    # the least total over matching the smaller side into the larger, as a table over the subsets of the larger side used so far
-    small_is_ladder = n <= m
-    rows, cols = (n, m) if small_is_ladder else (m, n)
-    cost = (lambda r, c: dist[r][c]) if small_is_ladder else (lambda r, c: dist[c][r])
-    best = {0: (0.0, ())}
-    for r in range(rows):
-        nxt = {}
-        for used, (total, pick) in best.items():
-            for c in range(cols):
-                if used >> c & 1:
-                    continue
-                key, t = used | 1 << c, total + cost(r, c)
-                if key not in nxt or t < nxt[key][0] - 1e-12:
-                    nxt[key] = (t, pick + (c,))
-        best = nxt
-    pick = min(best.values(), key=lambda v: v[0])[1] if best else ()
-    pairs = [(r, c) if small_is_ladder else (c, r) for r, c in enumerate(pick)]
-    out, used_j = {}, set()
-    for i, j in pairs:
-        c = warps[j][0]
-        out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
-        used_j.add(j)
-    return out, [tuple(warps[j][0]) for j in range(m) if j not in used_j]
+def ladder_moves(ladders, warps, log):
+    """MC-3 under D-899: each FireRed ladder warp (`warps`: [(cell, destination map)], the ones to another floor of the same cave) is paired with the one
+    Let's Go ladder (a thing: `centre` is its foot in tiles) on or within one cell of the warp's cell (the cell its foot stands in, `cell_of`; one cell is
+    one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable: it is logged (`log(line)`) and skipped (D-899 (a)); a ladder that is the only one within one cell of two
+    warps cannot stand on both and D-899 does not say which: the import stops by name (LadderPairingError). A ladder
+    taken for no warp is taken away by the caller. A ladder stands ON its warp's cell (D-890: a ladder and its opening are one thing, both go to the warp
+    cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps not paired])."""
+    feet = [cell_of(t['centre'][0], t['centre'][1]) for t in ladders]
+    near = [[i for i, f in enumerate(feet) if max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= 1] for c, _ in warps]
+    claims = collections.Counter(i for ns in near for i in ns if len(ns) == 1)
+    out, bare = {}, []
+    for (c, to), ns in zip(warps, near):
+        if len(ns) != 1:
+            log("ladder pairing: warp %s to %s is not pairable: %d Let's Go ladders on or within one cell (D-899), skipped" % (list(c), to, len(ns)))
+            bare.append(tuple(c))
+        elif claims[ns[0]] > 1:
+            raise LadderPairingError('ladder pairing: warp %s to %s: its one ladder %s is also the only ladder within one cell of %d warps; D-899 does not say which warp it stands on'
+                                     % (list(c), to, list(feet[ns[0]]), claims[ns[0]]))
+        else:
+            i = ns[0]
+            out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+    return out, bare
 
 
 def cell_of(x, z):
@@ -270,9 +266,11 @@ def notice_boards(parts):
     return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
-def model_parts(m, root, cave, decode, placed=None):
+def model_parts(m, root, cave, decode, placed=None, tree_of=None):
     """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. `placed`: a
-    world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here."""
+    world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here.
+    With `tree_of(m, mesh, mesh index)` ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries
+    `tree` = (group, its tree): `things` takes a tree whole. A part that holds two trees' vertices stops with TreeCrownError."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
@@ -289,6 +287,16 @@ def model_parts(m, root, cave, decode, placed=None):
             for v in c:
                 owner[v] = k
         per = [dict(group=gi, first=min(c), path=path, tris=[]) for c in comps]
+        tm = tree_of(m, mesh, grp['mesh']) if tree_of is not None else {}
+        if tm:
+            for c, p in zip(comps, per):
+                ids = {tm[v] for v in c if v in tm}
+                if len(ids) > 1:
+                    import tree_crowns
+                    raise tree_crowns.TreeCrownError(f'TreeCrownPartOfTwo(group {gi}, part {min(c)}): one part holds the vertices of the trees '
+                                                     f'at trunk vertices {sorted(ids)}')
+                if ids:
+                    p['tree'] = (gi, ids.pop())
         for poly in mesh['polys']:
             name = m['materials'][poly['material']]['name'] or ''
             f = poly['faces']
@@ -418,7 +426,10 @@ def things(parts, by_cell=False):
     first (terrain.tree_filter's rule); a tree part with no trunk near is a tree with the parts whose middles lie in
     each other's boxes (crossed cards). A prop, a fence or a sign is each part. `by_cell` (R24, Routes 24 and 25): the loose
     cards whose middles lie in one cell are ONE thing, so a hedge of hundreds of cards is kept or taken away a cell at a
-    time, whole, and not card by card (which left a hedge torn along the edge of a cell FireRed walks on)."""
+    time, whole, and not card by card (which left a hedge torn along the edge of a cell FireRed walks on).
+    A part of a batched tree mesh that knows its tree (`tree`, model_parts: its trunk and its crown, tree_crowns.owners) is one
+    thing with the other parts of that tree, and is never joined to another tree by nearness (C39: SF-5 took a trunk and left its
+    crown drawn when the nearest trunk was not the crown's own)."""
     # A tree's shadow on the ground (walk-through, SF-7) belongs to its tree: it goes when the tree goes.
     shadow = lambda p: p['kind'] == 'walk' and all('shadow' in (n or '').lower() for n, _ in p['tris'])
     trees = [p for p in parts if p['kind'] == 'tree' or shadow(p)]
@@ -430,22 +441,36 @@ def things(parts, by_cell=False):
             i = parent[i]
         return i
 
+    tag = {i: p.get('tree') for i, p in enumerate(trees)}     # each group's tree, where a part of it knows its tree (model_parts)
+
     def join(i, j):
         ri, rj = find(i), find(j)
-        if ri != rj:
-            parent[rj] = ri
+        if ri == rj:
+            return
+        if tag[ri] is not None and tag[rj] is not None and tag[ri] != tag[rj]:
+            return           # two trees a batched mesh names are never one thing, joined directly or through a part between them
+        parent[rj] = ri
+        if tag[ri] is None:
+            tag[ri] = tag[rj]
+    first_of = {}
+    for i, p in enumerate(trees):
+        if p.get('tree') is not None:
+            join(first_of.setdefault(p['tree'], i), i)
     trunk = [i for i, p in enumerate(trees) if any('miki' in (n or '').lower() for n, _ in p['tris'])]
-    for a in trunk:
-        for b in trunk:
-            if a < b and math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]) < TREE_REACH:
-                join(a, b)
+    # Trunks within TREE_REACH of each other are one tree, the nearest pair first (terrain.tree_filter's rule), so an unnamed trunk between
+    # two named trees joins the nearer one whatever order the parts came in.
+    close = sorted((math.hypot(trees[a]['centre'][0] - trees[b]['centre'][0], trees[a]['centre'][1] - trees[b]['centre'][1]), a, b)
+                   for a in trunk for b in trunk if a < b)
+    for d, a, b in close:
+        if d < TREE_REACH:
+            join(a, b)
     grid = {}
     for i in trunk:
         grid.setdefault((int(trees[i]['centre'][0] // TRUNK_REACH), int(trees[i]['centre'][1] // TRUNK_REACH)), []).append(i)
     tset = set(trunk)
     loose = []
     for i, p in enumerate(trees):
-        if i in tset:
+        if i in tset or p.get('tree') is not None:
             continue
         cx, cz = p['centre']
         gx, gz = int(cx // TRUNK_REACH), int(cz // TRUNK_REACH)
@@ -792,6 +817,9 @@ def pinned_axes():
 
 FIT_SHIFTS = tuple(i * 0.5 for i in range(-4, 5))        # SF-14: a footprint fit moves a building by up to two cells
 FIT_SCALES = (1.0, 0.85, 0.9, 0.95, 1.05, 1.1, 1.15)    # ... and scales it along ONE axis by up to 15%
+# Every behaviour that is water (lane_fit.SURFABLE: ponds, deep and fast water, waterfall, currents) and shallow and underwater: cells the map's letters
+# may call land ('.') where the sea is drawn all the same, and that the cut therefore keeps the sea over.
+WET_BEHAVIOURS = (0x10, 0x11, 0x12, 0x13, 0x15, 0x16, 0x17, 0x1A, 0x1B, 0x50, 0x51, 0x52, 0x53)
 DOOR_BEHAVIOURS = (96, 98, 99, 101)                      # a door or warp cell under a building's face is not a fault
 
 

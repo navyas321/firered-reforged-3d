@@ -2731,6 +2731,12 @@ impl Director {
     pub fn choosing(&self) -> bool {
         self.directing && self.player.choosing()
     }
+    /// A test's way to put the buttons up without playing a battle.
+    #[cfg(test)]
+    pub fn buttons_up(&mut self) {
+        self.directing = true;
+        self.player.current = Some(Beat::Choose);
+    }
     /// Whether the battle's opening has covered the screen (the white of the transition, or later): until then the field is what shows, with RED
     /// where he stands, and nothing of the battle is laid on the world. Always true for a battle whose opening is not over the field.
     pub fn covered(&self) -> bool {

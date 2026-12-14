@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// A script that starts with no speaker named: its speaker is the person its own commands move or turn (field_screen.rs `person_name`).
+pub const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 /// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
 /// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
 pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -14,6 +16,8 @@ pub const REPO_ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 /// The commit this build was made from, with "-dirty-" and a hash of the changes if the game's files differed from it (build.rs; the game's smoke
 /// reports and crash log carry it).
 pub const COMMIT: &str = env!("FR3D_COMMIT");
+/// Setup's recipe table (D-1039): the row files of installer/recipes, joined by build.rs into the build's own output folder; in no commit.
+pub const RECIPES: &str = include_str!(concat!(env!("OUT_DIR"), "/recipes.json"));
 /// The stamp as the exe's own bytes carry it, between a fixed opening and a closing bracket (smoke_report.rs keeps it in the exe).
 pub const BUILD_STAMP: &str = concat!("FR3D-BUILD-STAMP[", env!("FR3D_COMMIT"), "]");
 /// The data file the RUNNING game reads (world.json, art.json, battle_all.json): from the one data set (`FR3D_GAME_DATA`, the folder
@@ -103,6 +107,7 @@ pub mod fan_club;
 pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
+pub mod gym_gates;
 pub mod held_items;
 pub mod item_picture;
 pub mod intro;
@@ -419,6 +424,10 @@ pub struct Warp {
     pub map: String,
     pub to: Cell,
     pub source_index: usize,
+    /// Whether the map this warp leads to is an indoor map in FireRed's data (`Map::indoor`): Some(true) a way to another room, Some(false) a
+    /// way out to the open, None a destination that is not in the game. Set by `World::load` (the file does not carry it).
+    #[serde(default, skip_deserializing)]
+    pub to_indoor: Option<bool>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Connection {
@@ -594,22 +603,48 @@ impl World {
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
         }
+        // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
+        let arrivals = w.arrival_cells();
         for m in &mut w.maps {
-            rooms::complete_stair_warps(m);
+            rooms::complete_stair_warps(m, arrivals.get(&m.id));
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
+        // Each warp knows whether it leads to a room or to the open, from the destination map's own FireRed data (rooms.rs `ship_doors`).
+        let indoor: HashMap<String, bool> = w.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
+        for m in &mut w.maps {
+            for warp in &mut m.warps {
+                warp.to_indoor = indoor.get(&warp.map).copied();
+            }
+        }
         w.validate()?;
         Ok(w)
     }
-    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). Never fails:
-    /// an unknown index, or a place whose map is not in the game yet, wakes them at home (BL-2926).
-    pub fn respawn(&self, index: u16) -> (String, Cell) {
-        let found = usize::from(index)
+    /// Where a whiteout wakes the player for heal-location `index` (1-based, as saved). An unknown index,
+    /// a heal location the data gives no map, or a map that is not loaded is an error naming it: the
+    /// player is never woken somewhere they did not heal (no home fallback).
+    pub fn respawn(&self, index: u16) -> Result<(String, Cell), String> {
+        let r = usize::from(index)
             .checked_sub(1)
             .and_then(|i| self.respawns.get(i))
-            .and_then(|r| r.map.clone().filter(|m| self.maps.iter().any(|x| &x.id == m)).map(|m| (m, Cell(r.x, r.y))));
-        found.unwrap_or_else(|| ("home".into(), Cell(8, 5)))
+            .ok_or_else(|| format!("Whiteout: heal location {index} is not one of the game's {} heal locations", self.respawns.len()))?;
+        let map = r.map.clone().ok_or_else(|| format!("Whiteout: heal location {index} has no map in the game data"))?;
+        if !self.maps.iter().any(|x| x.id == map) {
+            return Err(format!("Whiteout: heal location {index} wakes the player in map {map}, which is not loaded"));
+        }
+        Ok((map, Cell(r.x, r.y)))
+    }
+    /// The cells other maps' warps put the player on, by the map they arrive in (`arrival_cell`: where the walk ends, not the warp's own
+    /// cell when the warp moves him off it), read from the maps' own FireRed warp records (a `LANE` warp leads where its neighbour does).
+    /// A warp to a map the world does not have is left out here: `validate` names it.
+    pub fn arrival_cells(&self) -> HashMap<String, HashSet<Cell>> {
+        let mut out: HashMap<String, HashSet<Cell>> = HashMap::new();
+        for w in self.maps.iter().flat_map(|m| m.warps.iter()).filter(|w| w.source_index != LANE) {
+            if self.maps.iter().any(|d| d.id == w.map) {
+                out.entry(w.map.clone()).or_default().insert(arrival_cell(self, &w.map, w.to).0);
+            }
+        }
+        out
     }
     pub fn map(&self, id: &str) -> &Map {
         self.maps
@@ -920,6 +955,14 @@ impl Map {
         }));
         self.on_layout = Some(name.to_string());
         true
+    }
+    /// D-1020: a solid Let's Go prop's footprint blocks the cell (FireRed's impassable collision, the word a script's setmetatile makes), or the
+    /// cell goes back to FireRed's own (`blocked` false: the import lists only cells FireRed lets one walk, so the cell is walkable again).
+    /// A cell outside the map stops with its name.
+    pub fn set_prop_block(&mut self, p: Cell, blocked: bool) {
+        assert!(self.in_bounds(p), "{}: a prop's blocked cell ({}, {}) lies outside the map", self.id, p.0, p.1);
+        let i = self.index(p);
+        self.cells[i] = if blocked { self.cells[i] | 0x0c00 } else { self.cells[i] & !0x0c00 };
     }
     pub fn terrain_walkable(&self, p: Cell) -> bool {
         self.in_bounds(p) && ((self.cell(p) >> 10) & 3) == 0
@@ -1750,7 +1793,9 @@ impl Game {
                 // gate before it (the rival battle in Oak's lab) belongs to the story the player
                 // turned off (D-41).
                 let script = if !self.field_scripts && n.graphics == "OBJ_EVENT_GFX_MOM" { format!("{}Heal", n.script) } else { n.script.clone() };
-                self.pending_script = Some((script, n.name.clone()));
+                // A thing (an item ball: FireRed's graphics info says `.inanimate`) is no speaker: its script's own people are.
+                let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
+                self.pending_script = Some((script, speaker));
                 self.script_locked = true;
                 return;
             }
@@ -1843,16 +1888,24 @@ mod tests {
     }
     /// stills10-diglett-entrances-sealed: every map's spawn (where a hidden run, a tour or a test puts the player) is a cell one can stand on
     /// and no FireRed object's: the tour drew the player inside the Diglett's Cave entrances' hiker and old man, whose cell the spawn was.
-    /// Each of the four spawns that stood on an object is the one import_world.py names now.
+    /// D-1026: a spawn is computed by the importer (the new game's start, a heal location's spot, the cell after the first warp, a route's first
+    /// connection border), never typed, and is never a warp (FireRed's, a lift's, or a cell the game gave its neighbour's warp: LANE) or an object.
     #[test]
     fn every_spawn_is_free_of_objects() {
         let w = world();
+        let mut on_warp: Vec<String> = Vec::new();
         for m in &w.maps {
             assert!(m.terrain_walkable(m.spawn), "{}: spawn {:?} is not a cell one can stand on", m.id, m.spawn);
             let on: Vec<&str> = m.npcs.iter().filter(|n| n.at == m.spawn).map(|n| n.graphics.as_str()).collect();
             assert!(on.is_empty(), "{}: spawn {:?} is the cell of {:?}", m.id, m.spawn, on);
+            if m.warps.iter().any(|x| x.at == m.spawn) || m.dynamic_warps.contains(&m.spawn) {
+                on_warp.push(format!("{} {:?}", m.id, m.spawn));
+            }
         }
-        for (id, at) in [("digletts_cave_north_entrance", Cell(4, 6)), ("digletts_cave_south_entrance", Cell(4, 6)), ("route2", Cell(5, 51)), ("ruin_valley", Cell(24, 26))] {
+        assert!(on_warp.is_empty(), "spawns that are a warp or lane cell: {on_warp:?}");
+        // The cells of the ones that once stood on an object, and of the three real-play starts: the new game's room (new_game.c (6,6)), the
+        // home's whiteout spot (heal_location.c (8,5)) and Pallet Town's fly spot (heal_locations.json).
+        for (id, at) in [("digletts_cave_north_entrance", Cell(6, 5)), ("digletts_cave_south_entrance", Cell(4, 5)), ("route2", Cell(5, 12)), ("ruin_valley", Cell(24, 26)), ("bedroom", Cell(6, 6)), ("home", Cell(8, 5)), ("pallet", Cell(6, 8)), ("route1", Cell(11, 0))] {
             assert_eq!(w.map(id).spawn, at, "{id}");
         }
     }
@@ -2374,20 +2427,42 @@ mod tests {
         g.interact(&w);
         assert!(!g.pending_pc);
     }
-    // BL-2926: every whiteout wakes the player on a walkable tile of a map the game has; the list is
-    // the decompilation's 20 heal locations, and anything unknown (or not imported yet) is home.
+    // BL-2926: a whiteout wakes the player on a walkable tile of the map they healed in; the list is
+    // the decompilation's 20 heal locations. A place that is not loaded (or an unknown index) is a
+    // named error, never home.
     #[test]
-    fn whiteout_always_wakes_somewhere_walkable() {
+    fn whiteout_wakes_where_healed_or_is_a_named_error() {
         let w = world();
         assert_eq!(w.respawns.len(), 20);
         assert_eq!(w.respawns[0].map.as_deref(), Some("home"));
-        for index in 0..=25u16 {
-            let (map, cell) = w.respawn(index);
-            assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}");
+        for index in 1..=20u16 {
+            match w.respawn(index) {
+                Ok((map, cell)) => assert!(w.map(&map).walkable(cell), "respawn {index}: {map} {cell:?}"),
+                Err(e) => {
+                    let place = w.respawns[usize::from(index) - 1].map.clone().expect("a heal location with a map");
+                    assert_eq!(e, format!("Whiteout: heal location {index} wakes the player in map {place}, which is not loaded"));
+                }
+            }
         }
-        assert_eq!(w.respawn(2), ("viridian_center".into(), Cell(7, 4)));
-        assert_eq!(w.respawn(8), ("fuchsia_center".into(), Cell(7, 4)), "Fuchsia was missing from the old list");
-        assert_eq!(w.respawn(99).0, "home");
+        let mut no_map = world();
+        no_map.respawns[3].map = None;
+        assert_eq!(no_map.respawn(4), Err("Whiteout: heal location 4 has no map in the game data".to_string()));
+        assert_eq!(w.respawn(2), Ok(("viridian_center".into(), Cell(7, 4))));
+        assert_eq!(w.respawn(8), Ok(("fuchsia_center".into(), Cell(7, 4))), "Fuchsia was missing from the old list");
+        assert_eq!(w.respawn(99), Err("Whiteout: heal location 99 is not one of the game's 20 heal locations".into()));
+        assert_eq!(w.respawn(0), Err("Whiteout: heal location 0 is not one of the game's 20 heal locations".into()));
+    }
+    // The pin run of 12-10: the saved respawn (Cerulean's Center, index 4) with that map missing woke the
+    // player at home. With the map there they wake in it; without it the error names the map.
+    #[test]
+    fn whiteout_respawn_map_present_wakes_there_and_absent_is_a_named_error() {
+        let w = world();
+        let index = 1 + w.respawns.iter().position(|r| r.map.as_deref() == Some("cerulean_center")).expect("a heal location at Cerulean's Center") as u16;
+        let r = &w.respawns[usize::from(index) - 1];
+        assert_eq!(w.respawn(index), Ok(("cerulean_center".into(), Cell(r.x, r.y))));
+        let mut without = w.clone();
+        without.maps.retain(|m| m.id != "cerulean_center");
+        assert_eq!(without.respawn(index), Err(format!("Whiteout: heal location {index} wakes the player in map cerulean_center, which is not loaded")));
     }
     fn complete(g: &mut Game, w: &World, d: Cell, run: bool) {
         g.facing = d;
@@ -2424,6 +2499,7 @@ mod tests {
     fn turning_does_not_move() {
         let w = world();
         let mut g = Game::new(&w, "pallet");
+        g.position = Cell(10, 10);
         g.tick(
             &w,
             Input {
@@ -2464,6 +2540,7 @@ mod tests {
     fn running_restrictions() {
         let w = world();
         let mut g = Game::new(&w, "home");
+        g.position = Cell(4, 7);
         g.facing = NORTH;
         g.tick(
             &w,
@@ -3401,6 +3478,8 @@ mod tests {
             m.behaviors.fill(0);
             m.npcs.clear();
             m.warps.clear();
+            // The open fixture's own start: the cell the movement tests were written around.
+            m.spawn = Cell(10, 10);
         }
         w
     }
@@ -3505,6 +3584,7 @@ mod tests {
             map: "home".into(),
             to: Cell(4, 7),
             source_index: 0,
+            to_indoor: Some(true),
         });
         let mut g = Game::new(&w, "pallet");
         g.allow_diagonal = true;

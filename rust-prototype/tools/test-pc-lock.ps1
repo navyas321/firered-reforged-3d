@@ -10,6 +10,8 @@
 # JSON never torn or with two holders of one slot while four processes hammer it; a child of a holder shares the
 # slot; the wrapper form returns the command's exit code; CI skips the lock; the preflight stops; Python and
 # PowerShell see each other's holds. ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $lib = Join-Path $PSScriptRoot 'pc-lock.ps1'
 $pyLib = Join-Path $PSScriptRoot 'pc_lock.py'

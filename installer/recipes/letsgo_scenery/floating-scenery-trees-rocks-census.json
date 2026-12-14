@@ -1,0 +1,7 @@
+{
+  "id": "floating-scenery-trees-rocks-census",
+  "areas": "all",
+  "changes": "Every tree, hedge and boulder on a place drawn on FireRed's own ground stands on it by its foot (a tree by its trunk), so none floats over the ground (Route 1's trees stood up to almost three tiles in the air)",
+  "gains": "trees, hedges and boulders standing on the ground",
+  "at": "0.20.0"
+}
