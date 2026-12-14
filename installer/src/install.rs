@@ -674,6 +674,7 @@ fn run_tool(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool) -> 
 fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool, mut tick: impl FnMut(&Ctx, &str)) -> Result<Vec<String>, String> {
     // Output is read through pipes and scrubbed line by line in memory: the raw text (hactool's
     // can name keys) never touches the disk, even if setup is killed.
+    cx.stop = None;
     let out = Arc::new(Mutex::new(ToolOutput::default()));
     cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).stdin(std::process::Stdio::null());
     cx.log(&format!("> {:?} {:?}", cmd.get_program(), cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>()));
@@ -699,7 +700,6 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
         })
     })
     .collect();
-    cx.stop = None;
     let mut polls = 0u32;
     let mut seen_work = (0u64, (0u64, 0u64));
     let status = loop {
@@ -748,7 +748,7 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     }
     // The stop stays a stop: the helper's last error line is kept and logged so the failed part can name it (the v0.20.0 Setup failed on a player's PC
     // with no line in the result or the log that said why).
-    let stop = Stop { cause: stop_cause(&lines), stages: out.lock().unwrap().stages.join("\n") };
+    let stop = Stop { cause: stop_cause(&lines), script: failed_script(&lines), stages: out.lock().unwrap().stages.join("\n") };
     if let Some(cause) = &stop.cause {
         cx.log(&format!("STOPPED: {cause}"));
     }
@@ -756,17 +756,37 @@ fn run_tool_with(cmd: &mut std::process::Command, cx: &mut Ctx, scrub_keys: bool
     Err(format!("helper exit code {}", status.code().unwrap_or(-1)))
 }
 
-/// What a helper program that ended with a failure printed: the line that says why (`stop_cause`) and its "== <script>" stage lines.
+/// What a helper program that ended with a failure printed: the line that says why (`stop_cause`), the script of the stage that failed
+/// (`failed_script`) and the "== <script>" stage lines.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Stop {
     cause: Option<String>,
+    script: Option<String>,
     stages: String,
 }
 
-/// The line of a failed helper's output that says why it stopped: the last line that is not blank, not a stage or progress line and not the chrome
-/// of a Python traceback (its "Traceback" line, the indented `File "..."` and code lines, the "During handling" lines, and import_all.py's own
-/// `subprocess.CalledProcessError`, which only says that a stage's process ended with a code). That is the stage's own message ("rooms: <room>: ...",
-/// "<map>: ...") or the last line of its exception ("KeyError: ..."). Folder names are hidden (`hide_paths`), the line is cut at 300 characters.
+/// The script of the stage that failed, as import_all.py's own `subprocess.CalledProcessError` line names it
+/// ("... Command '['import_letsgo_rooms.py', ...' returned non-zero exit status 1."). import_all.py runs some stages at the same time, so the stage
+/// that began and did not end is not always the one that failed: this line is.
+fn failed_script(lines: &[String]) -> Option<String> {
+    let line = lines.iter().rev().find(|l| l.trim().starts_with("subprocess.CalledProcessError: Command '['"))?;
+    let rest = line.trim().strip_prefix("subprocess.CalledProcessError: Command '['")?;
+    rest.split('\'').next().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// Whether a line is a count of how far a stage has come ("rooms: <room> (3 of 252)"), which is progress and never the reason for a stop.
+fn is_count(line: &str) -> bool {
+    let Some(open) = line.rfind(" (") else { return false };
+    let Some(inner) = line[open + 2..].strip_suffix(')') else { return false };
+    inner.split_once(" of ").is_some_and(|(a, b)| !a.is_empty() && !b.is_empty() && a.bytes().all(|c| c.is_ascii_digit()) && b.bytes().all(|c| c.is_ascii_digit()))
+}
+
+/// The line of a failed helper's output that says why it stopped. import_all.py runs stages (some at the same time), each prints its own message
+/// and ends with a code, and import_all.py then prints a traceback of its own that ends in `subprocess.CalledProcessError`; a killed stage may still
+/// print a line after the failing one. So, in this order: (1) the last line the failed stage printed with its own prefix ("rooms: <room>: ...",
+/// the stage's name before a colon) that is not a count; (2) the last line of the last Python traceback that is not import_all.py's own ("KeyError:
+/// ..."); (3) the last line that is not blank, a stage or progress line, or the chrome of a traceback. Folder names are hidden (`hide_paths`), control
+/// characters become spaces, the line is cut at 300 characters.
 fn stop_cause(lines: &[String]) -> Option<String> {
     let chrome = |l: &str| {
         let t = l.trim();
@@ -781,27 +801,66 @@ fn stop_cause(lines: &[String]) -> Option<String> {
             || t.starts_with("field: ")
             || t.starts_with("field memory: ")
             || (t.starts_with("pokemon ") && t.contains('/'))
+            || is_count(t)
     };
-    let line = lines.iter().rev().find(|l| !chrome(l.as_str()))?;
-    let hidden = hide_paths(line.trim());
-    Some(hidden.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect())
+    // (1) The failed stage's own message.
+    let own = failed_script(lines)
+        .and_then(|script| script.strip_prefix("import_letsgo_").and_then(|r| r.strip_suffix(".py")).map(|stem| format!("{stem}: ")))
+        .and_then(|prefix| lines.iter().rev().find(|l| l.starts_with(&prefix) && !is_count(l.trim())));
+    // (2) The last traceback that is not import_all.py's: its first unindented line after the indented frames.
+    let from_traceback = || {
+        let mut found: Option<&String> = None;
+        let mut i = 0;
+        while i < lines.len() {
+            if lines[i].trim().starts_with("Traceback (most recent call last)") {
+                let mut j = i + 1;
+                let mut ours = false;
+                while j < lines.len() && (lines[j].starts_with(' ') || lines[j].starts_with('\t')) {
+                    ours |= lines[j].contains("import_all.py");
+                    j += 1;
+                }
+                if !ours && j < lines.len() && !chrome(lines[j].as_str()) {
+                    found = Some(&lines[j]);
+                }
+                i = j;
+            } else {
+                i += 1;
+            }
+        }
+        found
+    };
+    let line = own.or_else(from_traceback).or_else(|| lines.iter().rev().find(|l| !chrome(l.as_str())))?;
+    Some(hide_paths(line.trim()).chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect())
 }
 
-/// A line with every folder or file path in it replaced by "[path]", so a player's name in a folder never goes into the result or the log:
-/// a word holding `:\` or `:/` (a drive path or a URL), starting with two backslashes, or holding `/Users/`.
+/// A line with every folder or file path in it hidden, so a player's name in a folder never goes into the result or the log, whatever spaces the
+/// folder names hold: from the first place a path begins (a drive such as `C:\` or `C:/`, two backslashes, or `/Users/`) to the last `\` or `/`
+/// of the line becomes "[path]/", so only the last file name and what comes after it stay.
 fn hide_paths(line: &str) -> String {
-    line.split(' ')
-        .map(|w| if w.contains(":\\") || w.contains(":/") || w.starts_with("\\\\") || w.contains("/Users/") { "[path]" } else { w })
-        .collect::<Vec<_>>()
-        .join(" ")
+    let chars: Vec<char> = line.chars().collect();
+    let starts = |i: usize| {
+        let prev_word = i > 0 && chars[i - 1].is_alphanumeric();
+        let drive = !prev_word && chars[i].is_ascii_alphabetic() && chars.get(i + 1) == Some(&':') && matches!(chars.get(i + 2).copied(), Some('\\') | Some('/'));
+        let share = chars[i] == '\\' && chars.get(i + 1) == Some(&'\\');
+        let users = chars[i] == '/' && chars[i..].iter().take(7).collect::<String>() == "/Users/";
+        drive || share || users
+    };
+    let Some(first) = (0..chars.len()).find(|&i| starts(i)) else { return line.to_string() };
+    let last = (first..chars.len()).rev().find(|&i| chars[i] == '\\' || chars[i] == '/').unwrap_or(first);
+    let mut out: String = chars[..first].iter().collect();
+    out.push_str("[path]/");
+    out.extend(&chars[last + 1..]);
+    out
 }
 
-/// The player's message when the Let's Go importer stopped: the sentence it always was, and the area the stopped stage builds, in plain words
-/// ("It stopped while building the rooms."); the sentence alone when no stage began.
+/// The player's message when the Let's Go importer stopped: the sentence it always was, and the area the stage that failed builds, in plain words
+/// ("It stopped while building the rooms."). The stage is the one import_all.py names as failed (some run at the same time); when it names none, the
+/// stage that began and did not end; the sentence alone when no stage began.
 fn letsgo_stop_message(stop: Option<&Stop>, scripts: &[&str]) -> String {
     let base = "Setup couldn't build the Let's Go models from your game files.";
-    match stop.and_then(|s| letsgo_stage(&s.stages, scripts)) {
-        Some((_, area)) => format!("{base} It stopped while building the {area}."),
+    let named = stop.and_then(|s| s.script.as_deref()).and_then(|script| STAGES.iter().find(|(file, _)| *file == script)).map(|(_, area)| *area);
+    match named.or_else(|| stop.and_then(|s| letsgo_stage(&s.stages, scripts)).map(|(_, area)| area)) {
+        Some(area) => format!("{base} It stopped while building the {area}."),
         None => base.to_string(),
     }
 }
@@ -1611,8 +1670,13 @@ mod tests {
         // A user's folder never reaches the line (a drive path, a share, a /Users/ path, a URL); the line is one line and at most 300 characters.
         let paths = lines(&["rooms: C:\\Users\\bob\\Games\\game.nsp: cannot read \\\\nas\\share\\a.glb or /Users/bob/x.glb (see http://x/y)"]);
         let cause = stop_cause(&paths).unwrap();
-        assert_eq!(cause, "rooms: [path] cannot read [path] or [path] (see [path]");
+        assert_eq!(cause, "rooms: [path]/y)");
         assert!(!cause.contains("bob"));
+        // A folder name with a space (a player's "John Smith") does not leak either: what is left is the last file name and the words after it.
+        let spaced = stop_cause(&lines(&["rooms: C:\\Users\\John Smith\\AppData\\Local\\Temp\\a.glb: has no pieces"])).unwrap();
+        assert_eq!(spaced, "rooms: [path]/a.glb: has no pieces");
+        assert!(!spaced.contains("Smith"));
+        assert_eq!(hide_paths("route2: ground quads on 10 cells, a/b is not a path"), "route2: ground quads on 10 cells, a/b is not a path", "a / that begins no path hides nothing");
         let long = lines(&[&format!("rooms: {}", "x".repeat(500))]);
         assert_eq!(stop_cause(&long).unwrap().chars().count(), 300);
         assert_eq!(stop_cause(&lines(&["rooms: a\tb"])).as_deref(), Some("rooms: a b"));
@@ -1623,12 +1687,36 @@ mod tests {
     #[test]
     fn the_message_of_a_stopped_import_names_the_area() {
         let scripts = ["import_letsgo_field.py", "import_letsgo_rooms.py"];
-        let stop = |stages: &str| Stop { cause: Some("rooms: x".into()), stages: stages.into() };
+        let stop = |stages: &str| Stop { cause: Some("rooms: x".into()), script: None, stages: stages.into() };
         let base = "Setup couldn't build the Let's Go models from your game files.";
         assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py\n== import_letsgo_field.py took 40 s\n== import_letsgo_rooms.py")), &scripts), format!("{base} It stopped while building the rooms."));
         assert_eq!(letsgo_stop_message(Some(&stop("== import_letsgo_field.py")), &scripts), format!("{base} It stopped while building the scenery."));
         assert_eq!(letsgo_stop_message(Some(&stop("")), &scripts), base);
         assert_eq!(letsgo_stop_message(None, &scripts), base);
+        // import_all.py runs the scenery and the rooms at the same time: the stage that began first and did not end is the scenery, but the one it names as failed is the rooms.
+        let both = Stop { cause: Some("rooms: x".into()), script: Some("import_letsgo_rooms.py".into()), stages: "== import_letsgo_field.py\n== import_letsgo_rooms.py".into() };
+        assert_eq!(letsgo_stop_message(Some(&both), &scripts), format!("{base} It stopped while building the rooms."));
+    }
+
+    /// Stages that run at the same time: the rooms stage ends with its message while the scenery stage, not yet killed, prints a line of its own after
+    /// it, and import_all.py's traceback comes last. The cause is the rooms stage's own message and the failed stage is the rooms; a count of how far the
+    /// rooms had come is no cause.
+    #[test]
+    fn stages_running_together_do_not_mix_up_the_cause() {
+        let out = lines(&[
+            "== import_letsgo_field.py",
+            "== import_letsgo_rooms.py",
+            "rooms: Route25_SeaCottage (7 of 252)",
+            "rooms: Route25_SeaCottage: the piece door has no cell",
+            "route2: R2 ground quads on 10 cells",
+            "Traceback (most recent call last):",
+            "  File \"import_all.py\", line 85, in run",
+            "subprocess.CalledProcessError: Command '['import_letsgo_rooms.py', '/x']' returned non-zero exit status 1.",
+        ]);
+        assert_eq!(failed_script(&out).as_deref(), Some("import_letsgo_rooms.py"));
+        assert_eq!(stop_cause(&out).as_deref(), Some("rooms: Route25_SeaCottage: the piece door has no cell"));
+        assert!(is_count("rooms: Route25_SeaCottage (7 of 252)") && !is_count("rooms: a (b of c)") && !is_count("rooms: x"));
+        assert_eq!(failed_script(&lines(&["rooms: x"])), None);
     }
 
     /// Through a real helper process: it prints a stage line and its message and ends with a failure; `run_tool_with` still returns the failure, the
