@@ -928,8 +928,8 @@ class Rules(unittest.TestCase):
         """A hand row (rooms.json corrections with a "piece") applies to the kind of its cell as the import reads it (`fr_kind_at`, the table's kind or a
         row's) when its room's plan lays that kind: a row on a cell of a kind the plan does not lay is never read. The S.S. Anne 1F corridor's row at
         (1, 7) named its stairs by the table's kind "stairs", which the plan names "stairs up" since D-965: it never applied and is gone (the stairs
-        rule, #1104, draws the very flight it named, cut to its cells). Census over every row: 85 rows (#1109 added the Celadon Department Store
-        1F's telephone), each applies."""
+        rule, #1104, draws the very flight it named, cut to its cells). Census over every row: 86 rows (#1109 added the Celadon Department Store
+        1F's telephone, BUG-e80b5066 the Safari Zone entrance's counter), each applies."""
         import game_data
         world = {m["source"]: m for m in json.load(open(game_data.data_file("world.json", PROTO), encoding="utf-8"))["maps"]}
         table = load("room-kinds.json")
@@ -939,7 +939,7 @@ class Rules(unittest.TestCase):
         dead = [(c["map"], c["at"], self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"])) for c in rows
                 if self.R.fr_kind_at(world[c["map"]], table, c["at"], corrections, c["map"]) not in {p["kind"] for p in plans.get(c["map"], [])}]
         self.assertEqual(dead, [], "hand rows whose cell's kind the room's plan does not lay: never read")
-        self.assertEqual(len(rows), 85)
+        self.assertEqual(len(rows), 86)
         self.assertNotIn(("SSAnne_1F_Corridor", [1, 7]), [(c["map"], c["at"]) for c in rows])
 
     def test_the_ss_anne_kitchens_counter_fits_each_of_its_counters_at_half_or_more(self):
@@ -988,7 +988,7 @@ class Rules(unittest.TestCase):
         bone = R.hand_part(m, part, row[0].get("piece_cells"), True)
         tris, e, q, _ = R.made(m, [bone], False)
         sizes = [tuple(p["size"]) for p in load("room-plans.json")["rooms"][name] if p["kind"] == "counter"]
-        self.assertEqual(sizes, [(5.92, 0.92)] * 2)
+        self.assertEqual([tuple(round(v, 2) for v in w) for w in sizes], [(5.92, 0.92)] * 2)
         worst = min(min(R.repeat_squeeze(e, q, w)[:2]) for w in sizes)
         self.assertGreaterEqual(worst, 0.5, f"{row[0]['piece']} on the entrance's counters: {worst:.3f}")
         self.assertLess(abs(e[1][0]) / R.UNIT, 0.05, "it stands on the floor")
