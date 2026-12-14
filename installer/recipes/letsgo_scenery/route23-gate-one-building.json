@@ -1,0 +1,9 @@
+{
+  "id": "route23-gate-one-building",
+  "areas": [
+    "route23"
+  ],
+  "changes": "The gate at the foot of Route 23 is one building: its second warp is drawn by the gate stand-in at its first, in place of a second gate stand-in, a Route 7 gate, beside it",
+  "gains": "one gate at the foot of Route 23, an open way out of it",
+  "at": "0.20.3"
+}

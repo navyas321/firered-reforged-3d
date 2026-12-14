@@ -1,0 +1,9 @@
+{
+  "id": "safari-zone-center-exit-not-walled-in",
+  "areas": [
+    "safari_zone_center"
+  ],
+  "changes": "The stand-in at the Safari Zone's way out to its entrance is a building whose walls stand clear of the cells one steps out onto, not a row of houses whose walls stood round them",
+  "gains": "an open way out of the Safari Zone's centre to its entrance",
+  "at": "0.20.3"
+}

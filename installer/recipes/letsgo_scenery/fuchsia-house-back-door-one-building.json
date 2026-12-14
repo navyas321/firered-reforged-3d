@@ -1,0 +1,9 @@
+{
+  "id": "fuchsia-house-back-door-one-building",
+  "areas": [
+    "fuchsia"
+  ],
+  "changes": "The back door of Fuchsia's house 2 is a door of that house, drawn by its own building: no stand-in house stands over the path behind it",
+  "gains": "an open path behind Fuchsia's house 2",
+  "at": "0.20.3"
+}

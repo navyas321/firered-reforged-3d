@@ -1,0 +1,9 @@
+{
+  "id": "celadon-mansion-back-door-one-building",
+  "areas": [
+    "celadon"
+  ],
+  "changes": "Celadon Mansion's back door is a door of the mansion, drawn by its own building: no stand-in house stands on its three warps any more. A Bill's house over the path north of the mansion, with the cell one steps out onto inside its walls, and two rows of houses with a Poke Mart stood there, and their one box covered the path",
+  "gains": "an open path out of Celadon Mansion's back door, no house round RED",
+  "at": "0.20.3"
+}

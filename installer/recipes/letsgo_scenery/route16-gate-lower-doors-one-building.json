@@ -1,0 +1,9 @@
+{
+  "id": "route16-gate-lower-doors-one-building",
+  "areas": [
+    "route16"
+  ],
+  "changes": "Route 16's gate takes Let's Go's own lower gate of Route 16 at its two lower doors, one building for both as its two upper doors share one, in place of two gates of Route 2 whose walls stood round the cells one steps out onto",
+  "gains": "one gate of Route 16's own at its lower doors, open ways out of them",
+  "at": "0.20.3"
+}
