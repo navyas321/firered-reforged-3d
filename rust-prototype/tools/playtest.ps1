@@ -717,7 +717,21 @@ function Get-FaultList($Dir, $Progress) {
     }
     return $list
 }
-# story-spikes.json: a list of {map, ms, frame, cell, beat}; the worst frame per map, noted, never an end of the run.
+# story-spikes.json: a list of {map, ms, frame, cell, beat}; the worst frame per map, noted, never an end of the run. Since T1 of
+# reports/bug-triage-2026-12-14.md the game writes a row only for a frame in which its own work was over 500 ms (story_watch.rs), with
+# own_ms, its slowest timed system (slowest, slowest_ms), the process's CPU (cpu_ms), the PC's busy share (busy_pct) and the machine line
+# (graphics memory, game instances running): the record's text carries them. Its other slow frames (story-slow-frames.json) are never filed.
+function Get-SpikeText($d, [string]$map) {
+    $text = "the worst frame on $map took $(Pick $d @('ms') '?') ms (frame $(Pick $d @('frame') '?'))"
+    $own = Pick $d @('own_ms')
+    if ($null -ne $own) {
+        $busy = Pick $d @('busy_pct')
+        $text += "; the game's own work in it $own ms: its slowest timed system $(Pick $d @('slowest') '?') $(Pick $d @('slowest_ms') '?') ms, the process's CPU $(Pick $d @('cpu_ms') 'not read') ms, the PC $(if ($null -ne $busy) { "$busy% busy" } else { 'busy share not read' })"
+        $machine = "$(Pick $d @('machine') '')"
+        if ($machine) { $text += "; machine: $machine" }
+    }
+    return $text
+}
 function Get-SpikeList($Dir, $Progress) {
     $doc = Read-Json (Join-Path $Dir 'story-spikes.json')
     if ($null -eq $doc) { return @() }
@@ -728,7 +742,7 @@ function Get-SpikeList($Dir, $Progress) {
         $map = "$(Pick $d @('map') '')"
         if (-not $map) { continue }
         $list += [pscustomobject]@{
-            kind = 'spike'; signature = ''; text = "the worst frame on $map took $(Pick $d @('ms') '?') ms (frame $(Pick $d @('frame') '?'))"
+            kind = 'spike'; signature = ''; text = (Get-SpikeText $d $map)
             map = $map; cell = Pick $d @('cell'); label = ''; beat = "$(Pick $d @('beat') '')"; act = (Get-ActWord $Progress)
             picture = ''; state_at = ''; file = $null; line = $null; path = ''; proof = ''; target_map = ''; target_cell = $null; trainer = ''; exit_class = ''; log_tail = @()
         }
