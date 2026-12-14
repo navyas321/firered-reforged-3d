@@ -775,6 +775,12 @@ fn talk(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, script: &str, k
 #[derive(Clone, Copy)]
 enum Who<'a> {
     Listed(&'a str),
+    /// Of the people the map lists with a script ending so, the one whose talk spot the walk reaches in the fewest steps (`first_reached`):
+    /// what the way-opener walks to, as a player goes to the tree in front of him. K10 on a79354b19b (12-14, BUG-8967bb0f again): out of
+    /// ERIKA's gym into its yard, shut by the Cut tree at (40, 35) (CeladonCity/map.json: CUT_TREE at (52, 22), listed first, and (40, 35)),
+    /// the walk went for the first listed, at the city's east edge, found no spot of it to walk to and stood at the gym's door, (11, 31),
+    /// until the watcher's 7200 frames ran out.
+    Reachable(&'a str),
     Now(&'a field_screen::Field, &'a str),
     Sign(&'a str),
     /// A sign by its script at one cell (the Mansion's statues share one script).
@@ -784,7 +790,7 @@ enum Who<'a> {
 impl Who<'_> {
     fn label(&self) -> &str {
         match self {
-            Who::Listed(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
+            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
         }
     }
 }
@@ -807,6 +813,26 @@ fn person_now(field: &field_screen::Field, map: &str, script: &str, from: Cell) 
 fn spot_faces(spot: (Cell, Cell), person: Cell) -> bool {
     let (at, face) = spot;
     at.offset(face) == person || at.offset(Cell(2 * face.0, 2 * face.1)) == person
+}
+
+/// The cells a person is talked to from and the way faced there: beside them, or across a counter (two cells off); only from the side
+/// FireRed gives (`only_face`) when it gives one.
+fn talk_spots(m: &firered_native_prototype::Map, person: Cell, only_face: Option<Cell>) -> Vec<(Cell, Cell)> {
+    [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+        .into_iter()
+        .flat_map(|d| {
+            let face = Cell(-d.0, -d.1);
+            let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
+            std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
+        })
+        .filter(|(_, face)| only_face.is_none_or(|f| f == *face))
+        .collect()
+}
+
+/// Of several people (`people`), the one a walk-up goes to (`Who::Reachable`): the one with a talk spot (`spots`) the walk reaches in the
+/// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
+fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
+    people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
 }
 
 /// A Go act's frame at the cell of its last no-way search, under 240 frames after it (`no_way`): None, search again; Some(None), stand;
@@ -900,6 +926,14 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     // Where the person (or sign) is, and the side the player must face when FireRed gives one.
     let found: Option<(Cell, Option<Cell>)> = match who {
         Who::Listed(l) => m.npcs.iter().find(|n| n.script.ends_with(l)).map(|n| (n.at, None)),
+        Who::Reachable(l) => {
+            // The one the kept spot faces while it stands there (one search, not one a frame); else the one reached first.
+            let people = || m.npcs.iter().filter(|n| n.script.ends_with(l)).map(|n| n.at);
+            let kept = sm.talk_spot.and_then(|spot| people().find(|c| spot_faces(spot, *c)));
+            kept.or_else(|| first_reached(people(), |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(), |c| route(&s.world, at, map, Some(c)).map(|w| w.len())))
+                .or_else(|| people().next())
+                .map(|c| (c, None))
+        }
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
         Who::Sign(l) => m.signs.iter().find(|g| g.script.ends_with(l)).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
@@ -913,19 +947,18 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     // A spot kept from another person (spot_faces) is found again now: the way-opener's turn comes one frame in 240 while the player
     // stands (the Go act's no-way wait), so the 120-frame refresh alone may never fall on it.
     if sm.talk_spot.is_none_or(|spot| !spot_faces(spot, person)) || sm.act_t % 120 == 1 {
-        sm.talk_spot = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)]
+        sm.talk_spot = talk_spots(m, person, only_face)
             .into_iter()
-            .flat_map(|d| {
-                let face = Cell(-d.0, -d.1);
-                let counter = m.behavior(person.offset(d)) == firered_native_prototype::MB_COUNTER;
-                std::iter::once((person.offset(d), face)).chain(counter.then_some((person.offset(Cell(2 * d.0, 2 * d.1)), face)))
-            })
-            .filter(|(_, face)| only_face.is_none_or(|f| f == *face))
             .filter_map(|(spot, face)| route(&s.world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
             .min_by_key(|x| x.0)
             .map(|(_, spot, face)| (spot, face));
     }
-    let Some((spot, face)) = sm.talk_spot else { return false };
+    let Some((spot, face)) = sm.talk_spot else {
+        if sm.act_t % 600 == 1 {
+            sm.note(format!("no spot to talk to {script} at {person:?} on {map} is reached from {:?} (elevation {})", at.cell, at.elevation));
+        }
+        return false;
+    };
     if sm.act_t % 600 == 1 {
         let way = route(&s.world, at, map, Some(spot));
         sm.note(format!("walking to talk to {script} on {map}: from {:?} (elevation {}) to {spot:?}, first steps {:?}", at.cell, at.elevation, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
@@ -1571,7 +1604,7 @@ pub(super) fn drive(
     match act {
         Act::Go(map, cell) => match (if let Some(pick) = no_way_wait(sm.no_way.as_ref(), sm.opening.as_ref(), &at.map, at.cell, sm.act_t) {
             if let Some((here, script)) = pick.cloned() {
-                talk(sm, &s, &at, &here, &script, &mut keys, &p);
+                talk_who(sm, &s, &at, &here, Who::Reachable(&script), &mut keys, &p);
             }
             return;
         } else {
@@ -1630,7 +1663,7 @@ pub(super) fn drive(
                     if !tree && sm.act_t % 600 == 1 {
                         sm.note(format!("an item ball shuts the way: taking {script} on {here}"));
                     }
-                    talk(sm, &s, &at, &here, &script, &mut keys, &p);
+                    talk_who(sm, &s, &at, &here, Who::Reachable(&script), &mut keys, &p);
                 }
             }
         },
@@ -2811,6 +2844,54 @@ mod tests {
         assert_eq!(way_opener("celadon", true, &balls), Some(("celadon".to_string(), "CutTree".to_string())), "the tree, not both");
         assert_eq!(way_opener("celadon", false, &balls), Some(balls[0].clone()), "the ball once the tree is cut");
         assert_eq!(way_opener("celadon", false, &[]), None, "nothing to open");
+    }
+
+    /// first_reached: of several people, the one a spot of which the walk reaches in the fewest steps; a person no spot of which is reached
+    /// is never the pick, whatever its place in the list.
+    #[test]
+    fn of_several_people_the_walk_goes_to_the_one_it_reaches_first() {
+        let spots = |c: Cell| vec![c.offset(Cell(0, 1)), c.offset(Cell(0, -1))];
+        let steps = |c: Cell| match c {
+            Cell(40, 36) => Some(30),
+            Cell(5, 6) => Some(3),
+            Cell(5, 4) => Some(8),
+            _ => None,
+        };
+        assert_eq!(first_reached([Cell(52, 22), Cell(40, 35)], spots, steps), Some(Cell(40, 35)), "the first listed is reached by no spot");
+        assert_eq!(first_reached([Cell(40, 35), Cell(5, 5)], spots, steps), Some(Cell(5, 5)), "the fewest steps");
+        assert_eq!(first_reached([Cell(52, 22)], spots, steps), None, "no spot reached");
+    }
+
+    /// K10 on a79354b19b (12-14, BUG-8967bb0f again) through the game's own map: out of ERIKA's gym into its yard at (11, 31), with
+    /// Celadon's two Cut trees standing again (CeladonCity/map.json 158-184: (52, 22) listed first, FLAG_TEMP_14; (40, 35), FLAG_TEMP_13;
+    /// temporary flags are cleared at every map load, event_data.c 49-51 from overworld.c 762). No spot of the first listed is reached
+    /// from the yard; the way-opener's pick is the yard's own tree, and with it cut a way leads on to Lavender Town.
+    #[test]
+    fn the_way_opener_walks_to_the_cut_tree_the_walk_reaches() {
+        use firered_native_prototype::{Npc, World, game_data};
+        let mut w = World::load(&game_data("world.json")).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(game_data("world.json")).unwrap()).unwrap();
+        let celadon = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "celadon").unwrap();
+        let trees: Vec<Npc> = celadon["npcs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|n| n["script"].as_str().is_some_and(|s| s.ends_with("CutTree")))
+            .map(|n| serde_json::from_value(n.clone()).unwrap())
+            .collect();
+        assert_eq!(trees.iter().map(|n| n.at).collect::<Vec<_>>(), vec![Cell(52, 22), Cell(40, 35)], "FireRed lists the east tree first");
+        w.maps.iter_mut().find(|m| m.id == "celadon").unwrap().npcs.extend(trees);
+        let mut cut = w.clone();
+        cut.maps.iter_mut().find(|m| m.id == "celadon").unwrap().npcs.retain(|n| n.at != Cell(40, 35));
+        let m = w.map("celadon");
+        let yard = At { map: "celadon".into(), cell: Cell(11, 31), elevation: m.elevation(Cell(11, 31)) };
+        let spots = |c: Cell| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect::<Vec<_>>();
+        let steps = |c: Cell| route(&w, &yard, "celadon", Some(c)).map(|way| way.len());
+        assert!(route(&w, &yard, "lavender", None).is_none(), "the yard is shut");
+        assert!(spots(Cell(52, 22)).into_iter().all(|c| steps(c).is_none()), "no spot of the east tree is reached from the yard");
+        let listed = m.npcs.iter().filter(|n| n.script.ends_with("CutTree")).map(|n| n.at);
+        assert_eq!(first_reached(listed, spots, steps), Some(Cell(40, 35)), "the yard's own tree");
+        assert!(route(&cut, &yard, "lavender", None).is_some(), "with it cut a way leads on");
     }
 
     #[test]
