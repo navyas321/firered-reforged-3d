@@ -1105,7 +1105,7 @@ fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn F
     if let Err(e) = std::fs::rename(&new, to) {
         let back = if had { std::fs::rename(&old, to).err() } else { None };
         return Err(match back {
-            None => format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; try again.", new.display()),
+            None => format!("Something went wrong while swapping in the imported files ({}: {e}). {}try again.", new.display(), if had { "Your earlier files are still in place; " } else { "" }),
             Some(r) => format!("Something went wrong while swapping in the imported files ({}: {e}), and your earlier files could not be put back ({}: {r}). They are in {}; Setup puts them back at the next run.", new.display(), old.display(), old.display()),
         });
     }
@@ -2028,7 +2028,8 @@ mod tests {
     fn what_a_group_makes_starts_empty() {
         let root = std::env::temp_dir().join("fr3d-setup-test").join(format!("clear-{}", std::process::id()));
         let fill = || {
-                for f in ["rooms/old_piece.glb", "rooms/import.json", "kit/tree.glb", "battle/stage.glb", "scenery.json", "import.json"] {
+            let _ = std::fs::remove_dir_all(&root);
+            for f in ["rooms/old_piece.glb", "rooms/import.json", "kit/tree.glb", "battle/stage.glb", "scenery.json", "import.json"] {
                 std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
                 std::fs::write(root.join(f), b"x").unwrap();
             }
@@ -2049,6 +2050,7 @@ mod tests {
         super::clear_made(&root, false, false).unwrap();
         assert_eq!(left().len(), 5, "neither: nothing is touched");
         super::clear_made(&root.join("not-there"), true, true).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The scripts' order here is import_all.py's own: Setup counts stages by it and asks for them by name.
