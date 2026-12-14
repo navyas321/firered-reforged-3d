@@ -849,7 +849,13 @@ impl Field {
             if let Some(pristine) = self.fixture.as_ref().and_then(|w| w.maps.iter().find(|m| m.id == map)) {
                 if let Some(m) = simulation.world.maps.iter_mut().find(|m| m.id == map) {
                     // (A second layout, setmaplayoutindex, changes the behaviours and the terrains too: the stopped currents of B3F and B4F.)
-                    if m.cells != pristine.cells || m.tiles != pristine.tiles || m.behaviors != pristine.behaviors || m.terrains != pristine.terrains {
+                    // (`set_metatile` gives a cell the new metatile's behaviour, terrain and encounter type, all put back here.)
+                    if m.cells != pristine.cells
+                        || m.tiles != pristine.tiles
+                        || m.behaviors != pristine.behaviors
+                        || m.terrains != pristine.terrains
+                        || m.encounter_types != pristine.encounter_types
+                    {
                         m.cells.clone_from(&pristine.cells);
                         m.tiles.clone_from(&pristine.tiles);
                         m.behaviors.clone_from(&pristine.behaviors);
@@ -10898,6 +10904,7 @@ mod no_save_tests {
                 w.resource::<super::super::start_menu::StartMenu>(),
                 w.resource::<super::super::launcher::Launcher>(),
                 w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                w.resource::<super::super::team_screen::Team>(),
                 false,
             )
         };
@@ -11893,6 +11900,7 @@ mod pc_back_out_tests {
                 &w.resource::<super::super::start_menu::StartMenu>(),
                 &w.resource::<super::super::launcher::Launcher>(),
                 &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+                &w.resource::<super::super::team_screen::Team>(),
                 false,
             );
             super::super::gamepad::button_keys(ctx, button)
@@ -12026,6 +12034,7 @@ mod pc_back_out_tests {
             &w.resource::<super::super::start_menu::StartMenu>(),
             &w.resource::<super::super::launcher::Launcher>(),
             &w.resource::<super::super::boxes_screen::BoxesScreen>(),
+            &w.resource::<super::super::team_screen::Team>(),
             false,
         )
     }
@@ -12297,6 +12306,8 @@ mod end_row_tests;
 mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
+#[cfg(test)]
+mod pad_chooser_tests;
 #[cfg(test)]
 mod tower_floor_tests;
 
