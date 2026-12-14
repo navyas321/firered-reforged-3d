@@ -155,23 +155,27 @@ def test_a_tree_alone_in_its_class_owns_the_parts_no_class_took():
     assert (rep.classes, rep.alone) == (2, 1)
 
 
-def test_two_trees_alone_with_parts_left_stop_with_unmatched():
+def test_two_trees_alone_with_parts_left_fall_back_to_the_nearest_trunk():
+    """D-1105: what the copies cannot decide (here TreeCrownUnmatched) no longer stops the import: the mesh's crowns hang from their nearest
+    trunk, and the report names the mesh and why."""
     other = tree_shape()
     wide = place_tree(([(x * 1.5, y, z * 1.5) for x, y, z in other[0]],) + other[1:], 0.0, (0.0, 0.0, 0.0))
     tall = place_tree(([(x, y * 1.7, z) for x, y, z in other[0]],) + other[1:], 0.0, (600.0, 0.0, 0.0))
-    tris, cols, _ = batch([wide, tall])
-    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownUnmatched'):
-        tree_crowns.owners(tris, cols)
+    tris, cols, truth = batch([wide, tall])
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'two alone', rep) == truth
+    assert len(rep.fallback) == 1 and rep.fallback[0][0] == 'two alone' and 'TreeCrownUnmatched' in rep.fallback[0][1]
 
 
-def test_one_crown_vertex_nudged_past_the_bound_stops_with_unmatched():
+def test_one_crown_vertex_nudged_past_the_bound_falls_back_to_the_nearest_trunk():
     trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
     tris, cols, truth = batch(trees)
     v = max(truth)                                              # the last crown vertex of the last tree
     x, y, z, w = cols[0][v]
     cols[0][v] = (float(np.nextafter(np.float32(x), np.float32(1e9))) + 0.05, y, z, w)
-    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownUnmatched'):
-        tree_crowns.owners(tris, cols)
+    rep = tree_crowns.Report()
+    assert tree_crowns.owners(tris, cols, 'nudged', rep) == truth      # the forest's trees stand apart: the nearest trunk is each crown's own
+    assert [w_ for w_, _ in rep.fallback] == ['nudged'] and 'TreeCrownUnmatched' in rep.fallback[0][1]
 
 
 def test_two_standing_pieces_of_one_part_set_down_by_different_heights_stop_with_standing_clash():
@@ -191,7 +195,7 @@ def test_two_standing_pieces_of_one_part_set_down_by_different_heights_stop_with
     scenery_kinds.refuse_clash(set(), 'forest')
 
 
-def test_a_crown_two_trees_of_one_class_fit_stops_with_ambiguous():
+def test_a_crown_two_trees_of_one_class_fit_falls_back_to_the_nearest_trunk():
     # Two trees turned half a turn about the middle between them, each with a card on that middle that the half turn keeps: a's card fits
     # b as well as a.
     shape = tree_shape()
@@ -200,9 +204,18 @@ def test_a_crown_two_trees_of_one_class_fit_stops_with_ambiguous():
     shape = (tp, tk, tt, cp + mid, ck + [((0.9, 0.9), (0.9, 0.9), (1, 2, 3, 255))] * 3, ct + [(len(cp), len(cp) + 1, len(cp) + 2)])
     a = place_tree(shape, 0.0, (0.0, 0.0, 0.0))
     b = place_tree(shape, math.pi, (0.0, 0.0, -80.0))
-    tris, cols, _ = batch([a, b])
-    with pytest.raises(tree_crowns.TreeCrownError, match='TreeCrownAmbiguous'):
-        tree_crowns.owners(tris, cols)
+    tris, cols, truth = batch([a, b])
+    rep = tree_crowns.Report()
+    got = tree_crowns.owners(tris, cols, 'symmetric', rep)
+    assert 'TreeCrownAmbiguous' in rep.fallback[0][1]
+    # every crown vertex hangs from one of the two trunks, and each crown part (vertices joined by its cards) from one alone
+    assert set(got) == set(truth) and set(got.values()) == set(truth.values())
+    crown = [t for m_, _, t in tris if m_ == CROWN]
+    j = {}
+    for t in crown:
+        for v in t:
+            j.setdefault(t[0], set()).add(got[v])
+    assert all(len(o) == 1 for o in j.values())
 
 
 def test_crown_cards_with_no_trunk_own_nothing_and_stand_on_their_own():
@@ -331,6 +344,27 @@ def test_every_crown_part_of_the_real_meshes_has_one_owner(area, name, mi, trees
         assert trees_in_order == sorted(trees_in_order), 'each tree owns its own run of the crown vertices, in trunk order'
     if (name, mi) == ('town007_00', 67):
         assert sum(1 for v in owner.values() if v == 6344) == 807, 'tree 6344 owns its 807 crown vertices'
+
+@needs_romfs
+def test_route_17s_mesh_is_decided_from_the_files_own_places_and_a_lane_fit_does_not_change_its_owners():
+    """Route 17 (a lane map, R17): its model's vertices are moved onto FireRed's rails (lane_fit's `_pos`), and the search, given those places,
+    could not tell two trees apart (road017_00 mesh 5: TreeCrownAmbiguous stopped the 0.20.2 Setup candidate). From the file's own places
+    every crown part has one tree with no fallback; gf2glb.crown_owners searches those places whatever `_pos` holds."""
+    import gf2glb
+    m, mesh = real_mesh('area05', 'road017_00', 5)
+    slim = [x[:3] for x in gf2glb.standing_tris(m, mesh, lambda pi, t: True)]
+    cols = gf2glb.decode_vertices(mesh)[1]
+    rep = tree_crowns.Report()
+    got = tree_crowns.owners(slim, cols, 'road017_00 mesh 5', rep)
+    assert rep.fallback == []
+    trunk_t, crown_t = tree_crowns._split(slim)
+    assert set(got) == {v for t in crown_t for v in t}
+    # a lane fit's places (here every vertex pushed sideways by a different amount) are never what the search reads
+    moved = dict(mesh, _pos=[(c[0] + 0.37 * (i % 5), c[1], c[2]) + tuple(c[3:]) for i, c in enumerate(cols[0])])
+    gf2glb.clear_caches()
+    assert gf2glb.crown_owners(m, moved, 'moved') == got
+    gf2glb.clear_caches()
+
 
 
 @needs_romfs
