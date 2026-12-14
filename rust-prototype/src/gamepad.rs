@@ -972,6 +972,9 @@ pub(super) struct PadSmoke {
     mark_n: usize,
     /// BL-3132: the frame a state wait began (its cap counts from here).
     since: u32,
+    /// RULES' last row turned round with right: the presses after the first, and the rules before the latest one.
+    presses: usize,
+    pressed_from: String,
     /// The walk with copied arrows (D-47): direction changes so far, frames showing keyboard prompts,
     /// the first such frame's text, and a copy waiting to be sent after its stick change.
     walk: usize,
@@ -989,7 +992,7 @@ pub(super) struct PadSmoke {
 
 impl PadSmoke {
     pub fn new(enabled: bool, report: std::path::PathBuf) -> Self {
-        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, stray: None, stray_held: false, mark: String::new(), mark_f: 0., mark_n: 0, since: 0, walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
+        Self { enabled, report, frame: 0, step: 0, wait: 0, pad: None, stray: None, stray_held: false, mark: String::new(), mark_f: 0., mark_n: 0, since: 0, presses: 0, pressed_from: String::new(), walk: 0, bad: 0, first_bad: String::new(), late_copy: None, checks: vec![], pad_frames: 0, scanned: 0, screens: Default::default(), named: Default::default() }
     }
     fn check(&mut self, name: &str, ok: bool, detail: String) {
         eprintln!("[pad-smoke] {} {name}: {detail}", if ok { "PASS" } else { "FAIL" });
@@ -1474,7 +1477,7 @@ pub(super) fn pad_smoke(
             t.wait = 3;
         }
         // On RULES' first row after RB: the EXP. SHARE row with the controller alone (D-297 BL-3114): up wraps to the
-        // group's last row, EXP. SHARE; right flips it and the preset row turns CUSTOM; right again puts both back.
+        // group's last row; right flips it and the preset row turns CUSTOM; right again (as often as the row has values) puts both back.
         // BL-3139: each press is a release in one frame and a press in a later one (a release and a press in the same
         // frame is no new press), and each check waits on the row's value, capped at 5 s of real time (BL-3132).
         22 => {
@@ -1501,18 +1504,36 @@ pub(super) fn pad_smoke(
                     out.push(b(B::DPadRight, 0.0));
                     t.mark_f = time.elapsed_secs();
                 }
-                3 | 5 => {
-                    // Step 3 waits for the rules to differ from what they were, step 5 for them to be the same again
-                    // (the last row has two values; a row with more would need as many presses to come round).
+                3 => {
+                    // Step 3 waits for the rules to differ from what they were.
                     let now = format!("{rules:?} {preset}");
                     let flipped = now != t.mark;
-                    if flipped != (t.mark_n == 3) && time.elapsed_secs() - t.mark_f < 5. {
+                    if !flipped && time.elapsed_secs() - t.mark_f < 5. {
                         waiting = true;
-                    } else if t.mark_n == 3 {
-                        t.check("right flips the last row and the preset shows CUSTOM", flipped && preset == "Custom", format!("{} -> {now}", t.mark));
-                        out.push(b(B::DPadRight, 1.0));
                     } else {
-                        t.check("right again puts the row and the preset back", now == t.mark, format!("{} -> {now}", t.mark));
+                        t.check("right flips the last row and the preset shows CUSTOM", flipped && preset == "Custom", format!("{} -> {now}", t.mark));
+                        t.presses = 1;
+                        t.pressed_from = now;
+                        out.push(b(B::DPadRight, 1.0));
+                    }
+                }
+                5 => {
+                    // Right again until the rules are what they were: the last row can have more than two values (TEXT SPEED has four, and
+                    // came round only after four presses), so each press waits on the row's change (capped at 5 s) and the next one follows,
+                    // at most 8.
+                    let now = format!("{rules:?} {preset}");
+                    if now == t.mark {
+                        t.check("right again puts the row and the preset back", true, format!("{} -> {now} after {} presses of right in all", t.mark, t.presses + 1));
+                    } else if now == t.pressed_from && time.elapsed_secs() - t.mark_f < 5. {
+                        waiting = true;
+                    } else if now != t.pressed_from && t.presses < 8 {
+                        t.presses += 1;
+                        t.pressed_from = now;
+                        out.push(b(B::DPadRight, 1.0));
+                        // Back to the release (4), then here again.
+                        t.mark_n = 3;
+                    } else {
+                        t.check("right again puts the row and the preset back", false, format!("{} -> {now} after {} presses of right in all", t.mark, t.presses + 1));
                     }
                 }
                 _ => {
