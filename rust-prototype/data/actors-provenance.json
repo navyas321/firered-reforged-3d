@@ -830,6 +830,8 @@
     "include/constants/vars.h": "be26624aac5cbc9ea4d364d5cc33500b4b6c7ecd47812a50b961d948f6914b12",
     "include/constants/event_object_movement.h": "3d12e9868383a42afef346e968031a12504dc8fc4dda12a17623af3f9df6ecba",
     "include/constants/trainer_types.h": "dd8fe17aea8f69a13c75f88e5ebe305dc39551cbe99a26f2d3e713a7bbf6f18b",
+    "src/data/object_events/object_event_graphics_info.h": "fc19a22d4471e83653e80257145f08c3b6d0b59868974399541a8bc3119ef512",
+    "src/data/object_events/object_event_graphics_info_pointers.h": "a5e006f4855f19bf42c27e78f5c1866fdecccb687d228fbe608376f09ee7547c",
     "src/script_movement.c": "2e8c4deffd7133a7e81ececeeb780466a6aa6b6625d14f4ae3506fd373242db8",
     "src/event_object_movement.c": "920f96b45569e702dd00997e7984effb3a7677ba2b68512b939eda69c2294254",
     "src/script.c": "1cc4aade1f821e5f218ba7c191b1217e5a3cf942d0bfd0f32f775ce1f808437c",

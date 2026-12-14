@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 pub fn game_data(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("FR3D_DATA_DIR")).join(name)
 }
+/// A script that starts with no speaker named: its speaker is the person its own commands move or turn (field_screen.rs `person_name`).
+pub const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
 /// The project's folder (rust-prototype: reference/, tools/, src/, Cargo.lock): the folder of this package's Cargo.toml. The game's own program lives in
 /// the package one folder below (app/), so its code and tests read the folder from here and never from their own CARGO_MANIFEST_DIR.
 pub const PROJECT_ROOT: &str = env!("CARGO_MANIFEST_DIR");
@@ -105,6 +107,7 @@ pub mod fan_club;
 pub mod specials_rest;
 pub mod game_flags;
 pub mod gym_beams;
+pub mod gym_gates;
 pub mod held_items;
 pub mod item_picture;
 pub mod intro;
@@ -421,6 +424,10 @@ pub struct Warp {
     pub map: String,
     pub to: Cell,
     pub source_index: usize,
+    /// Whether the map this warp leads to is an indoor map in FireRed's data (`Map::indoor`): Some(true) a way to another room, Some(false) a
+    /// way out to the open, None a destination that is not in the game. Set by `World::load` (the file does not carry it).
+    #[serde(default, skip_deserializing)]
+    pub to_indoor: Option<bool>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Connection {
@@ -601,6 +608,13 @@ impl World {
         }
         // BL-3282: the cells of a doorway beside a warp warp too (doors.rs).
         doors::complete_door_warps(&mut w.maps);
+        // Each warp knows whether it leads to a room or to the open, from the destination map's own FireRed data (rooms.rs `ship_doors`).
+        let indoor: HashMap<String, bool> = w.maps.iter().map(|m| (m.id.clone(), m.indoor)).collect();
+        for m in &mut w.maps {
+            for warp in &mut m.warps {
+                warp.to_indoor = indoor.get(&warp.map).copied();
+            }
+        }
         w.validate()?;
         Ok(w)
     }
@@ -1765,7 +1779,9 @@ impl Game {
                 // gate before it (the rival battle in Oak's lab) belongs to the story the player
                 // turned off (D-41).
                 let script = if !self.field_scripts && n.graphics == "OBJ_EVENT_GFX_MOM" { format!("{}Heal", n.script) } else { n.script.clone() };
-                self.pending_script = Some((script, n.name.clone()));
+                // A thing (an item ball: FireRed's graphics info says `.inanimate`) is no speaker: its script's own people are.
+                let speaker = if crate::actors::Data::is_inanimate(&n.graphics) { SPEAKER_FROM_SCRIPT.to_owned() } else { n.name.clone() };
+                self.pending_script = Some((script, speaker));
                 self.script_locked = true;
                 return;
             }
@@ -3542,6 +3558,7 @@ mod tests {
             map: "home".into(),
             to: Cell(4, 7),
             source_index: 0,
+            to_indoor: Some(true),
         });
         let mut g = Game::new(&w, "pallet");
         g.allow_diagonal = true;

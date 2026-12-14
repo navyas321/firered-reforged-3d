@@ -105,6 +105,30 @@ class DockPlace(unittest.TestCase):
         self.assertFalse(hr.stands_on_walk('tile_pier', (3, 4), walk))
 
 
+class PartialGround(unittest.TestCase):
+    """vermilion-jagged-dirt-gap-in-path: a walkable cell that lost only part of its ground (any number of its samples, half or fewer too) gets the quad, as one that lost most does:
+    the cells along a slanted edge of the model's ground were filled or left by whether MORE than half of their samples were missing, one bare cell-sized tooth after another."""
+
+    def test_every_walkable_cell_with_a_missing_sample_is_filled_and_a_whole_one_is_not(self):
+        res = 4
+        fm = fm_of(['.....'])
+        tile = 'tile_pier'
+        missing = {0: 0, 1: 1, 2: 4, 3: 8, 4: 9}      # cell -> how many of its 16 samples have no ground
+        layers = {}
+        for x, gone in missing.items():
+            samples = [(j, x * res + i) for j in range(res) for i in range(res)]
+            for (j, i) in samples[gone:]:
+                layers[(j, i)] = [(0.0, 'land', tile)]
+        orig = hr.classes
+        hr.classes = lambda files, w, h, r: (layers, {})
+        try:
+            quads, grass, _ = hr.plan_walk(fm, [], [[0.0] * 6], [[False] * (5 * res)] * res, res)
+        finally:
+            hr.classes = orig
+        self.assertEqual(quads, [((x, 0), tile) for x in (1, 2, 3, 4)], 'cells 1 to 4 each lack at least one sample; cell 0 lacks none')
+        self.assertEqual(grass, [])
+
+
 if __name__ == '__main__':
     unittest.main()
 
