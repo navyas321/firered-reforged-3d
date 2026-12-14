@@ -74,6 +74,7 @@ mod script_music;
 mod sound_device;
 mod billboard;
 mod models;
+mod door_panels;
 mod scene_anim;
 mod files;
 mod imports;
@@ -320,6 +321,8 @@ fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, f
 fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
     rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
 }
+/// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
+const ROUTE1_START: Cell = Cell(12, 36);
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     // `--long-run-report <dir>`: the verdict on the files a long run left (also one that died), no window (long_run.rs).
@@ -581,6 +584,12 @@ fn main() {
             "pallet"
         },
     );
+    // The game's own start cells (D-1026): a map's computed `spawn` (tools/import_world.py) is for tools and tests; where a player starts is not moved
+    // by that rule. Pallet Town (the fly spot), the home (the whiteout spot) and the bedroom (the new game's cell) are FireRed's own cells and the
+    // computed spawn is exactly them; Route 1's start stays at the Pallet end, where it has always been.
+    if start_map.is_none() && !interior && route {
+        game.position = ROUTE1_START;
+    }
     // QA: --cell <x> <y> starts on that cell of the map (a proof that starts at a person).
     if let Some(i) = args.iter().position(|a| a == "--cell") {
         if let (Some(x), Some(y)) = (args.get(i + 1).and_then(|v| v.parse().ok()), args.get(i + 2).and_then(|v| v.parse().ok())) {
@@ -611,6 +620,11 @@ fn main() {
         game.facing = Cell(1, -1);
     }
     let mut prefs = Preferences::load(base.join("config.ini"));
+    // A door opens before the step into it (door_anim.rs) where the install has a panel for it: the importer's per-door records say which
+    // (a map with none keeps its doors as they were); a game with Let's Go's scenery off draws no panel, so none opens.
+    if prefs.letsgo_scenery {
+        game.door_cells = models::door_cells_of_install();
+    }
     if field_smoke || field_dialogue || args.iter().any(|a| a == "--field-scripts") {
         prefs.field_scripts = true;
     }
@@ -1344,6 +1358,7 @@ fn main() {
         }), base.join("roam-smoke-result.json")))
         .add_systems(PreUpdate, walk_stills::drive.after(gamepad::translate))
         .add_systems(Update, walk_stills::capture.after(models::update))
+        .add_systems(Update, door_panels::animate.after(models::update))
         .insert_resource({
             // --roam-smoke script-walk <dir> <map> <x> <y> <dx> <dy>
             let at = |n: usize| args.iter().position(|a| a == "--roam-smoke").and_then(|i| args.get(i + n)).cloned();
@@ -1531,6 +1546,7 @@ fn main() {
         .init_resource::<models::MeshHandover>()
         .add_systems(Update, (models::collect_meshes, models::give_meshes).chain().after(presentation::keep_scenes))
         .add_systems(Update, fade::upload_limit.after(fade::update))
+        .add_systems(Update, fade::tell_the_game.after(fade::update))
         .add_systems(Update, presentation::border_trees.after(presentation::rebuild))
         // #746 (Opus read): the ahead work (terrain, pieces and people, border fill) runs after everything that moves the player and marks the
         // simulation dirty (advance, field_screen::update: the chain up to persistence::update) and before the rebuild, so on a crossing's frame
@@ -2050,6 +2066,8 @@ fn input(
         }
         if pick == Some(KeyCode::KeyL) {
             p.letsgo_scenery = !p.letsgo_scenery;
+            // The doors that open are the ones the scenery draws a panel for: the list follows the setting (door_anim.rs).
+            s.game.door_cells = if p.letsgo_scenery { models::door_cells_of_install() } else { Default::default() };
             s.dirty = true;
             p.save();
         }

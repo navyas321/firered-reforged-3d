@@ -73,10 +73,9 @@ pub struct Plan {
     /// `--no-shortcuts` (the automatic update): Setup does not touch the shortcuts at all, neither adding nor removing; the ones
     /// there stay as they are. An unticked box in the window is not this: `start_menu`/`desktop` false removes Setup's own shortcut.
     pub leave_shortcuts: bool,
-    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
-    /// touches the player's own entry.
+    /// Write the Add/Remove Programs entry (under HKCU). A test or proof run still registers, but under its own key (`--register-as`), never the player's.
     pub register: bool,
-    /// The key it is written to when `register` is true: always `Registry::real()` outside tests.
+    /// The key it is written to when `register` is true: `Registry::real()` for the player's run, `Registry::named` (`--register-as <name>`) for a test or proof run.
     pub registry: system::Registry,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
@@ -1317,7 +1316,7 @@ fn finish_install(plan: &Plan, cx: &mut Ctx) -> Result<(), String> {
 }
 
 /// Removes the game. `keep_save` keeps config.ini and native-state.json in the folder.
-pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
+pub fn uninstall(dir: &Path, keep_save: bool, registry: &system::Registry) -> Result<(), String> {
     // Never empty a folder that isn't an install of the game.
     if !dir.join(GAME_EXE).exists() && !dir.join(system::MARKER).exists() {
         return Err(format!("{} doesn't contain {APP_NAME}, so nothing was removed.", dir.display()));
@@ -1366,10 +1365,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
         }
     }
     // The Add/Remove Programs entry is removed only when it describes this folder.
-    if system::installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
-        system::unregister_uninstall();
+    if registry.installed().is_none_or(|(registered, _)| same_file(&registered, dir) || registered == dir) {
+        registry.unregister();
     }
-    sweep_leftovers();
+    sweep_leftovers(registry);
     if running_inside {
         // Waits for this window to close, then removes Setup.exe and the folder if it is empty.
         system::delete_after_exit(&dir.join(SETUP_EXE), dir);
@@ -1382,10 +1381,10 @@ pub fn uninstall(dir: &Path, keep_save: bool) -> Result<(), String> {
 /// Removes what an interrupted run could have left (setup killed, sleep, power loss): the
 /// temporary work folder with its unpacked game data and title keys, and the old raw-output
 /// files. Called when setup starts (only one setup runs at a time) and on uninstall.
-pub fn sweep_leftovers() {
+pub fn sweep_leftovers(registry: &system::Registry) {
     let temp = std::env::temp_dir();
     let _ = std::fs::remove_dir_all(temp.join(format!("{APP_NAME} setup")));
-    if let Some((dir, _)) = system::installed() {
+    if let Some((dir, _)) = registry.installed() {
         let _ = std::fs::remove_dir_all(dir.join(".setup-work"));
     }
     // A work folder next to an install that never got registered (setup died first).
@@ -1713,7 +1712,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, leave_shortcuts: false, register: true, registry: system::Registry::for_test("panic-test"), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {
@@ -1736,7 +1735,7 @@ mod tests {
     }
 
     /// `--no-register`: Setup's own last step (`finish_install`) writes the Add/Remove Programs entry only when the plan registers.
-    /// The key is a throwaway one of this test (`Registry::for_test`, under Software\FR3DSetupTest-), never the player's Uninstall key.
+    /// The key is a throwaway one of this test (`Registry::named`, under Software\FR3DSetupTest-<name>), never the player's Uninstall key.
     #[test]
     fn a_run_with_no_register_writes_no_uninstall_entry_and_one_without_the_flag_writes_it() {
         use std::io::Write;
@@ -1752,8 +1751,10 @@ mod tests {
             }
             w.finish().unwrap();
         }
-        let key = TestKey(system::Registry::for_test(&format!("noreg-{}", std::process::id())));
-        assert!(!key.0.exists(), "the throwaway key starts absent");
+        let key = TestKey(system::Registry::named(&format!("noreg-{}", std::process::id())).unwrap());
+        assert!(!key.0.exists(), "the run's own key starts absent");
+        // The player's own entry, read before and after: a run with its own key (--register-as) never touches it.
+        let players = system::Registry::real().snapshot();
         let source = Source::locate(Some(zip_path)).unwrap();
         let plan = |register: bool| Plan { dir: dir.clone(), start_menu: false, desktop: false, leave_shortcuts: false, register, registry: key.0.clone(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source: source.clone() };
         let st: Shared = Default::default();
@@ -1763,7 +1764,8 @@ mod tests {
         finish_install(&plan(false), &mut cx).unwrap();
         assert!(!key.0.exists(), "--no-register: nothing is written");
         finish_install(&plan(true), &mut cx).unwrap();
-        assert!(key.0.exists(), "without the flag the entry is written");
+        assert!(key.0.exists(), "without --no-register the entry is written, under the run's own key");
+        assert_eq!(system::Registry::real().snapshot(), players, "a run with its own key leaves the player's Uninstall entry as it was");
     }
 
     #[test]

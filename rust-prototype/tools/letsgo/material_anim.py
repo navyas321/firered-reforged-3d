@@ -40,6 +40,10 @@ class MaterialAnimError(Exception):
     pass
 
 
+class NoMaterialTable(MaterialAnimError):
+    """The file holds no material table at all: a bone or visibility clip (a door, a lamp), not a broken file."""
+
+
 def _keys(kind, table, width, frames):
     """The keys (frame, value) of a track, by gfbanm._vec_track (the one track-kind reader); `width` 1 for a float, 3 for a colour. A
     fixed track left out of the table is the FlatBuffer default 0. Layouts the decoder was not read from raise."""
@@ -73,7 +77,7 @@ def decode(data):
             raise MaterialAnimError('frames %s, fps %s' % (frames, fps))
         mats = root.table(2)
         if mats is None:
-            raise MaterialAnimError('no material table (root slot 2)')
+            raise NoMaterialTable('no material table (root slot 2)')
         out = {}
         for e in mats.tables(0):
             name = e.string(0)
@@ -211,3 +215,105 @@ def survey(romfs, log=print):
             size += len(json.dumps(sidecar(dec), separators=(',', ':')))
     log(f'animation: {files} own animation file(s): {ok} decode, {loop} seamless, sidecars {size} bytes in all')
     return files, ok, loop, size
+
+
+def glb_material_names(glb_path):
+    """The material names a made glb carries (the made piece keeps its source model's own spelling)."""
+    data = open(glb_path, 'rb').read()
+    n = struct.unpack('<I', data[12:16])[0]
+    return {m.get('name') for m in json.loads(data[20:20 + n]).get('materials', [])}
+
+
+def piece_decoded(glb_path, sources, log=print, label=''):
+    """Row letsgo-animations-built-rooms-and-packs, rule 1: the decoded clip of one cut piece, or None.
+    `sources` is a list of (anm_path or None, names): the animation file of each source model the piece was cut from, and the material
+    names OF THAT MODEL the piece took. A track belongs to the piece only if its material is in the piece's glb AND came from the model
+    whose file holds it (names are unique only within one model); a piece from two models takes each model's tracks for that model's
+    materials; a material both models give different tracks gets none, and the log names the piece. A clip that is not seamless
+    gives none (named in the log), the same test as a whole scene's. A source animation file that cannot be decoded stops with an error
+    that names the piece."""
+    names = glb_material_names(glb_path)
+    merged, clash, clocks = {}, set(), set()
+    for anm, took in sources:
+        if not anm:
+            continue
+        if not os.path.isfile(anm):
+            raise MaterialAnimError(f'{label}: its source animation file {anm} is not a file')
+        try:
+            d = decode(open(anm, 'rb').read())
+        except NoMaterialTable:
+            continue    # a bone or visibility clip: the model has no material animation, so the piece has none from it
+        except MaterialAnimError as x:
+            raise MaterialAnimError(f'{label}: {os.path.basename(anm)} cannot be decoded: {x}')
+        mine = {m: t for m, t in d['materials'].items() if m in names and m in took}
+        if mine:
+            clocks.add((d['frames'], d['fps']))
+        for m, t in mine.items():
+            if m in merged and merged[m] != t:
+                clash.add(m)
+            merged[m] = t
+    for m in sorted(clash):
+        del merged[m]
+        log(f'animation: {label}: material {m} has different tracks in its two source models: no track for it')
+    if not merged:
+        return None
+    if len(clocks) > 1:
+        log(f'animation: {label}: its source models run at different clocks {sorted(clocks)}: no sidecar')
+        return None
+    frames, fps = next(iter(clocks))
+    d = {'frames': frames, 'fps': fps, 'materials': merged}
+    for m, t in unplayed(d):
+        log(f'animation: {label}: {m} {t} moves and the game plays no such track')
+    bad = failing(d)
+    if bad:
+        log(f'animation: {label}: not seamless at the wrap, not played: {bad}')
+        return None
+    return d
+
+
+def write_piece_sidecar(glb_path, sources, log=print, label=''):
+    """Writes `<glb minus .glb>.anim.json` for a cut piece (`piece_decoded`) and returns its path, or None."""
+    d = piece_decoded(glb_path, sources, log, label)
+    if d is None:
+        return None
+    dst = glb_path[:-len('.glb')] + '.anim.json'
+    with open(dst, 'w', encoding='utf-8') as f:
+        json.dump(sidecar(d), f, separators=(',', ':'))
+    log(f'animation: {label}: {sum(len(t) for t in d["materials"].values())} moving track(s) of {len(d["materials"])} material(s), sidecar {os.path.getsize(dst)} bytes')
+    return dst
+
+
+# The shared pack (bin/field/model/anm, 85 files of buildmodel.gfpak models). A file is AMBIENT only if its stem is exactly its model's name;
+# every other file (a suffix such as _l _r _s, door clips _start _loop _end wait, pokeNN, a door's open and close) is an EVENT clip played when
+# something happens, which this row does not build.
+def pack_files(romfs, model_names, log=print):
+    """Sorts the files of model/anm: returns (ambient, event, bone_only, still) lists of file stems. `model_names` is the set of the pack's model
+    names (the first bone of each buildmodel.gfpak model). Ambient = stem is a model name, else event. `bone_only` = the file holds no material
+    table at all (a bone or visibility clip); `still` = it holds a material table in which nothing moves. A file that cannot be read or decoded
+    stops with an error that names it."""
+    base = os.path.join(romfs, 'bin', 'field', 'model', 'anm')
+    ambient, event, bone_only, still = [], [], [], []
+    for n in sorted(os.listdir(base)):
+        if not n.endswith('.gfbanm'):
+            continue
+        stem = n[:-len('.gfbanm')]
+        try:
+            with open(os.path.join(base, n), 'rb') as f:
+                data = f.read()
+        except OSError as x:
+            raise MaterialAnimError('shared pack: %s cannot be read: %s' % (n, x))
+        try:
+            moves = bool(decode(data)['materials'])
+            has_table = True
+        except NoMaterialTable:
+            moves, has_table = False, False
+        except MaterialAnimError as x:
+            raise MaterialAnimError('shared pack: %s cannot be decoded: %s' % (n, x))
+        if not has_table:
+            bone_only.append(stem)
+        elif not moves:
+            still.append(stem)
+        (ambient if stem in model_names else event).append(stem)
+    log(f'animation: shared pack: {len(ambient) + len(event)} file(s) decoded: {len(ambient)} ambient (named as their model), {len(event)} event clip(s) not played, '
+        f'{len(bone_only)} with no material table (bone clips, counted not built), {len(still)} with a material table in which nothing moves')
+    return ambient, event, bone_only, still
