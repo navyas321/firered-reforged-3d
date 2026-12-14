@@ -44,5 +44,6 @@
  },
  "no_row_tilesets": ["primary/general"],
  "drawn_first": ["PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance"],
- "drawn_first_shipped": ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"]
+ "drawn_first_shipped": ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"],
+ "stairs_cut_to_cell": ["SilphCo_1F", "SilphCo_3F", "SilphCo_5F", "SilphCo_7F", "SilphCo_9F", "SilphCo_11F"]
 }

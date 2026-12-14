@@ -1394,5 +1394,191 @@ class StairsKindsFromPlanTest(unittest.TestCase):
         self.assertEqual((kinds, groups), ({"stairs down": (2, 3, False)}, {"stairs down": [{(1, 1)}]}))
 
 
+SILPH_ODD = ("SilphCo_1F", "SilphCo_3F", "SilphCo_5F", "SilphCo_7F", "SilphCo_9F", "SilphCo_11F")
+
+
+def synthetic_flight(steps=6, run=50.0, rise=15.0, x0=0.0, x1=300.0, rail=15.0, landing=0.0):
+    """A flight of stairs as a Let's Go model holds one (the triangles `Model.triangles` gives): its foot at z = 0, climbing toward -z, `steps`
+    treads `run` deep rising `rise` each between two rails `rail` wide at x0 and x1 (boxes 90 high); with `landing`, a flat landing that deep at
+    its foot at the floor's height first (the bottom landing of Silph Co.'s stairsdown_1). One mesh: positions and UVs (u = x, v = z, in cells)."""
+    cols = {0: [], 3: []}
+    nr = []
+    tris = []
+
+    def quad(*ps):
+        u = [ps[1][k] - ps[0][k] for k in range(3)]
+        w = [ps[2][k] - ps[0][k] for k in range(3)]
+        n = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+        length = math.sqrt(sum(c * c for c in n)) or 1.0
+        first = len(nr)
+        for p in ps:
+            cols[0].append(tuple(float(c) for c in p))
+            cols[3].append((p[0] / 100.0, p[2] / 100.0))
+            nr.append(tuple(c / length for c in n))
+        tris.extend([(0, (first, first + 1, first + 2), cols, nr), (0, (first, first + 2, first + 3), cols, nr)])
+    a, b = x0 + rail, x1 - rail
+    if landing:
+        quad((a, 0, 0), (b, 0, 0), (b, 0, -landing), (a, 0, -landing))
+    for i in range(steps):
+        z0, z1, y0, y1 = -landing - i * run, -landing - (i + 1) * run, i * rise, (i + 1) * rise
+        quad((a, y0, z0), (b, y0, z0), (b, y1, z0), (a, y1, z0))            # riser, facing the foot
+        quad((a, y1, z0), (b, y1, z0), (b, y1, z1), (a, y1, z1))            # tread top
+        for x in (a, b):                                                    # the steps' sides, down to the floor
+            quad((x, 0, z0), (x, y1, z0), (x, y1, z1), (x, 0, z1))
+    end = -landing - steps * run
+    for r0, r1 in ((x0, a), (b, x1)):                                       # the rails: a box each
+        quad((r0, 90, 0), (r1, 90, 0), (r1, 90, end), (r0, 90, end))
+        for x in (r0, r1):
+            quad((x, 0, 0), (x, 90, 0), (x, 90, end), (x, 0, end))
+    return tris
+
+
+class StairsCutToCell(unittest.TestCase):
+    """D-1104 (owner 12-14, "Cut to one cell"): Silph Co.'s odd floors draw the room's own flight cut to their one stairs cell at its low end, unscaled."""
+
+    @classmethod
+    def setUpClass(cls):
+        import import_letsgo_rooms as R  # needs the importer's own packages (lz4, Pillow)
+        cls.R = R
+
+    def fake(self, tris):
+        m = object.__new__(self.R.Model)
+        m.key = "fake/flight"
+        m.m = {"bones": [{"name": "stairsup_1", "parent": -1}]}
+        m.objects, m.extents = {}, {}
+        m.triangles = lambda bones, drop=(), _m=m: [t for b in bones for t in (_m.objects[b][1] if b in _m.objects else tris)]
+        m.extent = lambda bones, _m=m: self.R.Model.extent(_m, bones)
+        m.name = lambda i, _m=m: "stairsup_1#cell" if i in _m.objects else "stairsup_1"
+        return m
+
+    def levels(self, tris, run=2, across=None):
+        """{tread height: its extent along the run axis (z: 2, x: 0)} of a piece's up-facing faces, heights rounded to 0.1; with `across`
+        ((lo, hi) on the other axis), only the faces that reach into it."""
+        out = {}
+        for p, y in self.R.treads_of(tris):
+            if across and not (min(q[2 - run] for q in p) < across[1] and max(q[2 - run] for q in p) > across[0]):
+                continue
+            a = out.setdefault(round(y, 1), [math.inf, -math.inf])
+            a[0], a[1] = min(a[0], min(q[run] for q in p)), max(a[1], max(q[run] for q in p))
+        return {y: tuple(a) for y, a in out.items()}
+
+    def test_the_cut_keeps_one_cell_at_the_low_end_unscaled_and_caps_its_cut_faces(self):
+        R = self.R
+        tris = synthetic_flight()
+        inside = (0, (0, 1, 2), {0: [(140.0, 15.0, -10.0), (160.0, 15.0, -10.0), (150.0, 15.0, -30.0)], 3: [(0, 0)] * 3}, [(0.0, 1.0, 0.0)] * 3)
+        tris.append(inside)
+        m = self.fake(tris)
+        obj, edge, window, clipped, capped = R.stairs_cut(m, 0)
+        self.assertEqual(edge, 0, "the foot (+z) is the low end")
+        self.assertEqual(window, ((100.0, 200.0), (-100.0, 0.0)), "one cell in from the foot, about the treads' middle (not the rails')")
+        cut = m.triangles([obj])
+        self.assertTrue(any(t[2] is inside[2] and t[1] == inside[1] for t in cut), "a triangle wholly inside is kept as it is, its own vertices")
+        pts = [t[2][0][v] for t in cut for v in t[1]]
+        self.assertTrue(all(100 - 1e-6 <= p[0] <= 200 + 1e-6 and -100 - 1e-6 <= p[2] <= 1e-6 for p in pts), "nothing outside the cell's window")
+        self.assertLessEqual(max(p[1] for p in pts), 45.0 + 1e-6, "no rail (90 high): only the treads of the first cell and the riser to the third")
+        # unscaled: every point is one of the flight's own, or lies on a cut plane
+        own = {tuple(p) for p in tris[0][2][0]} | set(inside[2][0])
+        on_plane = lambda p: min(abs(p[0] - 100), abs(p[0] - 200), abs(p[2] + 100)) < 1e-6
+        self.assertTrue(all(tuple(p) in own or on_plane(p) for p in pts), "no vertex moved or scaled")
+        flight, kept = self.levels(tris), self.levels(cut)
+        self.assertEqual(sorted(kept), [15.0, 30.0], "the first two treads (50 deep) of the flight's own heights")
+        self.assertEqual(kept[15.0], flight[15.0], "the first tread keeps its own depth and place")
+        self.assertEqual(kept[30.0], (-100.0, -50.0), "the second tread, its own depth inside the window")
+        self.assertGreater(clipped, 0)
+        # the caps: on each side plane the steps' outline is closed down to the floor (tread one 15 high, tread two 30 high)
+        self.assertGreater(capped, 0)
+
+        def covered(x, z, y):
+            """Some cap triangle on the plane x (facing along x: a cap; the flight's own faces there look along y or z) covers the point (z, y)."""
+            for t in cut:
+                p = [t[2][0][v] for v in t[1]]
+                if not all(abs(q[0] - x) < 1e-6 for q in p) or t[3][t[1][0]][0] == 0.0:
+                    continue
+                (az, ay), (bz, by), (cz, cy) = [(q[2], q[1]) for q in p]
+                d = (bz - az) * (cy - ay) - (cz - az) * (by - ay)
+                if abs(d) < 1e-9:
+                    continue
+                s = ((z - az) * (cy - ay) - (cz - az) * (y - ay)) / d
+                r = ((bz - az) * (y - ay) - (z - az) * (by - ay)) / d
+                if s >= -1e-9 and r >= -1e-9 and s + r <= 1 + 1e-9:
+                    return True
+            return False
+        for x in (100.0, 200.0):
+            self.assertTrue(covered(x, -25.0, 7.0) and covered(x, -75.0, 25.0), f"the cut at x = {x} is capped under the treads")
+            self.assertFalse(covered(x, -25.0, 20.0), "no cap above the first tread")
+        self.assertTrue(all(t[3][t[1][0]] == (-1.0, 0.0, 0.0) for t in cut if all(abs(t[2][0][v][0] - 100) < 1e-6 for v in t[1]) and t[3][t[1][0]][0] != 0.0),
+                        "the caps on the west plane face out of the window")
+
+    def test_a_landing_at_the_foot_is_not_the_steps_and_the_cut_begins_at_the_first_riser(self):
+        R = self.R
+        m = self.fake(synthetic_flight(landing=150.0))
+        obj, edge, window, _, _ = R.stairs_cut(m, 0)
+        self.assertEqual(window, ((100.0, 200.0), (-250.0, -150.0)), "the landing (1.5 cells, longer than any step) is passed over")
+        self.assertEqual(sorted(self.levels(m.triangles([obj]))), [15.0, 30.0])
+        short = self.fake(synthetic_flight(landing=30.0))
+        self.assertEqual(R.stairs_cut(short, 0)[2], ((100.0, 200.0), (-100.0, 0.0)), "a flat stretch under half a cell is a step: the cut keeps it")
+
+    def test_the_rooms_listed_lay_their_stairs_on_one_cell(self):
+        import import_letsgo_rooms as R
+        self.assertEqual(R.STAIRS_CUT_TO_CELL, SILPH_ODD)
+        plans = load("room-plans.json")["rooms"]
+        for name in SILPH_ODD:
+            stairs = [p for p in plans[name] if p["kind"] == "stairs"]
+            self.assertEqual([(len(p["cells"]), p["size"], p["side"]) for p in stairs], [(1, [1.0, 1.0], "south")], name)
+
+    def test_silph_odd_floors_cut_their_own_flight_to_one_cell_unscaled(self):
+        R = self.R
+        romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
+        if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t011r04")):
+            self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
+        want = {"SilphCo_1F": "stairsup_1", "SilphCo_3F": "stairsup_1", "SilphCo_5F": "stairsup_1", "SilphCo_7F": "stairsup_7",
+                "SilphCo_9F": "stairsup_1", "SilphCo_11F": "stairsdown_1"}
+        rows = {r["map"]: r for r in load("rooms.json")["rooms"]}
+        for name in SILPH_ODD:
+            m = R.Model(romfs, rows[name]["letsgo"])
+            R.ROOM[0] = name
+            found, rec = R.cut_flight(m, name, "stairs", (1.0, 1.0, True), list(R.STAIR_WORDS))
+            obj = found[1]
+            self.assertEqual(rec["flight"], want[name], name)
+            tris, e, q, _ = R.made(m, [obj], True)
+            self.assertEqual(q, rec["low_end"], f"{name}: made with its low end looking south")
+            w, d = (e[0][1] - e[0][0]) / R.UNIT, (e[2][1] - e[2][0]) / R.UNIT
+            self.assertTrue(0.99 <= w <= 1 + 1e-6 and 0.99 <= d <= 1 + 1e-6, f"{name}: {w:.3f} x {d:.3f} cells, its one cell")
+            self.assertGreater(rec["caps"], 0, f"{name}: the cut faces are capped")
+            # tread size the model's own: every tread height of the cut is one of the flight's, and a tread wholly inside keeps its depth
+            flight = m.objects[obj][0]
+            self.assertEqual(m.name(flight), rec["flight"])
+            axis = 2 if rec["low_end"] % 2 == 0 else 0
+            run, across = (rec["window"][1], rec["window"][0]) if axis == 2 else (rec["window"][0], rec["window"][1])
+            whole, kept = self.levels(m.triangles([flight]), axis, across), self.levels(m.triangles([obj]), axis)
+            self.assertGreaterEqual(len(kept), 3, f"{name}: a stub of steps, not a slab: {sorted(kept)}")
+            self.assertLessEqual(set(kept), set(whole), f"{name}: heights {sorted(kept)} are the flight's own")
+            inner = [y for y, (z0, z1) in kept.items() if z0 > min(run) + 1e-3 and z1 < max(run) - 1e-3]
+            self.assertTrue(inner, f"{name}: a tread wholly inside the window")
+            for y in inner:
+                self.assertAlmostEqual(kept[y][1] - kept[y][0], whole[y][1] - whole[y][0], places=3, msg=f"{name}: the tread at {y} keeps its own depth")
+            centre = ((e[0][0] + e[0][1]) / 2, (e[2][0] + e[2][1]) / 2)
+            placed = R.turned(tris, q, centre)
+            pts = [t[2][0][v] for t in placed for v in t[1]]
+            self.assertEqual(R.placed_way(placed, tuple((min(p[k] for p in pts), max(p[k] for p in pts)) for k in range(3)), 0), "up",
+                             f"{name}: stepped on from the south, it climbs north (toward the wall)")
+
+    def test_the_last_import_draws_the_cut_flights_within_one_cell(self):
+        rooms = last_import()
+        here = [n for n in SILPH_ODD if n in rooms]
+        if not here:
+            self.skipTest("the last room import has none of Silph Co.'s odd floors")
+        for name in here:
+            item = rooms[name]["pieces"]["stairs"]
+            self.assertIn("cut", item, name)
+            self.assertNotIn("unbound", item, f"{name}: drawn, not left out")
+            self.assertTrue(item["size"][0] <= 1.0 + 1e-6 and item["size"][2] <= 1.0 + 1e-6, f"{name}: {item['size']}")
+            self.assertEqual((item["counted"], item["worst"], item["side"]), ([1.0, 1.0], 1.0, "south"), name)
+            self.assertAlmostEqual(item["y"][0], 0.0, places=3, msg=f"{name}: stands on the floor by its lowest step")
+        for name, room in rooms.items():
+            if name not in SILPH_ODD:
+                self.assertFalse([k for k, i in room["pieces"].items() if "cut" in i], f"{name}: only the listed rooms cut a flight")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,14 @@
+{
+  "id": "silph-odd-floors-stairs-cut-to-one-cell",
+  "areas": [
+    "silph_co_1f",
+    "silph_co_3f",
+    "silph_co_5f",
+    "silph_co_7f",
+    "silph_co_9f",
+    "silph_co_11f"
+  ],
+  "changes": "On Silph Co.'s odd floors (1F, 3F, 5F, 7F, 9F, 11F) the stairs cell beside the stairs shows the first cell of the floor's own Let's Go flight at its true step size, cut off at the cell's edges with the cut sides closed, instead of nothing (1F, 5F, 7F, 9F, 11F) or a flat stair frame (3F)",
+  "gains": "the first steps of Silph Co.'s own stairs on its odd floors",
+  "at": "0.20.1"
+}
