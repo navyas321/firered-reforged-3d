@@ -1024,12 +1024,95 @@ fn python_cmd(work: &Path, script: &str) -> std::process::Command {
     cmd
 }
 
-fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
+/// The folder `to` with `suffix` added to its name, beside it (the same drive: a rename, never a copy).
+fn beside(to: &Path, suffix: &str) -> PathBuf {
+    let mut name = to.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+    name.push(suffix);
+    to.with_file_name(name)
+}
+
+/// The size in bytes of every file under `dir`.
+fn tree_bytes(dir: &Path) -> std::io::Result<u64> {
+    let mut sum = 0;
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        sum += if entry.file_type()?.is_dir() { tree_bytes(&entry.path())? } else { entry.metadata()?.len() };
+    }
+    Ok(sum)
+}
+
+/// `from` copied into `to`, file by file; a copy that fails says WHICH file (the one in `to`) and why.
+fn copy_tree(from: &Path, to: &Path, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))? {
+        let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
+        let dest = to.join(entry.file_name());
+        if entry.file_type().map_err(|e| format!("{}: {e}", entry.path().display()))?.is_dir() {
+            copy_tree(&entry.path(), &dest, copy_file)?;
+        } else {
+            copy_file(&entry.path(), &dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// The imported folder `from` replaces the game's folder `to` without ever leaving the game with none: the new files are copied BESIDE the old
+/// ones (`<to>.new`, the same drive), checked against the size of what was made, and only then swapped in (the old folder is renamed to `<to>.old`,
+/// the new one renamed in, the old one deleted last). A copy that fails (the drive is short, a file is locked) deletes the half copy, leaves the
+/// old folder exactly as it was and says what failed. A run that stopped between the renames is cleaned up at the next: an `.old` with no `<to>`
+/// is put back first. `free` is the free space of the game's drive (None: not known, no check).
+fn replace_dir_with(from: &Path, to: &Path, free: Option<u64>, copy_file: &dyn Fn(&Path, &Path) -> std::io::Result<u64>) -> Result<(), String> {
     if !from.is_dir() {
         return Err(format!("expected output missing: {}", from.display()));
     }
-    let _ = std::fs::remove_dir_all(to);
-    system::copy_dir(from, to).map(|_| ()).map_err(|e| cx_err("copying the imported files", &e.to_string()))
+    let (new, old) = (beside(to, ".new"), beside(to, ".old"));
+    let _ = std::fs::remove_dir_all(&new);
+    if old.exists() {
+        if to.exists() {
+            let _ = std::fs::remove_dir_all(&old);
+        } else {
+            std::fs::rename(&old, to).map_err(|e| format!("Something went wrong while putting your earlier files back ({}: {e}).", old.display()))?;
+        }
+    }
+    let need = tree_bytes(from).map_err(|e| format!("Something went wrong while reading the imported files ({}: {e}).", from.display()))?;
+    if free.is_some_and(|free| free < need) {
+        return Err(format!(
+            "There isn't enough free disk space to copy the imported files: they need about {} MB and {} MB are free on the game's drive. Your earlier files are still in place; free up some space and try again.",
+            need.div_ceil(1 << 20),
+            free.unwrap_or(0) / (1 << 20)
+        ));
+    }
+    let copied = copy_tree(from, &new, copy_file).and_then(|()| match tree_bytes(&new) {
+        Ok(got) if got == need => Ok(()),
+        Ok(got) => Err(format!("{}: {got} bytes were copied of {need}", new.display())),
+        Err(e) => Err(format!("{}: {e}", new.display())),
+    });
+    if let Err(e) = copied {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(format!(
+            "Something went wrong while copying the imported files ({e}). Your earlier files are still in place; close any program that uses that file, make sure the disk isn't full, and try again."
+        ));
+    }
+    let had = to.exists();
+    if had {
+        if let Err(e) = std::fs::rename(to, &old) {
+            let _ = std::fs::remove_dir_all(&new);
+            return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; close any program that uses them and try again.", to.display()));
+        }
+    }
+    if let Err(e) = std::fs::rename(&new, to) {
+        if had {
+            let _ = std::fs::rename(&old, to);
+        }
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(format!("Something went wrong while swapping in the imported files ({}: {e}). Your earlier files are still in place; try again.", new.display()));
+    }
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+
+fn replace_dir(from: &Path, to: &Path) -> Result<(), String> {
+    replace_dir_with(from, to, system::free_space(to), &|a, b| std::fs::copy(a, b))
 }
 
 /// `groups`: the FireRed groups to make (notes::to_make); a group's scripts run and its folder is replaced, the
@@ -1599,6 +1682,92 @@ mod tests {
     }
 
     use super::*;
+
+    /// A temporary folder of this test's own, empty.
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fr3d-replace-dir-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn put(path: &Path, text: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    /// Finding setup-replace-dir-deletes-assets-before-copy: a copy that fails half way (the file c.txt here, after the others were copied or not) leaves the game's old folder exactly as it
+    /// was, leaves no half copy beside it, and names the file that failed. Before, the old folder was deleted first and the player was left with none.
+    #[test]
+    fn a_copy_that_fails_half_way_leaves_the_old_assets_in_place_and_names_the_file() {
+        let root = scratch("fails");
+        let (from, to) = (root.join("made"), root.join("game/assets/music"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&from.join("sub/c.txt"), "new c");
+        put(&to.join("keep.txt"), "old keep");
+        let failing = |a: &Path, b: &Path| {
+            if b.file_name().is_some_and(|n| n == "c.txt") {
+                Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "in use by another program"))
+            } else {
+                std::fs::copy(a, b)
+            }
+        };
+        let err = super::replace_dir_with(&from, &to, None, &failing).unwrap_err();
+        assert!(err.contains("c.txt") && err.contains("in use by another program"), "it names the file and why: {err}");
+        assert!(err.contains("earlier files are still in place"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the old folder is as it was");
+        assert!(!to.join("a.txt").exists(), "no new file is mixed into the old folder");
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists(), "no half copy and no .old is left");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A drive too short for the new files says how much is needed and free, before anything is copied or renamed.
+    #[test]
+    fn a_short_drive_says_how_much_is_needed_and_how_much_is_free_and_touches_nothing() {
+        let root = scratch("short");
+        let (from, to) = (root.join("made"), root.join("game/assets/battle"));
+        put(&from.join("big.bin"), &"x".repeat(3 << 20));
+        put(&to.join("keep.txt"), "old keep");
+        let err = super::replace_dir_with(&from, &to, Some(1 << 20), &|a, b| std::fs::copy(a, b)).unwrap_err();
+        assert!(err.contains("need about 3 MB") && err.contains("1 MB are free"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep");
+        assert!(!super::beside(&to, ".new").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The good path: the new files replace the old ones (an old file the new set lacks is gone), and neither `.new` nor `.old` is left.
+    #[test]
+    fn a_good_copy_swaps_the_new_assets_in_and_leaves_nothing_beside_them() {
+        let root = scratch("good");
+        let (from, to) = (root.join("made"), root.join("game/assets/items"));
+        put(&from.join("a.txt"), "new a");
+        put(&from.join("sub/b.txt"), "new b");
+        put(&to.join("gone.txt"), "old");
+        super::replace_dir_with(&from, &to, Some(u64::MAX), &|a, b| std::fs::copy(a, b)).unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("sub/b.txt")).unwrap(), "new b");
+        assert!(!to.join("gone.txt").exists());
+        assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists());
+        // a folder that did not exist yet is made the same way
+        let fresh = root.join("game/assets/music");
+        super::replace_dir_with(&from, &fresh, None, &|a, b| std::fs::copy(a, b)).unwrap();
+        assert_eq!(std::fs::read_to_string(fresh.join("a.txt")).unwrap(), "new a");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A run that stopped between the two renames (the old folder renamed away, the new one not yet in) leaves `<to>.old` and no `<to>`: the next run
+    /// puts the old folder back before it does anything, so a copy that then fails still leaves the player's files.
+    #[test]
+    fn an_earlier_run_that_stopped_between_the_renames_is_put_back_first() {
+        let root = scratch("leftover");
+        let (from, to) = (root.join("made"), root.join("game/assets/letsgo"));
+        put(&from.join("a.txt"), "new a");
+        put(&super::beside(&to, ".old").join("keep.txt"), "old keep");
+        let err = super::replace_dir_with(&from, &to, None, &|_, _| Err(std::io::Error::other("locked"))).unwrap_err();
+        assert!(err.contains("locked"), "{err}");
+        assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the earlier files were put back");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     /// The setup log shows an importer's progress as it prints it (a stage, each scenery area as it begins and as it is made, each Pokemon kind), each with the seconds since
     /// setup began; its other lines are not progress. A real helper prints six lines and ends; the log has the four progress lines in order.
