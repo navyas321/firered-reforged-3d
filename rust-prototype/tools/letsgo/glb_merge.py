@@ -1,7 +1,7 @@
 """One glTF binary from several, each placed at given points (SF-6: every fill of a map in one scene).
 
 merge([(source.glb, [(x, y, z[, scale]), ...]), ...], out.glb): each source's meshes stand at each of its points (scaled
-about its origin by the point's scale); meshes, materials and pictures are written once (pictures shared by their bytes), and
+about its origin by the point's scale: one number, or three for x, y, z); meshes, materials and pictures are written once (pictures shared by their bytes), and
 of each source's nodes only those that hold a mesh, or lead to one, are kept. Texture numbers in a material's Let's Go extras
 (gf2glb.lg_extras: `tex`, `cloud`) are renumbered with the rest.
 
@@ -183,7 +183,10 @@ def _add(out, j, b):
             if 'material' in p:
                 q['material'] = mat(p['material'])
             prims.append(q)
-        out.j['meshes'].append(dict(name=mesh.get('name', ''), primitives=prims))
+        kept = dict(name=mesh.get('name', ''), primitives=prims)
+        if mesh.get('extras'):
+            kept['extras'] = _extras(mesh, {tuple(sorted(used[tuple(sorted(p['attributes'].items()))])) for p in mesh['primitives']})
+        out.j['meshes'].append(kept)
         mesh_map[mi] = len(out.j['meshes']) - 1
     nodes = j.get('nodes', [])
     parent = {c: i for i, nd in enumerate(nodes) for c in nd.get('children', [])}
@@ -197,9 +200,39 @@ def _add(out, j, b):
     return nodes, keep, mesh_map, j['scenes'][j.get('scene', 0)]['nodes']
 
 
+def _extras(mesh, keeps):
+    """A mesh's extras as the merged file keeps them: `lg_mesh` as it is; `lg_crowns` ([[first vertex, count, trunk vertex]], gf2glb.owner_runs) in the
+    numbers the vertices have once only those used are kept (_add), as the unchanged file's every primitive shares one set of them. A crown vertex
+    no triangle uses is dropped; a trunk vertex no triangle uses, or primitives that keep different vertices, stop the merge by name."""
+    extras = dict(mesh['extras'])
+    if 'lg_crowns' in extras:
+        if len(keeps) != 1:
+            raise ValueError('%s: lg_crowns of a mesh whose primitives keep different vertices' % mesh.get('name', ''))
+        new = {old: i for i, old in enumerate(next(iter(keeps)))}
+        owner = {}
+        for first, count, trunk in extras['lg_crowns']:
+            for v in range(first, first + count):
+                if v in new:
+                    if trunk not in new:
+                        raise ValueError('%s: crown vertex %d hangs from trunk vertex %d, which no triangle uses' % (mesh.get('name', ''), v, trunk))
+                    owner[new[v]] = new[trunk]
+        runs = []
+        for v in sorted(owner):
+            if runs and runs[-1][0] + runs[-1][1] == v and runs[-1][2] == owner[v]:
+                runs[-1][1] += 1
+            else:
+                runs.append([v, 1, owner[v]])
+        extras['lg_crowns'] = runs
+    return extras
+
+
 def merge(sources, path):
+    """Writes the merged file and returns, for each source in the order given, the glTF node number of the node each of its points stands in
+    (the `fill` node that holds the point's copy of the source's nodes), so a caller can name one placed copy in the scene."""
     out = Out()
+    nodes_of = []
     for src, points in sources:
+        nodes_of.append([])
         j, b = read(src)
         nodes, keep, mesh_map, roots = _add(out, j, b)
 
@@ -217,8 +250,11 @@ def merge(sources, path):
             k = pt[3] if len(pt) > 3 else 1.0
             kids = [copy(r) for r in roots if r in keep]
             node = dict(name='fill', translation=[x, y, z], children=kids)
-            if k != 1.0:
-                node['scale'] = [k, k, k]
+            scale = list(k) if isinstance(k, (tuple, list)) else [k, k, k]
+            if scale != [1.0, 1.0, 1.0]:
+                node['scale'] = scale
             out.j['nodes'].append(node)
             out.j['scenes'][0]['nodes'].append(len(out.j['nodes']) - 1)
+            nodes_of[-1].append(len(out.j['nodes']) - 1)
     out.save(path)
+    return nodes_of

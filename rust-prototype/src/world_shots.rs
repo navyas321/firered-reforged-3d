@@ -21,6 +21,8 @@
 //! - `surf`: optional, a kind's name (LAPRAS): the party is that one Pokemon and the player rides it on the water at the shot's place, as a
 //!   player who comes into a map standing on surfable water is surfing (overworld.c GetAdjustedInitialTransitionFlags, surf.rs `keep`); the
 //!   place must be surfable water;
+//! - `door`: optional, `{"cell": [x, z], "step": 0 to 3}`: the panel of the door at that cell of the shot's map is held at that drawn step of
+//!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
 //! - `lit`: optional, true or false sets FLASH's light (FLAG_SYS_FLASH_ACTIVE) before the shot: a dark map is lit or dark.
 //!
 //! - `must`: optional, in words what the picture must show (the design's "must show" column). The game ignores it; whoever reads the
@@ -61,6 +63,8 @@ pub(super) struct Shot {
     pub follower: Option<String>,
     /// The kind the player rides on the water in this picture (`SPECIES_` name without the prefix).
     pub surf: Option<String>,
+    /// A door held at one drawn step of its opening (0 shut to 3 open, `door_anim::Door::step`): the cell of the door and the step.
+    pub door: Option<(Cell, u32)>,
 }
 
 /// The camera override a shot asks for: the boom's length, never shortened by scenery.
@@ -89,8 +93,70 @@ pub(super) struct WorldShots {
     /// Every picture is taken and the run's end is asked for.
     done: bool,
     probe: bool,
+    /// The door the placed shot holds at a step of its opening: the map, the door's cell and the step (door_panels::animate draws it).
+    pub held_door: Option<(String, Cell, u32)>,
     /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
     failed: bool,
+    /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
+    /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
+    last_waiting: Vec<String>,
+}
+
+/// Everything a placed shot's picture waits on, as `drive` reads it.
+struct ShotWait<'a> {
+    map: &'a str,
+    /// The scenery verdict's map and whether it says drawn, with what it still waits for (`SceneryLoaded::waiting`).
+    verdict_map: &'a str,
+    scenery_loaded: bool,
+    scenery: &'a [String],
+    /// A shot entered through a warp: its fade has not lifted.
+    fade_pending: bool,
+    cut: bool,
+    people: usize,
+    since: f32,
+    wait: f32,
+    taken: bool,
+    saved: bool,
+}
+
+/// The signals a placed shot's picture still waits for, named; empty once the picture may be asked for (or, after it was asked for, saved).
+/// It is the same reading `drive` takes its picture on: a wait that does not end says here, by name, which signal it stands on.
+fn waiting_for(w: &ShotWait) -> Vec<String> {
+    let mut v = Vec::new();
+    if w.taken {
+        if !w.saved {
+            v.push("the picture was asked for and its file is not saved yet".to_string());
+        }
+        return v;
+    }
+    if w.verdict_map != w.map {
+        v.push(format!("the scenery verdict is for {}, not {}", w.verdict_map, w.map));
+    } else if !w.scenery_loaded {
+        v.push(format!("the scenery of {} is not drawn: {}", w.map, if w.scenery.is_empty() { "it names nothing".to_string() } else { w.scenery.join(", ") }));
+    }
+    if w.fade_pending {
+        v.push("the fade of the way through has not lifted".to_string());
+    }
+    if w.cut {
+        v.push("the camera cut is not taken".to_string());
+    }
+    if w.people > 0 {
+        v.push(format!("{} people's models still loading", w.people));
+    }
+    if w.since < w.wait {
+        v.push(format!("the shot's own wait of {} s", w.wait));
+    }
+    v
+}
+
+/// The log line for a change in what a shot waits for, once per change (never once per frame), and none when it waits for nothing; `last` takes the new set.
+fn waiting_line(shot: &str, last: &mut Vec<String>, now: Vec<String>) -> Option<String> {
+    if now == *last {
+        return None;
+    }
+    let line = (!now.is_empty()).then(|| format!("world shots: {shot}: waiting for {}", now.join("; ")));
+    *last = now;
+    line
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -118,6 +184,14 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 ship: s["ship"].as_bool().unwrap_or(false),
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                door: match s.get("door").filter(|d| !d.is_null()) {
+                    None => None,
+                    Some(d) => {
+                        let at = |i: usize| d["cell"][i].as_i64().ok_or(format!("shot door without a cell: {s}"));
+                        let step = d["step"].as_u64().filter(|n| *n < u64::from(firered_native_prototype::door_anim::STEPS));
+                        Some((Cell(at(0)? as i32, at(1)? as i32), step.ok_or(format!("shot door without a step 0 to 3: {s}"))? as u32))
+                    }
+                },
                 flags: s["flags"].as_array().map(|a| a.iter().filter_map(|v| v.as_u64()).map(|v| v as u16).collect()).unwrap_or_default(),
             })
         })
@@ -285,6 +359,7 @@ pub(super) fn drive(
             s.game.warps = s.game.warps.wrapping_add(1);
         }
         w.fades = fade.count;
+        w.held_door = shot.door.map(|(cell, step)| (map.clone(), cell, step));
         s.free.position = [x, z];
         // No slide from where the last shot stood (main.rs draws between two ticks of a short move): he stands at the shot's place.
         s.free_prev = None;
@@ -321,6 +396,7 @@ pub(super) fn drive(
             None => {}
         }
         w.wait = shot.wait.unwrap_or(0.);
+        w.last_waiting.clear();
         w.placed = true;
         w.taken = false;
         w.since = 0.;
@@ -348,12 +424,30 @@ pub(super) fn drive(
     // or not, so it never stands for them. `flat_check` then takes the picture once the render side has uploaded everything
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
-    let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
+    let fade_pending = shot.through && !(fade.count > w.fades && fade.alpha() == 0. && fade.lifted());
     // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
     // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
-    let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
+    let people_pending = people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s);
     let file = dir.join(format!("{}.png", shot.name));
-    if !w.taken && ready {
+    let waiting = waiting_for(&ShotWait {
+        map: &s.game.map,
+        verdict_map: &loaded.map,
+        scenery_loaded: loaded.loaded,
+        scenery: &loaded.waiting,
+        fade_pending,
+        cut: view.cut,
+        people: people_pending,
+        since: w.since,
+        wait: w.wait,
+        taken: w.taken,
+        saved: super::flat_check::captured(&file),
+    });
+    // The picture is asked for exactly when nothing is waited for: `ready` is built from the same reading that is logged.
+    let ready = !w.taken && waiting.is_empty();
+    if let Some(line) = waiting_line(&shot.name, &mut w.last_waiting, waiting) {
+        eprintln!("{line}");
+    }
+    if ready {
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
@@ -370,6 +464,52 @@ pub(super) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
+        ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
+    #[test]
+    fn a_wait_is_logged_once_per_change() {
+        let mut last = Vec::new();
+        let cut = vec!["the camera cut is not taken".to_string()];
+        let first = waiting_line("g", &mut last, cut.clone());
+        assert_eq!(first.as_deref(), Some("world shots: g: waiting for the camera cut is not taken"));
+        assert_eq!(waiting_line("g", &mut last, cut.clone()), None, "the same wait on the next frame is not said again");
+        assert_eq!(waiting_line("g", &mut last, Vec::new()), None, "nothing waited for says nothing");
+        assert_eq!(last, Vec::<String>::new());
+        assert!(waiting_line("g", &mut last, cut).is_some(), "a wait that comes back is said again");
+    }
+
+    /// A placed shot names every signal its picture waits on, and nothing once it may be asked for (the capture of 12-10 stood on route15
+    /// with no word); after it is asked for, only its file's saving.
+    #[test]
+    fn a_placed_shot_names_each_signal_its_picture_waits_on() {
+        let none: [String; 0] = [];
+        assert!(waiting_for(&wait_on(&none)).is_empty(), "ready: nothing waited for");
+        let mut w = wait_on(&none);
+        w.verdict_map = "route15_gate_1f";
+        assert_eq!(waiting_for(&w), ["the scenery verdict is for route15_gate_1f, not route15"]);
+        let named = ["route15_fills.glb (loading)".to_string(), "2 materials still loading".to_string()];
+        let mut w = wait_on(&named);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: route15_fills.glb (loading), 2 materials still loading"]);
+        let mut w = wait_on(&none);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: it names nothing"]);
+        let mut w = wait_on(&none);
+        (w.fade_pending, w.cut, w.people, w.since, w.wait) = (true, true, 3, 0.5, 2.);
+        assert_eq!(
+            waiting_for(&w),
+            ["the fade of the way through has not lifted", "the camera cut is not taken", "3 people's models still loading", "the shot's own wait of 2 s"]
+        );
+        let mut w = wait_on(&none);
+        (w.taken, w.cut) = (true, true);
+        assert_eq!(waiting_for(&w), ["the picture was asked for and its file is not saved yet"], "once asked for, only the saving");
+        w.saved = true;
+        assert!(waiting_for(&w).is_empty());
+    }
 
     #[test]
     fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
@@ -710,6 +850,17 @@ mod tests {
         let surf = game.surf.expect("he rides on the water");
         assert_eq!((surf.species, surf.slot), (party[0].species, 0));
         assert!(surf.still(party), "the game keeps him on it: the Pokemon in that slot is the one he rides");
+    }
+
+    /// A shot's `door` is the door's cell and a drawn step 0 to 3; a step past the open one, or no cell, is named and ends the run.
+    #[test]
+    fn a_shot_holds_a_door_at_a_step_of_its_opening() {
+        let shot = |door: &str| format!(r#"[{{"name": "d", "map": "pallet", "x": 6, "z": 8, "look": 0, "pitch": 0.5{door}}}]"#);
+        assert_eq!(parse(&shot("")).unwrap()[0].door, None);
+        assert_eq!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 1}"#)).unwrap()[0].door, Some((Cell(6, 7), 1)));
+        assert_eq!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 3}"#)).unwrap()[0].door, Some((Cell(6, 7), 3)));
+        assert!(parse(&shot(r#", "door": {"cell": [6, 7], "step": 4}"#)).unwrap_err().contains("without a step 0 to 3"));
+        assert!(parse(&shot(r#", "door": {"step": 1}"#)).unwrap_err().contains("without a cell"));
     }
 
     #[test]

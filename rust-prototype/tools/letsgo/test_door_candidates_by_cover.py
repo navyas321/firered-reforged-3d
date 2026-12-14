@@ -50,7 +50,7 @@ def two_candidates(pinned):
         return dict(doors=[door], name=name), door
 
     class Models:
-        def aparts(self, rec):
+        def aparts(self, rec, trees=True):
             if 'aparts' not in rec:
                 made_by.append(rec['name'])
                 rec['aparts'] = [box_building(0.0, 8.0, 1.0, 4.5)]

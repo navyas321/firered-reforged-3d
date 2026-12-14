@@ -13,9 +13,12 @@ macro_rules! eprintln {
     }};
 }
 
+pub mod gltf_textures;
+pub mod gpu_watch;
 pub mod hand_back;
 pub mod input_gate;
 pub mod motion_probe;
+pub mod move_kit;
 pub mod name_entry;
 pub mod prompt_keys;
 pub mod story_smoke_boulders;
@@ -67,6 +70,12 @@ impl Simulation {
         self.put(map, cell, None);
     }
     fn put(&mut self, map: &str, cell: Cell, facing: Option<Cell>) {
+        // The door sequence of an arrival goes on when this is the placement of the arrival itself (the same cell of the same map: the
+        // field's move function seeing the way through); any other placement ends it, with him shown.
+        if self.game.door_exit.as_ref().is_some_and(|d| d.map != map || d.cell != cell) {
+            self.game.door_exit = None;
+            self.game.door_hidden = false;
+        }
         self.game.map = map.into();
         self.game.position = cell;
         if let Some(f) = facing {

@@ -1,0 +1,9 @@
+{
+  "id": "look-cerulean-gym-pool-water-black",
+  "areas": [
+    "cerulean_gym"
+  ],
+  "changes": "Misty's pool in the Cerulean Gym was drawn black with white ripple lines, like a hole: it is now the water material's own blue-green with the ripples over it",
+  "gains": "Misty's pool reads as water",
+  "at": "0.20.0"
+}

@@ -74,6 +74,10 @@ fn guarded_prepare_windows(world: &mut World, mut missed: Local<u32>) {
             return;
         };
         let text = panic_text(payload.as_ref());
+        // The uncaptured-error callback can fire inside the acquire: its stop text is the game's stop, not a surface fault to skip or reconfigure.
+        if crate::gpu_watch::error_stop() {
+            panic!("{text}");
+        }
         let fault = surface_guard::fault_of_message(&text);
         match surface_guard::after_fault(fault, reconfigured, *missed) {
             Step::Reconfigure => {

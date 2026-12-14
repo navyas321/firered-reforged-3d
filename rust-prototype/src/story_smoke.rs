@@ -472,6 +472,8 @@ pub(super) struct StorySmoke {
     /// The trash cans read so far (Act::Cans) and where the keys for CUT's teaching (Act::Teach) stand.
     cans: Cans,
     teach: Teach,
+    /// D-1029: the MAX REPEL being used through the bag.
+    repel: RepelUse,
     /// The run has been to a Mart (Act::Buy): the first one passed is the only one shopped at.
     shopped: bool,
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
@@ -515,12 +517,20 @@ struct Cans {
 }
 
 #[derive(Default)]
+pub(super) struct RepelUse {
+    /// The bag is being worked for a REPEL (until its menus are shut again).
+    going: bool,
+}
+
+#[derive(Default)]
 struct Teach {
     wait: u32,
     /// The last line the party card said (a note is said once).
     note: String,
     /// No TM CASE in the KEY ITEMS pocket was said once.
     no_case: bool,
+    /// No party card marked ABLE was said once.
+    no_able: bool,
 }
 
 impl StorySmoke {
@@ -657,7 +667,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
 }
 
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
-fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
+pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
     use firered_native_prototype::item_use;
     list.iter()
         .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
@@ -1222,7 +1232,7 @@ pub(super) fn drive(
                 } else {
                     return;
                 }
-            } else if let Some(open) = &battle.bag {
+            } else if let (Some(open), None) = (&battle.bag, &battle.team) {
                 // D-1014: the BAG is up for a healing item, as a player uses it: to the ITEMS pocket, the dearest potion's row of the page,
                 // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
@@ -1368,6 +1378,12 @@ pub(super) fn drive(
             sm.note(format!("weak: going to the Center at {center} ({}: {:?})", s.game.map, s.game.position));
         }
         talk(sm, &s, &at, center, "Nurse", &mut keys, &p);
+        return;
+    }
+    // D-1029: a made bag holds MAX REPELs: outdoors, with none active, one is used through the START menu and the BAG, as a player does (when its
+    // effect wears off the game says so and the next frame uses another). Never while teaching, and never in a beat that still has a Train act
+    // to play (this act or a later one): a repel lasts 250 steps and a working repel keeps away the wild battles training needs.
+    if repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
     match act {
@@ -1743,7 +1759,7 @@ pub(super) fn drive(
                 sm.beat_t = 0;
                 sm.note(format!("training on {map}: the lead is level {lead}"));
             }
-            if lead >= level {
+            if goal_met(lead, level) {
                 sm.grass = None;
                 next(sm);
                 return;
@@ -1902,9 +1918,97 @@ fn cans(sm: &mut StorySmoke, s: &Simulation, at: &At, keys: &mut ButtonInput<Key
     false
 }
 
-/// CUT taught to the lead from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
-/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first), and A goes on
-/// through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT and every menu is shut.
+/// FireRed's repel counter (VAR_REPEL_STEP_COUNT): above 0 a REPEL is active.
+const VAR_REPEL_STEP_COUNT: u16 = 0x4020;
+
+/// Whether a REPEL is active in the state.
+fn repel_active(session: &persistence::Session) -> bool {
+    session.state.events.var_get(VAR_REPEL_STEP_COUNT).unwrap_or_else(|e| panic!("VAR_REPEL_STEP_COUNT (0x4020) cannot be read: {e}")) != 0
+}
+
+/// Uses a MAX REPEL through the bag when none is active and the bag holds one (D-1029). True while it holds the frame (its keys, the menus it
+/// opened still to be shut); false when there is nothing to do. Each frame it reads the screens as they are and presses the one key that
+/// goes on from there (the keys are released every frame): no count of frames stands in for a screen. A screen the BAG should not be on, an
+/// item the ITEMS pocket does not list, or a USE that leaves no REPEL working stops the run with a named error.
+pub(super) fn repel(
+    state: &mut RepelUse,
+    session: &persistence::Session,
+    menu: &super::start_menu::StartMenu,
+    bag: &super::bag_screen::BagScreen,
+    team: &super::team_screen::Team,
+    keys: &mut ButtonInput<KeyCode>,
+) -> bool {
+    let shut = !menu.open && !bag.open && !team.open;
+    if !state.going {
+        if repel_active(session) || !has_item(session, "ITEM_MAX_REPEL") {
+            return false;
+        }
+        state.going = true;
+    }
+    if repel_active(session) {
+        // Used: B leaves the line, the list, the pocket and the menu in turn.
+        if shut {
+            state.going = false;
+            return false;
+        }
+        keys.press(KeyCode::Escape);
+        return true;
+    }
+    if bag.open {
+        if let super::bag_screen::Mode::Message(line) = &bag.mode {
+            panic!("using MAX REPEL: USE in the BAG said {line:?} and VAR_REPEL_STEP_COUNT is still 0");
+        }
+        // The ITEMS pocket (0); the pockets turn with E.
+        if bag.pocket != 0 {
+            keys.press(KeyCode::KeyE);
+            return true;
+        }
+        let id = *session.data.ids.get("ITEM_MAX_REPEL").unwrap_or_else(|| panic!("using MAX REPEL: the game's data has no ITEM_MAX_REPEL"));
+        let want = super::bag_screen::items(session, 0)
+            .iter()
+            .position(|(item, _)| *item == id)
+            .unwrap_or_else(|| panic!("using MAX REPEL: the state holds one but the ITEMS pocket does not list it"));
+        match &bag.mode {
+            // A on the item opens its choices (USE first), A on USE uses it.
+            super::bag_screen::Mode::Actions(_) => keys.press(KeyCode::Space),
+            super::bag_screen::Mode::List if bag.cursors[0] < want => keys.press(KeyCode::ArrowDown),
+            super::bag_screen::Mode::List if bag.cursors[0] > want => keys.press(KeyCode::ArrowUp),
+            super::bag_screen::Mode::List => keys.press(KeyCode::Space),
+            other => panic!("using MAX REPEL: the BAG is on {other:?}, which the act never opens"),
+        }
+    } else if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::Bag) {
+            keys.press(KeyCode::Space);
+        } else {
+            keys.press(KeyCode::ArrowDown);
+        }
+    } else {
+        keys.press(KeyCode::Enter);
+    }
+    true
+}
+
+/// Whether the Repel act may run at act `at` of a beat: not for the teaching, and not while the beat has a Train act still to play (at `at` or
+/// after), because a repel used by an earlier act lasts 250 steps into the training and keeps away the wild battles it needs.
+fn repel_allowed(acts: &[Act], at: usize) -> bool {
+    !matches!(acts.get(at), Some(Act::Teach)) && !acts.iter().skip(at).any(|a| matches!(a, Act::Train(..)))
+}
+
+/// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
+fn goal_met(lead: u8, level: u8) -> bool {
+    lead >= level
+}
+
+/// The first party card the chooser marks ABLE (None when none is).
+fn able_card(verdicts: &[Option<&str>]) -> Option<usize> {
+    verdicts.iter().position(|v| *v == Some("ABLE"))
+}
+
+/// CUT taught from the HM, as a player does it, by the keys (0.13.0 T-3, T-1): START opens the menu, the cursor goes to the
+/// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first card the chooser marks
+/// ABLE, D-1029), and A goes on through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT
+/// and every menu is shut.
 fn teach(
     sm: &mut StorySmoke,
     session: &persistence::Session,
@@ -1935,8 +2039,25 @@ fn teach(
         return false;
     }
     if team.open {
-        // The chooser and the lines after it: A (the first card is where the cursor starts).
-        keys.press(KeyCode::Space);
+        // The chooser and the lines after it. A card the party screen marks ABLE (D-1029: the lead cannot always learn the move; the chooser's
+        // own word, `pokemon_screen::verdict`): the cursor goes to the first one and A is pressed there. Lines after the pick (no chooser) take A.
+        let rules = session.state.rules();
+        let verdicts: Vec<Option<&'static str>> = session.state.party.iter().map(|p| super::pokemon_screen::verdict(team, &session.data, p, rules)).collect();
+        if verdicts.iter().all(Option::is_none) {
+            keys.press(KeyCode::Space);
+        } else if let Some(able) = able_card(&verdicts) {
+            match team.cursor.cmp(&able) {
+                std::cmp::Ordering::Less => keys.press(KeyCode::ArrowDown),
+                std::cmp::Ordering::Greater => keys.press(KeyCode::ArrowUp),
+                std::cmp::Ordering::Equal => keys.press(KeyCode::Space),
+            }
+        } else {
+            if !sm.teach.no_able {
+                sm.teach.no_able = true;
+                sm.note("teaching CUT: no party card is marked ABLE".to_string());
+            }
+            keys.press(KeyCode::Escape);
+        }
         sm.teach.wait = 14;
     } else if bag.open {
         if shown.shown.pocket == "TM CASE" {
@@ -2222,6 +2343,36 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// D-1029: the training goal is met AT its level and above it (a given MEWTWO at 100 trains no more), not only on equality; below it the smoke trains.
+    #[test]
+    fn the_training_goal_is_met_at_or_above_its_level() {
+        use super::goal_met;
+        assert!(goal_met(21, 21) && goal_met(100, 21) && !goal_met(20, 21));
+    }
+
+    /// D-1029: the move is taught to the first card the party screen marks ABLE, never to the lead because it is first: the verdicts are the real
+    /// `pokemon_screen::verdict` of a TM chooser over a real party on the game's data (a PIKACHU cannot learn CUT, a SQUIRTLE cannot (the game's own table), a BULBASAUR can,
+    /// a BULBASAUR that knows it is LEARNED); no ABLE card is None (the smoke then notes it once and closes the chooser, it does not press A on a card that cannot learn).
+    #[test]
+    fn the_teaching_goes_to_the_first_card_marked_able() {
+        use super::able_card;
+        use firered_native_prototype::core::{self, Pokemon};
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut mon = |name: &str| Pokemon::create(&d, &mut rng, d.ids[name], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let (pikachu, bulbasaur, squirtle) = (mon("SPECIES_PIKACHU"), mon("SPECIES_BULBASAUR"), mon("SPECIES_SQUIRTLE"));
+        let mut knows = bulbasaur.clone();
+        knows.moves = [d.ids["MOVE_CUT"], 0, 0, 0];
+        let mut team = crate::team_screen::Team::default();
+        team.open_for_item(d.ids["ITEM_HM01"]);
+        let rules = core::Rules::firered();
+        let verdicts = |party: &[Pokemon]| -> Vec<Option<&'static str>> { party.iter().map(|p| crate::pokemon_screen::verdict(&team, &d, p, rules)).collect() };
+        let party = [pikachu.clone(), knows.clone(), squirtle.clone(), bulbasaur.clone()];
+        assert_eq!(verdicts(&party), [Some("NOT ABLE"), Some("LEARNED"), Some("NOT ABLE"), Some("ABLE")]);
+        assert_eq!(able_card(&verdicts(&party)), Some(3));
+        assert_eq!(able_card(&verdicts(&[pikachu, knows])), None);
+    }
+
     /// stills7-brock-badge-dark: a beat met while the field fades in from a battle (Brock's BOULDERBADGE, set by the gym's script as the
     /// battle returns) is pictured only once the screen is lit. The battle's own return (Beat::Return) is played: black over the field while
     /// it fades out, the LeaveBattle cue, then the field fading in: the screen is not lit until its black is gone.
@@ -2367,6 +2518,25 @@ mod tests {
         assert!(!note.contains("Crissy"), "{note}");
         let (level, _) = goal_level(Goal::Leader("TRAINER_LEADER_MISTY"), &world, &field, &session, &at).unwrap();
         assert_eq!(level, 21);
+    }
+
+    /// A repel used by an earlier act of a beat lasts into its Train act (it keeps the wild battles away for 250 steps): over every beat of the
+    /// story's own chain, the Repel act is allowed at an act exactly when the act is not a Teach and no Train act is at it or after it.
+    #[test]
+    fn the_repel_act_never_runs_in_a_beat_with_a_train_act_still_to_play() {
+        let mut trains = 0;
+        for beat in chain() {
+            let last_train = beat.acts.iter().rposition(|a| matches!(a, Act::Train(..)));
+            for (i, act) in beat.acts.iter().enumerate() {
+                let want = !matches!(act, Act::Teach) && last_train.is_none_or(|t| i > t);
+                assert_eq!(repel_allowed(beat.acts, i), want, "{} act {i} ({act:?})", beat.name);
+            }
+            if let Some(t) = last_train {
+                trains += 1;
+                assert!((0..=t).all(|i| !repel_allowed(beat.acts, i)), "{}: no act up to and including its last Train act", beat.name);
+            }
+        }
+        assert!(trains > 0, "the story's chain has beats that train");
     }
 
     /// The system itself: a due still is not taken while the box prints the line on it, and is taken, once, the frame the printer has printed

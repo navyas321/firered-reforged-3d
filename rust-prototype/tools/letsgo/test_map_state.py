@@ -78,6 +78,7 @@ KNOWN = {
     ('world_fit.py', '_mean_cache'): 'cache of a model file read by its path',
     ('scenery_kinds.py', '_cache'): 'cache of a table file read',
     ('scenery_kinds.py', '_table'): 'a table file read once',
+    ('gf2glb.py', '_OWNERS'): 'cache of tree_crowns.owners of a mesh object, kept with the mesh itself so its id cannot be reused: a pure function of the mesh',
 }
 MODULES = ['import_letsgo_field.py', 'area_rules.py', 'world_fit.py', 'stand_in.py', 'gf2glb.py', 'terrain.py', 'lane_fit.py', 'wall_faces.py',
            'glb_merge.py', 'scenery_kinds.py', 'register_areas.py', 'mips.py', 'gfbmdl.py', 'gfpak.py', 'bntx.py', 'ledge_rule.py']

@@ -46,8 +46,13 @@ DONORS_BY_MAP = {
 }
 
 # SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never
-# searched: a map its sea covers nowhere stops the import). map id: (area, sea file), with the reason.
+# searched: a map its sea covers nowhere stops the import). A map of the table (one with a model of its own) that is named here has no
+# sea in its own model and lies on the row's sea the same way (`import_letsgo_field.laid_sea`). map id: (area, sea file), with the reason.
 SEAS = {
+    # Route 19 is the sea south of Fuchsia: Let's Go's road019_00 draws no sea (its materials are flowers, trees and stems) and the
+    # sea of that route is area02's sea_00, the sheet Route 20 is drawn on. At Route 19's own root that sheet leaves 4 of the map's 1188
+    # water cells uncovered, so the map is laid on it where the sea covers every water cell (the search, no root is typed).
+    'route19': ('area02', 'sea_00'),
     # area02's sea_00 (the islands' donor area) covers Kindle Road (24 x 140 cells, 1393 of them water) nowhere; the only seas that
     # cover it are area05's and area08's sea_00; area05 picked. Its donor stays area02's town009_00: area05's models have no sand
     # picture, and Kindle Road has 343 sand cells.

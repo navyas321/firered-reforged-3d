@@ -1,6 +1,9 @@
 """Import every Let's Go asset the 3D remake uses, from your own Let's Go RomFS, in the right order.
 
-usage: python tools/letsgo/import_all.py <Let's Go RomFS root> [--only stage.py,stage.py]
+usage: python tools/letsgo/import_all.py <Let's Go RomFS root> [--only stage.py,stage.py] [--preflight]
+
+--preflight: only what the run would check in its first seconds (the RomFS folders, the stage names, each stage's script, the python modules), then
+'preflight ok: <what was checked>' and exit 0, or 'FAIL: <the first miss>' and exit 3. Nothing is imported, locked or written.
 
 The RomFS root is the folder that contains bin/archive/ (field, pokemon, chara, background),
 extracted from your own copy of Pokemon: Let's Go, Pikachu! or Eevee! (with its update applied).
@@ -13,7 +16,7 @@ Then copy those folders into the assets/ folder next to the game exe (see README
 Order matters: the field importer unpacks the textures the kit importer reuses, the people importer
 lists the kit's pieces, and the manifest assets/models/slice-models.json is seeded first. Needs Python 3.10+ with numpy, lz4, texture2ddecoder and Pillow.
 """
-import json, os, subprocess, sys, threading, time
+import importlib.util, json, os, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -131,6 +134,31 @@ def chosen(only):
     return [(s, out) for s, out in STAGES if s in names]
 
 
+MODULES = ('numpy', 'lz4', 'texture2ddecoder', 'PIL')
+
+
+def preflight(romfs, only=None):
+    """The misses a run would meet in its first seconds, as a list of words (empty = go): the RomFS folders main() reads, the stages --only names, a script
+    for each stage, the python modules the stages import. Reads only (the line's hand-in check, design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1)."""
+    misses = []
+    archive = os.path.join(romfs, 'bin', 'archive')
+    missing = [d for d in ('field', 'pokemon', 'chara', 'background') if not os.path.isdir(os.path.join(archive, d))]
+    if missing:
+        misses.append(f"{romfs} does not look like a Let's Go RomFS root (missing bin/archive/{missing})")
+    try:
+        stages = chosen(only)
+    except SystemExit as e:
+        misses.append(str(e))
+        stages = []
+    absent = [s for s, _ in stages if not os.path.isfile(os.path.join(HERE, s))]
+    if absent:
+        misses.append(f'no script for the stage(s) {absent} in {HERE}')
+    lacking = [m for m in MODULES if importlib.util.find_spec(m) is None]
+    if lacking:
+        misses.append(f'python lacks the module(s) {lacking}: the stages import them')
+    return misses
+
+
 def main(romfs, only=None):
     """only: run these stages alone, over the assets folders as they are (Setup does this when only some of the
     groups are out of date: it puts the game's own folders here first, so a stage finds what the others made)."""
@@ -212,7 +240,19 @@ if __name__ == '__main__':
             raise SystemExit(__doc__)
         only = args[i + 1]
         del args[i:i + 2]
+    check_only = '--preflight' in args
+    if check_only:
+        args.remove('--preflight')
     if len(args) != 1:
         raise SystemExit(__doc__)
+    if check_only:
+        misses = preflight(args[0], only)
+        if misses:
+            print('FAIL: ' + misses[0])
+            for m in misses[1:]:
+                print('  also: ' + m)
+            sys.exit(3)
+        print(f"preflight ok: the RomFS folders of {args[0]} (field, pokemon, chara, background), the stage names, each stage's script, python's {', '.join(MODULES)}")
+        sys.exit(0)
     with heavy_lock():
         main(args[0], only)
