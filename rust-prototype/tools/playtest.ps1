@@ -47,7 +47,9 @@
 #                                nothing the exe's own recipes add (the table at the exe's commit, by the game's rule, imports.rs still_missing_of);
 #                                the world.json the runner reads (FR3D_GAME_DATA's, else the worktree's) is there. A miss prints the cause and what to
 #                                do and exits 3 before anything is written (table.json, the queue, the log): a fault outside the game is never a result
-#                                and never a bug record. A check of the test set and a round with no -Exe play no build of their own; a waiting
+#                                and never a bug record. With -Preflight a miss prints 'FAIL: <the first miss>' (then 'also:' lines) and exits 3; an ok prints
+#                                'preflight ok: <what was checked>' and exits 0; the shader of the exe's commit is checked too, and -Leg K03 checks the route has the
+#                                leg and its start state is on disk. A check of the test set and a round with no -Exe play no build of their own; a waiting
 #                                proof's own build is checked when the round picks it, and a miss refuses that proof only.
 #   -Dedup                       folds the open queue once: records of one cause become one record (the oldest) with a seen list
 #                                of every map and a count; the others move to queue\folded\ (nothing is removed). A fault filed
@@ -122,6 +124,7 @@ function Get-AssetsDir {
 if ($Only) { $Only = @($Only | ForEach-Object { "$_" -split '[,;\s]+' } | Where-Object { $_ }) }
 . (Join-Path $Tools 'pc-lock.ps1')
 . (Join-Path $Tools 'exe-stamp.ps1')
+. (Join-Path $Tools 'run-shaders.ps1')
 . (Join-Path $Tools 'tour-plan.ps1')
 $TourMapsGiven = $PSBoundParameters.ContainsKey('TourMaps')   # -TourMaps given with no name in it is an error, never the whole tour
 
@@ -1000,11 +1003,30 @@ function Get-BuildMisses([string]$ExePath, [string]$WtPath, [string]$AssetsDir, 
             if ($lack.Count) { $misses += "${Who}: the assets lack what the exe's recipes add ($($lack -join '; ')): run Setup again on a full install copy, or give -Assets a newer copy" }
         }
     }
+    # -Preflight only (a played run gets this from run-smoke.ps1, which stops by the same rule before its game starts): the shader the game
+    # reads beside the exe is the one of the exe's commit (D-1025, tools/run-shaders.ps1).
+    if ($Preflight -and $stamp) {
+        try { $shaderFile = Resolve-RunShader $ExePath $stamp (Split-Path $PSScriptRoot -Parent); if (-not (Test-Path -LiteralPath $shaderFile)) { $misses += "${Who}: the shader file $shaderFile is not there" } }
+        catch { $misses += "${Who}: $($_.Exception.Message)" }
+    }
     # The map data every mode reads (Get-WorldFile: the tour's and the census's lists, the cause keys) and the game reads.
     $world = Get-WorldFile $WtPath
     $w = Read-Json $world
     if (-not $w -or -not $w.PSObject.Properties['maps']) { $misses += "${Who}: the game data is missing or unreadable at ${world}: make it first (tools\make_data.ps1, then set FR3D_GAME_DATA)" }
     return $misses
+}
+# -Preflight -Leg K03: the route file has the leg, and a leg that starts from another leg has its start state on disk (the table's start_state;
+# a seed registered with -Seed is one). Reads only: the table is read, never saved.
+function Get-LegMisses {
+    if (-not $Leg) { return @() }
+    $route = Get-Route
+    $rr = $route | Where-Object { $_.id -eq $Leg } | Select-Object -First 1
+    if (-not $rr) { return @("the route file ($(Get-RoutePath)) has no leg $Leg") }
+    $start = "$($rr.start)"
+    if (-not $start -or $start -eq 'NEW GAME') { return @() }
+    $row = Get-Row (Read-Table) $Leg
+    if ($row -and $row.start_state -and (Test-Path -LiteralPath "$($row.start_state)")) { return @() }
+    return @("leg $Leg starts from $start and has no start state on disk: play $start first, or register a seed (playtest.ps1 -Seed -Leg $Leg -State <file>)")
 }
 # The builds this command plays a game on, each read before anything is written: (exe, worktree, assets, who). A command that plays no game
 # (a check of the test set, a round with no -Exe that plays only waiting proofs) has none here; a waiting proof's own build is checked
@@ -2909,12 +2931,22 @@ if ($cmds.Count -ne 1) {
 if ($Preflight -or $Check -or $Prove -or $Skip -or $Seeds -or $Tour -or $Census -or $Round) {
     $miss = @()
     try { foreach ($b in @(Get-PreflightBuilds)) { $miss += @(Get-BuildMissesOnce $b) } } catch { $miss += "the preflight could not read what it checks: $($_.Exception.Message)" }
+    if ($Preflight) { try { $miss += @(Get-LegMisses) } catch { $miss += "the preflight could not read the leg: $($_.Exception.Message)" } }
+    if ($miss.Count -and $Preflight) {
+        # The line's hand-in check (design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1) shows the last five lines: the first miss, then the others.
+        Write-Host "FAIL: $($miss[0])"
+        $miss | Select-Object -Skip 1 | ForEach-Object { Write-Host "  also: $_" }
+        exit 3
+    }
     if ($miss.Count) {
         Write-Host "preflight: $($miss.Count) fault(s) outside the game; no round was played and nothing was written:"
         $miss | ForEach-Object { Write-Host "  - $_" }
         exit 3
     }
-    if ($Preflight) { Write-Host 'preflight: ok'; exit 0 }
+    if ($Preflight) {
+        Write-Host ('preflight ok: the exe, its stamp and --make-state, the assets against the exe''s recipes, the shader of the exe''s commit, the map data (world.json)' + $(if ($Leg) { ", leg $Leg in the route with its start state" } else { '' }))
+        exit 0
+    }
 }
 foreach ($d in @($PT, $QueueDir, $StatesDir, $RunsDir)) { if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }
 foreach ($f in $Folders) { $d = Join-Path $QueueDir $f; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } }

@@ -8,6 +8,8 @@
 # them again. A test that compiled and failed is always printed whole (its panic is its own, whatever cargo's last error line says).
 # -List and -Cargo are for tools/test-run-slow-tests.ps1 (a list of its own and a stand-in cargo); CI passes neither.
 param([string]$List = '', [string]$Cargo = 'cargo')
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Continue'
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $List) { $List = Join-Path $root 'slow-tests.txt' }
