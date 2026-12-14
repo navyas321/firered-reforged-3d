@@ -1208,8 +1208,7 @@ def reset_process_state(models, made, mid, out, stopped=False):
     _AREA_GROUND.clear()
     _THING_TRIS.clear()
     gf2glb._FITTED.clear()
-    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
-        cache.clear()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped)
+    gf2glb.clear_caches()      # S-9's caches keep every picture, model and decoded mesh a run ever read (keyed by id(): never safe once a model is dropped), and _OWNERS every mesh with its crown owners
     if stopped:
         made.pop(mid, None)      # FR3D_FIELD_COLLECT=1: the map stopped before it wrote its height file; nothing of it is kept for the maps after it
     else:
@@ -4107,9 +4106,12 @@ def main(romfs, out, work, only=None, log=print):
             stopped.append(mid)      # FR3D_FIELD_COLLECT=1: said as "STOP <map>: ..."; the next map goes on
             continue
         manifest[mid] = entry
-        log(f'{mid}: {time.time() - t0:.1f} s')
+        seconds = time.time() - t0
+        log(f'{mid}: {seconds:.1f} s')
         json.dump(manifest, open(path, 'w'), indent=1)
-        print(f'field memory: {mid} {par.peak_memory()} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
+        peak = par.peak_memory()
+        print(f'field memory: {mid} {peak} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
+        print(field_parts.time_line(mid, seconds, peak, len(entry.get('models', []))), flush=True)      # one line per map at its end; the parent's table of the slowest reads it
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
     for mid in sevii_maps(maps):
         if want is None or mid in want:
