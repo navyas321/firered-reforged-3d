@@ -128,8 +128,8 @@ fn fly_lands_on_the_heal_location_of_a_visited_town_and_refuses_an_unvisited_one
     let world = app.world().resource::<Simulation>().world.clone();
     assert!(town_map::allows_fly(&world, "route12"), "a route allows FLY");
     let flag = |id: u16| app.world().resource::<Session>().state.events.flag_get(id);
-    assert_eq!(town_map::fly_destination(&world, "MAPSEC_VIRIDIAN_CITY", flag), Err(Refusal::NotVisited), "VIRIDIAN CITY is not visited");
-    let dest = town_map::fly_destination(&world, "MAPSEC_PALLET_TOWN", flag).expect("PALLET TOWN is visited");
+    assert_eq!(town_map::fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_VIRIDIAN_CITY", flag), Err(Refusal::NotVisited), "VIRIDIAN CITY is not visited");
+    let dest = town_map::fly_destination(&world, "MAPSEC_PALLET_TOWN", "MAPSEC_PALLET_TOWN", flag).expect("PALLET TOWN is visited");
     assert_eq!((dest.map.as_str(), dest.cell), ("pallet", Cell(6, 8)));
     // What the town map screen does on A: the Pokemon's scene, then the escape effect to the destination.
     {

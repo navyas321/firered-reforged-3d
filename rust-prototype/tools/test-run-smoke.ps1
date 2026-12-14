@@ -39,6 +39,13 @@ switch ($Do) {
     'alloc' { [Console]::Error.WriteLine('memory allocation of 1048576 bytes failed'); exit -1073740791 }
     # Exit code 3 for another reason is not a lost device: no second try.
     'three' { exit 3 }
+    # A game that starts slowly (a loaded PC): four seconds before its first life sign (the file it writes while it lives), one second of play, then its result.
+    'slow-start' {
+        Start-Sleep -Seconds 4  # fg-wait-ok: the stand-in's own slow start
+        Set-Content -Encoding ascii (Join-Path (Split-Path $Result) 'story-progress.json') '{"beat":"x"}'
+        Start-Sleep -Seconds 1  # fg-wait-ok: the stand-in's own play
+        Save $Result $Commit ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); exit 0
+    }
 }
 exit 2
 '@ | Set-Content -Encoding ascii $stub
@@ -172,6 +179,24 @@ Remove-Item $mine -Force
         Write-Output ('{0,-12} {1}' -f $case.Name, $(if ($refused -and !(Test-Path $mark)) { 'refused, nothing started' } else { 'NOT refused' }))
         if (!$refused -or (Test-Path $mark)) { $wrong += "unsafe arguments ($($case.Name)) were not refused before the program started" }
     }
+    # The clock from the game's first life sign (-ClockFromFile): a game that starts slowly (four seconds before it writes its life sign, one second of
+    # play) passes a three-second clock counted from its first life sign, and is stopped by the same clock counted from its start.
+    foreach ($withSign in $true, $false) {
+        $progress = Join-Path $dir 'story-progress.json'
+        if (Test-Path $progress) { Remove-Item $progress }
+        ('{"passed":true,"commit":"' + $commit + '","started":1}') | Set-Content -Encoding ascii $result
+        (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+        $slowArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'slow-start', '-Commit', $commit)
+        $more = @{}
+        if ($withSign) { $more.ClockFromFile = 'story-progress.json' }
+        $slowOk = $true
+        $slowWhy = ''
+        try { $null = & $runner -Mode team-smoke -Exe $shell -Arguments $slowArgs -RunDir $dir -InPlace -StampFrom (New-StampFile $commit) -TimeoutSeconds 3 @more } catch { $slowOk = $false; $slowWhy = $_.Exception.Message }
+        $name = if ($withSign) { 'slow start, clock from its life sign' } else { 'slow start, clock from its start' }
+        Write-Output ('{0,-40} {1}' -f $name, $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" }))
+        if ($slowOk -ne $withSign) { $wrong += "${name}: the runner $(if ($slowOk) { 'passed' } else { "failed ($slowWhy)" })" }
+        if (-not $withSign -and $slowWhy -notmatch 'no end after 3 s') { $wrong += "${name}: the three-second clock from the start should have stopped it ($slowWhy)" }
+    }
     # Auto HDR off for a run's own copy only: the stored preference gets AutoHDREnable=2096, an entry Windows
     # made keeps its other fields, and the stand-in program the cases above ran in place was never touched.
     $prefs = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
@@ -200,6 +225,75 @@ Remove-Item $mine -Force
         Remove-ItemProperty -Path $prefs -Name $fake -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path $prefs -Name $bare -ErrorAction SilentlyContinue
     }
+    # Row failed-run-files-kept-across-builds: a run of a second build removes the first build's run folder, but what the first build's
+    # FAILED run kept stays where it was copied (runs-failed beside runs), named by build and stamp, and the runner's error says where.
+    . (Join-Path $PSScriptRoot 'run-keep.ps1')
+    $runsT = Join-Path $top 'runs-keep'
+    $keepT = Join-Path $top 'runs-failed-keep'
+    $buildA = 'aaaaaaaaaaaa'
+    $buildB = 'bbbbbbbbbbbb'
+    $aDir = Join-Path $runsT $buildA
+    New-Item -ItemType Directory -Force $aDir | Out-Null
+    Set-Content -Encoding ascii (Join-Path $aDir 'smoke-errors.log') 'the graphics device was lost: first build'
+    Set-Content -Encoding ascii (Join-Path $aDir 'crash-log.txt') 'crash entry of the first build'
+    $keptA = Save-FailedRun @((Join-Path $aDir 'smoke-errors.log'), (Join-Path $aDir 'crash-log.txt'), (Join-Path $aDir 'no-such-file.log'), $null) $keepT $buildA '20261210-100559' '' -WarningVariable warnMissing -WarningAction SilentlyContinue
+    $bDir = Join-Path $runsT $buildB
+    New-Item -ItemType Directory -Force $bDir | Out-Null
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = (Split-Path $keptA -Leaf) -ceq "$buildA-20261210-100559" -and -not (Test-Path $aDir) -and (Test-Path $bDir) -and
+        (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n" -and
+        (Get-Content -Raw (Join-Path $keptA 'crash-log.txt')) -ceq "crash entry of the first build`r`n" -and
+        -not (Test-Path (Join-Path $keptA 'no-such-file.log')) -and
+        "$warnMissing" -ceq "failed run: $(Join-Path $aDir 'no-such-file.log') does not exist, so it is not kept in $keptA"
+    # A folder with a file in use stays (rmdir says so in words and exits 0): it is named in a warning with those words, and the run goes on.
+    $cDir = Join-Path $runsT 'cccccccccccc'
+    New-Item -ItemType Directory -Force $cDir | Out-Null
+    $held = [System.IO.File]::Open((Join-Path $cDir 'held.log'), 'Create', 'ReadWrite', 'None')
+    try { Remove-EarlierBuilds $runsT $buildB -WarningVariable warnC -WarningAction SilentlyContinue } finally { $held.Dispose() }
+    $keepOk = $keepOk -and (Test-Path $cDir) -and (Test-Path $bDir) -and ("$warnC" -like "*the run folder of an earlier build stays ($cDir)*being used by another process*")
+    Remove-EarlierBuilds $runsT $buildB
+    $keepOk = $keepOk -and -not (Test-Path $cDir)
+    # A second failure (another build, and a named run) lands beside the first, never over it.
+    $keptB = Save-FailedRun @() $keepT $buildB '20261210-110000' 'shots'
+    $keepOk = $keepOk -and (Test-Path (Join-Path $keptA 'smoke-errors.log')) -and (Split-Path $keptB -Leaf) -ceq "$buildB-20261210-110000-shots"
+    # The same build, stamp and name twice never overwrites: the second copy is an error, and the first one's files are as they were.
+    $again = ''
+    try { [void](Save-FailedRun @() $keepT $buildA '20261210-100559' '') } catch { $again = "$($_.Exception.Message)" }
+    $keepOk = $keepOk -and $again -ceq "An item with the specified name $keptA already exists." -and (Get-Content -Raw (Join-Path $keptA 'smoke-errors.log')) -ceq "the graphics device was lost: first build`r`n"
+    # run-smoke.ps1 itself: a failed run (the stand-in exits 101) copies its files to -FailedRoot, the error says where, and the copies are
+    # the run's own files byte for byte (the real failure branch, with the stand-in program).
+    $keepRun = Join-Path $top 'run-keep-real'
+    $keepRoot = Join-Path $top 'runs-failed-real'
+    New-Item -ItemType Directory -Force $keepRun | Out-Null
+    $stampK = $commit
+    ('{"passed":true,"commit":"' + $stampK + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $said = ''
+    try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $keepRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $said = "$($_.Exception.Message)" }
+    $keptReal = @(Get-ChildItem -LiteralPath $keepRoot -Directory)
+    $wired = $keptReal.Count -eq 1 -and $said.EndsWith("; and in $($keptReal[0].FullName))") -and $said -cmatch 'failed: ' -and $keptReal[0].Name.StartsWith('run-keep-real-')
+    if ($wired) {
+        $own = @(Get-ChildItem -LiteralPath $keepRun -File | Where-Object { $_.Name -notmatch '\.failed-' } | Where-Object { $_.Name -like 'team-smoke*' })
+        $copies = @(Get-ChildItem -LiteralPath $keptReal[0].FullName -File)
+        $wired = $copies.Count -ge 1 -and (($copies.Name | Sort-Object) -join '|') -ceq (($own.Name | Sort-Object) -join '|')
+        foreach ($c in $copies) { $wired = $wired -and ((Get-FileHash $c.FullName).Hash -ceq (Get-FileHash (Join-Path $keepRun $c.Name)).Hash) }
+    }
+    # A failed-runs folder that cannot be made (its parent is a file): the run's own failure text is still the error, and it ends with the
+    # folder named and PowerShell's own reason for it (the reason is taken from making that folder here, not typed).
+    $blocker = Join-Path $top 'runs-failed-blocker.txt'
+    Set-Content -Encoding ascii $blocker 'a file where a folder is needed'
+    $badRoot = Join-Path $blocker 'runs-failed'
+    $reason = ''
+    try { [void](Save-FailedRun @() $badRoot 'x' 'y' '') } catch { $reason = "$($_.Exception.Message)" }
+    ('{"passed":true,"commit":"' + $stampK + '","started":1}') | Set-Content -Encoding ascii $result
+    (Get-Item $result).LastWriteTime = (Get-Date).AddHours(-1)
+    $saidBad = ''
+    try { [void](& $runner -Mode team-smoke -Exe $shell -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $stub, '-Result', $result, '-Elsewhere', $elsewhere, '-Do', 'crash', '-Commit', $stampK) -RunDir $keepRun -InPlace -FailedRoot $badRoot -StampFrom (New-StampFile $stampK) -TimeoutSeconds 60) } catch { $saidBad = "$($_.Exception.Message)" }
+    $copyFault = $reason -ne '' -and $saidBad -cmatch 'failed: ' -and $saidBad.EndsWith("; its files could NOT be copied to ${badRoot}: ${reason})")
+    Write-Output ('{0,-12} {1}' -f 'failed keep', $(if ($keepOk -and $wired -and $copyFault) { 'a second build removes the first build''s run folder; its failed files stay in runs-failed' } else { "WRONG: kept=$keepOk wired=$wired copyFault=$copyFault (said: $saidBad)" }))
+    if (-not $keepOk) { $wrong += 'a failed run''s files did not survive the next build''s removal of the earlier build folders' }
+    if (-not $copyFault) { $wrong += "run-smoke.ps1 does not say, after the run's own failure, that its files could not be copied (reason: $reason; said: $saidBad)" }
+    if (-not $wired) { $wrong += "run-smoke.ps1 does not copy a failed run to its failed-runs folder and name it in its error (said: $said)" }
 } finally {
     $env:FR3D_GAME_SLOTS = $slotsWas
     Remove-Item -Recurse -Force $top

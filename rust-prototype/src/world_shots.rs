@@ -91,6 +91,66 @@ pub(super) struct WorldShots {
     probe: bool,
     /// A shot could not be set up as it asks: the run has been ended with a failure and takes no more pictures.
     failed: bool,
+    /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
+    /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
+    last_waiting: Vec<String>,
+}
+
+/// Everything a placed shot's picture waits on, as `drive` reads it.
+struct ShotWait<'a> {
+    map: &'a str,
+    /// The scenery verdict's map and whether it says drawn, with what it still waits for (`SceneryLoaded::waiting`).
+    verdict_map: &'a str,
+    scenery_loaded: bool,
+    scenery: &'a [String],
+    /// A shot entered through a warp: its fade has not lifted.
+    fade_pending: bool,
+    cut: bool,
+    people: usize,
+    since: f32,
+    wait: f32,
+    taken: bool,
+    saved: bool,
+}
+
+/// The signals a placed shot's picture still waits for, named; empty once the picture may be asked for (or, after it was asked for, saved).
+/// It is the same reading `drive` takes its picture on: a wait that does not end says here, by name, which signal it stands on.
+fn waiting_for(w: &ShotWait) -> Vec<String> {
+    let mut v = Vec::new();
+    if w.taken {
+        if !w.saved {
+            v.push("the picture was asked for and its file is not saved yet".to_string());
+        }
+        return v;
+    }
+    if w.verdict_map != w.map {
+        v.push(format!("the scenery verdict is for {}, not {}", w.verdict_map, w.map));
+    } else if !w.scenery_loaded {
+        v.push(format!("the scenery of {} is not drawn: {}", w.map, if w.scenery.is_empty() { "it names nothing".to_string() } else { w.scenery.join(", ") }));
+    }
+    if w.fade_pending {
+        v.push("the fade of the way through has not lifted".to_string());
+    }
+    if w.cut {
+        v.push("the camera cut is not taken".to_string());
+    }
+    if w.people > 0 {
+        v.push(format!("{} people's models still loading", w.people));
+    }
+    if w.since < w.wait {
+        v.push(format!("the shot's own wait of {} s", w.wait));
+    }
+    v
+}
+
+/// The log line for a change in what a shot waits for, once per change (never once per frame), and none when it waits for nothing; `last` takes the new set.
+fn waiting_line(shot: &str, last: &mut Vec<String>, now: Vec<String>) -> Option<String> {
+    if now == *last {
+        return None;
+    }
+    let line = (!now.is_empty()).then(|| format!("world shots: {shot}: waiting for {}", now.join("; ")));
+    *last = now;
+    line
 }
 
 /// The clear colour of a `--sky-probe` picture: no world colour is pure magenta.
@@ -275,13 +335,14 @@ pub(super) fn drive(
         for flag in &shot.flags {
             session.state.events.flag_set(*flag);
         }
+        // Every shot, on a new map or on the one he stands on, goes through the one move function (BL-2935): a step under way is cancelled, the
+        // free-movement body is rebuilt from the tile, the height and the facing are the place's own. (A shot on the same map once only set the two
+        // positions and left the rest of the last shot's state standing.)
         let new_map = s.game.map != map;
-        if new_map {
-            s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
-            if shot.through {
-                s.went_through = true;
-                s.game.warps = s.game.warps.wrapping_add(1);
-            }
+        s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
+        if new_map && shot.through {
+            s.went_through = true;
+            s.game.warps = s.game.warps.wrapping_add(1);
         }
         w.fades = fade.count;
         s.free.position = [x, z];
@@ -320,6 +381,7 @@ pub(super) fn drive(
             None => {}
         }
         w.wait = shot.wait.unwrap_or(0.);
+        w.last_waiting.clear();
         w.placed = true;
         w.taken = false;
         w.since = 0.;
@@ -347,12 +409,30 @@ pub(super) fn drive(
     // or not, so it never stands for them. `flat_check` then takes the picture once the render side has uploaded everything
     // (#730). A shot's own `wait` is content, not a wait for the scene: it picks the moment of a picture of people walking
     // (0.9.0 C-3), counted from when the shot is placed.
-    let drawn = loaded.is(&s.game.map) && (!shot.through || (fade.count > w.fades && fade.alpha() == 0. && fade.lifted()));
+    let fade_pending = shot.through && !(fade.count > w.fades && fade.alpha() == 0. && fade.lifted());
     // The camera stands where the shot sent it (the cut is taken), and every person, the follower and the ridden Pokemon in the picture is
     // loaded: the scenery signal leaves them out (the fade waits for people on a warp), and a shot that is not entered through a warp has no fade.
-    let ready = drawn && !view.cut && people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s) == 0 && w.since >= w.wait;
+    let people_pending = people_loading(people.iter().map(|(c, t)| (c, t.translation())), &s);
     let file = dir.join(format!("{}.png", shot.name));
-    if !w.taken && ready {
+    let waiting = waiting_for(&ShotWait {
+        map: &s.game.map,
+        verdict_map: &loaded.map,
+        scenery_loaded: loaded.loaded,
+        scenery: &loaded.waiting,
+        fade_pending,
+        cut: view.cut,
+        people: people_pending,
+        since: w.since,
+        wait: w.wait,
+        taken: w.taken,
+        saved: super::flat_check::captured(&file),
+    });
+    // The picture is asked for exactly when nothing is waited for: `ready` is built from the same reading that is logged.
+    let ready = !w.taken && waiting.is_empty();
+    if let Some(line) = waiting_line(&shot.name, &mut w.last_waiting, waiting) {
+        eprintln!("{line}");
+    }
+    if ready {
         if shot.window {
             crate::flat_check::shoot(&mut c, file);
         } else {
@@ -369,6 +449,52 @@ pub(super) fn drive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wait_on<'a>(scenery: &'a [String]) -> ShotWait<'a> {
+        ShotWait { map: "route15", verdict_map: "route15", scenery_loaded: true, scenery, fade_pending: false, cut: false, people: 0, since: 1., wait: 0., taken: false, saved: false }
+    }
+
+    /// The wait is logged once per change of what it waits for, never per frame, and an empty wait logs nothing but is remembered (so a later wait logs again).
+    #[test]
+    fn a_wait_is_logged_once_per_change() {
+        let mut last = Vec::new();
+        let cut = vec!["the camera cut is not taken".to_string()];
+        let first = waiting_line("g", &mut last, cut.clone());
+        assert_eq!(first.as_deref(), Some("world shots: g: waiting for the camera cut is not taken"));
+        assert_eq!(waiting_line("g", &mut last, cut.clone()), None, "the same wait on the next frame is not said again");
+        assert_eq!(waiting_line("g", &mut last, Vec::new()), None, "nothing waited for says nothing");
+        assert_eq!(last, Vec::<String>::new());
+        assert!(waiting_line("g", &mut last, cut).is_some(), "a wait that comes back is said again");
+    }
+
+    /// A placed shot names every signal its picture waits on, and nothing once it may be asked for (the capture of 12-10 stood on route15
+    /// with no word); after it is asked for, only its file's saving.
+    #[test]
+    fn a_placed_shot_names_each_signal_its_picture_waits_on() {
+        let none: [String; 0] = [];
+        assert!(waiting_for(&wait_on(&none)).is_empty(), "ready: nothing waited for");
+        let mut w = wait_on(&none);
+        w.verdict_map = "route15_gate_1f";
+        assert_eq!(waiting_for(&w), ["the scenery verdict is for route15_gate_1f, not route15"]);
+        let named = ["route15_fills.glb (loading)".to_string(), "2 materials still loading".to_string()];
+        let mut w = wait_on(&named);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: route15_fills.glb (loading), 2 materials still loading"]);
+        let mut w = wait_on(&none);
+        w.scenery_loaded = false;
+        assert_eq!(waiting_for(&w), ["the scenery of route15 is not drawn: it names nothing"]);
+        let mut w = wait_on(&none);
+        (w.fade_pending, w.cut, w.people, w.since, w.wait) = (true, true, 3, 0.5, 2.);
+        assert_eq!(
+            waiting_for(&w),
+            ["the fade of the way through has not lifted", "the camera cut is not taken", "3 people's models still loading", "the shot's own wait of 2 s"]
+        );
+        let mut w = wait_on(&none);
+        (w.taken, w.cut) = (true, true);
+        assert_eq!(waiting_for(&w), ["the picture was asked for and its file is not saved yet"], "once asked for, only the saving");
+        w.saved = true;
+        assert!(waiting_for(&w).is_empty());
+    }
 
     #[test]
     fn a_shot_past_a_maps_edge_stands_on_the_map_beyond() {
@@ -388,7 +514,7 @@ mod tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut names = std::collections::HashSet::new();
         let mut files = 0;
-        for entry in std::fs::read_dir("shots").expect("shots/ holds the looks' shots files") {
+        for entry in std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots")).expect("shots/ holds the looks' shots files") {
             let path = entry.unwrap().path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
@@ -420,8 +546,8 @@ mod tests {
     /// (the best-looking is chosen; the hero photo three), unless it reuses a picture we already have.
     #[test]
     fn the_readme_slots_have_candidates() {
-        let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("tools/readme-slots.json").unwrap()).unwrap();
-        let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string("shots/readme.json").unwrap()).unwrap();
+        let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/readme-slots.json")).unwrap()).unwrap();
+        let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots/readme.json")).unwrap()).unwrap();
         let slots = slots.as_array().unwrap();
         assert_eq!(slots.len(), 9, "the README holds the hero photo and a grid of eight");
         for slot in slots {
@@ -585,6 +711,106 @@ mod tests {
         *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "route1".into(), loaded: true, ..default() };
         second(&mut app);
         assert_eq!(stills(&mut app), taken + 1, "the fade has lifted and the scenery is drawn: asked for");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two shots on ONE map (Center 2F's two views): each is placed as its spec asks, through the same move function a shot on a new map uses.
+    /// The second shot's player cell, free-movement position, facing of the camera, pitch and boom are the second spec's, not the first's, and a
+    /// step left under way by the first is cancelled (it once stayed: the same-map path only set the two positions). The eye each view gives
+    /// (`eye_of` from the place, the angle, the pitch and the boom) differs and is the spec's own.
+    #[test]
+    fn two_shots_on_one_map_are_each_placed_as_their_spec_asks() {
+        use super::super::scenery_loaded::SceneryLoaded;
+        use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let dir = std::env::temp_dir().join(format!("fr3d-shot-same-map-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
+        let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
+            {"name": "b", "map": "pallet", "x": 5, "z": 5, "look": 90, "pitch": 0.3, "boom": 6}]"#).unwrap();
+        let specs = shots.clone();
+        let mut app = App::new();
+        app.insert_resource(Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world,
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: Default::default(),
+            moving: false,
+            dirty: false,
+        })
+        .insert_resource(session)
+        .insert_resource(Preferences::load(Default::default()))
+        .insert_resource(WorldShots { dir: Some(dir.clone()), shots, ..default() })
+        .init_resource::<ViewOverride>()
+        .init_resource::<super::super::follow_field::Follow>()
+        .insert_resource(display::SceneTarget(Handle::default()))
+        .init_resource::<Time<Real>>()
+        .init_resource::<ClearColor>()
+        .init_resource::<super::super::fade::Fade>()
+        .init_resource::<SceneryLoaded>()
+        .add_message::<AppExit>()
+        .add_systems(PreUpdate, drive)
+        .add_systems(Last, super::super::flat_check::release_shots);
+        let second = |app: &mut App| {
+            app.world_mut().resource_mut::<Time<Real>>().update_with_duration(std::time::Duration::from_secs(1));
+            app.update();
+        };
+        // What each view stands on: the player's cell, his free-movement position, the camera's angle, pitch and boom, and the eye they give.
+        let view_of = |app: &App| {
+            let s = app.world().resource::<Simulation>();
+            let p = app.world().resource::<Preferences>();
+            let v = app.world().resource::<ViewOverride>();
+            let at = Vec3::new(s.free.position[0], 0., s.free.position[1]);
+            let boom = v.boom.unwrap_or(10.);
+            let eye = super::super::presentation::eye_of(at, super::super::presentation::boom_direction(p.angle, p.pitch), boom, |_, _| 0.);
+            (s.game.position, s.free.position, p.angle, p.pitch, v.boom, eye)
+        };
+        let asked = |spec: &Shot| {
+            let angle = camera_angle(spec.look);
+            let at = Vec3::new(spec.x, 0., spec.z);
+            let boom = spec.boom.unwrap_or(10.);
+            let eye = super::super::presentation::eye_of(at, super::super::presentation::boom_direction(angle, spec.pitch), boom, |_, _| 0.);
+            (Cell(spec.x.round() as i32, spec.z.round() as i32), [spec.x, spec.z], angle, spec.pitch, spec.boom, eye)
+        };
+        second(&mut app);
+        let first = view_of(&app);
+        assert_eq!(first, asked(&specs[0]), "the first shot is placed as its spec asks");
+        // A step the first shot left under way (a tile still to cross) is the first shot's, not the second's.
+        app.world_mut().resource_mut::<Simulation>().game.motion = Some(firered_native_prototype::Motion { from: Cell(12, 8), to: Cell(12, 9), target_map: "pallet".into(), ticks: 3, duration: 16, jump: false });
+        // The first picture: its scenery drawn, the camera's cut taken, asked for, captured and saved.
+        *app.world_mut().resource_mut::<SceneryLoaded>() = SceneryLoaded { map: "pallet".into(), loaded: true, ..default() };
+        std::mem::take(&mut app.world_mut().resource_mut::<ViewOverride>().cut);
+        second(&mut app);
+        let still = app.world_mut().query_filtered::<Entity, With<Screenshot>>().single(app.world()).unwrap();
+        let (w, h) = (64u32, 64u32);
+        let pixels: Vec<u8> = (0..w * h).flat_map(|i| [((i % w) * 4) as u8, ((i / w) * 4) as u8, 128, 255]).collect();
+        let image = Image::new(
+            bevy::render::render_resource::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            bevy::render::render_resource::TextureDimension::D2,
+            pixels,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            bevy::asset::RenderAssetUsages::default(),
+        );
+        app.world_mut().trigger(ScreenshotCaptured { entity: still, image });
+        second(&mut app);
+        second(&mut app);
+        let next = view_of(&app);
+        assert_eq!(next, asked(&specs[1]), "the second shot, on the same map, is placed as its spec asks");
+        assert_ne!(first.0, next.0, "two different player cells");
+        assert_ne!(first.5, next.5, "two different camera eyes");
+        let s = app.world().resource::<Simulation>();
+        assert_eq!(s.game.map, "pallet");
+        assert!(s.game.motion.is_none(), "the step the first shot left under way is cancelled by the move function");
+        assert!(!s.went_through, "a shot on the same map is not a warp");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -6,7 +6,8 @@
 # The stamp is never worked out from a worktree, typed or compared after the run: the exe says which build it is,
 # and the runner writes that into the result ("build_stamp"): the exe is copied in, the worktree's own data/
 # and shaders/ are linked or copied in, the imported pictures, models and music are linked from -Assets.
-# Folders of this worktree's earlier builds are removed. The result is only ever read from this folder.
+# Folders of this worktree's earlier builds are removed (tools/run-keep.ps1). The result is only ever read from this folder.
+# A FAILED run's logs and result are also copied to runs-failed/<build>-<stamp> beside runs/, which no run removes; the error says where.
 #
 # The smoke's result file and pictures are deleted first. Then each of these fails the run, whatever else
 # the file says: a non-zero exit code, no result file in the run's folder, a file older than the run, a
@@ -30,9 +31,15 @@ param(
     # This run's own folder under the build's folder.
     [string]$Name,
     [int]$TimeoutSeconds = 600,
+    # The game's first life sign: the name of a file the game writes in the run's folder while it lives (the play test's story-progress.json). With it,
+    # the clock of -TimeoutSeconds starts when that file has been written by this run (its time is not before the start), not when the process starts: a
+    # game that starts slowly on a loaded PC is not timed for its start. A game that ends before writing it ends the wait as ever.
+    [string]$ClockFromFile = '',
     # Tests only: run -Exe where it is, with this folder as the run's folder.
     [string]$RunDir,
     [switch]$InPlace,
+    # Where a failed run's files are kept (default runs-failed beside runs; with -InPlace, nowhere unless this is given: tests).
+    [string]$FailedRoot = '',
     # Tests only, with -InPlace (the stand-in program carries no stamp): the file the stamp is read from.
     [string]$StampFrom,
     # Tests only: the pause after a start in milliseconds (the default is four seconds, none with -InPlace).
@@ -51,6 +58,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
+. (Join-Path $PSScriptRoot 'run-keep.ps1')
 
 # A hidden test game must not switch the display to HDR. Windows applies Auto HDR to every new copy of the
 # game at its first picture (it keeps one preference per program path for the signed-in user), and that
@@ -110,7 +118,7 @@ if (!$Arguments) { $Arguments = @("--$Mode") }
 # Keep this list equal to TEST_FLAGS in src/main.rs, plus --check (no window), --make-state (piece 4's state-maker, no window; add it to TEST_FLAGS there) and every --battle... flag.
 $testFlags = @('--capture', '--pad-smoke', '--motion-probe', '--grass-smoke', '--roam-smoke', '--model-sheet',
     '--model-load-probe', '--look-sheet', '--style-sheet', '--bot', '--smoke', '--diagonal-smoke', '--free-smoke',
-    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--stutter-smoke', '--report-smoke', '--make-state', '--check')
+    '--field-smoke', '--scene-smoke', '--team-smoke', '--service-smoke', '--shop-smoke', '--battle-flow-smoke', '--launcher-smoke', '--story-smoke', '--choice-smoke', '--bill-smoke', '--own-smoke', '--pc-smoke', '--exhibit-smoke', '--ride-smoke', '--slot-smoke', '--dense-smoke', '--stutter-smoke', '--report-smoke', '--long-run', '--make-state', '--check')
 # (-InPlace is the runner's own test with a stand-in program, tools/test-run-smoke.ps1: no game is started.)
 # A flag must be a whole argument: `powershell -File run-smoke.ps1 -Arguments a,b` hands over ONE string 'a,b', and the
 # game, not knowing '--battle-flow-smoke,refused', opened as a plain hidden game for a whole run (2026-12-04, #432).
@@ -165,6 +173,7 @@ if ($InPlace) {
     if (!$RunDir) { throw '-InPlace needs -RunDir' }
     $dir = $RunDir
     $game = $Exe
+    $buildName = Split-Path $RunDir -Leaf      # a run in place has no build folder of its own: its run folder names it
 } else {
     # runs/<first 12 of the stamp>[-<changes hash>]: one folder per build.
     $buildName = Get-StampFolder $Commit
@@ -182,8 +191,8 @@ if ($InPlace) {
     $lock = [System.Threading.Mutex]::new($false, 'Local\fr3d-run-smoke-exe')
     try {
         $owned = $false
-        try { $owned = $lock.WaitOne(120000) } catch [System.Threading.AbandonedMutexException] { $owned = $true }
-        if (!$owned) { throw "${Mode}: another run held the exe copy for 2 minutes" }
+        # No time limit: a run holds this only to copy the exe and tidy the build folders, and a run that dies releases it (an abandoned mutex is ours).
+        try { $owned = $lock.WaitOne() } catch [System.Threading.AbandonedMutexException] { $owned = $true }
         if ($Quick) {
             $marker = Join-Path $buildDir 'QUICK-GATE-ONLY.txt'
             if (!(Test-Path $marker)) {
@@ -194,10 +203,7 @@ if ($InPlace) {
         if (!$RunDir) {
             # Housekeeping: it never fails a run. rmdir removes a link to data or assets as a link (it does
             # not go into the folder the link points to); a folder still in use stays for the next run.
-            foreach ($old in @(Get-ChildItem $runs -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $buildName })) {
-                try { cmd /c "rmdir /s /q `"$($old.FullName)`" 2>nul" | Out-Null } catch {}
-            }
-            $global:LASTEXITCODE = 0
+            Remove-EarlierBuilds $runs $buildName
         }
         $want = Get-Item $Exe
         $have = Get-Item $copy -ErrorAction SilentlyContinue
@@ -316,6 +322,15 @@ try {
     # an abort Windows never finished). That line, read as the game writes it, ends the wait; the tree is stopped. (A lost graphics device
     # ends a test run by itself, exit code 3: gpu_watch.)
     $noClock = $Mode -eq 'team-smoke' -and -not $PSBoundParameters.ContainsKey('TimeoutSeconds')
+    # -ClockFromFile: the seconds below are counted from the game's first life sign (a file this run has written), not from its start. A game that
+    # ends first leaves this wait, and the wait for its end below finds it ended.
+    if ($ClockFromFile -and -not $noClock) {
+        $lifeFile = Join-Path $dir $ClockFromFile
+        $since = $startTime.ToUniversalTime()
+        while (!$p.WaitForExit(200)) {
+            if ((Test-Path -LiteralPath $lifeFile) -and (Get-Item -LiteralPath $lifeFile).LastWriteTimeUtc -ge $since) { break }
+        }
+    }
     if ($noClock) {
         while (!$p.WaitForExit(15000)) {
             $dead = if (Test-Path "$Log-errors.log") { Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' | Select-Object -First 1 }
@@ -355,16 +370,26 @@ if (!$NoResult) {
 if ($fail) {
     # A rerun writes the logs anew: keep what the failed run printed, and its result, under the time it failed.
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $copyFailed = ''
     foreach ($f in @("$Log.log", "$Log-errors.log", $Result) | Where-Object { $_ -and (Test-Path $_) }) {
         $kept = [IO.Path]::Combine((Split-Path $f -Parent), ([IO.Path]::GetFileNameWithoutExtension($f) + ".failed-$stamp" + [IO.Path]::GetExtension($f)))
-        Copy-Item -Force $f $kept -ErrorAction SilentlyContinue
+        try { Copy-Item -Force $f $kept } catch { $copyFailed += "; the run's file $f could NOT be kept as $kept ($($_.Exception.Message))" }
+    }
+    # The same files (and the game's crash log) where the next build's run does not remove them: named by build and stamp.
+    $keptAlso = ''
+    $keepRoot = if ($FailedRoot) { $FailedRoot } elseif (!$InPlace) { Join-Path $root 'runs-failed' } else { '' }      # -InPlace (tests) keeps nowhere unless told
+    if ($keepRoot) {
+        try {
+            $keepDir = Save-FailedRun @("$Log.log", "$Log-errors.log", $Result, (Join-Path $dir 'crash-log.txt')) $keepRoot $buildName $stamp $Name
+            $keptAlso = "; and in $keepDir"
+        } catch { $keptAlso = "; its files could NOT be copied to ${keepRoot}: $($_.Exception.Message)" }   # the run's own failure is still the error thrown below
     }
     # OUT OF MEMORY (LG-19, #73's rule) only when the kept errors log holds the allocation line, or free commit when the
     # game ended was under 2 GB. Exit -1073740791 (0xC0000409) alone is any abort of the game (a panic that aborts, a
     # failed assertion): that is a FAILED run, its log kept.
     $memory = ((Test-Path "$Log-errors.log") -and [bool](Select-String -Path "$Log-errors.log" -Pattern 'memory allocation of \d+ bytes failed' -Quiet)) -or $commitAtEnd -lt 2
     $said = if ($memory) { 'OUT OF MEMORY, not a result' } else { 'failed' }
-    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir)"
+    throw "${Mode} ${said}: $($fail -join '; ') [free commit at its end: $commitAtEnd GB] (kept: *.failed-$stamp.* in $dir$keptAlso$copyFailed)"
 }
 if ($r) {
     $r | Add-Member -NotePropertyName result_file -NotePropertyValue $Result

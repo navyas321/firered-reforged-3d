@@ -20,8 +20,8 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
-/// The hidden test switch: fire the lost-device path at this many milliseconds after start (a test flag).
-pub const FORCE: &str = "--force-device-loss-at-ms";
+// The hidden test switch (a test flag) is named in the shared types' TEST_FLAGS: it is defined there (crate split step 1).
+pub use crate::FORCE;
 /// A hidden window's losses later than this end as a player's do.
 const EARLY_MS: u128 = 10_000;
 /// The exit code of a game ended by a lost device.
@@ -35,6 +35,9 @@ struct Start {
 static START: OnceLock<Start> = OnceLock::new();
 /// Set once a loss is being handled: other threads' panics stay quiet while this one ends the game.
 static ENDING: AtomicBool = AtomicBool::new(false);
+/// Set by the uncaptured-error callback just before it panics with the stop text: the swap chain guard (`gpu_surface`) must not take that
+/// panic for a surface fault, because it can fire inside the guarded acquire.
+static ERROR_STOP: AtomicBool = AtomicBool::new(false);
 
 /// Marks the game's start, first thing in main: whether it is a test run (main's `test_run`) and whether its
 /// window was started hidden.
@@ -42,7 +45,7 @@ pub fn mark_start(test: bool) {
     let _ = START.set(Start { at: Instant::now(), test, hidden: started_hidden() });
 }
 
-pub(crate) fn since_start() -> u128 {
+pub fn since_start() -> u128 {
     START.get().map_or(0, |s| s.at.elapsed().as_millis())
 }
 
@@ -58,6 +61,11 @@ pub enum OnLoss {
 /// The decision as a pure function: the milliseconds since start, whether it is a test run, whether its window started hidden.
 pub fn decide(ms: u128, test: bool, hidden: bool) -> OnLoss {
     if test || (hidden && ms <= EARLY_MS) { OnLoss::EndTest } else { OnLoss::AsBefore }
+}
+
+/// Whether the uncaptured-error callback has started stopping the game with an error's text.
+pub fn error_stop() -> bool {
+    ERROR_STOP.load(Ordering::SeqCst)
 }
 
 /// Whether another thread is ending the game for a lost device (main's panic hook stays quiet then).
@@ -246,8 +254,7 @@ pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render
     device.set_device_lost_callback(|reason, message| on_loss(&format!("{reason:?}: {message}")));
     device.on_uncaptured_error(Box::new(|error| {
         // wgpu::Error's variant (OutOfMemory, Validation, Internal) is the first word of its Debug form.
-        let debug = format!("{error:?}");
-        let kind = debug.split([' ', '{', '(']).next().unwrap_or("?");
+        let kind = firered_native_prototype::surface_guard::error_kind(&format!("{error:?}")).to_string();
         eprintln!("[gpu] first uncaptured error at {} ms ({kind}): {error}", since_start());
         // In the first seconds the loss callback may be about to end the game: give it a moment.
         if since_start() <= EARLY_MS {
@@ -258,14 +265,12 @@ pub fn watch(device: Option<Res<RenderDevice>>, adapter: Option<Res<bevy::render
                 }
             }
         }
-        // An error nobody asked for no longer ends the game (BL-3086: a first DX12 pass a driver finds fault with): it is written down and the
-        // pass or draw it was about is skipped; only no memory is fatal (`surface_guard::on_uncaptured`).
-        match firered_native_prototype::surface_guard::on_uncaptured(kind) {
-            firered_native_prototype::surface_guard::Reaction::Log => {
-                firered_native_prototype::crash_log::record("graphics error (the game goes on)", &format!("{} ms after the start: {kind}: {error}", since_start()));
-            }
-            firered_native_prototype::surface_guard::Reaction::End => panic!("wgpu error: {error}"),
-        }
+        // An error nobody asked for ends the game at the first one, by name (a validation error is a fault of the game's own pass or shader:
+        // it must not run on, 28,000 times, until memory is gone): the stop text names the kind, the time and wgpu's whole text of the error.
+        let text = firered_native_prototype::surface_guard::uncaptured_stop_text(&error, since_start());
+        firered_native_prototype::crash_log::record("graphics error (the game stops)", &text);
+        ERROR_STOP.store(true, Ordering::SeqCst);
+        panic!("{text}");
     }));
 }
 

@@ -27,6 +27,8 @@ pub(super) struct Shown {
     pub judge: Vec<(String, String)>,
     /// SKILLS' EV chart (JE-3, Modern only): each spoke's label, its EVs and whether it is at its limit; empty under FireRed original.
     pub chart: Vec<(String, u8, bool)>,
+    /// Which the chart draws (JE-3a): "IV" while the JUDGE words are shown, "EV" otherwise; empty with no chart.
+    pub chart_label: &'static str,
     /// POKeRUS' marks (JE-6), one per card: "PKRS" while it has it now, "CURED" after, "" never.
     pub pokerus: Vec<&'static str>,
 }
@@ -150,6 +152,13 @@ impl PokemonScreen {
     /// An HP bar still rising to the HP a Pokemon was given (FireRed's own frames: `show::bar_value`): what the cards show is not final yet.
     pub(super) fn hp_rising(&self) -> bool {
         self.hp_shown.rise.iter().any(Option::is_some)
+    }
+
+    /// The cards have not taken in the party's HP yet: the screen's own step (the next frame's) is what starts a bar's rise, so on the frame
+    /// the HP was given `hp_rising` is still false and a picture taken then shows the old HP beside the new one (C06 team-use-healed: RATTATA's
+    /// bar at 1/14 while the panel said 14/14). Only meaningful once the screen has stepped over this party (the same number of slots).
+    pub(super) fn hp_behind(&self, party: &[(u16, u16)]) -> bool {
+        self.hp_shown.seen.len() == party.len() && self.hp_shown.seen.iter().zip(party).any(|(s, p)| s != p)
     }
 }
 
@@ -426,16 +435,25 @@ fn chart_bar(from: (f32, f32), to: (f32, f32), thick: f32, colour: Color) -> imp
     )
 }
 
-/// The EV chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
+/// The chart's spokes as the Summary shows them (JE-3, JE-3a): label, value and whether at the limit, the IVs while the JUDGE is shown
+/// and the EVs otherwise.
+fn chart_spokes(m: &Pokemon, judge_shown: bool) -> Vec<(String, u8, bool)> {
+    use firered_native_prototype::judge::{Chart, STAT_LABELS, spokes_of};
+    let chart = Chart::of(judge_shown);
+    spokes_of(chart.values(m.ivs, m.evs), chart.limit()).iter().map(|s| (STAT_LABELS[s.stat].to_string(), s.evs, s.at_limit)).collect()
+}
+
+/// The chart of SKILLS (JE-3, STATS ST-6): a six-pointed chart, each spoke its stat's EVs out of 252 inside the ring that is the
 /// limit, a sparkle at the tip of a stat at its limit, and the stats' names round it.
 /// The EV chart's box on the SKILLS page (the smoke checks nothing covers it).
 #[derive(Component)]
 pub(super) struct EvChartBox;
 
-fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
-    use firered_native_prototype::judge::{CHART_LABELS, point, spokes};
+fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, chart_of: firered_native_prototype::judge::Chart, values: [u8; 6]) {
+    use firered_native_prototype::judge::{CHART_LABELS, point, spokes_of};
     let half = t::EV_CHART_BOX / 2.;
-    let spokes = spokes(evs);
+    let limit = chart_of.limit();
+    let spokes = spokes_of(values, limit);
     p.spawn((EvChartBox, Node { width: px(t::EV_CHART_BOX), height: px(t::EV_CHART_BOX), flex_shrink: 0., ..default() })).with_children(|chart| {
         // The ring: the limit, six sides each as long as the radius.
         for k in 0..6 {
@@ -443,7 +461,9 @@ fn ev_chart(p: &mut ChildSpawnerCommands, kit: &Kit, evs: [u8; 6]) {
             chart.spawn(chart_bar(a, b, t::EV_RING_W, t::INK_SOFT));
         }
         // The fill: the whole polygon from the centre through the six tips, as rows (never a spoke that is missing at 0 EVs), the line over it.
-        let tips = firered_native_prototype::judge::fill(evs, t::EV_CHART_RADIUS);
+        let tips = firered_native_prototype::judge::fill_of(values, limit, t::EV_CHART_RADIUS);
+        // JE-3a: the small label saying which the chart draws, in the box's top left corner (the spoke labels stand round the ring).
+        chart.spawn(Node { position_type: PositionType::Absolute, left: px(0.), top: px(0.), ..default() }).with_child(kit.text(t::BODY, chart_of.label(), t::INK_SOFT));
         for tri in &tips {
             for (x, y, w) in firered_native_prototype::judge::strips(tri, t::EV_FILL_ROW) {
                 chart.spawn((
@@ -854,11 +874,8 @@ pub(super) fn draw(
         } else {
             Vec::new()
         },
-        chart: if on_skills && rules.modern_extras() {
-            firered_native_prototype::judge::spokes(m.evs).iter().map(|s| (firered_native_prototype::judge::STAT_LABELS[s.stat].to_string(), s.evs, s.at_limit)).collect()
-        } else {
-            Vec::new()
-        },
+        chart: if on_skills && rules.modern_extras() { chart_spokes(m, team.judge && judge_ready) } else { Vec::new() },
+        chart_label: if on_skills && rules.modern_extras() { firered_native_prototype::judge::Chart::of(team.judge && judge_ready).label() } else { "" },
         pokerus: party.iter().map(|p| pokerus_word(p.pokerus)).collect(),
     };
     let swapping = team.swapping;
@@ -1051,7 +1068,10 @@ pub(super) fn draw(
                                         let (name, said) = ability_parts(line);
                                         parts::ability_card(right, &kit, name, said);
                                     }
-                                    right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| ev_chart(mid, &kit, m.evs));
+                                    right.spawn(Node { flex_grow: 1., justify_content: JustifyContent::Center, align_items: AlignItems::Center, ..default() }).with_children(|mid| {
+                                        let chart_of = firered_native_prototype::judge::Chart::of(!shown.judge.is_empty());
+                                        ev_chart(mid, &kit, chart_of, chart_of.values(m.ivs, m.evs))
+                                    });
                                 });
                             });
                             return;
@@ -1251,7 +1271,8 @@ pub(super) fn draw(
                                             }
                                         });
                                         if !shown.chart.is_empty() {
-                                            ev_chart(row, &kit, m.evs);
+                                            let chart_of = firered_native_prototype::judge::Chart::of(!shown.judge.is_empty());
+                                            ev_chart(row, &kit, chart_of, chart_of.values(m.ivs, m.evs));
                                         }
                                     });
                                 }
@@ -1309,6 +1330,24 @@ pub(crate) mod tests {
     /// rises runs up from the HP it showed over several frames at FireRed's pace (one HP a frame, ending exactly on the new value); HP that
     /// falls, a new Pokemon in the slot and a first sight show at once. Every heal source reaches the card as an HP rise, so one rule serves
     /// a POTION, a REVIVE, an ETHER-less heal from a script, or a Pokemon Center's.
+    /// C06 team-use-healed: on the frame a heal is given, the cards have not stepped yet (`hp_rising` is false, the bar shows the old HP), so
+    /// the screen says it is behind the party until its step has taken the new HP in; a picture taken before that shows 1/14 beside 14/14.
+    #[test]
+    fn the_screen_is_behind_the_party_until_its_step_took_the_new_hp_in() {
+        let mut screen = PokemonScreen::default();
+        assert!(!screen.hp_behind(&[(19, 1)]), "before its first step the screen has no slots to compare");
+        screen.hp_shown.step(&[(19, 1, 14)], 1, None);
+        assert!(!screen.hp_behind(&[(19, 1)]) && !screen.hp_rising());
+        assert!(screen.hp_behind(&[(19, 14)]) && !screen.hp_rising(), "the heal is given: behind, though no bar is rising yet");
+        let mut frames = 0;
+        while screen.hp_behind(&[(19, 14)]) || screen.hp_rising() {
+            screen.hp_shown.step(&[(19, 14, 14)], 1, None);
+            frames += 1;
+            assert!(frames < 60, "the bar ends on the new HP");
+        }
+        assert_eq!(screen.hp_shown.seen, vec![(19, 14)]);
+    }
+
     #[test]
     fn a_cards_hp_runs_up_when_it_rises_and_drops_at_once() {
         let mut h = HpShown::default();

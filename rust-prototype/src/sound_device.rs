@@ -261,9 +261,9 @@ mod tests {
     #[test]
     fn only_this_module_reaches_the_sound_device_and_only_behind_the_gate() {
         let production = |text: &str| text.split("mod tests {").next().unwrap().to_string();
-        let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let src = std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("src");
         let mut files = 0;
-        for entry in std::fs::read_dir(&src).unwrap().flatten() {
+        for entry in ["src", "app-base/src"].iter().flat_map(|d| std::fs::read_dir(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join(d)).unwrap()).flatten() {
             let path = entry.path();
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;

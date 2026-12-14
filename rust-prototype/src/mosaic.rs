@@ -15,7 +15,7 @@ use firered_native_prototype::core::field_poison_mosaic;
 
 const SHADER: Handle<Shader> = uuid_handle!("6d0f3c2a-8e1b-4f57-9a62-3b7c1e0d54a8");
 
-const WGSL: &str = r#"
+pub(crate) const WGSL: &str = r#"
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
 @group(1) @binding(0) var<uniform> blocks: vec2<f32>;

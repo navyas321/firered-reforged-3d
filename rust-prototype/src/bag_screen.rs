@@ -666,6 +666,7 @@ pub(super) fn controls(
         // The TOWN MAP (FieldUseFunc_TownMap, item_use.c): USE opens the town map screen; the BAG and the menu close, B on the map is the field.
         if uses_town_map(press, &bag.mode, bag.pocket, bag.registered_here, current.map(|(id, _)| id), session.data.ids.get("ITEM_TOWN_MAP").copied()) {
             field.town_map = 1;
+            field.town_map_item = true;
             menu.leave_for_field();
             bag.open = false;
             bag.just_closed = true;

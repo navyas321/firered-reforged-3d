@@ -11,7 +11,7 @@
 //! `--battle-looks-user 0|1` (which side uses the move), `--battle-looks-level N` (the lead's and the foe's level), `--battle-looks-scenes full|plain|off` (BATTLE SCENES). Pictures: looks-<move>-<n>.png next to the exe.
 use super::{Simulation, battle_director, battle_screen, battle_stage, field_screen, models, move_look, move_screen, persistence};
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+use bevy::render::view::screenshot::ScreenshotCaptured;
 use firered_native_prototype::move_looks;
 use firered_native_prototype::show::{AttackClass, ShowEvent};
 use firered_native_prototype::Cell;
@@ -259,6 +259,11 @@ impl LooksSmoke {
     }
 }
 
+/// The first still the run asked for whose capture has not come back (`recorded` says whether a still's file is written), if any.
+fn first_unwritten<'a>(shots: &'a [String], recorded: impl Fn(&str) -> bool) -> Option<&'a String> {
+    shots.iter().find(|n| !recorded(n))
+}
+
 /// Whether the next timed still (`--battle-looks-times`) is due: the clock has reached the time of the next one not yet taken. The caller takes
 /// at most one a frame (the engine saves one picture of a window per frame and skips the rest), so the stills come out in order, one file each.
 fn still_due(since: f32, times: &[f32], done: usize) -> bool {
@@ -267,7 +272,17 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::still_due;
+    use super::{first_unwritten, still_due};
+
+    /// A run ends only when every still it asked for has been written: the first one not yet back holds the run, in the order asked.
+    #[test]
+    fn the_run_waits_for_the_first_still_not_yet_written() {
+        let shots: Vec<String> = (1..=12).map(|i| format!("looks-ember-onix-0-1-{i}.png")).collect();
+        assert_eq!(first_unwritten(&shots, |_| false), Some(&shots[0]));
+        assert_eq!(first_unwritten(&shots, |n| n.ends_with("-1.png")), Some(&shots[1]));
+        assert_eq!(first_unwritten(&shots, |_| true), None);
+        assert_eq!(first_unwritten(&[], |_| false), None);
+    }
 
     /// A run asks for N stills; frames pass, one picture at most per frame is taken; N distinct pictures are taken, in order, whatever the clock
     /// held when the look began (the move's first look can begin long after the move was started: the clock then starts late, and every still is
@@ -737,6 +752,11 @@ pub(super) fn drive(
         }
         Phase::Moves => {
             if sm.at >= sm.moves.len() {
+                // A still asked for is on disk before the run ends: the capture comes back from the render side some frames after it is asked
+                // for, and the exit used to take the ones still on their way with it (11 of 12 stills of a timed run were listed, never written).
+                if first_unwritten(&sm.shots, |name| super::flat_check::capture_recorded(&path.with_file_name(name))).is_some() {
+                    return;
+                }
                 finish(sm, &session, &mut exit);
                 return;
             }
@@ -994,14 +1014,15 @@ pub(super) fn drive(
                             break;
                         }
                         let name = format!("looks-{}-{}-{}-{}-{}.png", id.trim_start_matches("MOVE_").replace(':', "-").to_lowercase(), sm.foe.to_lowercase(), side, sm.serials.len(), sm.stills + 1);
-                        let mut shot = c.spawn(Screenshot::primary_window());
-                        shot.observe(super::flat_check::on_captured(path.with_file_name(&name)));
-                        // The box is written when the still is taken (a failed still leaves none).
+                        // Through flat_check's queue (one still a frame, in the order asked), the box written when the still is taken (a failed still leaves none).
+                        let file = path.with_file_name(&name);
                         if let Some(b) = pair {
                             let boxed = path.with_file_name(format!("{name}.box"));
-                            shot.observe(move |_: On<ScreenshotCaptured>| {
+                            crate::flat_check::shoot_then(&mut c, file, move |_: On<ScreenshotCaptured>| {
                                 let _ = std::fs::write(&boxed, format!("{:.4} {:.4} {:.4} {:.4}\n", b[0], b[1], b[2], b[3]));
                             });
+                        } else {
+                            crate::flat_check::shoot(&mut c, file);
                         }
                         sm.shots.push(name);
                         sm.stills += 1;

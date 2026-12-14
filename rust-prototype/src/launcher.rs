@@ -814,7 +814,7 @@ mod tests {
         assert_eq!(short_place("Safari Zone Center Rest House"), "SAFARI ZONE...");
         assert_eq!(short_place("Diglett's Cave South Entrance"), "DIGLETT'S CAVE...");
         assert_eq!(short_place("Abcdefghijklmnopqrstuvwxyz"), "ABCDEFGHIJKLMN...");
-        let world: serde_json::Value = serde_json::from_str(include_str!(concat!(env!("FR3D_DATA_DIR"), "/world.json"))).unwrap();
+        let world: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
         let maps = world["maps"].as_array().cloned().unwrap_or_else(|| world["maps"].as_object().unwrap().values().cloned().collect());
         for m in maps {
             let place = short_place(m["name"].as_str().unwrap());

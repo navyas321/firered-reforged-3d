@@ -13,20 +13,25 @@ use firered_native_prototype::{
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
 /// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
-/// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
-/// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
-/// It never fails: a healing problem is returned for the text box, and the player is still moved.
+/// money by FireRed's rule, the team healed, the player moved to the last place they healed
+/// through Simulation::place, and FireRed's two lines.
+/// A healing problem is returned for the text box, and the player is still moved. A respawn place that
+/// is not loaded is returned the same way, as the only page, and nothing is moved, healed or charged.
 pub(super) fn white_out(
     simulation: &mut Simulation,
     state: &mut firered_native_prototype::core::State,
     data: &firered_native_prototype::core::Data,
     field: &mut Field,
 ) -> (Vec<String>, Option<String>) {
+    // The place first: a heal location whose map is not loaded stops here by name; nothing is moved, healed or charged.
+    let (map, cell) = match simulation.world.respawn(state.respawn) {
+        Ok(place) => place,
+        Err(e) => return (vec![e.clone()], Some(e)),
+    };
     let (loss, problem) = match state.whiteout(data) {
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
-    let (map, cell) = simulation.world.respawn(state.respawn);
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
@@ -181,6 +186,10 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The map was opened from the main menu while FLY is usable here (owner D-1056): choosing a place flies there.
+    pub(super) town_map_menu_fly: bool,
+    /// The map asked for is the Town Map item's (the only one with a switch button), not a wall map.
+    pub(super) town_map_item: bool,
     /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
     /// `waitstate` waits while it is not 0. `hof_pc` is set when it was asked for by the PC (the other teams can be turned to).
     pub(super) hall_of_fame: u8,
@@ -309,6 +318,11 @@ pub(super) struct Field {
     pub(super) pc: firered_native_prototype::pc_menu::Screen,
     /// The player's PC's item storage while its script waits for it (item_pc.rs): the lists it asks are the field's own.
     pub(super) item_pc: Option<firered_native_prototype::item_pc::Flow>,
+    /// How many messages the field has shown (each script `Host::Message`, each new thing the item PC says): the box's printer starts a new
+    /// message when this has moved, even when the pages are the same ones again (AddTextPrinter is called for each).
+    pub(super) messages: u64,
+    /// The item PC's last show was its quantity question (an arrow on it is the same message).
+    item_pc_was_asking: bool,
     /// The Easy Chat screen while its script waits for it (easy_chat_flow.rs): a screen of its own, run a game frame at a time.
     easy_chat: Option<firered_native_prototype::easy_chat_flow::Flow>,
     /// The blinking cursor a braille sign shows at the end of a line while it waits (BrailleCursorToggle): its x and y in the window, if up.
@@ -504,6 +518,8 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            town_map_menu_fly: false,
+            town_map_item: false,
             hall_of_fame: 0,
             hof_pc: false,
             hof_reshow: false,
@@ -545,6 +561,8 @@ impl Field {
             double_fill: None,
             pc: Default::default(),
             item_pc: None,
+            messages: 0,
+            item_pc_was_asking: false,
             easy_chat: None,
             braille_cursor: None,
             braille_reading: None,
@@ -732,6 +750,7 @@ impl Field {
         // (The choice list above, the held message and the camera object are the same rule.)
         self.pc.clear();
         self.item_pc = None;
+        self.item_pc_was_asking = false;
         self.easy_chat = None;
         self.braille_cursor = None;
         self.braille_reading = None;
@@ -805,7 +824,8 @@ impl Field {
             // MAP SCENES off: no map script, trigger or trainer starts by itself, but the people still
             // move by their own movement types (PA-5, 0.9.0 C-3).
             let map = simulation.game.map.clone();
-            if self.actors.map != map || !self.actors.fixture {
+            // (A warp onto the same map loads its people afresh too: nobody stands on, or steps into, the cell the player was placed on.)
+            if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
                 simulation.dirty = true;
@@ -1200,7 +1220,10 @@ pub(super) fn practice_rival(
             m
         })).collect();
     let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
+    let (mine, theirs) = (player_mon.name.to_uppercase(), first.name.to_uppercase());
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
+    // The practice battle's own first lines (it is not the director's: the screen shows the log).
+    battle.log = vec![format!("RIVAL sent out {theirs}! Go, {mine}!"), "OAK: A battle is won by reducing your opponent's HP to zero.".into()];
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
@@ -2148,6 +2171,8 @@ fn warp_by_script(field: &mut Field, simulation: &mut Simulation, session: &mut 
     field.league_light = None;
     // The one move function (BL-2935): tile, facing, height and free movement together.
     simulation.place(&target_map, firered_native_prototype::Cell(x as i32, y as i32), Some(firered_native_prototype::Cell(0, -1)));
+    // The load is made here, below: the warp `place` counted for a placement onto the same map is seen already, so the field does not load it again.
+    field.warps_seen = simulation.game.warps;
     simulation.went_through = true;
     {
         let Field {
@@ -3043,7 +3068,14 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
     use firered_native_prototype::item_pc::{Out, SHOWN};
     let Some(flow) = field.item_pc.as_ref() else { return };
     let name = field.name.clone();
-    match flow.out(&session.data, &session.state) {
+    let out = flow.out(&session.data, &session.state);
+    // Each new thing the PC says is a message; an arrow on the quantity question only changes the amount.
+    let asking = matches!(out, Out::Ask { .. });
+    if !(asking && field.item_pc_was_asking) {
+        field.messages += 1;
+    }
+    field.item_pc_was_asking = asking;
+    match out {
         Out::List(l) => {
             let first_line = l.lines.get(l.start.min(l.lines.len().saturating_sub(1))).cloned().unwrap_or_default();
             // The menus stand at the top left as the PC's list does; an item list to its right (item_pc.c's window).
@@ -3433,6 +3465,12 @@ pub(super) fn step_events(
             if let Err(e) = moved {
                 session.error = format!("The roamer's move was not kept: {e}");
             }
+        }
+        // Owner D-1056 (Modern): the player who delivered OAK's PARCEL and leaves Route 1 without the Town Map is given it then, as DAISY's gift
+        // (FireRed's own script: one message), once: the map in the bag ends the debt (`State::daisy_gift_due`).
+        if previous.as_ref().is_some_and(|(map, _)| session.state.daisy_gift_on_leaving(&session.data, map, &cur_cell.0)) {
+            simulation.game.pending_script = Some((firered_native_prototype::core::DAISY_GIFT_SCRIPT.into(), String::new()));
+            simulation.game.script_locked = true;
         }
         if map_changed {
             field.encounters.reset_modifiers();
@@ -4791,6 +4829,7 @@ pub(super) fn update(
                         field.speaker = if field.data.is_system_text(address) { String::new() } else { field.name.clone() };
                         simulation.game.dialogue = Some((field.speaker.clone(), pages, 0));
                         field.message_ack = false;
+                        field.messages += 1;
                     }
                     // ScrCmd_braillemessage (scrcmd.c 1558-1568): the dialogue frame with the text in the braille font (the cells as
                     // braille patterns); the script waits for its button by itself.
@@ -5808,6 +5847,7 @@ pub(super) fn update(
                         // ShowTownMap (field_specials.c 182-186): the wall map's screen; the script's `waitstate` holds until it is closed.
                         "ShowTownMap" => {
                             field.town_map = 1;
+                            field.town_map_item = false;
                         }
                         // GetBattleOutcome (field_specials.c 153-156): gBattleOutcome of the battle that just ended.
                         "GetBattleOutcome" => {
@@ -6278,7 +6318,7 @@ pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Res
 pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<(), String> {
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
     // Free movement (the default) and grid movement, each for a Pokemon Center, home, a place this
-    // game does not have yet (Cinnabar) and an unknown index.
+    // game does not have yet (Cinnabar: the named error, no move) and an unknown index (the same).
     for (respawn, free_active) in [2u16, 1, 9, 99].into_iter().flat_map(|r| [(r, true), (r, false)]) {
         let mut game = Game::new(world, "route1");
         game.map = "route1".into();
@@ -6309,7 +6349,20 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
             let Session { data, state, .. } = &mut session;
             white_out(&mut simulation, state, data, &mut field)
         };
-        let (map, cell) = world.respawn(respawn);
+        let (map, cell) = match world.respawn(respawn) {
+            Ok(place) => place,
+            Err(e) => {
+                // A place the game does not have: the named error, and the player stays on Route 1, unhealed.
+                let g = &simulation.game;
+                if problem.as_deref() != Some(e.as_str()) || pages != vec![e.clone()] || g.map != "route1" || g.position != Cell(12, 30) {
+                    return Err(format!("whiteout {respawn}: expected the error {e:?} and no move, got {problem:?} at {} {:?}", g.map, g.position));
+                }
+                if session.state.party.iter().all(|m| m.hp != 0) {
+                    return Err(format!("whiteout {respawn}: the team was healed although the whiteout stopped"));
+                }
+                continue;
+            }
+        };
         let g = &simulation.game;
         if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
@@ -7294,13 +7347,12 @@ mod text_tests {
 /// people are made from clean temporaries, what the map's own entry script sets stays set, and what a script set on this
 /// map's people on an earlier visit (or what a save from before 0.10.1 kept for ever) is gone before the entry script
 /// places them again.
-/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes
-/// (`Game::warps`), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
+/// A warp the player's own effect makes (the ESCAPE ROPE, DIG): to `cell` on `map`, counted as any warp the player takes (`Simulation::place`
+/// raises `Game::warps` for a placement on the map he is on; a different map is a load by its change), so the field loads the map as it does for every warp (LoadMapFromWarp: the people are made, the map's
 /// scripts run on entering, the player is held until they are over) and lets him go afterwards.
 pub(super) fn warp_to(_field: &mut Field, _session: &mut Session, simulation: &mut Simulation, map: &str, cell: firered_native_prototype::Cell) -> Result<(), String> {
     simulation.place(map, cell, Some(firered_native_prototype::Cell(0, 1)));
     simulation.went_through = true;
-    simulation.game.warps = simulation.game.warps.wrapping_add(1);
     simulation.game.script_locked = false;
     simulation.game.dialogue = None;
     Ok(())
@@ -7497,6 +7549,61 @@ mod map_load_tests {
 #[cfg(test)]
 mod sighting_turn_tests {
     use super::*;
+
+    /// TEXT SPEED message identity, through the field's own `item_pc_show`: each new thing the item PC says is one more message (the box's
+    /// printer starts again), the quantity question is one message however often an arrow changes the amount (item_pc.c 973 redraws the amount
+    /// alone), and the line after it is another.
+    #[test]
+    fn the_item_pc_counts_each_thing_it_says_as_a_message_and_an_arrow_as_none() {
+        use firered_native_prototype::core::{Play, Slot, PC_ITEMS_COUNT};
+        use firered_native_prototype::item_pc::{Flow, Phase, Press};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let mut session = Session::new_game_as(Default::default(), &mut game, &world, Play::Story);
+        let mut simulation = Simulation {
+            went_through: false,
+            free: firered_native_prototype::free::Controller::new(&game),
+            free_vector: [0.; 2],
+            free_active: false,
+            free_prev: None,
+            world: world.clone(),
+            game,
+            displayed: Vec3::ZERO,
+            blend: true,
+            ticks: 0,
+            accumulator: 0.,
+            controls: firered_native_prototype::Input::default(),
+            moving: false,
+            dirty: false,
+        };
+        let mut field = Field::new(0);
+        let potion = session.data.ids["ITEM_POTION"];
+        session.state.pc_items = vec![Slot::default(); PC_ITEMS_COUNT];
+        {
+            let firered_native_prototype::core::State { bag, events, .. } = &mut session.state;
+            assert!(bag.add(&session.data, events, potion, 5));
+        }
+        field.item_pc = Some(Flow::new(true));
+        let count = |field: &Field| field.messages;
+        let start = count(&field);
+        item_pc_show(&mut field, &mut simulation, &session);
+        assert_eq!(count(&field), start + 1, "the top menu is a message");
+        // ITEM STORAGE, DEPOSIT ITEM, the POTION: the quantity is asked.
+        for row in [0, 1, 0] {
+            let flow = field.item_pc.as_mut().unwrap();
+            flow.answer(row, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert!(matches!(field.item_pc.as_ref().unwrap().phase, Phase::Ask { n: 1, .. }), "{:?}", field.item_pc.as_ref().unwrap().phase);
+        let asked = count(&field);
+        assert_eq!(asked, start + 4, "each of the four things said so far is one message, the question the fourth");
+        for press in [Press::Up, Press::Up] {
+            field.item_pc.as_mut().unwrap().ask_press(press, &session.data, &mut session.state);
+            item_pc_show(&mut field, &mut simulation, &session);
+        }
+        assert_eq!(field.item_pc.as_ref().unwrap().phase.amount(), Some(3), "the arrows changed the amount");
+        assert_eq!(count(&field), asked, "an arrow is no new message");
+    }
 
     /// TS-5, through the field's own scene: a trainer who sees the player turns him to face it under every preset, FireRed original's
     /// rules included (the owner: Modern's turn is the one to keep everywhere).
@@ -9218,6 +9325,67 @@ pub(crate) mod chooser_tests {
         app
     }
 
+    /// run-placement-onto-a-stepping-person: a placement onto the map the player is already on (a run's `Simulation::place`) loads the map's people
+    /// afresh, as a warp onto the same map does (FireRed's LoadMapFromWarp), so a person who has begun a step into the cell cannot be inside him.
+    /// Pallet Town: wait until a person has begun a step, place the player on the cell it steps into, and over the frames after, no person stands on
+    /// the player's cell or is stepping into it.
+    #[test]
+    fn a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        // The game as played: the people's own movements are on, and each update is one frame of time.
+        app.world_mut().resource_mut::<Preferences>().actor_scenes = true;
+        let mut into = None;
+        for _ in 0..20_000 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            app.update();
+            let field = app.world().resource::<Field>();
+            if let Some(a) = field.actors.actors.iter().find(|a| a.also().is_some() && a.at != a.also().unwrap()) {
+                into = Some(a.at);
+                break;
+            }
+        }
+        let into = into.expect("a person begins a step");
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        app.world_mut().resource_mut::<Simulation>().place(&map, into, None);
+        for _ in 0..60 {
+            app.world_mut().resource_mut::<Time>().advance_by(std::time::Duration::from_millis(17));
+            app.update();
+            let field = app.world().resource::<Field>();
+            let at = app.world().resource::<Simulation>().game.position;
+            assert_eq!(at, into, "the player stays where he was placed");
+            for a in &field.actors.actors {
+                assert!(a.at != at && a.also() != Some(at), "a person ({:?}, stepping from {:?}) is inside the player's cell {at:?}", a.at, a.also());
+            }
+        }
+    }
+
+    /// The two sides of one rule: a run's `place` onto the map he is on is a warp (the people are loaded afresh: `Game::warps` goes up), and a landing
+    /// from the sky (`land`: the map is already drawn under him, he comes down on it) is movement: no warp is counted and the people keep their cells
+    /// (each is still where it was, or one step on, a frame later).
+    #[test]
+    fn a_run_placing_the_player_is_a_warp_and_a_landing_from_the_sky_is_not() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        for _ in 0..200 {
+            app.update();
+        }
+        let map = app.world().resource::<Simulation>().game.map.clone();
+        let cell = app.world().resource::<Simulation>().game.position;
+        let people = |app: &App| app.world().resource::<Field>().actors.actors.iter().map(|a| a.at).collect::<Vec<_>>();
+        let before = people(&app);
+        assert!(!before.is_empty(), "Pallet Town has people");
+        let warps = app.world().resource::<Simulation>().game.warps;
+        app.world_mut().resource_mut::<Simulation>().land(&map, cell);
+        assert_eq!(app.world().resource::<Simulation>().game.warps, warps, "a landing is not a warp");
+        app.update();
+        let after = people(&app);
+        assert_eq!(after.len(), before.len());
+        for (b, a) in before.iter().zip(&after) {
+            assert!((b.0 - a.0).abs() + (b.1 - a.1).abs() <= 1, "a person went from {b:?} to {a:?} at a landing: the people were loaded again");
+        }
+        app.world_mut().resource_mut::<Simulation>().place(&map, cell, None);
+        assert_ne!(app.world().resource::<Simulation>().game.warps, warps, "a run's placement onto the map he is on is a warp");
+    }
+
     /// A trainer spoken to from behind or from the side turns to the player (faceplayer, trainer_battle.inc: EventScript_TryDoNormalTrainerBattle),
     /// before the battle and after it, through the real keys: A on the trainer, and he faces the player when his first line is up and
     /// stays turned while it is open. Every trainer of a few maps, so the kinds of trainer (still, walking, looking around) are all met.
@@ -10710,7 +10878,7 @@ mod no_save_tests {
         fn to_exit(app: &mut App, pad: bool) {
             let at = {
                 let state = &app.world().resource::<Session>().state;
-                super::super::start_menu::menu_list(state).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
+                super::super::start_menu::menu_list(state, &app.world().resource::<Session>().data).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
             };
             // The menu opens where it was left (on EXIT after a first try): walk down until EXIT is highlighted.
             for _ in 0..30 {
@@ -11701,7 +11869,7 @@ mod pc_back_out_tests {
             assert_eq!(hof(&app), (true, true, true), "{k:?} does not leave: A alone does");
         }
         // The line the screen shows is FireRed's own.
-        let strings = std::fs::read_to_string("reference/pokefirered/src/strings.c").expect("the decomp's strings.c");
+        let strings = std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("reference/pokefirered/src/strings.c")).expect("the decomp's strings.c");
         let line = strings.lines().find(|l| l.contains("gText_HOFCorrupted[]")).expect("gText_HOFCorrupted");
         let line = &line[line.find("_(\"").unwrap() + 3..line.rfind("\")").unwrap()];
         assert_eq!(super::super::hall_of_fame_screen::CORRUPTED_LINE, line.replace("\\n", "\n"));
@@ -11949,8 +12117,6 @@ mod flute_tests;
 mod fame_tests;
 #[cfg(test)]
 mod end_row_tests;
-#[cfg(test)]
-mod trainer_census;
 #[cfg(test)]
 mod day_care_tests;
 #[cfg(test)]

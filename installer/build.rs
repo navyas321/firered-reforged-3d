@@ -3,9 +3,23 @@
 //! from the repository's VERSION file, so it never needs editing here.
 
 use std::path::Path;
+use std::process::Command;
+
+/// D-1039: Setup's recipe table is made here, from the row files (installer/recipes) by tools/join_recipes.py, into OUT_DIR/recipes.json; notes.rs embeds
+/// that file. It is in no commit. A build with no Python, or a join that fails, stops by name: never an empty or old table.
+fn recipes(root: &Path) {
+    let (script, rows) = (root.join("../tools/join_recipes.py"), root.join("recipes"));
+    let out = Path::new(&std::env::var("OUT_DIR").unwrap()).join("recipes.json");
+    println!("cargo:rerun-if-changed={}", script.display());
+    println!("cargo:rerun-if-changed={}", rows.display());
+    let run = Command::new("python").arg(&script).arg("--out").arg(&out).output()
+        .unwrap_or_else(|e| panic!("recipes: cannot run python to join installer/recipes ({e}): Python must be on the PATH of every build"));
+    assert!(run.status.success(), "recipes: tools/join_recipes.py failed: {}{}", String::from_utf8_lossy(&run.stdout), String::from_utf8_lossy(&run.stderr));
+}
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    recipes(root);
     let version_file = root.join("../VERSION");
     println!("cargo:rerun-if-changed={}", version_file.display());
     println!("cargo:rerun-if-changed=assets/setup.rc.in");

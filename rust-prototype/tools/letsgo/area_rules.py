@@ -9,7 +9,9 @@ import_letsgo_field.py and scenery_proof.py. Nothing here names an area: every n
 - fill(): what each blocking cell left uncovered is filled with (SF-6).
 - placed_cells(): the walkable cells a building placed on its entry would stand on (SF-4a).
 """
+import collections
 import math
+from fractions import Fraction
 import re
 
 import scenery_kinds
@@ -92,89 +94,135 @@ def hole_anchors(holes, res):
     return out
 
 
-def hole_runs(holes, res):
-    """The openings Let's Go's own ground has: one set of FireRed cells (x, z) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
-    samples to a tile)."""
+def hole_sample_runs(holes, res):
+    """The openings Let's Go's own ground has: one set of samples (i, j) per connected run of hole samples (`holes`: [row][column] of booleans, `res`
+    samples to a tile), in scan order."""
     seen, out = set(), []
     for j, row in enumerate(holes):
         for i, v in enumerate(row):
             if not v or (i, j) in seen:
                 continue
-            cells, todo = set(), [(i, j)]
+            run, todo = set(), [(i, j)]
             seen.add((i, j))
             while todo:
                 a, b = todo.pop()
-                cells.add((a // res, b // res))
+                run.add((a, b))
                 for na, nb in ((a + 1, b), (a - 1, b), (a, b + 1), (a, b - 1)):
                     if 0 <= nb < len(holes) and 0 <= na < len(holes[nb]) and holes[nb][na] and (na, nb) not in seen:
                         seen.add((na, nb))
                         todo.append((na, nb))
-            out.append(cells)
+            out.append(run)
     return out
 
 
-def ladder_opening(foot, runs):
-    """G4: the opening a ladder is set in: the run of `runs` (hole_runs) that holds a cell of the ladder's own cell or the eight round it, else None (a ladder
-    with no opening under it, a way up)."""
+def hole_runs(holes, res):
+    """The openings as sets of FireRed cells (x, z): hole_sample_runs, each sample in the cell it lies in."""
+    return [{(i // res, j // res) for i, j in run} for run in hole_sample_runs(holes, res)]
+
+
+def opening_candidates(foot, runs, res):
+    """G4: the runs of samples (hole_sample_runs) that hold a sample in the cell of a ladder at `foot` or in one of the eight round it: the openings the
+    ladder could be set in. The one fact every G4 rule reads."""
     c = cell_of(*foot)
     near = {(c[0] + a, c[1] + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
-    return next((r for r in runs if r & near), None)
+    return [r for r in runs if any((i // res, j // res) in near for i, j in r)]
 
 
-def left_its_opening(foot, warp_cell, runs):
+def opening_samples(foot, runs, res):
+    """G4: the opening a ladder at `foot` is set in: the one run of `opening_candidates`; None when there is none (a way up, no opening under it) or
+    when there are two or more (not pairable: no pick by distance is made, the caller says so)."""
+    found = opening_candidates(foot, runs, res)
+    return found[0] if len(found) == 1 else None
+
+
+def sample_centre(i, j, res):
+    """The tile coordinates of sample (i, j)'s middle (a sample covers `1 / res` tiles square round it)."""
+    return (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
+
+
+def exact_centre(i, j, res):
+    """`sample_centre` as exact fractions: the opening's shape and the samples it holds are decided on these, so no rounding of a float sum
+    can put a sample's middle on the wrong side of an edge."""
+    return Fraction(2 * i + 1, 2 * res) - Fraction(1, 2), Fraction(2 * j + 1, 2 * res) - Fraction(1, 2)
+
+
+def shifted_squares(run, res, dx, dz):
+    """The shape of an opening moved by (dx, dz) tiles (the floats' own exact values): one square (x0, x1, z0, z1), in tile coordinates, as exact
+    fractions, for each sample of `run`. A sample's edges are the same fractions wherever they are named, so two squares of the shape share
+    an edge exactly."""
+    half, mx, mz = Fraction(1, 2 * res), Fraction(dx), Fraction(dz)
+    out = []
+    for i, j in sorted(run):
+        x, z = exact_centre(i, j, res)
+        out.append((x + mx - half, x + mx + half, z + mz - half, z + mz + half))
+    return out
+
+
+def samples_inside(squares, res, width, height):
+    """The samples (i, j) of a `width` x `height` tile map whose middle lies inside the shape of `squares` (half open: x0 <= x < x1, z0 <= z < z1):
+    the hole samples an opening cut as exactly that shape leaves, whatever fraction of a sample it was moved by. Exact (fractions)."""
+    out = set()
+    for x0, x1, z0, z1 in squares:
+        i0, i1 = max(0, math.floor((x0 + Fraction(1, 2)) * res - Fraction(1, 2))), min(width * res - 1, math.ceil((x1 + Fraction(1, 2)) * res - Fraction(1, 2)))
+        j0, j1 = max(0, math.floor((z0 + Fraction(1, 2)) * res - Fraction(1, 2))), min(height * res - 1, math.ceil((z1 + Fraction(1, 2)) * res - Fraction(1, 2)))
+        for j in range(j0, j1 + 1):
+            for i in range(i0, i1 + 1):
+                cx, cz = exact_centre(i, j, res)
+                if x0 <= cx < x1 and z0 <= cz < z1:
+                    out.add((i, j))
+    return out
+
+
+def left_its_opening(run, warp_cell, res):
     """G4 under D-890: whether a ladder moved onto `warp_cell` has left the opening it was set in (True), or stands in it still (False; a ladder set in
-    no opening has not left one)."""
-    run = ladder_opening(foot, runs)
-    return run is not None and tuple(warp_cell) not in run
+    no opening has not left one). `run` is the ladder's opening (`opening_samples`, one run of hole samples at `res` per tile), or None: the one fact
+    both this and the move of the opening read."""
+    return run is not None and tuple(warp_cell) not in {(i // res, j // res) for i, j in run}
 
 
 class LadderOpeningError(Exception):
     pass
 
 
+class LadderPairingError(Exception):
+    pass
+
+
 def check_left_openings(floor, lefts, listed):
     """G4 under D-890: the ladders of `floor` that left their opening (`lefts`: dicts floor, warp, way, moved) must be exactly the ones `listed`
     (cave_ladders_left.json: {"checked": bool, "left": [{floor, warp, way, moved}]}) holds for that floor; a ladder in an opening that is not listed, or a
-    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the run that makes it prints each as G4 LEFT ITS OPENING)."""
+    listed one that stayed, stops the import by name. Skipped while the list is not `checked` (the list is then still being made: the import's log line 'G4 n of m ladder(s) set in an opening before; k without one after' says how many left)."""
     if not listed.get('checked'):
         return
     want = sorted((tuple(r['warp']), r['way'], r['moved']) for r in listed['left'] if r['floor'] == floor)
     got = sorted((tuple(r['warp']), r['way'], r['moved']) for r in lefts)
     if want != got:
-        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s' % (floor, got, want))
+        whys = '; '.join('%s: %s' % (list(r['warp']), r['why']) for r in lefts if r.get('why'))
+        raise LadderOpeningError('G4: %s: the ladders that left their opening are %s, the list holds %s%s' % (floor, got, want, (' (why: ' + whys + ')') if whys else ''))
 
 
-def ladder_moves(ladders, warps):
-    """MC-3: each ladder (a thing: `centre` is its foot in tiles) paired one to one with a FireRed warp (`warps`: [(cell, destination map)], the ones
-    to another floor of the same cave), so that the pairs' total distance is the least (every warp gets a ladder, or every ladder a warp: Let's Go
-    has as many ladders on a floor as FireRed has ladder warps, and a ladder taken for no warp is taken away). A ladder stands ON its warp's cell
-    (D-890: a ladder and its opening are one thing, both go to the warp cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its
-    foot on the cell)}, [warps with no ladder])."""
-    n, m = len(ladders), len(warps)
-    dist = [[math.hypot(t['centre'][0] - c[0], t['centre'][1] - c[1]) for c, _ in warps] for t in ladders]
-    # the least total over matching the smaller side into the larger, as a table over the subsets of the larger side used so far
-    small_is_ladder = n <= m
-    rows, cols = (n, m) if small_is_ladder else (m, n)
-    cost = (lambda r, c: dist[r][c]) if small_is_ladder else (lambda r, c: dist[c][r])
-    best = {0: (0.0, ())}
-    for r in range(rows):
-        nxt = {}
-        for used, (total, pick) in best.items():
-            for c in range(cols):
-                if used >> c & 1:
-                    continue
-                key, t = used | 1 << c, total + cost(r, c)
-                if key not in nxt or t < nxt[key][0] - 1e-12:
-                    nxt[key] = (t, pick + (c,))
-        best = nxt
-    pick = min(best.values(), key=lambda v: v[0])[1] if best else ()
-    pairs = [(r, c) if small_is_ladder else (c, r) for r, c in enumerate(pick)]
-    out, used_j = {}, set()
-    for i, j in pairs:
-        c = warps[j][0]
-        out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
-        used_j.add(j)
-    return out, [tuple(warps[j][0]) for j in range(m) if j not in used_j]
+def ladder_moves(ladders, warps, log):
+    """MC-3 under D-899: each FireRed ladder warp (`warps`: [(cell, destination map)], the ones to another floor of the same cave) is paired with the one
+    Let's Go ladder (a thing: `centre` is its foot in tiles) on or within one cell of the warp's cell (the cell its foot stands in, `cell_of`; one cell is
+    one step in each direction, corners too). No nearest-wins score: a warp with no ladder within one cell, or with two, is NOT pairable: it is logged (`log(line)`) and skipped (D-899 (a)); a ladder that is the only one within one cell of two
+    warps cannot stand on both and D-899 does not say which: the import stops by name (LadderPairingError). A ladder
+    taken for no warp is taken away by the caller. A ladder stands ON its warp's cell (D-890: a ladder and its opening are one thing, both go to the warp
+    cell). Returns ({ladder index: (warp cell, (dx, dz) the move that puts its foot on the cell)}, [warps not paired])."""
+    feet = [cell_of(t['centre'][0], t['centre'][1]) for t in ladders]
+    near = [[i for i, f in enumerate(feet) if max(abs(f[0] - c[0]), abs(f[1] - c[1])) <= 1] for c, _ in warps]
+    claims = collections.Counter(i for ns in near for i in ns if len(ns) == 1)
+    out, bare = {}, []
+    for (c, to), ns in zip(warps, near):
+        if len(ns) != 1:
+            log("ladder pairing: warp %s to %s is not pairable: %d Let's Go ladders on or within one cell (D-899), skipped" % (list(c), to, len(ns)))
+            bare.append(tuple(c))
+        elif claims[ns[0]] > 1:
+            raise LadderPairingError('ladder pairing: warp %s to %s: its one ladder %s is also the only ladder within one cell of %d warps; D-899 does not say which warp it stands on'
+                                     % (list(c), to, list(feet[ns[0]]), claims[ns[0]]))
+        else:
+            i = ns[0]
+            out[i] = (tuple(c), (c[0] - ladders[i]['centre'][0], c[1] - ladders[i]['centre'][1]))
+    return out, bare
 
 
 def cell_of(x, z):

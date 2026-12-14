@@ -204,18 +204,19 @@ def test_a_run_writes_the_walls_of_the_maps_it_makes_and_of_no_other(tmp_path=No
     json.dump({'a': {}, 'b': {}}, open(os.path.join(out, 'scenery.json'), 'w'))
     for mid in 'ab':
         json.dump(dict(res=1, grid=[[0.0]]), open(os.path.join(out, mid + '_height.json'), 'w'))
-    asked = []
-    kept = imp.world, imp.wall_faces.write_walls
+    asked, blocked = [], []
+    kept = imp.world, imp.wall_faces.write_walls, imp.prop_blocks.write_blocks
     imp.world, imp.wall_faces.write_walls = (lambda: {'a': {}, 'b': {}}), (lambda out, mid, *rest: asked.append(mid) or [])
+    imp.prop_blocks.write_blocks = lambda out, mid, *rest: blocked.append(mid) or []   # D-1020: the prop blocks file is asked for the same maps
     try:
         imp.write_walls(out, [], log=lambda line: None)
         assert asked == []
         imp.write_walls(out, ['b'], log=lambda line: None)
         assert asked == ['b']
         imp.write_walls(out, log=lambda line: None)
-        assert asked == ['b', 'a', 'b']
+        assert asked == ['b', 'a', 'b'] and blocked == asked
     finally:
-        imp.world, imp.wall_faces.write_walls = kept
+        imp.world, imp.wall_faces.write_walls, imp.prop_blocks.write_blocks = kept
 
 
 def test_no_process_state_is_left_between_maps():

@@ -29,7 +29,7 @@ const EXITS: usize = 8;
 const EXIT_RADIUS: f32 = 0.045;
 const EDGE: f32 = 0.012;
 
-const WGSL: &str = r#"
+pub(crate) const WGSL: &str = r#"
 #import bevy_ui::ui_vertex_output::UiVertexOutput
 
 // centre (picture coordinates), radius (picture heights), squash (how much lower than wide a pool on the ground is drawn)

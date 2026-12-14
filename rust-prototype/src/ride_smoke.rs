@@ -29,6 +29,18 @@ fn ride_pace(first: u64, last: u64, cells: u32) -> u64 {
     (last - first) * 100 / u64::from(cells - 1)
 }
 
+/// Notes the ticks of the step under way, if one is: the game's own motion carries its `duration`.
+fn note_step(sm: &mut RideSmoke, game: &firered_native_prototype::Game) {
+    sm.steps.extend(game.motion.as_ref().map(|m| u64::from(m.duration)));
+}
+
+/// The ticks a step on the water takes: the water goes at the run's speed ("Same speed as running", field_player_avatar.c 509-514,
+/// PlayerWalkFast = MOVE_SPEED_FAST_1, event_object_movement.c 160): 8 ticks a tile.
+const WATER_STEP: u64 = 8;
+
+/// The ticks a step takes on the bicycle: MOVE_SPEED_FAST_2, 6 ticks a tile (the same measure as `BICYCLE_PACE`).
+const BICYCLE_STEP: u64 = BICYCLE_PACE / 100;
+
 /// The game's own refusal of the step last asked for (`Game::last_collision`, set by the step it refused: a wall, an impassable tile, the
 /// elevation, a person, the world's edge in the sky). A held key that meets one fails by that name, never after a count of frames. A ledge
 /// is a jump, not a refusal.
@@ -41,8 +53,20 @@ fn refusal(game: &firered_native_prototype::Game) -> Option<firered_native_proto
 }
 
 #[cfg(test)]
+mod min_checks_tests {
+    use super::{gym_script, signal_checks, weather_script};
+
+    /// The gym smoke has one Scenery step, the weather smoke three Scenery and three Weather steps: neither can pass having checked nothing.
+    #[test]
+    fn the_picture_only_smokes_must_make_the_checks_their_signal_steps_record() {
+        assert_eq!(signal_checks(&gym_script()), 1);
+        assert_eq!(signal_checks(&weather_script()), 6);
+    }
+}
+
+#[cfg(test)]
 mod pace_tests {
-    use super::{ride_pace, BICYCLE_PACE, RIDE_CELLS};
+    use super::{ride_pace, BICYCLE_PACE, BICYCLE_STEP, RIDE_CELLS, WATER_STEP};
 
     /// A cell every 6 ticks reads exactly 600 over the ride's cells; a gap tick a tile (7) or a walk (16) does not.
     #[test]
@@ -51,6 +75,15 @@ mod pace_tests {
         assert_eq!(over(6), BICYCLE_PACE);
         assert_ne!(over(7), BICYCLE_PACE);
         assert_ne!(over(16), BICYCLE_PACE);
+    }
+
+    /// The exact step values come from FireRed's movement table: the bicycle's 6 ticks a tile is its pace (600 hundredths), the water's 8 is the
+    /// run's (MOVE_SPEED_FAST_1, a tick more than the bicycle's two, a tick fewer than walking's 16 over two), and no count in between passes.
+    #[test]
+    fn the_step_values_are_the_movement_tables_exactly() {
+        assert_eq!(BICYCLE_STEP, 6);
+        assert_eq!(WATER_STEP, 8);
+        assert_eq!(BICYCLE_STEP * 100, BICYCLE_PACE);
     }
 }
 /// The pictures a run took that are flat, named: a blank still must never let a capture or a tour report PASS.
@@ -198,10 +231,10 @@ enum Step {
     SetupFieldMoves,
     /// On an open card: HM, then the field move `k` in its list, A (by what the screen shows).
     UseFieldMove(usize),
-    /// In SOFTBOILED's chooser: the cursor to slot n, A (a chooser that never opens is stopped by the run's guard, which names this step).
+    /// In SOFTBOILED's chooser: the cursor to slot n, A (a chooser that never opens is read at the line's job check, which names this step from the run's log).
     ChooseCard(usize),
-    /// TELEPORT has ended: the field's teleport is over and the player is free again (a run that never gets there is stopped by the run's
-    /// own guard, which names this step).
+    /// TELEPORT has ended: the field's teleport is over and the player is free again (a run that never gets there is read at the line's job
+    /// check, which names this step from the run's log).
     TeleportDone,
     /// The player's model is drawn (a person model of the player, shown).
     PlayerDrawn,
@@ -306,6 +339,9 @@ pub(super) struct RideSmoke {
     view_turned: bool,
     view_shot: bool,
     walked: Option<u64>,
+    /// The ticks a step takes, as the game's own motion carries them (`duration`), of every step the frames of the last SurfStep / WalkThree
+    /// saw under way (`note_step`): the distinct values, so a frame that ran two ticks over the gap between two held steps costs no step.
+    steps: std::collections::BTreeSet<u64>,
     battle_seen: bool,
     /// A trainer's sight began (seen in whatever step it came: the placement itself may be in a trainer's line).
     sighted: bool,
@@ -325,8 +361,6 @@ pub(super) struct RideSmoke {
     min_checks: usize,
     /// The hour the script holds (SetHour), for the clock checks.
     hour: f32,
-    /// A cap on the frames of a run (0: the usual 30 000); the map tour is long.
-    max_frames: u32,
     /// The map tour: the maps to visit, the place in the list, the maps pictured and the maps that could not be.
     tour: Vec<String>,
     tour_i: usize,
@@ -370,10 +404,10 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: status_script(), min_checks: 3, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("capture") {
-            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, max_frames: 2_000_000, ..default() };
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::Capture], min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("tourall") {
-            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, max_frames: 4_000_000, ..default() };
+            return Self { result: enabled.then_some(result), script: vec![Step::Wait(40), Step::SetupFame, Step::Wait(60), Step::TourAll], min_checks: 1, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("readme") {
             return Self { result: enabled.then_some(result), script: readme_script(), min_checks: 1, ..default() };
@@ -388,13 +422,13 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: clock_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("weather") {
-            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: weather_script(), min_checks: signal_checks(&weather_script()), ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("look8") {
             return Self { result: enabled.then_some(result), script: look8_script(), min_checks: 19, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("gym") {
-            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: 0, ..default() };
+            return Self { result: enabled.then_some(result), script: gym_script(), min_checks: signal_checks(&gym_script()), ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
             return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
@@ -453,10 +487,17 @@ impl RideSmoke {
         }
         self.checks.push(serde_json::json!({ "check": name, "passed": ok, "detail": detail }));
     }
+    /// A step that ran out of frames before its signal: a named failure, so the run does not pass on in silence.
+    fn ran_out(&mut self, why: String) {
+        let name = format!("{:?} ends", self.script.get(self.at));
+        self.check(&name, false, why);
+    }
     fn next(&mut self) {
         self.at += 1;
         self.t = 0;
         self.sub = 0;
+        // A run is never failed for being slow: one that hangs is read at the line's job check, and this line says which step it is on.
+        println!("ride smoke: step {} {:?}", self.at, self.script.get(self.at));
     }
 }
 
@@ -517,6 +558,12 @@ fn seeker_script() -> Vec<Step> {
 /// the steps walked, the fee. Pictures ride-daycare-*.png.
 /// PR #580 (the owner's 0.17.3 bug: the first switch in LT. SURGE's gym removed the Let's Go room): the gym just after entry, beams full,
 /// then after the script that the first trash-can switch runs (half the beams). Pictures ride-gym-*.png.
+/// The checks a script of pictures alone must still make: each Scenery and each Weather step records one (passed when its signal came, failed by name
+/// when it did not), so a smoke that checked nothing cannot pass.
+fn signal_checks(script: &[Step]) -> usize {
+    script.iter().filter(|s| matches!(s, Step::Scenery | Step::Weather)).count()
+}
+
 fn gym_script() -> Vec<Step> {
     vec![
         Step::Wait(40), Step::SetupDayCare, Step::Wait(60), Step::ScriptsOn,
@@ -1033,11 +1080,6 @@ pub(super) fn drive(
         sm.done = true;
         exit.write(if passed { AppExit::Success } else { AppExit::error() });
     };
-    if sm.frames > if sm.max_frames == 0 { 30_000 } else { sm.max_frames } {
-        sm.check("finishes in time", false, format!("stopped at step {} {:?}", sm.at, sm.script.get(sm.at)));
-        finish(sm, &mut exit, &session);
-        return;
-    }
     let Some(step) = sm.script.get(sm.at).cloned() else {
         // The run ends as the story bot's `capture` does (#777): no picture pending (the drive returns above while one is) and every
         // picture it asked for on disk (the easychat run at d8788e17 listed ride-easychat-7-after.png and exited before the capture came
@@ -1173,7 +1215,9 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
+                sm.steps.clear();
             }
+            note_step(sm, &s.game);
             let from = sm.cell_from.unwrap_or(s.game.position);
             let gone = (s.game.position.0 - from.0).abs() + (s.game.position.1 - from.1).abs();
             if gone >= 1 && s.game.motion.is_none() {
@@ -1181,6 +1225,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 300 {
                 sm.walked = None;
+                sm.ran_out(format!("no step was taken: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1190,6 +1235,7 @@ pub(super) fn drive(
             if s.game.surf.is_none() && s.game.motion.is_none() && sm.t > 5 {
                 sm.next();
             } else if sm.t > 600 {
+                sm.ran_out(format!("still on the water or moving: at {:?} on {} (surf {:?})", s.game.position, s.game.map, s.game.surf.is_some()));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1213,6 +1259,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 400 {
                 sm.boulder_to = boulder;
+                sm.ran_out(format!("the boulder's push never ended: pushing {} at {:?} on {}", s.game.pushing, s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -1289,7 +1336,10 @@ pub(super) fn drive(
         }
         Step::WalkUntilSteps(n) => {
             let steps = session.state.route5_day_care.as_ref().map_or(0, |d| d.steps);
-            if steps >= n || sm.t > 9000 {
+            if steps >= n {
+                sm.next();
+            } else if sm.t > 9000 {
+                sm.ran_out(format!("{steps} of {n} day-care steps counted"));
                 sm.next();
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
@@ -1383,7 +1433,10 @@ pub(super) fn drive(
             sm.next();
         }
         Step::UntilEmpty => {
-            if session.state.vs_seeker.battery == 0 || sm.t > 900 {
+            if session.state.vs_seeker.battery == 0 {
+                sm.next();
+            } else if sm.t > 900 {
+                sm.ran_out(format!("the VS SEEKER's battery is {}, not 0", session.state.vs_seeker.battery));
                 sm.next();
             }
         }
@@ -1471,7 +1524,11 @@ pub(super) fn drive(
             let up = field.actors.emote_of(9);
             let shown: Vec<Vec3> = marks.iter().filter(|(n, _, v)| n.emote && n.id == 9 && **v != Visibility::Hidden).map(|(_, t, _)| t.translation).collect();
             // A mark that has just started is waited for until it has been shown a frame (the parts follow the counter by one frame).
-            if (up > 0 && !shown.is_empty() && up < 55) || sm.t > 600 {
+            let started = up > 0 && !shown.is_empty() && up < 55;
+            if started || sm.t > 600 {
+                if !started {
+                    sm.ran_out(format!("the mark never showed: counter {up}, parts shown {}", shown.len()));
+                }
                 let ben = field.actors.actors.iter().find(|a| a.object.local_id == 9).map(|a| a.at);
                 let ground = ben.map_or(0., |at| scenery.ground(p.letsgo_scenery, &s.game.map, at.0 as f32, at.1 as f32));
                 let cam = camera.single().ok();
@@ -1485,7 +1542,10 @@ pub(super) fn drive(
         }
         Step::UntilMarked => {
             let marked = field.actors.actors.iter().any(|a| a.object.local_id == 9 && a.emote > 0);
-            if marked || sm.t > 600 {
+            if marked {
+                sm.next();
+            } else if sm.t > 600 {
+                sm.ran_out("no mark above the person with local id 9".into());
                 sm.next();
             }
         }
@@ -1606,7 +1666,7 @@ pub(super) fn drive(
             let done = if rising { s.game.sky.as_ref().is_some_and(|k| k.rising && !k.moving()) } else { s.game.sky.is_none() };
             if done {
                 sm.next();
-            } else if let Some(said) = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()) {
+            } else if let Some(said) = s.game.sky_said.clone().or_else(|| s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned())) {
                 let what = if rising { "the rise ends high in the sky" } else { "the landing ends on the ground" };
                 sm.check(what, false, format!("the game said {said:?} at {:?} on {} (sky {:?})", s.game.position, s.game.map, s.game.sky));
                 sm.next();
@@ -1669,7 +1729,7 @@ pub(super) fn drive(
                             Some(n) if n > i => keys.press(KeyCode::ArrowDown),
                             Some(_) => keys.press(KeyCode::ArrowUp),
                             None => {
-                                sm.check("the field move is in the HM list", false, format!("{k} not in {:?}", team.hm_moves));
+                                sm.check("the field move is in the FIELD list", false, format!("{k} not in {:?}", team.hm_moves));
                                 sm.sub = 1;
                             }
                         },
@@ -2042,7 +2102,7 @@ pub(super) fn drive(
                     );
                 } else if sm.t > TOUR_MAP_FRAMES * if sm.tour_i == 0 { 3 } else { 1 } {
                     // A map whose scenery never settles is named with what it still waits for and the tour goes on: one stuck map must not take the
-                    // rest of its batch with it (the run's time cap would end the whole batch, and every map after it got no sheet).
+                    // rest of its batch with it (without it the whole batch would hang on that map, and every map after it get no sheet).
                     sm.tour_failed.push((map.clone(), format!("its scenery did not settle in {TOUR_MAP_FRAMES} frames, still waiting for {:?}", loaded.waiting)));
                     sm.tour_i += 1;
                     sm.t = 0;
@@ -2276,13 +2336,16 @@ pub(super) fn drive(
             if sm.t == 1 {
                 sm.ticks_from = s.game.ticks;
                 sm.cell_from = Some(s.game.position);
+                sm.steps.clear();
             }
+            note_step(sm, &s.game);
             let gone = (s.game.position.0 - sm.cell_from.unwrap_or(s.game.position).0).abs() + (s.game.position.1 - sm.cell_from.unwrap_or(s.game.position).1).abs();
             if gone >= 3 && s.game.motion.is_none() {
                 sm.walked = Some(s.game.ticks - sm.ticks_from);
                 sm.next();
             } else if sm.t > 600 {
                 sm.walked = None;
+                sm.ran_out(format!("fewer than three steps: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -2293,6 +2356,7 @@ pub(super) fn drive(
                 sm.battle_seen = true;
                 sm.next();
             } else if sm.t > 3000 {
+                sm.ran_out(format!("no battle began: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 // Up and down through the grass of Route 1's north patch.
@@ -2315,6 +2379,7 @@ pub(super) fn drive(
                 sm.next();
             } else if sm.t > 400 {
                 sm.walked = None;
+                sm.ran_out(format!("the walk never ended: at {:?} on {}", s.game.position, s.game.map));
                 sm.next();
             } else {
                 keys.press(k);
@@ -2349,7 +2414,10 @@ pub(super) fn drive(
         }
         // No time decides it: the weather's own state, a fog picture that failed is a failed check with its name.
         Step::Weather => match weather.shown_on(&s.game.map, &server) {
-            Ok(true) => sm.next(),
+            Ok(true) => {
+                sm.check(&format!("the weather of {} is on the screen", s.game.map), true, "shown".into());
+                sm.next();
+            }
             Ok(false) => {}
             Err(e) => {
                 sm.check(&format!("the weather of {} is on the screen", s.game.map), false, e);
@@ -2380,6 +2448,7 @@ pub(super) fn drive(
                 sm.cam_last = now;
                 if loaded.settled(&s.game.map) && !s.dirty && !s.went_through && field.taken_in == s.game.map && camera_arrived && pipes.0 && !view.cut && people == 0 {
                     sm.cam_last = None;
+                    sm.check(&format!("the scenery of {} is loaded", s.game.map), true, "settled".into());
                     sm.next();
                 } else if sm.t % 600 == 0 {
                     eprintln!("[ride-smoke] still waiting for the scenery of {}: {:?}; camera at {now:?}, arrived {camera_arrived}, pipelines idle {}, camera cut pending {}, people loading {people}", s.game.map, loaded.waiting, pipes.0, view.cut);
@@ -2534,7 +2603,7 @@ pub(super) fn drive(
                 "the RHYHORN's list reads RIDE" => (team.open && team.ride_entry == ride_field::Entry::Ride && team.cursor == 4, format!("{:?} slot {} open {}", team.ride_entry, team.cursor, team.open)),
                 "on foot on the shore" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position == Cell(8, 16), format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "A at the water: on it, on the LAPRAS" => (s.game.surf.is_some_and(|f| f.species == species("SPECIES_LAPRAS")) && s.game.position == Cell(8, 17) && s.game.dialogue.is_none() && s.game.motion.is_none(), format!("{:?} at {:?} dialogue {:?}", s.game.surf, s.game.position, s.game.dialogue.is_some())),
-                "the water's speed" => (sm.walked.is_some_and(|t| (7..=10).contains(&t)) && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("{:?} ticks a cell (the run's speed is 8), at {:?}", sm.walked, s.game.position)),
+                "the water's speed" => (sm.steps.iter().eq([WATER_STEP].iter()) && s.game.position == Cell(8, 18) && s.game.surf.is_some(), format!("the steps seen took {:?} ticks (the water goes at the run's speed, exactly {WATER_STEP}), at {:?}", sm.steps, s.game.position)),
                 "walking at the land takes him off" => (s.game.surf.is_none() && s.game.mount.is_none() && s.game.position.1 <= 16, format!("{:?} at {:?}", s.game.surf, s.game.position)),
                 "the boulder moved one cell" => {
                     let want = sm.boulder_from.map(|c| Cell(c.0 - 1, c.1));
@@ -2544,7 +2613,7 @@ pub(super) fn drive(
                 "on the ONIX" => (s.game.mount.is_some_and(|m| m.slot == 2) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the AERODACTYL" => (s.game.mount.is_some_and(|m| m.slot == 3) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
                 "on the RHYHORN" => (s.game.mount.is_some_and(|m| m.slot == 4) && s.game.dialogue.is_none(), format!("{:?}", s.game.mount)),
-                "three steps at the bicycle's ticks" => (sm.walked.is_some_and(|t| (21..=36).contains(&t)), format!("{:?} ticks, on foot it is 51", sm.walked)),
+                "three steps at the bicycle's ticks" => (sm.steps.iter().eq([BICYCLE_STEP].iter()), format!("the steps seen took {:?} ticks, FireRed's bicycle takes exactly {BICYCLE_STEP} a tile (on foot it is 16)", sm.steps)),
                 "a wild battle: the mount is still his" => (sm.battle_seen && s.game.mount.is_some() && battle.active, format!("battle {} mount {:?}", battle.active, s.game.mount)),
                 "after the battle he is on again" => (sm.battle_seen && s.game.mount.is_some() && !battle.active, format!("mount {:?}", s.game.mount)),
                 "a ledge is a jump of 32 ticks" => (sm.walked == Some(32), format!("{:?}", sm.walked)),

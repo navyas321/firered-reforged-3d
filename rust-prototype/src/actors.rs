@@ -1492,7 +1492,9 @@ mod tests {
     /// A run puts the player on a cell with Simulation::place, without a map reload. FireRed cannot do that to a person already stepping: a warp
     /// reloads the map and every object event with it, so two never share a cell. Here the placement lands on the cell a wanderer has begun to step
     /// into (`at` is its destination from the step's first frame, ShiftObjectEventCoords): the person is inside him, and stays there until its next
-    /// step. This pins what the code does (the cause of pallet-npc-walks-through-player: the run's placement, not a walk decision).
+    /// step. This pins what the people alone do (the cause of pallet-npc-walks-through-player: the run's placement, not a walk decision): nothing in
+    /// `Actors` moves a person off a cell the player is put on. The fix is in `Simulation::place` (main.rs): a placement onto the map he is on loads the
+    /// people afresh, as a warp does (field_screen.rs, `a_player_placed_on_the_map_he_is_on_has_its_people_loaded_afresh_and_none_inside_him`).
     #[test]
     fn a_player_placed_on_the_cell_a_wanderer_is_stepping_into_shares_it_until_its_next_step() {
         let data = Data::source();

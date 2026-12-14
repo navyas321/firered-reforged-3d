@@ -51,14 +51,16 @@ if ($InPlace) {
 $repo = (git -C $proto rev-parse --show-toplevel) -replace '/', '\'
 if (-not $Store) { $Store = $env:FR3D_DATA_STORE }
 if (-not $Store) { $Store = Join-Path (Split-Path -Parent $repo) 'game-data' }
-# Exactly what the stage below is made of: every tracked file outside src and tests (the compiled-in move-sounds.json and the like included).
-$tracked = @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'tests/*' } | Sort-Object)
+# Exactly what the stage below is made of: every tracked file outside src, app-base/src and tests (the compiled-in move-sounds.json and the like included).
+$tracked = @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'app-base/src/*' -and $_ -notlike 'tests/*' } | Sort-Object)
 $lines = @(foreach ($f in $tracked) { "$f " + (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $proto $f)).Hash.ToLower() })
 # The tools the importers run on: a different python, Pillow or gcc can make different data from the same files, so they are part of the hash.
 function Get-ToolLine($name, [scriptblock]$ask) { try { $v = @(& $ask 2>$null | Select-Object -First 1); "tool $name " + $(if ($v.Count -and $v[0]) { "$($v[0])" } else { 'none' }) } catch { "tool $name none" } }
 $lines += Get-ToolLine 'python' { python -I --version }
 $lines += Get-ToolLine 'pillow' { python -I -c 'import PIL; print(PIL.__version__)' }
-$lines += Get-ToolLine 'gcc' { gcc --version }
+# The gcc the importers run is the one at this path (import_field.py calls it by it), not whichever gcc the shell's PATH finds first: a PATH with MSYS2 first
+# (a builder's env file) and one without (new-wt.ps1's) must hash the same tree the same.
+$lines += Get-ToolLine 'gcc' { & 'C:/msys64/mingw64/bin/gcc.exe' --version }
 $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join "`n"))
 $h = ([BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($bytes)) -replace '-', '').ToLower().Substring(0, 16)
 $out = Join-Path $Store $h
@@ -128,7 +130,7 @@ try {
     # A private copy of the tracked files outside src and tests (what the hash is taken over). The reference checkouts are NOT copied (about
     # 10,000 files, minutes of disk per hash, several makers at once, d716h 12-07): this tree's own are put at their pins first (the fetch
     # scripts are this tree's, so the same pins the stage would fetch) and the stage reads them in place, through a junction each.
-    foreach ($f in @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'tests/*' })) {
+    foreach ($f in @(git -C $proto ls-files | Where-Object { $_ -notlike 'src/*' -and $_ -notlike 'app-base/src/*' -and $_ -notlike 'tests/*' })) {
         $to = Join-Path $stage $f
         New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
         Copy-Item -LiteralPath (Join-Path $proto $f) -Destination $to

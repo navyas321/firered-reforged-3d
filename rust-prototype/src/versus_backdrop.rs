@@ -31,7 +31,7 @@ pub(super) fn stretch(t: f32) -> f32 {
     1. + 1.6 * (-t.max(0.) / EASE).exp()
 }
 
-const WGSL: &str = r#"
+pub(crate) const WGSL: &str = r#"
 #import bevy_pbr::forward_io::VertexOutput
 
 // far, mid, near travel (in picture heights), the entry's stretch
