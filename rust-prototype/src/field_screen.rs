@@ -13,20 +13,25 @@ use firered_native_prototype::{
 /// SetWhiteoutRespawnWarpAndHealerNpc. Unsupported locations stay explicit until
 /// their source maps are imported.
 /// The one whiteout (BL-2926), for a lost wild battle, a lost trainer battle and poison alike:
-/// money by FireRed's rule, the team healed, the player moved to the last place they healed (or
-/// home, if that place is not in the game yet) through Simulation::place, and FireRed's two lines.
-/// It never fails: a healing problem is returned for the text box, and the player is still moved.
+/// money by FireRed's rule, the team healed, the player moved to the last place they healed
+/// through Simulation::place, and FireRed's two lines.
+/// A healing problem is returned for the text box, and the player is still moved. A respawn place that
+/// is not loaded is returned the same way, as the only page, and nothing is moved, healed or charged.
 pub(super) fn white_out(
     simulation: &mut Simulation,
     state: &mut firered_native_prototype::core::State,
     data: &firered_native_prototype::core::Data,
     field: &mut Field,
 ) -> (Vec<String>, Option<String>) {
+    // The place first: a heal location whose map is not loaded stops here by name; nothing is moved, healed or charged.
+    let (map, cell) = match simulation.world.respawn(state.respawn) {
+        Ok(place) => place,
+        Err(e) => return (vec![e.clone()], Some(e)),
+    };
     let (loss, problem) = match state.whiteout(data) {
         Ok(loss) => (loss, None),
         Err(e) => (0, Some(format!("Healing after the whiteout failed: {e}"))),
     };
-    let (map, cell) = simulation.world.respawn(state.respawn);
     let home = map == "home";
     // Face the nurse behind the counter (at home, Mom is not straight ahead: keep the facing).
     simulation.place(&map, cell, (!home).then_some(firered_native_prototype::Cell(0, -1)));
@@ -60,10 +65,7 @@ fn button_wait(waiting: Option<&Host>) -> bool {
     matches!(waiting, None | Some(Host::WaitMessage | Host::WaitButton | Host::Choice(_)))
 }
 
-/// A scene that starts by itself (a trainer's sighting, a story tile, an entry script) has no one to name when it starts: its speaker is the
-/// person the script itself deals with (`person_name`), said at its first command that names one; until then, and if none does, the line
-/// carries no tag. Never a label of the game's own.
-const SPEAKER_FROM_SCRIPT: &str = "\u{1}";
+use firered_native_prototype::SPEAKER_FROM_SCRIPT;
 
 impl Field {
     /// A trade's chooser took the boxed Pokemon at (box, place).
@@ -94,7 +96,7 @@ fn host_speaker(map: &firered_native_prototype::Map, host: &Host) -> Option<Stri
 
 /// The name of the person with this local id on the map (None for the player, the camera, no one, or a person with no name).
 fn person_name(map: &firered_native_prototype::Map, id: u16) -> Option<String> {
-    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
+    (id != 0).then(|| map.npcs.iter().find(|n| n.local_id == id).filter(|n| !firered_native_prototype::actors::Data::is_inanimate(&n.graphics)).map(|n| n.name.clone()).filter(|n| !n.is_empty())).flatten()
 }
 
 #[derive(Resource)]
@@ -181,6 +183,8 @@ pub(super) struct Field {
     /// none; a script's `waitstate` waits while it is not 0. `town_map_fly` is the party slot of a FLY.
     pub(super) town_map: u8,
     pub(super) town_map_fly: Option<usize>,
+    /// The map was opened from the main menu while FLY is usable here (owner D-1056): choosing a place flies there.
+    pub(super) town_map_menu_fly: bool,
     /// The map asked for is the Town Map item's (the only one with a switch button), not a wall map.
     pub(super) town_map_item: bool,
     /// The HALL OF FAME's record screen (hall_of_fame_screen.rs): 1 asked for (`EnterHallOfFame`, or the PC's row), 2 open, 0 none; a script's
@@ -511,6 +515,7 @@ impl Field {
             dig: None,
             town_map: 0,
             town_map_fly: None,
+            town_map_menu_fly: false,
             town_map_item: false,
             hall_of_fame: 0,
             hof_pc: false,
@@ -1212,7 +1217,10 @@ pub(super) fn practice_rival(
             m
         })).collect();
     let rival: Vec<firered_native_prototype::battle::Mon> = std::iter::once(first.clone()).chain(foes).collect();
+    let (mine, theirs) = (player_mon.name.to_uppercase(), first.name.to_uppercase());
     let mut battle = firered_native_prototype::battle::Battle::from_matchup(battle_data, player_mon, first, state.rng.state);
+    // The practice battle's own first lines (it is not the director's: the screen shows the log).
+    battle.log = vec![format!("RIVAL sent out {theirs}! Go, {mine}!"), "OAK: A battle is won by reducing your opponent's HP to zero.".into()];
     // The caller's data follows the save's rules (Screen::follow_rules); the battle takes the rules of that data.
     battle.set_modern_rules(battle_data.modern_numbers);
     battle.set_modern_abilities(state.rules().abilities() && battle_data.modern_numbers);
@@ -3454,6 +3462,12 @@ pub(super) fn step_events(
             if let Err(e) = moved {
                 session.error = format!("The roamer's move was not kept: {e}");
             }
+        }
+        // Owner D-1056 (Modern): the player who delivered OAK's PARCEL and leaves Route 1 without the Town Map is given it then, as DAISY's gift
+        // (FireRed's own script: one message), once: the map in the bag ends the debt (`State::daisy_gift_due`).
+        if previous.as_ref().is_some_and(|(map, _)| session.state.daisy_gift_on_leaving(&session.data, map, &cur_cell.0)) {
+            simulation.game.pending_script = Some((firered_native_prototype::core::DAISY_GIFT_SCRIPT.into(), String::new()));
+            simulation.game.script_locked = true;
         }
         if map_changed {
             field.encounters.reset_modifiers();
@@ -6301,7 +6315,7 @@ pub(super) fn check_first_battle(world: &firered_native_prototype::World) -> Res
 pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<(), String> {
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
     // Free movement (the default) and grid movement, each for a Pokemon Center, home, a place this
-    // game does not have yet (Cinnabar) and an unknown index.
+    // game does not have yet (Cinnabar: the named error, no move) and an unknown index (the same).
     for (respawn, free_active) in [2u16, 1, 9, 99].into_iter().flat_map(|r| [(r, true), (r, false)]) {
         let mut game = Game::new(world, "route1");
         game.map = "route1".into();
@@ -6332,7 +6346,20 @@ pub(super) fn check_whiteout(world: &firered_native_prototype::World) -> Result<
             let Session { data, state, .. } = &mut session;
             white_out(&mut simulation, state, data, &mut field)
         };
-        let (map, cell) = world.respawn(respawn);
+        let (map, cell) = match world.respawn(respawn) {
+            Ok(place) => place,
+            Err(e) => {
+                // A place the game does not have: the named error, and the player stays on Route 1, unhealed.
+                let g = &simulation.game;
+                if problem.as_deref() != Some(e.as_str()) || pages != vec![e.clone()] || g.map != "route1" || g.position != Cell(12, 30) {
+                    return Err(format!("whiteout {respawn}: expected the error {e:?} and no move, got {problem:?} at {} {:?}", g.map, g.position));
+                }
+                if session.state.party.iter().all(|m| m.hp != 0) {
+                    return Err(format!("whiteout {respawn}: the team was healed although the whiteout stopped"));
+                }
+                continue;
+            }
+        };
         let g = &simulation.game;
         if g.map != map || g.position != cell || pages.len() != 2 || problem.is_some() {
             return Err(format!("whiteout {respawn}: at {} {:?}, {} lines, {problem:?}", g.map, g.position, pages.len()));
@@ -8106,6 +8133,88 @@ pub(crate) mod trainer_battle_tests {
         let objects = &ActorData::source().maps["viridian_forest"].objects;
         let seen = objects.iter().find(|o| o.trainer_type != 0).expect("a trainer of Viridian Forest");
         assert!(person_name(map, seen.local_id).is_some_and(|n| !n.is_empty()), "the trainer who sees him is named");
+    }
+    /// look-oak-lab-speaker-tag-item-ball-on-oa: a thing (FireRed's graphics info says `.inanimate`: an item ball, a boulder, a cut tree) is no
+    /// speaker. Talking to one starts its script with the script-follows-speaker marker, not the thing's name; the chip is then the person the
+    /// script's own commands name: Oak, in the lab's starter-ball scripts (he turns to the player), and none for an ordinary item ball.
+    #[test]
+    fn a_thing_is_no_speaker_and_the_person_its_script_names_is() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let field_data = firered_native_prototype::field::Data::source();
+        let core = firered_native_prototype::core::Data::source();
+        // Every thing FireRed's graphics info marks inanimate that has a script, over all maps (the world holds only the always-there ones; the
+        // actors' own data holds every object).
+        let things = ActorData::source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
+        // FireRed's own number (its objects in actors.json, read as the file has them, before the game's own scenes' people are merged in) and
+        // the own scenes' built people that are things with a script: the two make the actors' data.
+        let firered = ActorData::file_source().maps.values().flat_map(|m| m.objects.iter()).filter(|o| o.script != "0x0" && ActorData::is_inanimate(&o.graphics)).count();
+        let own = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).count();
+        assert_eq!(firered, 389, "FireRed's things with a script, over all maps");
+        assert_eq!(things, firered + own, "the actors' data: FireRed's things and the own scenes' built ones ({own})");
+        // The 16 graphics FireRed's graphics info marks `.inanimate = TRUE` (object_event_graphics_info.h through the pointers table), by name: a person's graphic (Oak) is not one.
+        let mut graphics = ActorData::file_source().inanimate;
+        graphics.sort();
+        let want = ["CLIPBOARD", "CUT_TREE", "FOSSIL", "GYM_SIGN", "ITEM_BALL", "LAPRAS_DOLL", "METEORITE", "OLD_AMBER", "POKEDEX", "PUSHABLE_BOULDER", "ROCK_SMASH_ROCK", "RUBY", "SAPPHIRE", "SIGN", "TOWN_MAP", "TRAINER_TIPS"].map(|g| format!("OBJ_EVENT_GFX_{g}"));
+        assert_eq!(graphics, want, "the graphics FireRed marks inanimate");
+        assert!(!ActorData::is_inanimate("OBJ_EVENT_GFX_PROF_OAK"));
+        // The own scenes' built things with a script, by name: the Vermilion pier plaque, the two Ruin Valley fossils and the Power Plant's Meltan.
+        let mut own_ids: Vec<&str> = firered_native_prototype::own_scenes::file().people.iter().filter(|p| p.built && p.script != "0x0" && ActorData::is_inanimate(&p.kind)).map(|p| p.id.as_str()).collect();
+        own_ids.sort_unstable();
+        assert_eq!(own_ids, ["MEW_PLAQUE", "POWER_PLANT_MELTAN", "RUIN_VALLEY_CLAW_FOSSIL", "RUIN_VALLEY_ROOT_FOSSIL"], "the own scenes' things");
+        let (route, found) = {
+            let data = ActorData::source();
+            let mut ids: Vec<&String> = data.maps.keys().filter(|k| k.starts_with("route")).collect();
+            ids.sort();
+            ids.into_iter().find_map(|k| data.maps[k].objects.iter().find(|o| o.graphics == "OBJ_EVENT_GFX_ITEM_BALL" && o.script != "0x0").map(|o| (k.clone(), o.clone()))).expect("an item ball on a route")
+        };
+        let state = firered_native_prototype::core::State::new(&core, 42, 1234);
+        let mut field = Field::new(0);
+        // Talking to a thing starts its script with the script-follows-speaker marker, not the thing's own name (here as the field has the map's
+        // people: Oak's lab starter ball, and an item ball on a route).
+        for (map, local, script) in [("lab", 5u16, "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall".to_owned()), (route.as_str(), found.local_id, found.script.clone())] {
+            field.actors.load(&field.actor_data, map, &state, &[]).unwrap();
+            field.actors.sync(&mut world, &state);
+            let n = world.map(map).npcs.iter().find(|n| n.local_id == local).unwrap_or_else(|| panic!("{map}: object {local} is there")).clone();
+            assert_eq!((n.script.as_str(), n.graphics.as_str()), (script.as_str(), "OBJ_EVENT_GFX_ITEM_BALL"), "{map}");
+            let mut game = firered_native_prototype::Game::new(&world, map);
+            game.field_scripts = true;
+            game.interact_at(&world, n.at);
+            assert_eq!(game.pending_script, Some((script, SPEAKER_FROM_SCRIPT.to_owned())), "{map}: a thing names no speaker of its own");
+            assert_eq!(person_name(world.map(map), local), None, "{map}: the ball is no one to name");
+        }
+        // The chip: the person the last command before the first message names, as the field's update takes it (it sets the name at every
+        // command that names a person while the speaker follows the script). A script that reaches neither its end nor a message stops the
+        // test by name: nothing is dropped.
+        let chip = |world: &firered_native_prototype::World, map: &str, label: &str, scene: Option<u16>| {
+            let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+            if let Some(scene) = scene {
+                state.events.var_set(0x4055, scene).unwrap(); // VAR_MAP_SCENE_PALLET_TOWN_PROFESSOR_OAKS_LAB
+            }
+            let mut vm = Vm::start(&field_data, label).unwrap();
+            let mut said = None;
+            for _ in 0..64 {
+                match vm.run(&field_data, &core, &mut state, 64).unwrap() {
+                    Step::End => return said,
+                    Step::Host(Host::Message(_)) => return said,
+                    Step::Host(host) => {
+                        said = host_speaker(world.map(map), &host).or(said);
+                    }
+                    Step::Budget => {}
+                }
+            }
+            panic!("{label}: the script reached neither its end nor a message in 64 rounds of 64 steps");
+        };
+        // Oak's lab: the starter ball's confirmation turns Oak (local id 4) before he speaks; his name is the chip, never ITEM BALL.
+        field.actors.load(&field.actor_data, "lab", &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        let oak = world.map("lab").npcs.iter().find(|n| n.local_id == 4).expect("Oak").clone();
+        assert!(!oak.name.is_empty() && oak.graphics == "OBJ_EVENT_GFX_PROF_OAK", "{oak:?}");
+        // The ball's own script, as the player reaches it: BulbasaurBall jumps to ConfirmStarterChoice when the lab's scene variable is 2 (scripts.inc:1077).
+        assert_eq!(chip(&world, "lab", "PalletTown_ProfessorOaksLab_EventScript_BulbasaurBall", Some(2)), Some(oak.name.clone()), "the chip is Oak's own name");
+        // An ordinary item ball on a route: no one speaks, no chip.
+        field.actors.load(&field.actor_data, &route, &state, &[]).unwrap();
+        field.actors.sync(&mut world, &state);
+        assert_eq!(chip(&world, &route, &found.script, None), None, "{route}: picking up an item ball shows no speaker chip");
     }
     /// R-2 D-6 (B-11): the Route 8 Twins' own two (trainer 484, built as the field builds them) decide in a double battle
     /// as the decomp draws. For each foe battler, from the generator's state as it stands: the four `simulatedRNG` draws,
@@ -10848,7 +10957,7 @@ mod no_save_tests {
         fn to_exit(app: &mut App, pad: bool) {
             let at = {
                 let state = &app.world().resource::<Session>().state;
-                super::super::start_menu::menu_list(state).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
+                super::super::start_menu::menu_list(state, &app.world().resource::<Session>().data).iter().position(|e| *e == Entry::Exit).expect("EXIT is in the menu")
             };
             // The menu opens where it was left (on EXIT after a first try): walk down until EXIT is highlighted.
             for _ in 0..30 {
@@ -12086,9 +12195,9 @@ mod flute_tests;
 #[cfg(test)]
 mod fame_tests;
 #[cfg(test)]
-mod end_row_tests;
+mod repel_tests;
 #[cfg(test)]
-mod trainer_census;
+mod end_row_tests;
 #[cfg(test)]
 mod day_care_tests;
 #[cfg(test)]

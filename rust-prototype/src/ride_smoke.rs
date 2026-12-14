@@ -1729,7 +1729,7 @@ pub(super) fn drive(
                             Some(n) if n > i => keys.press(KeyCode::ArrowDown),
                             Some(_) => keys.press(KeyCode::ArrowUp),
                             None => {
-                                sm.check("the field move is in the HM list", false, format!("{k} not in {:?}", team.hm_moves));
+                                sm.check("the field move is in the FIELD list", false, format!("{k} not in {:?}", team.hm_moves));
                                 sm.sub = 1;
                             }
                         },

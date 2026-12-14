@@ -36,21 +36,23 @@ def _union(t, type_slot, val_slot):
     kind = t.scalar(type_slot, 'B')
     return kind, (t.table(val_slot) if kind else None)
 
-def _vec_track(kind, tt, nframes):
+def _vec_track(kind, tt, nframes, width=3):
+    """The keys of a track of `width` floats (3: a scale or translation; 1 or 3 for a material's float and colour tracks, material_anim.py)."""
     if not kind or tt is None:
         return None
+    fl, sz = '<' + 'f' * width, 4 * width
     if kind == 1:   # fixed
-        v = tt.struct_(0, 'fff')
+        v = tt.struct_(0, 'f' * width)
         return [(0, v)]
     if kind == 2:   # dynamic: one per frame
         n, b = tt._vec(0)
-        return [(i, struct.unpack_from('<fff', tt.d, b + 12 * i)) for i in range(n)]
+        return [(i, struct.unpack_from(fl, tt.d, b + sz * i)) for i in range(n)]
     # framed 16 / 8
     n, fb = tt._vec(0)
     fmt = 'H' if kind == 3 else 'B'
     frames = struct.unpack_from('<%d%s' % (n, fmt), tt.d, fb) if n else ()
     m, vb = tt._vec(1)
-    return [(frames[i] if i < len(frames) else i, struct.unpack_from('<fff', tt.d, vb + 12 * i)) for i in range(m)]
+    return [(frames[i] if i < len(frames) else i, struct.unpack_from(fl, tt.d, vb + sz * i)) for i in range(m)]
 
 def _rot_track(kind, tt):
     if not kind or tt is None:

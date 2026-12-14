@@ -15,7 +15,7 @@ $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
 $wt = Join-Path $top 'wt'
 $tools = Join-Path $wt 'rust-prototype\tools'
 New-Item -ItemType Directory -Force $tools | Out-Null
-foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
+foreach ($f in 'playtest.ps1', 'run-smoke.ps1', 'run-keep.ps1', 'pc-lock.ps1', 'exe-stamp.ps1', 'tour-plan.ps1') { Copy-Item -Force (Join-Path $here $f) $tools }
 $playtest = Join-Path $tools 'playtest.ps1'
 @'
 { "legs": [
@@ -297,7 +297,7 @@ try {
     $k2c = @($tc.rows) | Where-Object { $_.id -eq 'K02' }
     $k3c = @($tc.rows) | Where-Object { $_.id -eq 'K03' }
     $k2c.state = 'not-run'
-    $k3c.state = 'partial'; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
+    $k3c.state = 'partial'; $k3c.commit = $goodStamp; $k3c.start_made = $true; $k3c.start_state = "$($k2.end_state).made-start"; $k3c.resume_state = "$($k2.end_state).resume"; $k3c.runs = 1
     (ConvertTo-Json -InputObject $tc -Depth 12) | Set-Content -Encoding ascii $tp
     $env:FR3D_TEST_K02 = 'good'
     [void](Run-Playtest @('-Round', '-Only', 'K02'))
@@ -561,6 +561,69 @@ try {
     $env:FR3D_TEST_CUT = $null
     $env:FR3D_TEST_LABEL = $null
 
+    # D-1033 (12-10, K05 on 6c05e96 resumed from a state the pin build wrote): a resume state belongs to the build that wrote it. A round on another
+    # build marks it void by name and plays the leg from its start; a round on the same build keeps it.
+    $tpv = Join-Path $env:FR3D_PLAYTEST_DIR 'table.json'
+    $statesV = Join-Path $env:FR3D_PLAYTEST_DIR 'states'; New-Item -ItemType Directory -Force $statesV | Out-Null
+    $resV = Join-Path $statesV 'K01.resume.json'
+    $setPartial = {
+        param($commit)
+        Set-Content -Encoding ascii $resV '{"state":{"map":"m1","position":[1,1]}}'
+        $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+        $kv = @($tv.rows) | Where-Object { $_.id -eq 'K01' }
+        $kv.state = 'partial'; $kv.resume_state = $resV; $kv.resume_after = 'Beat one'; $kv.commit = $commit; $kv.runs = 1
+        (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    }
+    $legRow = { param($id) @((Get-Content -Raw $tpv | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
+    $otherBuild = '1' * 40
+    & $setPartial $otherBuild
+    $vo = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1v = & $legRow 'K01'
+    Check ($vo -match 'leg K01: resume state .*K01\.resume\.json was written by build' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "a round on another build marks the resume state void by name ($resV.void)"
+    Check ([int]$k1v.runs -eq 2 -and "$($k1v.commit)" -eq $goodStamp) "and plays the leg again from its start on the round's build (runs $($k1v.runs), commit $($k1v.commit))"
+    Remove-Item -LiteralPath "$resV.void" -Force
+    & $setPartial $goodStamp
+    $vs = Run-Playtest @('-Round', '-Only', 'K01')
+    Check ($vs -notmatch 'void' -and (Test-Path $resV)) 'a round on the build that wrote the resume state keeps it'
+    # A leg refuses to start, by name, when its start state stands on another map than the end of the leg it starts from (where its first act stands).
+    $env:FR3D_TEST_K02 = 'good'
+    $endV = Join-Path $statesV 'K01.end.json'; Set-Content -Encoding ascii $endV '{"state":{"map":"m1","position":[1,1]}}'
+    $wrongV = Join-Path $statesV 'K02.wrongmap.json'; Set-Content -Encoding ascii $wrongV '{"state":{"map":"zz","position":[1,1]}}'
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.state = 'reached'; $kk1.end_state = $endV; $kk1.resume_state = $null
+    $kk2.state = 'not-run'; $kk2.start_state = $wrongV; $kk2.start_after = "$($kk1.end)"; $kk2.start_made = $false; $kk2.resume_state = $null; $kk2.runs = 0
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rf = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2f = & $legRow 'K02'
+    Check ($rf -match 'K02: REFUSED, its start state .*K02\.wrongmap\.json stands on map zz but its first act stands on m1' -and [int]$k2f.runs -eq 0 -and $k2f.state -eq 'not-run') "a leg whose start state stands on another map than its first act is refused by name (runs $($k2f.runs), row $($k2f.state))"
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rg = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2g = & $legRow 'K02'
+    Check ($rg -notmatch 'REFUSED' -and [int]$k2g.runs -eq 1) "a start state on the right map plays (runs $($k2g.runs))"
+    # The end state of the leg it starts from is missing: refused by name, not played unchecked.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk2 = @($tv.rows) | Where-Object { $_.id -eq 'K02' }
+    $kk1.end_state = (Join-Path $statesV 'K01.gone.json'); $kk2.state = 'not-run'; $kk2.runs = 0; $kk2.start_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    $rm = Run-Playtest @('-Round', '-Only', 'K02')
+    $k2m = & $legRow 'K02'
+    Check ($rm -match 'K02: REFUSED, the end state of K01, where its first act stands, is missing' -and [int]$k2m.runs -eq 0) 'a leg whose start leg has no end state file is refused by name'
+    # A round for one leg leaves another leg's resume state alone, whatever build wrote it.
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    & $setPartial $otherBuild
+    $tv = Get-Content -Raw $tpv | ConvertFrom-Json
+    $kk1 = @($tv.rows) | Where-Object { $_.id -eq 'K01' }; $kk1.end_state = $endV
+    (ConvertTo-Json -InputObject $tv -Depth 12) | Set-Content -Encoding ascii $tpv
+    [void](Run-Playtest @('-Round', '-Only', 'K02'))
+    $k1o = & $legRow 'K01'
+    Check ((Test-Path $resV) -and $k1o.state -eq 'partial' -and "$($k1o.resume_state)" -eq $resV) "a round for K02 leaves K01's resume state alone (state $($k1o.state))"
+
     # Checks (piece 9): a fake run-smoke stands in for the game; a check with no smoke says what it owes and is not played.
     @'
 param($Mode, $Arguments, $Exe, $Assets, $RunDir, $Name, $Commit, $TimeoutSeconds)
@@ -667,7 +730,7 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
         [ordered]@{ id = 'C04'; kind = 'check'; state = 'owes'; start_made = $false; end_made = $false; commit = 'no-exe'; at = '2026-12-07T06:00:00Z'; bug = $null; note = 'ran what exists; still owes: the rest' }
     )
     [IO.File]::WriteAllText((Join-Path $pubDir 'table.json'), (ConvertTo-Json -InputObject ([ordered]@{ version = 1; updated = ''; rows = $pubRows }) -Depth 5))
-    $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc)"
+    $pubText = "C09 failed: the result says it did not pass`r`nat C:\Users\someone\FB\src\rust-prototype\src\x.rs:12 and /c/Users/someone/FB/y.png [free commit at its end: 16.2 GB] (kept: *.failed-1.* in C:\Users\someone\FB\playtest\runs\abc; its files could NOT be copied to C:\someone\FB\runs-failed: Access to the path (C:\x) is denied)"
     [IO.File]::WriteAllText((Join-Path $pubDir 'queue\open\BUG-0pub0001.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0001'; kind = 'check-failed'; leg = 'K02'; text = $pubText }) -Depth 5))
     [IO.File]::WriteAllText((Join-Path $pubDir 'queue\closed\BUG-0pub0002.json'), (ConvertTo-Json -InputObject ([ordered]@{ id = 'BUG-0pub0002'; kind = 'panic'; leg = 'K03'; text = 'device lost' }) -Depth 5))
     $keepPub = $env:FR3D_PLAYTEST_DIR
@@ -690,17 +753,24 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     # The exe's build is a commit of a worktree; the recipes it carries are that commit's (the worktree's file moved on after it: not read).
     $pfDir = Join-Path $top 'pf-playtest'
     $pfWt = Join-Path $top 'pf-wt'; $pfAssets = Join-Path $top 'pf-assets'; $pfData = Join-Path $top 'pf-data'; $pfNoData = Join-Path $top 'pf-no-data'
-    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
-    $pfRecipes = Join-Path $pfWt 'installer\recipes.json'
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    New-Item -ItemType Directory -Force (Join-Path $pfWt 'installer\recipes\g1'), (Join-Path $pfWt 'tools'), (Join-Path $pfWt 'rust-prototype'), (Join-Path $pfAssets 'assets\grp'), $pfData, $pfNoData | Out-Null
+    # D-1039: the table is the join of installer\recipes at the exe's commit (that commit's own tools\join_recipes.py): row files, no joined file.
+    $pfRows = Join-Path $pfWt 'installer\recipes'
+    '{"_comment":"fixture","groups":["g1"]}' | Set-Content -Encoding ascii (Join-Path $pfRows '_order.json')
+    '{"group":"g1","folder":"assets/grp"}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\_group.json')
+    '{"id":"r1","was":1,"at":0}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r1.json')
+    '{"id":"r2","was":2,"gains":"GAINS-TWO","at":1}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r2.json')
+    '{"id":"r3","was":3,"at":2}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r3.json')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '..\..\tools\join_recipes.py') -Destination (Join-Path $pfWt 'tools\join_recipes.py')
     '{ "legs": [], "checks": [ { "id": "C09", "title": "the made models measured", "written": true, "kind_of_run": "foot-slide" } ] }' | Set-Content -Encoding ascii (Join-Path $pfWt 'rust-prototype\playtest-route.json')
     $pfGit = @('-c', 'user.name=t', '-c', 'user.email=t@example.com', '-C', $pfWt)
     & git -C $pfWt init -q
-    & git -C $pfWt add installer/recipes.json rust-prototype/playtest-route.json
+    & git -C $pfWt add installer/recipes tools/join_recipes.py rust-prototype/playtest-route.json
     & git @pfGit commit -q -m 'the build'
     $pfSha = (& git -C $pfWt rev-parse HEAD).Trim()
     # After the build: the worktree's table gains a row the exe does not carry.
-    '{"recipes":[{"group":"g1","folder":"assets/grp","rows":[{"id":"r1","was":1},{"id":"r2","was":2,"gains":"GAINS-TWO"},{"id":"r3","was":3},{"id":"r4","was":4,"gains":"GAINS-FOUR"}]}]}' | Set-Content -Encoding ascii $pfRecipes
+    '{"id":"r4","was":4,"gains":"GAINS-FOUR","at":3}' | Set-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json')
+    & git -C $pfWt add installer/recipes/g1/r4.json
     # The map data the runner reads is FR3D_GAME_DATA's (the worktree has no checked-in data at all).
     '{"maps":[]}' | Set-Content -Encoding ascii (Join-Path $pfData 'world.json')
     $pfNote = Join-Path $pfAssets 'assets\grp\import.json'
@@ -726,11 +796,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     $pfCode4 = $LASTEXITCODE
     Check ($pfCode4 -ne 3 -and $pfOut4 -notmatch 'preflight:' -and $pfOut4 -match 'C09') "a check that runs no game is not refused by the preflight (exit $pfCode4)"
     # A check that runs no game names the code it ran on: the worktree's own clean commit (never an exe's stamp, never 'no-exe'); uncommitted changes are refused.
-    # The worktree's recipes.json was changed after the build commit above: it is dirty here.
-    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'recipes\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
+    # The worktree's row file r4.json was added (staged) after the build commit above: it is dirty here.
+    Check ($pfOut4 -match 'C09: NOT A RESULT, the worktree .* has uncommitted changes' -and $pfOut4 -match 'r4\.json') "a check that runs no game is refused on a worktree with uncommitted changes, naming the file ($(("$pfOut4" -replace '\s+', ' ').Trim()))"
     $pfRow4 = @((Get-Content -Raw (Join-Path $pfDir 'table.json') | ConvertFrom-Json).rows) | Where-Object { $_.id -eq 'C09' }
     Check (-not $pfRow4 -or "$($pfRow4.commit)" -ne 'no-exe') "the refused check wrote no 'no-exe' commit on its row"
-    & git -C $pfWt add installer/recipes.json
     & git @pfGit commit -q -m 'the recipes moved on'
     $pfHead = (& git -C $pfWt rev-parse HEAD).Trim()
     $null = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Check -Id C09 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
@@ -741,10 +810,10 @@ Set-Content -Encoding ascii (Join-Path $d "$Mode-result.json") '{"passed":true,"
     New-Item -ItemType Directory -Force $pfOpen | Out-Null
     $pfRecPath = Join-Path $pfOpen 'BUG-0pf0c090.json'
     '{"id":"BUG-0pf0c090","leg":"C09","kind":"check-failed","signature":"check|C09|the made models measured","count":1,"commit":"' + $pfHead + '","text":"planted"}' | Set-Content -Encoding ascii $pfRecPath
-    Add-Content -Encoding ascii (Join-Path $pfWt 'installer/recipes.json') ' '
+    Add-Content -Encoding ascii (Join-Path $pfRows 'g1\r4.json') ' '
     $pfProveDirty = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt -Assets $pfAssets 2>&1 | Out-String
     Check ($pfProveDirty -match 'PROVE BUG-0pf0c090: NOT DECIDED, the worktree .* has uncommitted changes' -and (Test-Path -LiteralPath $pfRecPath)) "-Prove of a record of a check that runs no game is NOT DECIDED on a worktree with uncommitted changes, the record stays open ($(("$pfProveDirty" -replace '\s+', ' ').Trim()))"
-    & git -C $pfWt checkout -q -- installer/recipes.json
+    & git -C $pfWt checkout -q -- installer/recipes/g1/r4.json
     $pfProveNoAssets = & $shellPf -NoProfile -ExecutionPolicy Bypass -File $playtest -Prove -Id BUG-0pf0c090 -Wt $pfWt 2>&1 | Out-String
     $pfProveNoCode = $LASTEXITCODE
     # A foot-slide check measures the made models in the assets folder: with none named it stops by name (it is not a check that reads no assets), the record stays open.
