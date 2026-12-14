@@ -18,5 +18,5 @@ if ($pinned.Count -lt 3) { throw "fetch-modern.ps1: found only $($pinned.Count) 
 $pinned += '/LICENSE'
 git -C $reference sparse-checkout set --no-cone @pinned
 if ($LASTEXITCODE) { throw 'Showdown sparse checkout failed' }
-git -C $reference checkout --detach $revision
+git -C $reference checkout -q --detach $revision
 if ($LASTEXITCODE) { throw 'Pinned Showdown checkout failed' }

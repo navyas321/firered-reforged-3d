@@ -187,8 +187,10 @@ def room_kinds(world_map, table, corrections):
     tall = {k: any((c[0], c[1] + 1) in cells for c in cells) for k, cells in kinds.items()}
     whole_cells = {k: set(v) for k, v in kinds.items()}  # with the tops, for RC-11k's box
     for k in list(kinds):
-        if k in ("stairs", "stairs up", "stairs down", "escalator up", "escalator down"):
+        if k in ("stairs", "stairs up", "stairs down"):
             kinds[k] = {c for c in kinds[k] if c in blocked}  # the open cell is the landing: floor
+        # An escalator is the cells of its metatiles, both of them: the one a player steps on (the warp, MB_UP_ESCALATOR 0x6A or
+        # MB_DOWN_ESCALATOR 0x6B, a walkable cell) is part of it, not a landing, so the piece is laid across the pair.
         if table["kinds"].get(k, {}).get("class") in ("piece", "structure"):
             kinds[k] = {c for c in kinds[k] if not (at.get((c[0], c[1] + 1)) == k and base_band((c[0], c[1] - 1)) and not base_foot((c[0], c[1] - 1)))}
     out, groups = {}, {}
@@ -421,6 +423,19 @@ def kit_model(romfs, name):
             if m["bones"] and m["bones"][0]["name"] == name:
                 return m
     raise KeyError("no kit model " + name)
+
+
+def kit_model_names(romfs):
+    """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
+    return {gfbmdl.load(d)["bones"][0]["name"] for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")) if d[:4] == b"\x20\x00\x00\x00"}
+
+
+def model_anim_file(romfs, mdl):
+    """The animation file of the model a piece was cut from: a room's or area's own file beside it; a kit model's file in model/anm only when its
+    stem is exactly the model's name (an ambient file; suffix clips are events and are never read here). None when there is none."""
+    folder, name = mdl.key.split("/")
+    path = os.path.join(romfs, "bin", "field", "model", "anm" if folder == KIT else folder, name + ".gfbanm")
+    return path if os.path.isfile(path) else None
 
 
 class Columns(Mapping):
@@ -1220,7 +1235,8 @@ def front_of(model, e, room_box, stairs=None):
     return q
 
 
-QUARTER = {}    # (model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part: 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
+ROOM = [None]   # the map whose room is being made (set by make_rooms as each room begins)
+QUARTER = {}    # (map, model key, part name) -> the quarter turns a hand row (`"quarter"`) fixes for that part in that map's room only (a released room that uses the same part keeps its own turn): 0.17.2, the Mart's counter bar is laid as modelled (long side along its depth)
 TIDY = [False]   # set per kind by the selection: a floor piece's triangles are tidied (RC-22, RC-20)
 COVER_WORDS = {"cloth", "tablecloth", "futon", "quilt", "blanket", "bed", "mat", "sofa", "cushion"}
 CHIP = 20.0      # a loose bit lying on the floor under this high and under this wide (units) is a chip, not the piece
@@ -1313,7 +1329,7 @@ def made(mdl, bones, stairs, tris_wanted=True, leave=()):
             e = ((min(p[0] for p in pts), max(p[0] for p in pts)), (min(p[1] for p in pts), max(p[1] for p in pts)),
                  (min(p[2] for p in pts), max(p[2] for p in pts)))
             q = stairs_entry(mdl, tris, e) if stairs else front_of(mdl, e, room_box(mdl))
-            q = QUARTER.get((mdl.key, mdl.name(bones[0])), q)
+            q = QUARTER.get((ROOM[0], mdl.key, mdl.name(bones[0])), q)
             mdl.made_cache[key] = (e, q, drop)
     e, q, drop = mdl.made_cache[key]
     if not tris_wanted:
@@ -2316,7 +2332,7 @@ class RoomRun:
         QUARTER.clear()
         for c_ in self.rooms_data["corrections"]:
             if "quarter" in c_ and c_.get("piece"):
-                QUARTER[(c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
+                QUARTER[(c_["map"], c_["piece"].split(":")[0], c_["piece"].split(":")[1])] = c_["quarter"]
         self.plans = load_json(os.path.join(proto, "room-plans.json"))["rooms"]
         # RC-24: the rooms the newest release shipped as built, as they shipped (room-plans-released.json).
         self.pinned = load_json(os.path.join(proto, "room-plans-released.json"))["rooms"]
@@ -2398,6 +2414,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         # depended on which rooms its process made before: the Safari Zone Office took one table made alone and another after
         # other rooms (rooms-pool-memory-each). Its memory is let go with it.
         cache.clear()
+        ROOM[0] = name
         if announce:
             announce(name)
         if room.get("scene"):
@@ -2878,6 +2895,9 @@ def make_rooms(run, rooms, log=print, announce=None):
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
             piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            # LOOK-scenery-animations, built rooms: the piece's own sidecar with the tracks of the materials that came from its source model
+            # (the source decides, never the name alone); the mirror uses the same one (same materials).
+            sidecar_path = material_anim.write_piece_sidecar(os.path.join(dest, file), [(model_anim_file(romfs, mdl), {m["name"] for m in mdl.m["materials"]})], log, f"{name}: {kind}")
             if stairs and not str(place).startswith("pinned"):
                 # 0.17.2: a way up that is new (not a released room's pinned part, which keeps its look) reads as stairs from the way one walks
                 # up: no baked-black casing, and the casing's end wall at the foot of the flight cut away so the treads show.
@@ -2904,6 +2924,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if level is not None:
                     item["rest"] = level
                     item["tops"] = piece_tops.tops(surface)
+            if sidecar_path:
+                item["anim"] = {"path": "letsgo/rooms/" + os.path.basename(sidecar_path), "sha256": hashlib.sha256(open(sidecar_path, "rb").read()).hexdigest()}
             item["side"] = sides.get(kind, "south")
             if (name, kind) in unbound:
                 item["unbound"] = round(unbound[(name, kind)], 3)  # RC-19: the game leaves it out (its cells show blocks) unless the room is released
@@ -3055,6 +3077,10 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     log(f"rooms: pieces below the squeeze bound (RC-19; the game leaves each out, its cells show blocks, and builds the rest of its room; a released room keeps it): {len(unbound)} {sorted((n, k, round(s, 2)) for (n, k), s in unbound.items())}")
     built = len(manifest["rooms"])
     log(f"rooms: {built} of {len(rooms_data['rooms'])} rooms made")
+    with_anim = {n: [k for k, p in r.get("pieces", {}).items() if p.get("anim")] for n, r in manifest["rooms"].items()}
+    with_anim = {n: ks for n, ks in with_anim.items() if ks}
+    log(f"rooms: pieces with their own material animation: {sum(len(ks) for ks in with_anim.values())} piece(s) in {len(with_anim)} of {built} rooms")
+    material_anim.pack_files(romfs, kit_model_names(romfs), log)
     # To pin the next release's rooms: FR3D_WRITE_RELEASED_PLANS=Room_A,Room_B names them; their plan (room-plans.json) and
     # the parts and sizes of this import are written into room-plans-released.json (then flag them "released" in rooms.json).
     wanted = [n for n in os.environ.get("FR3D_WRITE_RELEASED_PLANS", "").split(",") if n]

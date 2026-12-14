@@ -1,0 +1,7 @@
+{
+  "id": "door-panel-records",
+  "areas": "all",
+  "changes": "Setup writes down each door panel's cell, facing, box, whether it slides, and its place in the map's door scene, from FireRed's own door table; nothing a player sees changes yet",
+  "gains": "the door records the opening animation will use, with no change to what is drawn",
+  "at": "0.20.0"
+}
