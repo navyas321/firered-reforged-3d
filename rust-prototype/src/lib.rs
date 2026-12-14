@@ -966,6 +966,12 @@ impl Map {
         self.on_layout = Some(name.to_string());
         true
     }
+    /// SV-10: the name of the second layout whose cells this map shows now, None while it shows its first. Read from the cells themselves, so
+    /// it holds however the layout was set (`set_layout`, `set_layout_named`) and after an entry put the first one back. The scenery draws the
+    /// scenes the import made for this layout (models.rs `Scenery::off_layout`): the Dunsparce Tunnel's dug-out tunnel.
+    pub fn layout_showing(&self) -> Option<&str> {
+        self.alt_layouts.iter().find(|a| a.cells == self.cells && a.tiles == self.tiles).map(|a| a.name.as_str())
+    }
     /// D-1020: a solid Let's Go prop's footprint blocks the cell (FireRed's impassable collision, the word a script's setmetatile makes), or the
     /// cell goes back to FireRed's own (`blocked` false: the import lists only cells FireRed lets one walk, so the cell is walkable again).
     /// A cell outside the map stops with its name.
@@ -1970,6 +1976,28 @@ mod tests {
         for hole in [Cell(21, 8), Cell(30, 8)] {
             assert_eq!(one.behavior(hole), MB_FALL_WARP, "{hole:?}");
         }
+    }
+    /// SV-10: the layout a map shows is read from its cells: none (its first) as loaded and once its first is back, the second's name
+    /// while it shows a second, whichever way it was set. The Dunsparce Tunnel shows its dug-out tunnel after `setmaplayoutindex`.
+    #[test]
+    fn the_layout_a_map_shows_is_read_from_its_cells() {
+        let mut w = world();
+        let mut seen = 0;
+        for m in w.maps.iter_mut().filter(|m| !m.alt_layouts.is_empty()) {
+            assert_eq!(m.layout_showing(), None, "{}: as loaded it shows its first layout", m.id);
+            let (cells, tiles, behaviors) = (m.cells.clone(), m.tiles.clone(), m.behaviors.clone());
+            for alt in m.alt_layouts.clone().into_iter().filter(|a| a.cells != cells) {
+                assert!(m.set_layout(alt.id), "{}", m.id);
+                assert_eq!(m.layout_showing(), Some(alt.name.as_str()), "{}", m.id);
+                (m.cells, m.tiles, m.behaviors) = (cells.clone(), tiles.clone(), behaviors.clone());
+                assert_eq!(m.layout_showing(), None, "{}: the entry put its first layout back", m.id);
+                seen += 1;
+            }
+        }
+        assert!(seen > 0);
+        let tunnel = w.maps.iter_mut().find(|m| m.id == "three_island_dunsparce_tunnel").unwrap();
+        let dug = tunnel.alt_layouts.iter().find(|a| a.name == "dug_out").expect("the dug-out tunnel").id;
+        assert!(tunnel.set_layout(dug) && tunnel.layout_showing() == Some("dug_out"));
     }
     /// S-1 (BL-3017; SO-1, SO-7): world.json keeps every object with its flag; Free play places only those without
     /// one, exactly the ones it placed before; the script runner's objects are the world's, by local id.

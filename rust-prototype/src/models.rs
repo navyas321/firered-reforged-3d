@@ -707,6 +707,9 @@ pub(super) struct Scenery {
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// SV-10: a scene the import made for one layout of its map (FireRed's `setmaplayoutindex`: the Dunsparce Tunnel's dug-out tunnel), by
+    /// map id and scene number: the layout's name ("first" for the first one). It is drawn only while the map shows that layout (`off_layout`).
+    pub layouts: HashMap<(String, usize), String>,
     /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
     /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
     pub berths: HashMap<String, Berth>,
@@ -1305,7 +1308,14 @@ impl Scenery {
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
     }
+    /// SV-10: whether scene `i` of map `id` is made for another layout than the one the map shows now (`showing`: Map::layout_showing, None
+    /// while it shows its first): such a scene is not drawn. A scene made for no layout in particular is drawn in every one.
+    pub fn off_layout(&self, id: &str, i: usize, showing: Option<&str>) -> bool {
+        self.layouts.get(&(id.to_string(), i)).is_some_and(|l| l != showing.unwrap_or(FIRST_LAYOUT))
+    }
 }
+/// SV-10: the name the import gives a map's first layout (tools/letsgo/stand_in.py FIRST_LAYOUT).
+const FIRST_LAYOUT: &str = "first";
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
@@ -2035,6 +2045,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if let Some(l) = e["layout"].as_str() {
+                    out.layouts.insert((map.clone(), i), l.to_string());
                 }
                 if e["rides_ship"].as_bool() == Some(true) {
                     out.rides_ship.entry(map.clone()).or_default().push(i);
@@ -4449,6 +4462,31 @@ mod tests {
         assert!(sc.sails("ssanne_exterior") && b.scene == 0);
         let f = b.footprint();
         assert!((f[0] - 16.85).abs() < 0.01 && (f[2] - 43.15).abs() < 0.01 && f[1] == 14.5 && (f[3] - 23.0).abs() < 0.01, "{f:?}: x 16.8 to 43.2, z 14.5 to 23.0 (the design's berth)");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// SV-10: a scene the manifest makes for one layout of its map is drawn only while the map shows that layout ("first" for its first);
+    /// a scene with no layout, and every scene of an install from before, is drawn in every layout.
+    #[test]
+    fn a_scene_made_for_one_layout_is_drawn_only_while_its_map_shows_it() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-layout-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "tunnel": {"scenes": [{"path": "letsgo/t_0.glb", "layout": "first"}, {"path": "letsgo/t_things.glb", "layout": "first"},
+                                  {"path": "letsgo/t_1.glb", "layout": "dug_out"}, {"path": "letsgo/t_2.glb", "layout": "dug_out"}]},
+            "cave": {"scenes": [{"path": "letsgo/c_0.glb"}]}
+        });
+        for f in ["t_0", "t_things", "t_1", "t_2", "c_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let drawn = |showing: Option<&str>| (0..4).filter(|&i| !sc.off_layout("tunnel", i, showing)).collect::<Vec<_>>();
+        assert_eq!(drawn(None), vec![0, 1], "the first layout: its own walls and ladders");
+        assert_eq!(drawn(Some("dug_out")), vec![2, 3], "the dug-out tunnel: its own");
+        assert!(!sc.off_layout("cave", 0, None) && !sc.off_layout("cave", 0, Some("dug_out")), "a scene of no layout is drawn in every one");
+        assert!(!super::Scenery::default().off_layout("tunnel", 0, Some("dug_out")), "no manifest: nothing is held back");
         std::fs::remove_dir_all(&dir).ok();
     }
 
