@@ -595,5 +595,7 @@ def test_a_gate_with_no_door_cell_has_no_record_and_a_sliding_and_a_normal_door_
         with tempfile.TemporaryDirectory() as out:
             _, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm())
             assert rep['doors'] == [] and rep['not_animated'] == [[3, 4], [4, 4]]
+            with pytest.raises(dp.DoorPanelError, match='town: an entry with no warp cell'):
+                dp.entry_door_sound(door_fm(), [])
             with pytest.raises(dp.DoorPanelError, match=r'town: the warp cells of one entry are a sliding and a normal door.*\[3, 4\], .normal.*\[4, 4\], .sliding'):
                 field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(3, 4)], sliding=[(4, 4)]))
