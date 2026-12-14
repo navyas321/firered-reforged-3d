@@ -2550,6 +2550,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             if stairs:
                                 way = flight_way(e)
                                 if way is None:
+                                    # a candidate part that is not a flight is not a stairs piece (the candidates are every part of the model); it is named in the log. A piece
+                                    # that IS chosen and then has no way stops by name in `stairs_entry`.
                                     log(f"rooms: {name}: {kind}: {mdl.name(bone)} is neither a way up nor a way down (it descends {-e[1][0]} and rises {e[1][1]}), not used")
                                     continue
                                 if (way == "down") != kind.endswith("down"):
@@ -2578,6 +2580,10 @@ def make_rooms(run, rooms, log=print, announce=None):
                             _, ext_m, q, _ = made(mdl, [bone] + ([under] if under is not None else []), stairs, False)
                             if ext_m is None:
                                 continue
+                            if stairs and flight_way(ext_m) != way:
+                                # D-956: the pick read the whole part's extent, `stairs_entry` reads the piece as made (its wall panel left out): one rule, and the
+                                # two must agree on this flight, else the import stops here by name rather than turn a way down as a way up.
+                                raise ValueError(f"rooms: {name}: {kind}: {mdl.name(bone)} is a way {way} by its whole extent {e[1]} but {flight_way(ext_m)} as made {ext_m[1]}")
                             way_ok = True
                             if stairs and not kind.endswith("down") and not kind.startswith("escalator"):
                                 way_ok = way_up_whole(mdl, bone, kind, squeeze(ext_m, q, cells), sides.get(kind, "south"), max(room_kinds.groups.get(kind, [set()]), key=len))

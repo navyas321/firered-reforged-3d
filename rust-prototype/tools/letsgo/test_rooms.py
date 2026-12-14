@@ -712,7 +712,8 @@ class Rules(unittest.TestCase):
     def test_d956_a_flight_is_a_way_down_when_it_descends_more_than_it_rises(self):
         import import_letsgo_rooms as R
         ext = lambda lo, hi: ((0, 100), (lo, hi), (0, 100))
-        # The two flights of the four entrances, with the extents Let's Go's models give them (read from the files with the importer's Model):
+        # The two flights of the four entrances, with the extents Let's Go's models give them (measured with the importer's Model; the models
+        # themselves are not in CI, so the test types the measured extents):
         # r005u0101's own stairs_r005u0101 spans y -590.0 to 55.2 (it sinks below the floor, its rim stands 55.2 above it): a way DOWN, which
         # the old rule (a way down only when the highest point is 5.0 or less) called a way up and passed over for a hand row;
         self.assertEqual(R.flight_way(ext(-590.0, 55.2)), "down")
