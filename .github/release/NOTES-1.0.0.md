@@ -22,9 +22,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Game: If a story script gets stuck, the game writes a line to its log after a minute (the F8 report carries it) but does not get you out; I'm stuck (U) is the way out.
 - Field moves: The bicycle is slower than FireRed's.
 - Story: No puzzle has been solved through by a test run: Victory Road's switches, Seafoam's boulders, the Mansion, Silph Co., the Dotted Hole and the Tanoby Key.
-- Maps: About 78 doors in buildings have no marker drawn on them, most of them on the S.S. ANNE (35) and in Silph Co. (11).
+- Maps: A few doors in buildings have no marker drawn on them (seen in two Cerulean houses).
 - Maps: The S.S. ANNE's rooms and deck may not line up with the ship.
-- Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms.
+- Maps: Some of FireRed's warps are not in the game: two to the Dunsparce Tunnel and the ones to the link rooms. One warp on Five Island's meadow ends on a cell you cannot walk on.
 - Maps: About 500 cells on 13 maps (Saffron City most of them) block you with nothing drawn there.
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
 - Maps: Rock Tunnel is nearly black, and many Kanto outdoor maps, caves and rooms and all the Sevii Islands draw plain blocks instead of Let's Go's scenery.
@@ -33,6 +33,11 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Battle: No trainer after KOGA has been fought in a checked run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
+- Story: The automatic play test's story runs stopped at a few places because a script did not go on: the One Island harbour sailor, Birth Island, the Trainer Tower, the One Island Pokémon Center, the Mt. Moon floors, Pallet Town's Oak rating, the rival at Cerulean and the Seafoam ultra ball. Expect the story to stop there.
+- Game: The game stutters for a moment on some maps (Pewter, Cerulean, Viridian, Routes 1 to 5, Viridian Forest, Mt. Moon, Seafoam B4F and a few rooms).
+- Pokémon: A few Pokémon (for example Pikachu, Koffing, Ekans, Zubat and Ivysaur) and the picture on Birth Island have no model in some views.
+- Start: On some builds the window can show not responding for a long time while the game starts.
+- Walking and riding: Seen in test runs and not yet fixed: a Route 3 trainer may not walk up to you, the bicycle can ride onto Vermilion's harbour water, no follower Pokémon walks behind you, and people on the S.S. ANNE deck can stand inside deck chairs.
 
 **Not built yet:**
 
@@ -48,6 +53,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Pokémon: Pokémon from number 152 on have no 3D model and show a picture instead.
 - Story: The diploma and the Trainer Card's stars are not played through.
 - Battle: Many moves play a general animation of their type, and seven balls have no model.
+- Maps: Screens and lights in rooms do not fade or glow as Let's Go's do.
 
 **Left out on purpose:**
 
