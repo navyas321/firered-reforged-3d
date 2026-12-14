@@ -786,7 +786,7 @@ pub(super) fn drive(
             // BL-3234: the team-share cases play under MODERN BATTLES (the EXP. SHARE row ON), and so does C07's Mega case (MEGA EVOLUTION is
             // on only with MODERN BATTLES' numbers, field_screen::set_mega); every other case under FireRed's.
             {
-                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega) {
+                let want = if matches!(case, Case::TeamShare | Case::TeamShareTrainer | Case::Mega | Case::Espeon | Case::Umbreon) {
                     firered_native_prototype::core::Rules::modern()
                 } else {
                     firered_native_prototype::core::Rules::firered()
