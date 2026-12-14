@@ -76,6 +76,8 @@ mod tests {
             m.behaviors.fill(0);
             m.npcs.clear();
             m.warps.clear();
+            // The open fixture's own start: the cell the movement tests were written around.
+            m.spawn = Cell(10, 10);
         }
         w
     }

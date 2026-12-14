@@ -1582,6 +1582,18 @@
       "made": true
     }
   ],
+  "fast": {
+    "lead": "SPECIES_MEWTWO",
+    "level": 100,
+    "members": [
+      {"species": "SPECIES_VENUSAUR", "level": 50},
+      {"species": "SPECIES_BLASTOISE", "level": 50},
+      {"species": "SPECIES_CHARIZARD", "level": 50}
+    ],
+    "bag": [["ITEM_MAX_REPEL", 99]],
+    "text_speed": "FAST",
+    "battle_scenes": "OFF"
+  },
   "checks": [
     {
       "id": "C01",

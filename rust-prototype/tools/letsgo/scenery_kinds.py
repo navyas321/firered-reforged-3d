@@ -168,18 +168,32 @@ def door_kind(name):
     return next((k for k, pats in table()['_doors'] if any(p.search(n) for p in pats)), None)
 
 
-RECIPES = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes.json')   # Setup's table; the copy of these tools Setup carries has none beside it
+RECIPE_ROWS = os.path.join(HERE, '..', '..', '..', 'installer', 'recipes')   # Setup's row files; the copy of these tools Setup carries has none beside it
 AREA_WORDS = ('all', 'kit', 'battle', 'spawns')   # what a row's `areas` may name besides a map
 
 
-def scenery_rows(recipes=None):
-    """The rows of the letsgo_scenery group in Setup's table (installer/recipes.json), oldest first: every change to what the
+def recipe_table(rows=None):
+    """Setup's recipe table (parsed), joined from its row files by tools/join_recipes.py (D-1039: the joined file is in no commit). None when
+    the row files or the script are not beside these tools (the copy of them Setup carries)."""
+    rows = rows or RECIPE_ROWS
+    script = os.path.join(HERE, '..', '..', '..', 'tools', 'join_recipes.py')
+    if not (os.path.isdir(rows) and os.path.isfile(script)):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('join_recipes', script)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return json.loads(module.join(rows))
+
+
+def scenery_rows(rows=None):
+    """The rows of the letsgo_scenery group in Setup's table (the join of installer/recipes), oldest first: every change to what the
     scenery import makes, one row each. A row's id is its board piece's id; the rows that were recipe numbers are
     `letsgo_scenery-<n>` and carry the number in `was`. None when the table is not beside these tools."""
-    path = recipes or RECIPES
-    if not os.path.exists(path):
+    table = recipe_table(rows)
+    if table is None:
         return None
-    return next(r['rows'] for r in json.load(open(path, encoding='utf-8'))['recipes'] if r['group'] == 'letsgo_scenery')
+    return next(r['rows'] for r in table['recipes'] if r['group'] == 'letsgo_scenery')
 
 
 def import_note(letsgo_dir):

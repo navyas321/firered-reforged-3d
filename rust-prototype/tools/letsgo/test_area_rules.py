@@ -29,9 +29,9 @@ def test_seam_is_the_middle_of_the_overlap():
 
 
 def test_entries_group_cells_and_take_kinds():
-    maps = dict(gate=dict(id='gate', indoor=True, tiles=['.'], connections=[]),
-                cave=dict(id='cave', indoor=False, tiles=['.'], connections=[]),
-                route_center=dict(id='route_center', indoor=True, tiles=['.'], connections=[]))
+    maps = dict(gate=dict(id='gate', indoor=True, tiles=['.'], connections=[], tilesets=['primary/general', 'secondary/gate']),
+                cave=dict(id='cave', indoor=False, tiles=['.'], connections=[], tilesets=['primary/general', 'secondary/cave']),
+                route_center=dict(id='route_center', indoor=True, tiles=['.'], connections=[], tilesets=['primary/general', 'secondary/pokemon_center']))
     fm = made_map(['....'] * 4, connections=[dict(map='x', direction='up', offset=0)],
                   warps=[dict(at=[1, 2], map='gate'), dict(at=[2, 2], map='gate'), dict(at=[0, 0], map='cave'),
                          dict(at=[3, 3], map='route_center')])

@@ -33,6 +33,8 @@ pub(super) struct TownMapScreen {
     pub just_closed: bool,
     /// The party slot whose FLY this is; None for a wall map.
     pub fly: Option<usize>,
+    /// Opened from the main menu while FLY is usable here (owner D-1056): choosing a visited place flies there.
+    pub menu_fly: bool,
     /// The page shown, the cursor on it, the START snap and the switch menu (town_map::Nav).
     pub nav: town_map::Nav,
     root: Option<Entity>,
@@ -92,7 +94,8 @@ pub(super) fn controls(
     if !screen.open {
         if field.town_map == 1 {
             let fly = field.town_map_fly.take();
-            let ty = map_type(fly, field.town_map_item);
+            let menu_fly = std::mem::take(&mut field.town_map_menu_fly);
+            let ty = if menu_fly { town_map::MapType::Fly } else { map_type(fly, field.town_map_item) };
             let (nav, has_map) = match s.world.town_map.as_ref() {
                 Some(t) => {
                     let (section, icon) = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())
@@ -111,6 +114,7 @@ pub(super) fn controls(
             }
             screen.open = true;
             screen.fly = fly;
+            screen.menu_fly = menu_fly;
             screen.nav = nav;
             field.town_map = 2;
         }
@@ -191,11 +195,11 @@ pub(super) fn controls(
             }
             town_map::Pressed::Choose => {}
         }
-        let Some(slot) = screen.fly else {
+        if screen.fly.is_none() && !screen.menu_fly {
             // A wall map: the script goes on.
             close(&mut screen, &mut field, &mut hand);
             return;
-        };
+        }
         let section = screen.nav.section(t, flag).to_string();
         let (standing, _) = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())
             .unwrap_or_else(|e| panic!("the town map cannot place the player: {e}"));
@@ -204,7 +208,11 @@ pub(super) fn controls(
                 // `slot` is the card FLY was chosen on. Who flies you (FH-17, FH-18): that card's Pokemon when it knows FLY, else the first
                 // team Pokemon on FLY's learner list, else the lent PIDGEOT.
                 let fly = firered_native_prototype::field_move::FLY;
-                let who = firered_native_prototype::field_move::doer_from_card(&session.data, &session.state, fly, slot);
+                // From the main menu (owner D-1056) no card was chosen: the technique's own order, FLY usable where FireRed allows it.
+                let who = match screen.fly {
+                    Some(slot) => firered_native_prototype::field_move::doer_from_card(&session.data, &session.state, fly, slot),
+                    None => firered_native_prototype::field_move::menu_fly(&session.data, &session.state, &s.world, &s.game.map),
+                };
                 let Some((who, species)) = who.and_then(|d| d.species(&session.state.party).map(|sp| (d, sp))) else {
                     s.game.script_locked = false;
                     close(&mut screen, &mut field, &mut hand);
@@ -262,7 +270,7 @@ pub(super) fn draw(
     }
     let (Some(fonts), Some(icons)) = (fonts, icons) else { return };
     let Some(map) = s.world.town_map.as_ref() else { return };
-    let fly = screen.fly.is_some();
+    let fly = screen.fly.is_some() || screen.menu_fly;
     let page = screen.nav.page;
     let grid = map.pages.get(page).unwrap_or_else(|| panic!("the town map has no page {page}")).grid.as_slice();
     let kinds: Vec<Vec<Kind>> = grid.iter().map(|row| row.iter().map(|sec| map.kind(sec, fly, |f| session.state.events.flag_get(f))).collect()).collect();
