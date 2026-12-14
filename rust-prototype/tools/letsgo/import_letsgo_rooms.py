@@ -824,7 +824,7 @@ class Model:
         """A part that is two mirror twins side by side and nothing else (the Saffron gates' one counter part, counter02 and
         counter03, holds both of the gate's long side counters): its two twins as objects of their own ('part#left',
         'part#right', as half_object makes them), else []. Twins: every piece of the part lies wholly on one side of the
-        mirror plane, except the tubes BILL's machine joins its twins with (they cross the plane and lie between the twins: neither twin's), and the two sides hold the same
+        mirror plane, except the tubes BILL's machine joins its twins with (the pieces that reach the plane and the pieces that share a vertex position with one of them, `joint_pieces`; they lie between the twins: neither twin's), and the two sides hold the same
         number of triangles over an outline of the same width, height and depth."""
         key = ("twins", bone)
         if key not in self.splits:
@@ -833,8 +833,8 @@ class Model:
             if not [g for g, _, _, _ in pieces if len(g) >= 4]:
                 return []   # no piece twin_cut counts: nothing to cut
             cut = self.twin_cut(bone)
-            # A piece that crosses the plane is a tube that joins the twins (BILL's machine): neither twin's, as `half` leaves it out. Every
-            # other piece lies wholly on one side of it.
+            # A piece that reaches the plane, or shares a vertex position with one that does (`joint_pieces`), is a tube that joins the twins (BILL's machine): neither twin's, as `half`
+            # leaves it out. Every other piece lies wholly on one side of the plane.
             joint = self.joint_pieces(pieces, cut)
             twin_pieces = [(g, cx, lo, hi) for g, cx, lo, hi in pieces if id(g) not in joint]
             tubes = [(lo, hi) for g, cx, lo, hi in pieces if id(g) in joint]
