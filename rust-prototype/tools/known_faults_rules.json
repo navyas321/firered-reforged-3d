@@ -27,7 +27,7 @@
     {"match": "^startup-first-frames", "entry": "slow-first-start"},
     {"match": "^(c17-route3-trainer|stills14-bike-water|stills15-flicker-bike|ssanne-deck-people)", "entry": "people-and-bike-faults"},
     {"match": "^(saffron-silph|silph-odd-floors|stills7-center-2f|rooms-safari-office|safari-office-table)", "entry": "stand-in-rooms"},
-    {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
+    {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|route2-leafy|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
   ],
   "stops": {
     "game-stops-in-test-runs": "crash: a panic and a stack overflow, and a hang, in three old play-test checks",
