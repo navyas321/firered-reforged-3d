@@ -70,10 +70,9 @@ pub struct Plan {
     pub dir: PathBuf,
     pub start_menu: bool,
     pub desktop: bool,
-    /// Write the Add/Remove Programs entry (the game's Uninstall key under HKCU). A test or proof run passes false (`--no-register`) so it never
-    /// touches the player's own entry.
+    /// Write the Add/Remove Programs entry (under HKCU). A test or proof run still registers, but under its own key (`--register-as`), never the player's.
     pub register: bool,
-    /// The key it is written to when `register` is true: always `Registry::real()` outside tests.
+    /// The key it is written to when `register` is true: `Registry::real()` for the player's run, `Registry::named` (`--register-as <name>`) for a test or proof run.
     pub registry: system::Registry,
     pub rom: Option<Rom>,
     pub letsgo: Option<LetsGo>,
@@ -1624,7 +1623,7 @@ mod tests {
         // BL-2936: the job used to stay unfinished for ever, and a window-less run waited at no CPU.
         let dir = std::env::temp_dir().join("fr3d-setup-test").join("panic-test");
         let source = Source::locate(Some(dir.join("none.zip"))).unwrap();
-        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::real(), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
+        let plan = Plan { dir, start_menu: false, desktop: false, register: true, registry: system::Registry::for_test("panic-test"), rom: None, letsgo: None, bdsp: None, again: Default::default(), fullscreen: None, source };
         let job = start(plan, || {});
         let t0 = std::time::Instant::now();
         while !job.status.lock().unwrap_or_else(std::sync::PoisonError::into_inner).finished {

@@ -179,7 +179,11 @@ impl Registry {
     pub fn snapshot(&self) -> Option<Vec<String>> {
         use winreg::RegKey;
         use winreg::enums::HKEY_CURRENT_USER;
-        let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key).ok()?;
+        let key = match RegKey::predef(HKEY_CURRENT_USER).open_subkey(&self.key) {
+            Ok(key) => key,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => panic!("the key {} cannot be opened: {e}", self.key),
+        };
         Some(key.enum_values().map(|v| {
             let (name, value) = v.expect("a value of the key can be read");
             format!("{name} = {:?} {:?}", value.vtype, value.bytes)

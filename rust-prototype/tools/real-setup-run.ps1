@@ -36,7 +36,7 @@ if ($Update) { $args2 += @('-Update', $Update) }
 # Windows PowerShell 5.1 turns a child's stderr line into an error record; under 'Stop' that would end this script before the child's
 # exit code is read. The child's own exit code is the verdict.
 # The game's uninstall entry (HKCU) must end exactly as it started: exported here before the run and compared after it, byte for byte
-# (test-setup.ps1 lets Setup replace it for the run and imports its own export back at the end). The line runs one Setup job at a
+# (test-setup.ps1 passes --register-as, so Setup writes its own key and never this one). The line runs one Setup job at a
 # time (D-759), so no other Setup writes the entry meanwhile.
 $regKey = 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
 $regPs = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\FireRedReforged3D'
