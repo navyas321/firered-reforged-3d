@@ -948,7 +948,7 @@ class DrawnFirst(unittest.TestCase):
         rooms.json. Seven of the eight changes are right (a slot machine, a fountain, plants, boxes, a computer drawn at its own size instead of scaled to nothing);
         the eighth, Silph Co's 2F stairs turning into the flat kaidan_frame1, is not: a candidate that is not a way up is never "drawn", whatever its scale."""
         rooms = {r["map"] for r in load("rooms.json")["rooms"]}
-        import import_letsgo_rooms as R  # CI installs the importer's own packages: a missing one fails here, it is not skipped
+        import import_letsgo_rooms as R  # the importer needs its own packages: a missing one fails here, it is not skipped
         six = ["CeladonCity_GameCorner", "SilphCo_1F", "SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_8F"]
         self.assertEqual(sorted(R.DRAWN_FIRST_SHIPPED), sorted(six))
         for name in six:
