@@ -9,6 +9,8 @@
 #   prove    the same fault again adds a seen row to the same record and is not fixed; the fault gone, the record is fixed,
 #            its leg is reached (the design's proof of piece 5)
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
+# A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
+if ($args -contains '-Preflight') { Write-Host "FAIL: $($MyInvocation.MyCommand.Name) has no -Preflight: hand it in with -NoPreflight '<reason>'"; exit 3 }
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 $top = Join-Path ([IO.Path]::GetTempPath()) ("fr3d-playtest-test-" + $PID)
