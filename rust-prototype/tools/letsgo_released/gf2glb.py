@@ -415,7 +415,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if drop is not None and drop(name, drop_at(name, (a, b2, c))):
                             continue
                         tris.append((name, shader, (a, b2, c)))
-                seats, exact, _ = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner), pos, comps, stand)
+                seats, exact, clash = scenery_kinds.standing_seats(scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner), pos, comps, stand)
+                scenery_kinds.refuse_clash(clash, os.path.basename(out))
                 for ci, d in seats.items():
                     dy[roots[ci]] = d
             pos = [(x, exact[v] if v in exact else y + dy[find(v)], z) for v, (x, y, z) in enumerate(pos)]

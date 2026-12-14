@@ -1014,8 +1014,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             if stand is not None:
                 seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand)
                 dy.update(seats)
-                if clash:
-                    print(f'{os.path.basename(out)}: group {gi}: {len(clash)} part(s) hold two standing pieces set down by different heights (C39)')
+                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
             if bridge is not None and bridge_dy is not None:
                 bridged = set()
                 for poly in mesh['polys']:

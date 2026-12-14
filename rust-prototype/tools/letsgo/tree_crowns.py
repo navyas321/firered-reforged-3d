@@ -33,8 +33,10 @@ It is decided once, from the file's raw places (cols[0], before any cut or move)
    fills) takes its trunk and its own crown together.
 
 bound(s, c) = (1 + s) * (sqrt(3) / 2) * ulp(c): each stored coordinate is one float32 rounding (at most ulp/2), the template's carried through
-the map scaled by s plus the copy's own; c is the largest |coordinate| of the two point sets. The bound is never widened: a true copy that
-fails it stops the import (crown_census.py prints the worst passing and the best failing fits).
+the map scaled by s plus the copy's own; c is the largest |coordinate| of the two point sets. The bound is never widened (crown_census.py prints the worst passing and the best failing fits). A trunk whose corners pair
+with a template's by key and place but whose fit is over the bound is a different trunk (a tree of its own shape that shares the textures:
+test_a_tree_alone_in_its_class_owns_the_parts_no_class_took has one, fitting at 31445 times the bound): it is a class of its own, and the
+crown parts that then cannot be placed stop the import with TreeCrownUnmatched or TreeCrownAmbiguous. A trunk is never stopped for its fit alone.
 """
 import math
 

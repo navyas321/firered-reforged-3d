@@ -4,8 +4,9 @@
 # The test that proves the bytes: tools/letsgo/test_released_importer.py (runs where FIRERED_LETSGO_ROMFS is set).
 # It goes away when Pallet Town and Route 1 are re-fitted by the new importer and their look is accepted.
 # One change since (C39, 0.19.x, the lead's call 12-08): on Route 1 (FireRed's own ground) every tree, hedge and boulder stands on that
-# ground by its foot (gf2glb.convert `stand`, the rule of tools/letsgo/scenery_kinds.py): Route 1's file changed, Pallet Town's did not
-# (tools/letsgo/test_released_importer.py has the new hashes).
+# ground by its foot (gf2glb.convert `stand`, the rule of tools/letsgo/scenery_kinds.py): Route 1's file changed, Pallet Town's did not.
+# Since #776 (tree crowns by trunk class) the files of route1, and of any Pallet tree on a seam, change again; the pins of
+# tools/letsgo/test_released_importer.py were already stale before that and are not brought up to date by it.
 """Import Let's Go field scenery into the Rust slice.
 
 usage: python import_letsgo_field.py <Let's Go RomFS root> <out assets dir>

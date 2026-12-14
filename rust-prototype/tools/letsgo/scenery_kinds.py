@@ -376,6 +376,16 @@ class TreeCrownOwner(Exception):
     """A crown that standing_pieces cannot hang from its trunk: no owner, or an owner trunk that is not drawn."""
 
 
+class StandingClash(Exception):
+    """Two standing pieces of one part set down by different heights (standing_seats' third value): the part cannot follow both."""
+
+
+def refuse_clash(clash, where):
+    """The importers' answer to standing_seats' clash: a named stop, never a print and on."""
+    if clash:
+        raise StandingClash(f'StandingClash({where}): {len(clash)} part(s) hold two standing pieces set down by different heights (C39)')
+
+
 def piece_feet(pieces):
     """{vertex: the foot vertex its piece stands on} (a crown's: its trunk's foot) for scenery_kinds.standing_pieces' list."""
     out = {}

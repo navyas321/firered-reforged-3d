@@ -174,6 +174,23 @@ def test_one_crown_vertex_nudged_past_the_bound_stops_with_unmatched():
         tree_crowns.owners(tris, cols)
 
 
+def test_two_standing_pieces_of_one_part_set_down_by_different_heights_stop_with_standing_clash():
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[:2]]
+    tris, cols, truth = batch(trees)
+    owner = tree_crowns.owners(tris, cols)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner)
+    # One more triangle joins the two trees' trunks into one part; the ground under the first tree's foot is 7 higher than its foot.
+    second = len(trees[0][0])
+    comps = gf2glb.components(len(pos), [t[2] for t in tris] + [(0, second, second + 1)])
+    ground = {(pos[p['foot']][0], pos[p['foot']][2]): pos[p['foot']][1] + (7.0 if 0 in p['verts'] else 0.0) for p in pieces if p['foot'] is not None}
+    _, _, clash = scenery_kinds.standing_seats(pieces, pos, comps, lambda x, z: ground[(x, z)])
+    assert clash, "the part holds two pieces set down by different heights"
+    with pytest.raises(scenery_kinds.StandingClash, match=r'StandingClash\(forest\): \d+ part\(s\) hold two standing pieces'):
+        scenery_kinds.refuse_clash(clash, 'forest')
+    scenery_kinds.refuse_clash(set(), 'forest')
+
+
 def test_a_crown_two_trees_of_one_class_fit_stops_with_ambiguous():
     # Two trees turned half a turn about the middle between them, each with a card on that middle that the half turn keeps: a's card fits
     # b as well as a.
