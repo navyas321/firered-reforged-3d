@@ -6177,13 +6177,16 @@ impl Battle {
             } else {
                 self.encore_slot(actor).unwrap_or(slots[actor])
             };
-            if round_led && self.mons[actor].moves[slot] == "MOVE_ROUND" {
+            // Read before the move runs: a move can change the list it came from (TRANSFORM, MIMIC, SKETCH) or the Pokemon in the
+            // slot, so the slot may not be there afterwards (a Modern case read moves[1] of a one-move list and stopped the battle).
+            let used_round = self.mons[actor].moves.get(slot).map(String::as_str) == Some("MOVE_ROUND");
+            if round_led && used_round {
                 self.round_boosted[actor] = true;
             }
             if crate::engine::claims(all, &id, self.split) {
                 self.try_move_passed = false;
                 crate::engine::run_move_or_fail(self, all, actor, slot, actor == first, None)?;
-                round_led = actor == first && self.mons[actor].moves[slot] == "MOVE_ROUND" && self.try_move_passed;
+                round_led = actor == first && used_round && self.try_move_passed;
             } else {
                 crate::engine::move_failed(self, actor, slot, None, &format!("{id} is not on the battle engine yet"));
             }
@@ -7366,20 +7369,23 @@ pub(crate) mod tests {
         assert!(later.log.is_empty() && first.log.is_empty(), "a matchup says nothing of its own: {:?} {:?}", later.log, first.log);
         // Played to the end: the first battle's HP bar prompt (engine.rs healthbarupdate: FireRed's gText_InflictingDamageIsKey, written when the
         // foe's HP bar first moves in a first battle) is the engine's one OAK text; a later battle has none of it.
-        for b in [&mut later, &mut first] {
+        // The log holds one turn's lines (play starts each turn's anew): every turn's are kept here.
+        let mut logs: [Vec<String>; 2] = [Vec::new(), Vec::new()];
+        for (b, all) in [&mut later, &mut first].into_iter().zip(logs.iter_mut()) {
             for _ in 0..200 {
                 if b.winner.is_some() {
                     break;
                 }
                 b.play(&data, 0).unwrap();
+                all.extend(b.log.iter().cloned());
             }
-            assert!(b.winner.is_some(), "the battle ended: {:?}", b.log);
+            assert!(b.winner.is_some(), "the battle ended: {:?}", all);
         }
         let lesson = crate::engine::string_pages("gText_InflictingDamageIsKey", "");
         assert!(!lesson.is_empty());
-        let said = |b: &Battle| b.log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
-        assert_eq!(said(&later), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", later.log);
-        assert_eq!(said(&first), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", first.log);
+        let said = |log: &[String]| log.iter().filter(|l| lesson.contains(l) || l.starts_with("OAK:")).cloned().collect::<Vec<_>>();
+        assert_eq!(said(&logs[0]), Vec::<String>::new(), "a later battle says nothing of OAK: {:?}", logs[0]);
+        assert_eq!(said(&logs[1]), lesson, "the first battle says FireRed's HP bar lesson, once, page by page: {:?}", logs[1]);
     }
 
     /// A kind of the released data by name, at a level, with these moves.

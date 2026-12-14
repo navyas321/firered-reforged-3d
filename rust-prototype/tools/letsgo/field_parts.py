@@ -26,8 +26,21 @@ import par  # noqa: E402
 
 FIELD_LINE = re.compile(r'^field: (\S+) \((\d+) of (\d+)\)\s*$')
 MEMORY_LINE = re.compile(r'^field memory: (\S+) (\d+) bytes at most\s*$')     # a part process's own peak, said as each of its maps is made
+TIME_LINE = re.compile(r'^field time: (\S+) ([\d.]+) s, peak (\d+) bytes, (\d+) model\(s\)\s*$')     # one line per map at its end: its seconds, its process's peak, the models it kept
+SLOWEST = 10      # how many maps the table at the end of the run lists
 STOP_LINE = re.compile(r'^STOP (\S+): ')     # FR3D_FIELD_COLLECT=1: a map's stop, said by the process that made it
 STOPS = []                                    # the STOP lines the parent has seen from its parts (a proof job's list)
+
+
+def time_line(mid, seconds, peak, models):
+    """The line a part says as each of its maps ends (TIME_LINE): the map, its seconds, the most its process has held (commit, bytes) and how many models it kept."""
+    return f'field time: {mid} {seconds:.1f} s, peak {peak} bytes, {models} model(s)'
+
+
+def slowest_table(rows, n=SLOWEST):
+    """The table of the slowest maps, one line each, slowest first: rows are (map, seconds, peak bytes, models). Empty when no map said its line."""
+    ordered = sorted(rows, key=lambda r: (-r[1], r[0]))[:n]
+    return [f'field slowest: {k + 1:2d}. {m} {s:.1f} s, peak {p / (1 << 30):.2f} GB, {c} model(s)' for k, (m, s, p, c) in enumerate(ordered)]
 
 
 def collecting():
@@ -127,6 +140,7 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
     done, running, pending = set(), {}, list(range(len(parts)))
     lock = threading.Lock()
     begun = [0]
+    map_times = []                  # (map, seconds, peak bytes, models) from each map's "field time:" line, for the table of the slowest
     # Where the run's time goes (row setup-takes-68-min-areas-stage-46: measured first, nothing cut by a guess): per part when it began and how long it
     # ran, and for the whole run how long parts waited, each moment counted once under the one reason no pending part could start: none was ready,
     # its parts it reads of not done (dependencies); else all workers busy (capacity); else the memory gate said no (memory). Said through `say` as "field timing:" lines; no file depends on any of it.
@@ -175,7 +189,10 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
             line = raw.rstrip('\r\n')
             m = FIELD_LINE.match(line)
             held = MEMORY_LINE.match(line)
+            timed = TIME_LINE.match(line)
             with lock:
+                if timed:
+                    map_times.append((timed.group(1), float(timed.group(2)), int(timed.group(3)), int(timed.group(4))))
                 if held:
                     gate.measure(int(held.group(2)))      # a map of it is made: the most the process has held by now
                 if m:
@@ -262,6 +279,8 @@ def run_parts(parts, neighbours, out, work, launch, say=print, workers=None, rel
         % (len(parts), elapsed, busy_seconds[0] / elapsed, held_for['capacity'], held_for['memory'], held_for['dependencies']))
     longest = sorted(ran, key=lambda k: -ran[k])[:8]
     say('field timing: the longest parts: ' + '; '.join('%s %.0f s' % (' '.join(parts[k]), ran[k]) for k in longest))
+    for row in slowest_table(map_times):
+        say(row)
     manifest = dict(base_entries)
     for part in parts:
         for m in part:

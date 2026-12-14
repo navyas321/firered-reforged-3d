@@ -78,7 +78,11 @@ KNOWN = {
     ('world_fit.py', '_mean_cache'): 'cache of a model file read by its path',
     ('scenery_kinds.py', '_cache'): 'cache of a table file read',
     ('scenery_kinds.py', '_table'): 'a table file read once',
-    ('gf2glb.py', '_OWNERS'): 'cache of tree_crowns.owners of a mesh object, kept with the mesh itself so its id cannot be reused: a pure function of the mesh',
+    ('gf2glb.py', '_OWNERS'): 'cache of tree_crowns.owners of a mesh object, kept with the mesh itself so its id cannot be reused: a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
+    ('gf2glb.py', '_PICTURES'): 'cache of the KTX2 bytes mips.picture made of a picture file, keyed by its path as read_file is: a pure function of those bytes; emptied after every map (gf2glb.clear_caches)',
+    ('gf2glb.py', '_PENDING'): 'the crown searches a map gave its helpers (prefetch_owners), one per mesh of a model read, keyed by id(mesh), only the future (the mesh is not held): dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
+    ('gf2glb.py', '_POOL'): 'the helpers of this process, one pool made on first use: stopped and dropped after every map (gf2glb.clear_caches -> stop_prefetch)',
+    ('gf2glb.py', '_WHOLE'): 'the standing triangles of the ONE mesh last asked for (whole_standing): a pure function of the mesh; emptied after every map (gf2glb.clear_caches)',
 }
 MODULES = ['import_letsgo_field.py', 'area_rules.py', 'world_fit.py', 'stand_in.py', 'gf2glb.py', 'terrain.py', 'lane_fit.py', 'wall_faces.py',
            'glb_merge.py', 'scenery_kinds.py', 'register_areas.py', 'mips.py', 'gfbmdl.py', 'gfpak.py', 'bntx.py', 'ledge_rule.py']
@@ -130,15 +134,17 @@ def test_the_reset_after_a_map_leaves_nothing_a_lone_run_of_the_next_map_would_n
     f._THING_TRIS['t'] = []
     models.cache[('area05', 'road017_00', (0, 0, 1.0), None)] = {}
     gf2glb._FITTED['x.lane-route17.gfbmdl'] = {}
-    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+    for cache in (gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY, gf2glb._PICTURES):
         cache['k'] = 1
+    gf2glb._OWNERS['k'] = 1
+    gf2glb._WHOLE.append(('mesh', [], []))
     # the height file a finished map wrote, and the object the process made: the next map reads the file (its numbers are lists, its keys strings)
     written = {'res': 4, 'cells': {'1': [(1, 2)]}}
     (tmp_path / 'route16_height.json').write_text(json.dumps(written), encoding='utf-8')
     made = {'route16': {'res': 4, 'cells': {1: [(1, 2)]}}}
     f.reset_process_state(models, made, 'route16', str(tmp_path))
     for holder in (f._DOOR_MAPS, f._BUILDINGS, f._AREA_THINGS, f._AREA_GROUND, f._THING_TRIS, models.cache, gf2glb._FITTED,
-                   gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY):
+                   gf2glb._FILES, gf2glb._MODELS, gf2glb._DECODED, gf2glb._COMPS, gf2glb._CANOPY, gf2glb._OWNERS, gf2glb._WHOLE, gf2glb._PICTURES):
         assert not holder
     assert made == {'route16': json.loads(json.dumps(written))}
 
@@ -152,7 +158,9 @@ def test_main_resets_the_process_after_every_map():
     loops = [n for n in fors if not any(m is not n and isinstance(m, ast.For) and makes(m) for m in ast.walk(n))]
     assert len(loops) == 2, 'the plan loop and the Sevii islands loop'
     for loop in loops:
-        calls = [getattr(c.func, 'id', None) for st in loop.body for c in ast.walk(st) if isinstance(c, ast.Call)]
+        # In the order the source has them (ast.walk goes level by level, so a call inside a lambda came after a later statement's call).
+        found = sorted(((c.lineno, c.col_offset), getattr(c.func, 'id', None)) for st in loop.body for c in ast.walk(st) if isinstance(c, ast.Call))
+        calls = [name for _, name in found]
         assert 'reset_process_state' in calls and calls.index('import_map') < calls.index('reset_process_state')
 
 
