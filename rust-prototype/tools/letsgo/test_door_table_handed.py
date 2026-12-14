@@ -191,3 +191,58 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
     finally:
         mp.undo()
         os.environ.pop(f.DOOR_TABLE_ENV, None)
+
+
+def generations_table():
+    """Three maps of three generations (c: 0, a: 1, b: 2), each with a model that has a door."""
+    return {'a': [row('pc_house', 'a', 1.0)], 'b': [row('town002_00', 'b', 2.0)], 'c': [row('pc_house', 'c', 3.0)]}
+
+
+def test_the_file_gives_back_exactly_the_keys_asked_for_and_stops_on_one_it_does_not_hold():
+    table = {('area01', 'x', (1.0, 0.5, 1.0)): dict(doors=[1], boxes=None), ('area01', 'y', (2.0, 0.5, 1.0)): dict(doors=[], boxes=[3.5]),
+             ('area02', 'z', (3.0, 0.5, 1.0)): dict(doors=[2], boxes=[4])}
+    path = os.path.join(tempfile.mkdtemp(), 'door-table.bin')
+    f.door_table_file.write(path, table)
+    assert f.door_table_file.read(path) == table
+    two = [('area02', 'z', (3.0, 0.5, 1.0)), ('area01', 'x', (1.0, 0.5, 1.0))]
+    assert f.door_table_file.read(path, two) == {k: table[k] for k in two}
+    assert f.door_table_file.read(path, []) == {}
+    try:
+        f.door_table_file.read(path, [('area09', 'nope', (0.0, 0.0, 1.0))])
+    except KeyError as e:
+        assert 'nope' in str(e)
+    else:
+        raise AssertionError('no error')
+
+
+def test_a_part_reads_the_doors_of_the_models_its_maps_may_take_a_stand_in_from_and_no_other():
+    import pytest
+    mp = pytest.MonkeyPatch()
+    try:
+        mp.setattr(f, 'plan', generations_table)
+        mp.setattr(f, 'map_generation', lambda m: dict(a=1, b=2, c=0)[m])
+        key = lambda m: key_of(generations_table()[m][0])
+        assert f.stand_in_keys(['c']) == {key('c')}, 'generation 0 takes from generation 0 only (its own)'
+        assert f.stand_in_keys(['a']) == {key('a'), key('c')}, 'a map of generation 1 takes from generation 0 and its own'
+        assert f.stand_in_keys(['b']) == {key('a'), key('b'), key('c')}
+        assert f.stand_in_keys(['a', 'c']) == {key('a'), key('c')}
+        # candidates asks Models.stand_in for exactly the rows stand_in_rows names: a part given only those finds what a part given the whole table finds
+        work = tempfile.mkdtemp()
+        whole = f.door_table(MadeModels(work))
+        for m, wanted in (('a', {'house', 'pc'}), ('b', {'house', 'pc', 'shop'}), ('c', {'house', 'pc'})):
+            asked = []
+            part = MadeModels(work)
+            part.handed = {k: v for k, v in whole.items() if k in f.stand_in_keys([m])}
+            real = part.stand_in
+            part.stand_in = lambda *ck: (asked.append(ck), real(*ck))[1]
+            full = MadeModels(work)
+            full.handed = whole
+            mine = generations_table()[m][0]
+            md = dict(area='area01', row=dict(model=mine['model'], map=m), fit=dict(unmatched_door_list=[]), rec=dict(doors=[]))
+            for kind in sorted(wanted):
+                entry = dict(kind=kind, at=(0.0, 0.0))
+                got = [(c[0]['name'], c[1]['kind']) for c in f.candidates(part, [md], entry, None, None, ())]
+                assert got == [(c[0]['name'], c[1]['kind']) for c in f.candidates(full, [md], entry, None, None, ())], (m, kind)
+            assert set(asked) <= f.stand_in_keys([m]), (m, 'candidates asked for a model the part was not given')
+    finally:
+        mp.undo()

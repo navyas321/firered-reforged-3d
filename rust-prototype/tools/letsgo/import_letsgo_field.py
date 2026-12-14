@@ -1507,6 +1507,18 @@ def water_files(field, area):
     return sorted(f[:-6] for f in os.listdir(d) if f.endswith('.gfpak') and scenery_kinds.kind(f[:-6]) == 'water')
 
 
+def stand_in_rows(here):
+    """The table's rows whose models may stand in for a building of a piece that makes the maps `here` (candidates): the maps of `here` and every
+    map of an older generation (or of generation 0). One rule for `candidates` and for the door table a part reads (stand_in_keys)."""
+    gen = max(map_generation(m) for m in here)
+    return [r for rows in plan().values() for r in rows if r['map'] in here or map_generation(r['map']) < gen or map_generation(r['map']) == 0]
+
+
+def stand_in_keys(maps_):
+    """The door table keys a part that makes `maps_` can ask for (Models.stand_in through candidates): those of stand_in_rows of each map."""
+    return {(r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for m in maps_ for r in stand_in_rows({m})}
+
+
 @step_clock.startup('candidates')
 def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     """SF-4 / SF-4a: the buildings that may stand on a FireRed entry, in order: the door paired with it (`own`), then
@@ -1525,8 +1537,7 @@ def candidates(models, row_models, entry, own=None, fm=None, owned=()):
     # (V-1: the models of the maps this piece adds are no stand-ins for an older map's entries: the maps made before keep their files.)
     here = {md['row']['map'] for md in row_models}
     # (S45: the same for the maps of stretches 4 and 5: they may borrow from every map made before them, none borrows from them or from its sisters.)
-    gen = max(map_generation(m) for m in here)
-    table = [r for rows in plan().values() for r in rows if r['model'] not in mine and (r['map'] in here or map_generation(r['map']) < gen or map_generation(r['map']) == 0)]
+    table = [r for r in stand_in_rows(here) if r['model'] not in mine]
     for same in (True, False):
         for r in table:
             if (r['area'] in areas) == same:
@@ -4068,7 +4079,8 @@ def main(romfs, out, work, only=None, log=print):
     if os.environ.get('FR3D_LETSGO_FIELD_BASE') is not None:      # a part of a whole run: the door table its parent made (hand_over_doors)
         if not os.environ.get(DOOR_TABLE_ENV):
             raise SystemExit(f'field: a part of a whole run has no {DOOR_TABLE_ENV}: the parent hands its door table to every part (hand_over_doors)')
-        models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV])
+        # (only the doors of the models this part's maps can take a stand-in from: the whole table is 42 MB, in every part process)
+        models.handed = door_table_file.read(os.environ[DOOR_TABLE_ENV], None if not only or only == ['--all'] else stand_in_keys(only))
     path = os.path.join(out, 'scenery.json')
     manifest = json.load(open(path, encoding='utf-8')) if only and only != ['--all'] and os.path.exists(path) else {}
     made = {}
