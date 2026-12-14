@@ -61,7 +61,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "Fuchsia City, the lead trained for the sea",
         reached: |w| w.s.game.map == "fuchsia",
-        acts: &[Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(ARTICUNO_LEVEL), "saffron_center"), Act::Heal("saffron_center"), Act::Go("fuchsia", None)],
+        acts: &[Act::Buy("saffron_mart"), Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(ARTICUNO_LEVEL), "saffron_center"), Act::Heal("saffron_center"), Act::Go("fuchsia", None)],
     },
     Beat { name: "Healed at Fuchsia's Center", reached: |w| w.s.game.map == "fuchsia_center" && healthy(w.session), acts: &[Act::Go("fuchsia_center", None), Act::Heal("fuchsia_center")] },
     // ---- The sea: Route 19 (its swimmers see the player on the water), Route 20 and the cave in its cliff.

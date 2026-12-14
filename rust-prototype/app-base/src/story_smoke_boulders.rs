@@ -13,7 +13,7 @@ const DIRECTIONS: [Cell; 4] = [NORTH, SOUTH, WEST, EAST];
 
 /// The presses (a way each, walking or pushing) that take the player at `player` to a push that drops a boulder of `map` into a hole; None
 /// when no boulder is left that can be.
-pub(super) fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> {
+pub fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> {
     let m = world.map(map);
     let boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at).collect();
     let mut best: Option<Vec<Cell>> = None;

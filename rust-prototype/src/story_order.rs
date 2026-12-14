@@ -174,6 +174,12 @@ mod tests {
                 if at(3, "yesnobox") || at(5, "multichoice") || at(6, "multichoicedefault") || at(1, "checkplayergender") || at(5, "checkitemspace") {
                     return Made::Inside;
                 }
+                // `givemon` (species u16, level u8, item u16, two u32, one u8: 15 bytes with the opcode, asm/macros/event.inc 989-997) leaves VAR_RESULT 0, 1 or 2 (ScrCmd_givemon,
+                // scrcmd.c 1734-1757: gSpecialVar_Result = ScriptGiveMon; include/constants/pokemon.h 193-195): the party had room, the PC took it, no room.
+                // The party's room is no story state. `callstd 5` (MSGBOX_YESNO = 5, event.inc 60; Std_MsgboxYesNo, data/scripts/std_msgbox.inc 24-28: `yesnobox 20, 8`) leaves the player's answer.
+                if at(15, "givemon") || (at(2, "callstd") && b[i - 1] == 5) {
+                    return Made::Inside;
+                }
                 if at(3, "checkpartymove") {
                     return Made::Other("a party check (checkpartymove)");
                 }
@@ -503,7 +509,7 @@ mod tests {
     }
 
     fn ops() -> HashMap<&'static str, u8> {
-        let names = ["compare_var_to_value", "checkflag", "goto_if", "call_if", "specialvar", "checkitem", "yesnobox", "multichoice", "multichoicedefault", "checkplayergender", "checkitemspace", "checkpartymove", "getpartysize", "setorcopyvar", "callstd", "additem", "setvar", "setflag", "goto", "call"];
+        let names = ["compare_var_to_value", "checkflag", "goto_if", "call_if", "specialvar", "checkitem", "yesnobox", "multichoice", "multichoicedefault", "checkplayergender", "checkitemspace", "checkpartymove", "getpartysize", "setorcopyvar", "callstd", "additem", "setvar", "setflag", "goto", "call", "givemon"];
         names.iter().enumerate().map(|(i, n)| (*n, i as u8 + 1)).collect()
     }
 
@@ -523,6 +529,31 @@ mod tests {
         assert_eq!(gates.len(), 2);
         assert!(matches!(gates[0].made, Made::Inside), "the first gate follows the multichoice");
         assert!(matches!(gates[1].made, Made::Inside), "the second gate of the chain reads the same multichoice back over the first pair");
+    }
+
+    /// The result of `givemon` (the party had room, the PC took it, no room) and of `msgbox ..., MSGBOX_YESNO` (`callstd 5`, the player's answer) needs no
+    /// story state; `callstd 4` (a plain message) leaves no answer and stays "a result whose command is not read".
+    #[test]
+    fn the_result_of_givemon_and_of_a_yes_no_box_needs_no_state() {
+        let op = ops();
+        let (gm, cs, cmp, gi) = (op["givemon"], op["callstd"], op["compare_var_to_value"], op["goto_if"]);
+        let gate = |b: &mut Vec<u8>| b.extend_from_slice(&[cmp, 0x0D, 0x80, 0, 0, gi, 1, 40, 0, 0, 0]);
+        let mut give = vec![gm];
+        give.extend_from_slice(&[0x85, 0, 25, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        gate(&mut give);
+        give.resize(60, 0);
+        let a = Archive { b: &give, starts: vec![0, 40], op: ops() };
+        assert!(matches!(a.gates(0)[0].made, Made::Inside), "givemon's result is the party's room");
+        let mut yes = vec![cs, 5];
+        gate(&mut yes);
+        yes.resize(60, 0);
+        let a = Archive { b: &yes, starts: vec![0, 40], op: ops() };
+        assert!(matches!(a.gates(0)[0].made, Made::Inside), "callstd 5 is the player's yes or no");
+        let mut plain = vec![cs, 4];
+        gate(&mut plain);
+        plain.resize(60, 0);
+        let a = Archive { b: &plain, starts: vec![0, 40], op };
+        assert!(matches!(a.gates(0)[0].made, Made::Other("a result whose command is not read")), "callstd 4 leaves no answer");
     }
 
     /// An item given by an item ball or giveitem (setorcopyvar VAR_0x8000 item, setorcopyvar VAR_0x8001 count, callstd 0 or 1) is a setter of the item.
