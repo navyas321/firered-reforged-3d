@@ -4464,7 +4464,14 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         let ground = scenery.ground(letsgo, &m.id, point.x - o.x, point.z - o.z);
         let up = point.y - ground;
         let (px, pz) = (point.x - o.x, point.z - o.z);
-        let building = m.props.iter().any(|v| {
+        // FireRed's house and lab boxes are the buildings only where nothing else is: the kit draws them on a map not drawn from Let's Go's
+        // scenery or one it overlays (`spawn_scenery`'s `!lg || overlay`), and they stand in for an import that measured no building boxes
+        // (`spawn_fillers`' rule). Where Let's Go draws the map with its measured buildings, those are what is there, solid up to their roofs
+        // (`lg_building` below), and FireRed's box stands for nothing drawn: its edge, 0.2 past the lab's cells, reached into the open row in
+        // front of Oak's lab, and RED out of his rival's door had the camera lifted over a wall no one sees (61 degrees down, 2.4 from him).
+        let lg_boxes = letsgo && !m.indoor && scenery.scenes.contains_key(m.id.as_str()) && scenery.heights.get(m.id.as_str()).is_some_and(|g| !g.buildings.is_empty());
+        let fr_boxes = !lg_boxes || scenery.overlay.contains(m.id.as_str());
+        let building = fr_boxes && m.props.iter().any(|v| {
             ["house", "lab"].contains(&v.kind.as_str())
                 && px >= v.at.0 as f32 - 0.7
                 && px <= (v.at.0 + v.size.0) as f32 - 0.3
@@ -5530,6 +5537,95 @@ mod tests {
             clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
             clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
         );
+    }
+
+    /// Pallet Town drawn from Let's Go's scenery, by the import's own measures (0.20.2's pallet_height.json: its three buildings with their
+    /// roofs, and how much of each cell its things cover, in tenths, `a` whole), RED one step out of a door with the camera at the game's own
+    /// angle (south of him, looking north), as a shot's cut leaves it (`animate`: the eased view, its boom kept clear along the lifted way,
+    /// `eye_of`). Out of his rival's door Oak's lab stands 2.4 behind him. FireRed's lab box, which nothing draws there, reached 0.2 into the
+    /// open row in front of it and stopped the boom 1.3 from him, and the camera went 61 degrees down over him at 2.4 (the playtest's way-003
+    /// still): he read as lying on the ground. Now the boom ends at Let's Go's own lab, his own place keeps the game's pitch, and the eye looks
+    /// down on him at most 46 degrees, never under MIN_BOOM. Out of his own door and Oak's lab, which looked right, the view is the game's own
+    /// and as it was. Where the kit's lab is drawn (no Let's Go scenery, or a map the scenery overlays) its box still holds the camera off.
+    #[test]
+    fn out_of_a_pallet_door_the_camera_keeps_a_framing_one_can_read() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("pallet");
+        let below = |to: &str| m.warps.iter().find(|w| w.map == to).map(|w| Cell(w.at.0, w.at.1 + 1)).unwrap_or_else(|| panic!("Pallet Town's door into {to}"));
+        let (rival, home, lab) = (below("rival_home"), below("home"), below("lab"));
+        assert_eq!((rival, home, lab), (Cell(15, 8), Cell(6, 8), Cell(16, 14)));
+        let cover = [
+            "aaaaa606aa20008a8004aaa9",
+            "aa8782026500003840019aaa",
+            "7820000000000000000014aa",
+            "9610000000000000000001aa",
+            "aa400aaaaa0000aaaaa0019a",
+            "aa600aaaaa0000aaaaa204aa",
+            "a9100aaaaa2000aaaaa202aa",
+            "aa10aaaaaa200aaaaaa2006a",
+            "aa400222221000222221029a",
+            "a910000000000000000005aa",
+            "9000001220000aaaaa0002aa",
+            "90000aaaaa002aaaaa000036",
+            "4000000000002aaaaa00004a",
+            "9200000000002aaaaa00009a",
+            "a400000000000aaaaa00007a",
+            "a10000000000000000000019",
+            "4000000000000aaaa1000004",
+            "300000000000002210000001",
+            "90000000000000000000001a",
+            "a6000000000000000000004a",
+        ];
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        assert_eq!((cover[0].len(), cover.len()), (w, h));
+        // Oak's lab, the rival's house, RED's house.
+        let lab_box = [12.222, 17.5, 10.396, 14.329];
+        let pallet = |overlay: bool| {
+            let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+            heights.cover = cover.iter().flat_map(|row| row.bytes().map(|b| if b == b'a' { 1. } else { f32::from(b - b'0') / 10. })).collect();
+            heights.buildings = vec![lab_box, [13.504, 18.729, 4.346, 7.864], [4.511, 9.737, 4.346, 7.864]];
+            heights.tops = vec![4.522, 4.2, 4.2];
+            let mut scenery = models::Scenery::default();
+            scenery.scenes.insert("pallet".into(), vec!["letsgo/pallet_0.glb".into()]);
+            scenery.heights.insert("pallet".into(), heights);
+            if overlay {
+                scenery.overlay.insert("pallet".into());
+            }
+            scenery
+        };
+        let (scenery, overlaid) = (pallet(false), pallet(true));
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = |at: Cell| Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        // The camera a shot's cut leaves: its pitch, its boom and its eye.
+        let view = |scenery: &models::Scenery, letsgo: bool, at: Cell| {
+            let (lifted, boom) = eased_view(&world, "pallet", scenery, letsgo, head(at), 0., 0.42, longest);
+            let direction = boom_direction(0., lifted);
+            let boom = boom.min(clear_boom_up_to(&world, "pallet", scenery, letsgo, head(at), direction, longest).max(MIN_BOOM));
+            (lifted, boom, eye_of(head(at), direction, boom, |_, _| 0.))
+        };
+        // Out of the rival's door: at his own place the boom passes the open row and ends at Let's Go's lab, at the game's own pitch.
+        let (pitch, boom) = clear_view(&world, "pallet", &scenery, true, head(rival), 0., 0.42, longest);
+        assert_eq!(pitch, 0.42, "nothing drawn stands nearer than Let's Go's lab");
+        assert!(boom >= MIN_BOOM && head(rival).z + boom * pitch.cos() < lab_box[2], "the boom {boom} ends before the lab's north wall");
+        // The camera that shows him: whole, at most 46 degrees down, the eye out of every building.
+        let (pitch, boom, eye) = view(&scenery, true, rival);
+        assert!(pitch.to_degrees() <= 46. && boom >= MIN_BOOM, "out of the rival's door: pitch {} degrees, boom {boom}", pitch.to_degrees());
+        let inside = |b: [f32; 4], top: f32| eye.x >= b[0] && eye.x <= b[1] && eye.z >= b[2] && eye.z <= b[3] && eye.y < top;
+        assert!(!inside(lab_box, 4.522), "the eye {eye:?} is inside Oak's lab");
+        // The fault, kept as the proof of the test: FireRed's lab box counted where Let's Go draws Pallet (as on a map the scenery overlays,
+        // where the kit's lab is drawn) lifts the camera over him, steeper than 60 degrees.
+        let (old, _, _) = view(&overlaid, true, rival);
+        assert!(old.to_degrees() > 60., "with the lab box counted the camera goes over him: {} degrees", old.to_degrees());
+        // Without Let's Go's scenery the kit's lab is drawn on its box, and its box still holds the camera off.
+        let (kit, kit_boom, kit_eye) = view(&models::Scenery::default(), false, rival);
+        assert!(kit > 0.42 && kit_boom >= MIN_BOOM && !(kit_eye.z >= 9.3 && kit_eye.z <= 12.7 && kit_eye.y < 3.9), "the kit's lab: {kit} {kit_boom} {kit_eye:?}");
+        // Out of RED's own door and out of Oak's lab: the game's own view, the same as with the lab box counted.
+        for at in [home, lab] {
+            let (pitch, boom, _) = view(&scenery, true, at);
+            assert!(pitch == 0.42 && (boom - longest).abs() < 1e-4, "{at:?}: pitch {pitch}, boom {boom}");
+            let (was, was_boom, _) = view(&overlaid, true, at);
+            assert_eq!((pitch, boom), (was, was_boom), "{at:?}: the view is as it was");
+        }
     }
 
     /// D-861 (owner: "keep orbit everywhere"), a small built room: the gate house of Route 12 (Route12_NorthEntrance_1F), RED a few rows below
