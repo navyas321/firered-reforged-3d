@@ -1,6 +1,8 @@
 {
   "id": "look-stairs-on-their-own-cells",
   "areas": [
+    "celadon_condo_2f",
+    "celadon_condo_3f",
     "pokemon_tower_1f",
     "pokemon_tower_2f",
     "pokemon_tower_3f",
@@ -25,7 +27,7 @@
     "underground_path_east_west_tunnel",
     "underground_path_tunnel"
   ],
-  "changes": "Each flight of stairs on cells FireRed's tiles call plain stairs is the room's own Let's Go flight at its true step size, cut at the edges of its cells with the cut sides closed, instead of another building's flight squeezed into the cells: the Pokémon Tower's floors, the Rocket Hideout, the S.S. ANNE's corridors and Captain's office, and Silph Co.'s even floors (their own white stair sets, not the Pokémon Mansion's red staircase). The Underground Path's tunnels have no flight of their own and no other room's fits their cells, so those cells stay floor",
-  "gains": "the Pokémon Tower, the Rocket Hideout, the S.S. ANNE and Silph Co.'s even floors with their own flights of stairs at their true size",
+  "changes": "Each flight of stairs on cells FireRed's tiles call plain stairs is the room's own Let's Go flight at its true step size, cut at the edges of its cells with the cut sides closed, instead of another building's flight squeezed into the cells: the Pokémon Tower's floors, the Rocket Hideout, the S.S. ANNE's corridors and Captain's office, and Silph Co.'s even floors (their own white stair sets, not the Pokémon Mansion's red staircase). Where a room has no flight of its own, a flight of another room that fits the cells whole: the Celadon Condominiums' ways down (a house's short stairwell). Where none fits, the cells stay floor: the Underground Path's tunnels and the Celadon Condominiums' ways up",
+  "gains": "the Pokémon Tower, the Rocket Hideout, the S.S. ANNE and Silph Co.'s even floors with their own flights of stairs at their true size, and no stairs squeezed to fit their cells",
   "at": "0.20.3"
 }

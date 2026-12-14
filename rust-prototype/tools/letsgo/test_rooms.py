@@ -1801,14 +1801,20 @@ class StairsCutToCells(unittest.TestCase):
             out |= {(room, p["kind"]) for p in laid if p["kind"] in ("stairs up", "stairs down") and all(table_kind(*c) == "stairs" for c in p["cells"])}
         return out
 
+    # #1096 (BUG-9267638e): the Celadon Condominiums' stairs, whose plans no longer count a lane beside the arrival, are drawn on their own
+    # cells by the same rule (their room's model has no stairs part: the ways down borrow a flight that fits whole, the ways up are floor).
+    ARRIVAL_WAY_OFF = {(f"CeladonCity_Condominiums_{floor}", kind) for floor in ("2F", "3F") for kind in ("stairs up", "stairs down")}
+
     def test_every_stairs_piece_named_by_its_way_on_plain_stairs_cells_is_drawn_on_its_own_cells(self):
         """D-1023, D-1104: the 40 pieces of 23 rooms (Pokemon Tower, Rocket Hideout, the S.S. Anne, Silph Co.'s even floors, the Underground Path)
-        are each on STAIRS_CUT, and nothing else is: each kind's every piece is one of them."""
+        are each on STAIRS_CUT, and so are the Celadon Condominiums' (#1096); nothing else is. Each listed kind's every piece is one of them."""
         R = self.R
         listed = {(room, kind) for room, kinds in R.STAIRS_CUT.items() for kind in kinds}
         found = self.named_by_way()
-        self.assertEqual(listed, found, f"listed, not found: {sorted(listed - found)}; found, not listed: {sorted(found - listed)}")
+        self.assertEqual(len(found), 36, "36 kinds: 40 pieces")
         self.assertEqual(len({room for room, _ in found}), 23)
+        want = found | self.ARRIVAL_WAY_OFF
+        self.assertEqual(listed, want, f"listed, not wanted: {sorted(listed - want)}; wanted, not listed: {sorted(want - listed)}")
 
     def test_each_listed_rooms_own_flights_are_read_from_its_parts(self):
         """The room's own flights as `own_flights` reads them from Let's Go's models (needs FIRERED_LETSGO_ROMFS): a set (Silph Co.), flights
@@ -1828,6 +1834,7 @@ class StairsCutToCells(unittest.TestCase):
             "RocketHideout_B1F": [("stairs_01#0", "up"), ("stairs_01#1", "down"), ("stairs_01#2", "down")],
             "RocketHideout_B3F": [("stairs_03_01", "up"), ("stairs_03_02", "down")],
             "UndergroundPath_NorthSouthTunnel": [],
+            "CeladonCity_Condominiums_2F": [],
         }
         for name, flights in want.items():
             R.ROOM[0] = name
@@ -1864,9 +1871,10 @@ class StairsCutToCells(unittest.TestCase):
                 for across, along in R.plan_cells(plans[name], kind):
                     self.assertLessEqual(art["size"][0], across + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
                     self.assertLessEqual(art["size"][2], along + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
-        if "UndergroundPath_NorthSouthTunnel" in rooms:
-            self.assertEqual({k for k in left if k[0].startswith("UndergroundPath")}, {("UndergroundPath_EastWestTunnel", "stairs up"), ("UndergroundPath_NorthSouthTunnel", "stairs up")},
-                             "the tunnels' model has no stairs part, and no other room's flight up fits 3 x 2 cells whole and reaches the floor above")
+        if "UndergroundPath_NorthSouthTunnel" in rooms and "CeladonCity_Condominiums_3F" in rooms:
+            self.assertEqual(left, {("UndergroundPath_EastWestTunnel", "stairs up"), ("UndergroundPath_NorthSouthTunnel", "stairs up"),
+                                    ("CeladonCity_Condominiums_2F", "stairs up"), ("CeladonCity_Condominiums_3F", "stairs up")},
+                             "the tunnels' and the condominiums' models have no stairs part, and no other room's flight up fits their cells whole and reaches the floor above")
 
 
 if __name__ == "__main__":
