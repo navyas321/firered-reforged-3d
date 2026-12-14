@@ -689,9 +689,14 @@ impl StorySmoke {
 
 /// The arrow that walks the player one step `d` on the map: the keys turn with the camera in the third-person view
 /// (input's `camera_direction` at the camera's angle), so the arrow is the one whose step at this angle is `d`.
-/// The team is whole: every Pokémon at its most HP (none fainted).
+/// The team is whole, as a Center's nurse leaves it (HealPlayerParty, script_pokemon_util.c 17; core.rs `heal_party`): every
+/// Pokémon at its most HP (an egg's HP is not healed, so not asked), no status, and every move at its full PP with its PP UPs
+/// (CalculatePPWithBonus). HP alone is not whole (K11, BUG-7395570d): "Healed at Fuchsia's Center" counted at the door with
+/// MEWTWO's HP full and CONFUSION at 4 of 25 PP, no nurse was asked, and MEWTWO met KOGA with no PP left.
 pub(super) fn healthy(session: &persistence::Session) -> bool {
-    session.state.party.iter().all(|m| m.hp == m.stats[0])
+    session.state.party.iter().all(|m| {
+        (m.is_egg || m.hp == m.stats[0]) && m.status == 0 && (0..4).all(|slot| m.pp[slot] >= session.data.max_pp(m.moves[slot], m.pp_bonuses, slot))
+    })
 }
 
 /// The lead needs healing before it fights again: below half its HP, any Pokémon fainted, or the lead's damaging moves
@@ -1512,12 +1517,13 @@ pub(super) fn drive(
         }
         return;
     }
-    // The beat's acts, one after another; when all are done, the beat waits to be reached.
-    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
-    sm.act_t += 1;
-    // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's.
+    // A trainer battle lost: the player is at the Center again, and goes back to training, two levels past the lead's (never past
+    // MAX_LEVEL). Read before the acts below: a leader's fight is its beat's last act, a Talk that is done when the talk ends and the
+    // battle begins, so a loss there came with every act done and was never seen (K11.2, BUG-7395570d: white-out at KOGA, and the run
+    // stood in Fuchsia's Center). The act that fought is played again; with every act done, that is the beat's last.
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
+        (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -1527,13 +1533,16 @@ pub(super) fn drive(
         // No Train act in this beat: the same fight at the same level is lost again, for ever. The lead trains where the story last
         // trained before this beat, two levels past his own, and then the act is played again.
         if let Some((map, center)) = last_training(beat.name) {
-            let lead = session.state.party.first().map_or(0, |m| m.level);
-            sm.retrain = Some(Act::Train(map, Goal::Level(lead.saturating_add(2)), center));
-            (sm.act_t, sm.goal_level, sm.no_way, sm.talk_spot) = (0, None, None, None);
-            sm.note(format!("lost a trainer battle ({} in this beat, which has no training of its own): training on {map} to level {} first", sm.losses, lead.saturating_add(2)));
+            let level = retrain_level(session.state.party.first().map_or(0, |m| m.level));
+            sm.retrain = Some(Act::Train(map, Goal::Level(level), center));
+            (sm.goal_level, sm.no_way) = (None, None);
+            sm.note(format!("lost a trainer battle ({} in this beat, which has no training of its own): training on {map} to level {level} first", sm.losses));
             return;
         }
     }
+    // The beat's acts, one after another; when all are done, the beat waits to be reached.
+    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
+    sm.act_t += 1;
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     // Turned back: the last free frame asked for a step, a script ran, and the player stands where he stood. A guard's "you can't pass"
     // is that; the world's collision does not know it, so the walk would ask for the same step for ever. The second time, the cell is
@@ -1573,6 +1582,10 @@ pub(super) fn drive(
     match act {
         Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
         _ => {}
+    }
+    if sm.center.is_none() {
+        let index = sm.act;
+        sm.center = sm.chain_index().and_then(|i| last_center(i, index));
     }
     // A player who is weak (below half, a Pokémon down, the damaging moves nearly out of PP) goes to the Center before the next
     // fight, whatever he was doing: a battle is only won with moves that have PP left.
@@ -1968,7 +1981,7 @@ pub(super) fn drive(
                     Ok((l, line)) => {
                         // After a loss the lead is trained two levels past what lost.
                         let lead = session.state.party.first().map_or(0, |m| m.level);
-                        let l = if sm.losses > 0 { l.max(lead.saturating_add(2)) } else { l };
+                        let l = if sm.losses > 0 { l.max(retrain_level(lead)) } else { l };
                         sm.note(line);
                         sm.goal_level = Some(l);
                         l
@@ -2239,6 +2252,16 @@ fn repel_allowed(acts: &[Act], at: usize) -> bool {
     !matches!(acts.get(at), Some(Act::Teach)) && !acts.iter().skip(at).any(|a| matches!(a, Act::Train(..)))
 }
 
+/// The highest level a Pokémon reaches (include/constants/pokemon.h 187, MAX_LEVEL).
+const MAX_LEVEL: u8 = 100;
+
+/// The level the lead trains to after a lost battle: two past his own, never past MAX_LEVEL. A level-100 lead (the fast team's MEWTWO) can
+/// gain none, so his goal is met at once and the fight is played again with the team the white-out healed (K11.2, BUG-7395570d: 102 was
+/// a goal no training meets).
+fn retrain_level(lead: u8) -> u8 {
+    lead.saturating_add(2).min(MAX_LEVEL)
+}
+
 /// Whether the training goal is met: the lead's level is AT or ABOVE the level the rule names (D-1029: a lead above it, a given MEWTWO, trains no more).
 fn goal_met(lead: u8, level: u8) -> bool {
     lead >= level
@@ -2352,6 +2375,23 @@ fn teach(
         sm.teach.wait = 20;
     }
     false
+}
+
+/// The Center a run that played the chain from its start holds when it reaches act `act` of the chain's beat `at`: the Center of the
+/// last Heal or Train act before that act (the beat's own earlier acts, then the beats before it). A resumed run starts with none, so a
+/// weak player never went to heal (K11.2, BUG-7395570d: resumed in "Into Fuchsia's Gym" past its Heal acts, MEWTWO spent its PP on the
+/// gym's six trainers and met KOGA with STRUGGLE). By the beat's place, not its name: "Healed at Fuchsia's Center" is two beats.
+fn last_center(at: usize, act: usize) -> Option<&'static str> {
+    let all = chain();
+    if at >= all.len() {
+        return None;
+    }
+    let center = |a: &Act| match a {
+        Act::Heal(c) | Act::Train(_, _, c) => Some(*c),
+        _ => None,
+    };
+    let acts = all[at].acts;
+    acts[..act.min(acts.len())].iter().rev().find_map(center).or_else(|| all[..at].iter().rev().find_map(|b| b.acts.iter().rev().find_map(center)))
 }
 
 /// The last training place the chain names before the beat of this name: the map and the Center of the last Train act of the beats before it.
@@ -3203,5 +3243,62 @@ mod tests {
         written.borrow_mut().push("story-02.png");
         assert!(!super::hold_for_stills(false, &shots, dir, recorded), "every picture is written: the run goes on");
         assert!(!super::hold_for_stills(false, &[], dir, recorded), "no picture asked for: the run goes on");
+    }
+
+    /// BUG-7395570d (K11): the team is whole as the nurse leaves it (script_pokemon_util.c 17 HealPlayerParty: HP, every move's PP with
+    /// its PP UPs, no status), not by HP alone. One PP spent or a status keeps a Center's beat unreached and its Heal act asking the nurse.
+    #[test]
+    fn the_team_is_whole_only_with_full_pp_and_no_status() {
+        use firered_native_prototype::core::{self, OtId, Pokemon};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "fuchsia_center");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mewtwo = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_MEWTWO"], 100, 31, Some(0), OtId::Player, 1).unwrap();
+        session.state.party = vec![mewtwo];
+        session.state.heal_party(&session.data).unwrap();
+        assert!(healthy(&session), "as the nurse leaves it: whole");
+        let slot = session.state.party[0].moves.iter().position(|m| *m != 0).unwrap();
+        session.state.party[0].pp[slot] -= 1;
+        assert_eq!(session.state.party[0].hp, session.state.party[0].stats[0], "the HP is full");
+        assert!(!healthy(&session), "HP full but one PP spent: not whole (K11's CONFUSION at 4 of 25)");
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[0].status = 0x40; // STATUS1_PARALYSIS (include/constants/battle.h)
+        assert!(!healthy(&session), "paralyzed: not whole");
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[0].hp -= 1;
+        assert!(!healthy(&session), "one HP down: not whole");
+    }
+
+    /// BUG-7395570d (K11.2): a run resumed past a beat's Heal acts knows the Center a run from the chain's start would hold, so a weak
+    /// player goes to heal. KOGA's beats name none of their own: the Center is Fuchsia's, the last the chain named before them.
+    #[test]
+    fn a_resumed_run_knows_the_center_of_the_last_heal_or_train_act() {
+        let all = chain();
+        let at = |name: &str| all.iter().position(|b| b.name == name).unwrap();
+        let gym = at("Into Fuchsia's Gym");
+        assert_eq!(last_center(gym, 4), Some("fuchsia_center"), "resumed at its Go into the gym, after its own Heal acts");
+        assert_eq!(last_center(at("The Fuchsia Gym's six trainers beaten"), 0), Some("fuchsia_center"));
+        assert_eq!(last_center(at("KOGA's SOULBADGE and TM06"), 0), Some("fuchsia_center"));
+        assert_eq!(last_center(0, 0), None, "before the chain's first Heal or Train act there is no Center");
+        assert_eq!(last_center(all.len(), 0), None);
+        // The beat's own acts come first: at every act after a Heal or Train act of its own beat, that act's Center.
+        for (i, beat) in all.iter().enumerate() {
+            for (a, act) in beat.acts.iter().enumerate() {
+                if let Act::Heal(c) | Act::Train(_, _, c) = act {
+                    assert_eq!(last_center(i, a + 1), Some(*c), "{} act {a}", beat.name);
+                }
+            }
+        }
+    }
+
+    /// BUG-7395570d (K11.2): after a lost battle the lead trains two levels past his own, but never past MAX_LEVEL: a level-100 lead's goal
+    /// is met at once and the fight is played again (102 was a goal no training meets).
+    #[test]
+    fn the_training_after_a_loss_stops_at_level_100() {
+        assert_eq!(retrain_level(10), 12);
+        assert_eq!(retrain_level(99), 100);
+        assert_eq!(retrain_level(100), 100);
+        assert!(goal_met(100, retrain_level(100)));
     }
 }
