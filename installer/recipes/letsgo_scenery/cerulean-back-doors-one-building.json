@@ -1,0 +1,9 @@
+{
+  "id": "cerulean-back-doors-one-building",
+  "areas": [
+    "cerulean"
+  ],
+  "changes": "The back doors of Cerulean's two houses (the badge man's house and the house Team Rocket burgled) are doors of those houses, drawn by their own buildings: no stand-in house stands over the path behind them",
+  "gains": "an open path behind Cerulean's two houses",
+  "at": "0.20.4"
+}
