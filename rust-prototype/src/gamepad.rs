@@ -191,7 +191,8 @@ pub(super) enum Ctx {
     List { back: bool, direct: bool },
     /// The boxes (the PC's storage, or the POKeDEX-less POKeMON screen's BOXES): the D-pad moves the cursor, A chooses, B goes
     /// back one level (puts a held one down, shuts the action list, then leaves the boxes), LB and RB change the box. Without
-    /// its own context the boxes read as a line of words (A and B both Space), and B could never back out (BL-3259).
+    /// its own context the boxes read as a line of words (A and B both Space), and B could never back out (BL-3259). The BAG that
+    /// picks GIVE's item for them reads these buttons too.
     Boxes,
     Dialogue,
     Starter,
@@ -586,7 +587,9 @@ pub(super) fn context(
         Ctx::SaveQuestion
     } else if menu.open {
         Ctx::StartMenu
-    } else if boxes.open {
+    } else if boxes.open || boxes.bag_pick {
+        // The BAG that picks GIVE's item for the boxes reads the same buttons (B back to the boxes, LB and RB the pockets): opened from the
+        // PC, a script waits under it, and as a line of words its B was A and gave the item (BUG-166059b4's exits).
         Ctx::Boxes
     } else if battle.active && !battle.learn.is_empty() {
         Ctx::BattleLearn
