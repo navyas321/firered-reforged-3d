@@ -2423,7 +2423,7 @@ mod tests {
                 || p.doors.iter().any(|d| d.row.contains(&c) || d.mat.contains(&c))
                 || p.marked.contains(&c);
             assert!(!drawn, "{id} {c:?}: nothing of the room's plan marks it");
-            assert_eq!(rooms::warps_without_marker(&w, m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
+            assert_eq!(rooms::warps_without_marker(m).unwrap_or_default(), Vec::<Cell>::new(), "{id}: every way out keeps its marker");
         }
         // The Game Corner's way out keeps FireRed's mat: its two warp cells are one exit mat reaching south, and the built room's mat is
         // FireRed's own three cells over the exit opening.

@@ -1,0 +1,9 @@
+{
+  "id": "route10-power-plant-side-door-one-building",
+  "areas": [
+    "route10"
+  ],
+  "changes": "The Power Plant's side door on Route 10 is a door of the plant, drawn by its own building: no stand-in house stands at it",
+  "gains": "the Power Plant without a house at its side door",
+  "at": "0.20.4"
+}
