@@ -582,7 +582,7 @@
         "side": "east",
         "size": [
           2.0,
-          4.0
+          3.0
         ]
       },
       {
@@ -609,7 +609,7 @@
         "side": "west",
         "size": [
           2.0,
-          4.0
+          3.0
         ]
       },
       {
@@ -1041,7 +1041,7 @@
         "side": "west",
         "size": [
           2.0,
-          4.0
+          3.0
         ]
       },
       {
@@ -25765,7 +25765,7 @@
         "side": "east",
         "size": [
           3.0,
-          5.0
+          3.0
         ]
       },
       {
@@ -27391,7 +27391,7 @@
         "side": "west",
         "size": [
           3.0,
-          5.0
+          3.0
         ]
       },
       {
@@ -42171,7 +42171,7 @@
         "side": "west",
         "size": [
           2.0,
-          4.0
+          3.0
         ]
       },
       {
@@ -48544,15 +48544,19 @@
         "cells": [
           [
             7,
+            0
+          ],
+          [
+            7,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -48956,15 +48960,19 @@
         "cells": [
           [
             8,
+            0
+          ],
+          [
+            8,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -49256,15 +49264,19 @@
         "cells": [
           [
             30,
+            0
+          ],
+          [
+            30,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -50231,15 +50243,19 @@
         "cells": [
           [
             29,
+            0
+          ],
+          [
+            29,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -50875,15 +50891,19 @@
         "cells": [
           [
             29,
+            0
+          ],
+          [
+            29,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -51536,15 +51556,19 @@
         "cells": [
           [
             29,
+            0
+          ],
+          [
+            29,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -52378,15 +52402,19 @@
         "cells": [
           [
             29,
+            0
+          ],
+          [
+            29,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -53272,15 +53300,19 @@
         "cells": [
           [
             25,
+            0
+          ],
+          [
+            25,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -53876,15 +53908,19 @@
         "cells": [
           [
             20,
+            0
+          ],
+          [
+            20,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -54454,15 +54490,19 @@
         "cells": [
           [
             27,
+            0
+          ],
+          [
+            27,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {
@@ -55008,15 +55048,19 @@
         "cells": [
           [
             17,
+            0
+          ],
+          [
+            17,
             1
           ]
         ],
         "group": null,
-        "kind": "stairs",
+        "kind": "floor sign",
         "side": "south",
         "size": [
           1.0,
-          1.0
+          0.0
         ]
       },
       {

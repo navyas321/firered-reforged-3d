@@ -25,7 +25,38 @@ fn stepping(world: &World, at: &At) -> u8 {
 
 /// Where one step in direction `d` from `at` ends, as the game moves the player; None where it cannot go.
 pub fn step(world: &World, at: &At, d: Cell) -> Option<At> {
-    let c = collision(world, &at.map, at.cell, stepping(world, &at), d);
+    step_by(world, at, d, None)
+}
+
+/// The item balls a way passes (`step_by`): the map and cell of each, in the order the way meets them.
+type Passed = Vec<(String, Cell)>;
+
+/// `collision`, where `balls` is Some: a cell only item balls stand on is a way (the walker takes the ball and walks on), and the ball
+/// is written down. Anything else is `collision`'s.
+fn collide(world: &World, map: &str, p: Cell, elevation: u8, d: Cell, balls: &mut Option<&mut Passed>) -> Collision {
+    let c = collision(world, map, p, elevation, d);
+    let Some(passed) = balls.as_deref_mut() else { return c };
+    if c != Collision::Npc {
+        return c;
+    }
+    let Some((to, q)) = world.destination(map, p.offset(d)) else { return c };
+    let here = |n: &&crate::Npc| n.claims(q) && (elevation == 0 || n.elevation == 0 || n.elevation == elevation);
+    let people: Vec<&crate::Npc> = world.map(&to).npcs.iter().filter(here).collect();
+    if people.is_empty() || people.iter().any(|n| n.graphics != ITEM_BALL) {
+        return c;
+    }
+    if !passed.iter().any(|(m, cell)| *m == to && *cell == q) {
+        passed.push((to, q));
+    }
+    Collision::None
+}
+
+/// The graphics of an item ball (FireRed's OBJ_EVENT_GFX_ITEM_BALL): an object the player takes, after which it is gone.
+const ITEM_BALL: &str = "OBJ_EVENT_GFX_ITEM_BALL";
+
+/// `step`; with `balls` Some, over the cells item balls stand on too (`collide`), each one passed written down.
+fn step_by(world: &World, at: &At, d: Cell, mut balls: Option<&mut Passed>) -> Option<At> {
+    let c = collide(world, &at.map, at.cell, stepping(world, at), d, &mut balls);
     let distance = match c {
         Collision::None => 1,
         Collision::Ledge => 2,
@@ -35,7 +66,7 @@ pub fn step(world: &World, at: &At, d: Cell) -> Option<At> {
     if distance == 2 && !world.map(&map).walkable(to) {
         return None;
     }
-    Some(spin(world, arrive(world, map, to, at.elevation), d))
+    Some(spin(world, arrive(world, map, to, at.elevation), &mut balls))
 }
 
 /// `step` for a player who has SURF (0.19.0, the sea routes): the jump from land onto the water the Pokemon carries him on, and from the
@@ -59,14 +90,15 @@ pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
 
 /// The spinner floor (the Rocket Hideout's B2F and B3F): a step that ends on a spinner tile carries the player on the way the tile
 /// points, a step at a time, over any floor, until a wall or a person ends it or a stopping tile does (Game::entered_cell, spin_step).
-fn spin(world: &World, at: At, _came: Cell) -> At {
+/// With `balls` Some, an item ball does not end it (`collide`: the way where the walker has taken it).
+fn spin(world: &World, at: At, balls: &mut Option<&mut Passed>) -> At {
     let mut at = at;
     let mut d = match spin_direction(world.map(&at.map).behavior(at.cell)) {
         Some(d) => d,
         None => return at,
     };
     for _ in 0..200 {
-        if collision(world, &at.map, at.cell, stepping(world, &at), d) != Collision::None {
+        if collide(world, &at.map, at.cell, stepping(world, &at), d, balls) != Collision::None {
             break;
         }
         let Some((map, to)) = world.destination(&at.map, at.cell.offset(d)) else { break };
@@ -159,34 +191,74 @@ pub fn frontier_report(world: &World, from: &At, map: &str) -> Vec<String> {
     out
 }
 
-/// The item balls that shut the way: the scripts of the balls on `from`'s map that stand beside a cell the walk reaches there and leave
-/// something beyond them unreached, nearest first. A ball is taken by talking to it and is gone after, so a player whose way is shut
-/// by one takes it and walks on (FireRed's Hideout B2F has balls in its corridors).
-pub fn blocking_items(world: &World, from: &At) -> Vec<(String, String)> {
-    let mut seen: std::collections::HashSet<At> = std::collections::HashSet::from([from.clone()]);
-    let mut queue = VecDeque::from([from.clone()]);
-    let mut out: Vec<(String, String)> = Vec::new();
-    while let Some(at) = queue.pop_front() {
-        if seen.len() > LIMIT {
-            break;
-        }
-        for d in [NORTH, SOUTH, WEST, EAST] {
-            if collision(world, &at.map, at.cell, stepping(world, &at), d) == Collision::Npc {
-                let q = at.cell.offset(d);
-                if let Some(n) = world.map(&at.map).npcs.iter().find(|n| n.claims(q) && n.graphics == "OBJ_EVENT_GFX_ITEM_BALL") {
-                    let found = (at.map.clone(), n.script.clone());
-                    if !out.contains(&found) {
-                        out.push(found);
+/// The item balls that shut the way to `map` (to `cell` on it, or anywhere on it when None): the balls on a way there that passes the
+/// fewest of them, as (map, script) in the order the way meets them, the first the one to take now. A ball is taken by talking to it
+/// and is gone after, so a player whose way is shut by one takes it and walks on: FireRed's Hideout B2F has the MOON STONE in the
+/// corridor at (2, 5) (RocketHideout_B2F map.json), the one way from the floor's top half to its stairs to B1F's lower half and to
+/// the lift's door while B1F's barrier is shut. Empty when no way exists even with every ball taken, or when one exists with none.
+///
+/// A ball beside the walk that shuts no way to the goal is not named: K08 on 549df225 (BUG-8231613e) took B4F's TM49, nearest of
+/// all, on its way to the lift, and K09 (BUG-8967bb0f) walked to B2F's TM12 on its way to Celadon's gym.
+pub fn blocking_items(world: &World, from: &At, map: &str, cell: Option<Cell>) -> Vec<(String, String)> {
+    let there = |a: &At| a.map == map && cell.map_or(true, |c| c == a.cell);
+    if there(from) {
+        return Vec::new();
+    }
+    let shut: Vec<(String, Cell)> = SHUT.with(|s| s.borrow().clone());
+    // Dial's search by the number of balls passed: every place is first taken from the lowest count it is reached with, so the
+    // way found passes the fewest balls.
+    let mut came: HashMap<At, (At, Passed)> = HashMap::new();
+    let mut buckets: Vec<VecDeque<(At, usize)>> = vec![VecDeque::from([(from.clone(), 0)])];
+    let mut best: HashMap<At, usize> = HashMap::from([(from.clone(), 0)]);
+    let mut k = 0;
+    while k < buckets.len() {
+        while let Some((at, count)) = buckets[k].pop_front() {
+            if best.get(&at).is_some_and(|b| *b < count) {
+                continue;
+            }
+            if there(&at) {
+                let mut balls: Passed = Vec::new();
+                let mut back = at.clone();
+                while back != *from {
+                    let (prev, passed) = came[&back].clone();
+                    balls.splice(0..0, passed);
+                    back = prev;
+                }
+                let mut out: Vec<(String, String)> = Vec::new();
+                for (m, c) in balls {
+                    if let Some(n) = world.map(&m).npcs.iter().find(|n| n.claims(c) && n.graphics == ITEM_BALL) {
+                        let found = (m, n.script.clone());
+                        if !out.contains(&found) {
+                            out.push(found);
+                        }
                     }
                 }
+                return out;
             }
-            let Some(next) = step(world, &at, d) else { continue };
-            if seen.insert(next.clone()) {
-                queue.push_back(next);
+            if best.len() > LIMIT {
+                return Vec::new();
+            }
+            for d in [NORTH, SOUTH, WEST, EAST] {
+                let mut passed: Passed = Vec::new();
+                let Some(next) = step_by(world, &at, d, Some(&mut passed)) else { continue };
+                if shut.iter().any(|(m, c)| *m == next.map && *c == next.cell) {
+                    continue;
+                }
+                let n = count + passed.len();
+                if best.get(&next).is_some_and(|b| *b <= n) {
+                    continue;
+                }
+                best.insert(next.clone(), n);
+                came.insert(next.clone(), (at.clone(), passed));
+                if buckets.len() <= n {
+                    buckets.resize_with(n + 1, VecDeque::new);
+                }
+                buckets[n].push_back((next, n));
             }
         }
+        k += 1;
     }
-    out
+    Vec::new()
 }
 
 /// The directions from `from` to `map` (to `cell` on it, or anywhere on it when None), shortest in steps; None
@@ -300,23 +372,95 @@ mod tests {
         }
         assert!(route(&w, &at(Cell(17, 16)), "rocket_hideout_b4f", Some(Cell(16, 15))).is_some(), "the lift's side reaches the grunt");
     }
-    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs a way leads over B2F and B1F's lower half to the lift, with no person in
-    /// the halls; and an item ball that stands in B2F's corridor shuts it until it is taken (the finder names it, the smoke takes it).
+    /// The Rocket Hideout's lift (0.17.0): from B1F's stairs a way leads to the lift with no person in the halls, so no ball shuts it.
     #[test]
     fn the_way_to_the_hideout_s_lift() {
-        let mut w = world();
+        let w = world();
         let from = At { map: "rocket_hideout_b1f".into(), cell: Cell(17, 2), elevation: 3 };
-        assert!(route(&w, &from, "rocket_hideout_elevator", None).is_some(), "a way from B1F's stairs to the lift");
-        assert!(blocking_items(&w, &from).is_empty());
-        let ball = |c: Cell| serde_json::from_value::<crate::Npc>(serde_json::json!({
-            "at": [c.0, c.1], "name": "ITEM BALL", "lines": [], "script": "RocketHideout_B2F_EventScript_ItemTest", "elevation": 3,
-            "movement": "MOVEMENT_TYPE_FACE_DOWN", "graphics": "OBJ_EVENT_GFX_ITEM_BALL"
-        })).unwrap();
-        let b2f = w.maps.iter_mut().find(|m| m.id == "rocket_hideout_b2f").unwrap();
-        b2f.npcs.push(ball(Cell(15, 3)));
-        let on_b2f = At { map: "rocket_hideout_b2f".into(), cell: Cell(14, 3), elevation: 3 };
-        let found = blocking_items(&w, &on_b2f);
-        assert_eq!(found.first(), Some(&("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemTest".to_string())), "the ball in the corridor shuts the way");
+        assert!(route(&w, &from, LIFT, None).is_some(), "a way from B1F's stairs to the lift");
+        assert!(blocking_items(&w, &from, LIFT, None).is_empty(), "no ball to take where a way exists");
+    }
+
+    const LIFT: &str = "rocket_hideout_elevator";
+
+    /// The Rocket Hideout as K08 meets it after the LIFT KEY: FireRed's people on its four floors (map.json object_events, all of them
+    /// behind flags, which `World::load` leaves out and a Story game places), but for the scripts in `taken`, and both barriers shut by
+    /// the floors' own ON_LOAD scripts while their grunts stand unbeaten (RocketHideout_B1F scripts.inc 6-8 and 47-54:
+    /// TRAINER_TEAM_ROCKET_GRUNT_12 at (21, 27); RocketHideout_B4F scripts.inc 7-12 and 105-112: the two at the barrier).
+    fn hideout_after_the_lift_key(w: &mut World, taken: &[&str]) {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        for m in raw["maps"].as_array().unwrap().iter().filter(|m| m["id"].as_str().is_some_and(|id| id.starts_with("rocket_hideout_b"))) {
+            let id = m["id"].as_str().unwrap();
+            let people: Vec<crate::Npc> = m["npcs"].as_array().unwrap().iter().map(|n| serde_json::from_value(n.clone()).unwrap()).collect();
+            let map = w.maps.iter_mut().find(|x| x.id == id).unwrap();
+            map.npcs = people.into_iter().filter(|n| !taken.iter().any(|t| n.script.ends_with(t))).collect();
+            // METATILE_SilphCo_HideoutBarrier_TopLeft_Floor, _TopRight_Floor, _BottomLeft, _BottomRight (metatile_labels.h), impassable.
+            let barrier = match id {
+                "rocket_hideout_b1f" => Some(Cell(20, 19)),
+                "rocket_hideout_b4f" => Some(Cell(17, 12)),
+                _ => None,
+            };
+            if let Some(Cell(x, y)) = barrier {
+                for (dx, dy, metatile) in [(0, 0, 0x2ce), (1, 0, 0x2cf), (0, 1, 0x2d6), (1, 1, 0x2d7)] {
+                    map.set_metatile(Cell(x + dx, y + dy), metatile, true);
+                }
+            }
+        }
+    }
+
+    /// K08 on 549df225 (BUG-8231613e): with the LIFT KEY, from B4F's stairs side the walk found no way to the lift and stood on B3F.
+    /// FireRed's way (data/maps/RocketHideout_B2F map.json): up over B3F to B2F, whose top half joins its lower half (the stairs at
+    /// (23, 12) to B1F's lower half, the lift's door at (28, 16) and (29, 16)) by one corridor only, the one the MOON STONE's ball stands
+    /// in at (2, 5); B1F's own way down to the lift is the barrier at (20, 19), shut while the grunt at (21, 27) stands unbeaten. The
+    /// player takes the ball from (2, 4) and walks on. The finder named the nearest ball beside the walk instead, B4F's TM49 at (1, 6),
+    /// which shuts nothing; it names the MOON STONE, and with it taken the way exists.
+    #[test]
+    fn the_way_from_the_lift_key_to_the_lift_takes_b2f_s_moon_stone() {
+        let mut w = world();
+        hideout_after_the_lift_key(&mut w, &["LiftKey"]);
+        let at = |w: &World, map: &str, c: Cell| At { map: map.into(), cell: c, elevation: w.map(map).elevation(c) };
+        let moon_stone = ("rocket_hideout_b2f".to_string(), "RocketHideout_B2F_EventScript_ItemMoonStone".to_string());
+        // Where the key was taken, beside its ball's cell (3, 2); and B3F's foot of the stairs, where the walk stood.
+        for start in [at(&w, "rocket_hideout_b4f", Cell(3, 3)), at(&w, "rocket_hideout_b3f", Cell(15, 19))] {
+            assert!(route(&w, &start, LIFT, None).is_none(), "{start:?}: no way with every ball standing");
+            assert_eq!(blocking_items(&w, &start, LIFT, None), vec![moon_stone.clone()], "{start:?}: the one ball to take");
+        }
+        let key = at(&w, "rocket_hideout_b4f", Cell(3, 3));
+        // The TM49 is beside the walk (the nearest-first finder named it first, the run's log says) and shuts nothing: with it taken
+        // there is still no way.
+        assert!(w.map("rocket_hideout_b4f").npcs.iter().any(|n| n.script.ends_with("ItemTM49") && n.at == Cell(1, 6)), "B4F's TM49 at (1, 6)");
+        let beside = at(&w, "rocket_hideout_b4f", Cell(2, 6));
+        assert!(route(&w, &key, "rocket_hideout_b4f", Some(beside.cell)).is_some(), "the walk reaches (2, 6), beside it");
+        assert_eq!(collision(&w, &beside.map, beside.cell, beside.elevation, WEST), Collision::Npc, "the TM49 stands west of (2, 6)");
+        let mut without_tm49 = w.clone();
+        hideout_after_the_lift_key(&mut without_tm49, &["LiftKey", "ItemTM49"]);
+        assert!(route(&without_tm49, &key, LIFT, None).is_none(), "taking the TM49 opens no way");
+        // The MOON STONE stands in the corridor, (2, 4) beside it in the walk; taken, a way to the lift exists, over B2F.
+        assert!(route(&w, &key, "rocket_hideout_b2f", Some(Cell(2, 4))).is_some(), "the ball is reached from (2, 4)");
+        let mut taken = w.clone();
+        hideout_after_the_lift_key(&mut taken, &["LiftKey", "ItemMoonStone"]);
+        let way = route(&taken, &key, LIFT, None).expect("a way to the lift with the MOON STONE taken");
+        let maps = maps_of(&taken, &key, &way);
+        assert_eq!(maps.last().map(String::as_str), Some(LIFT));
+        assert!(maps.iter().any(|m| m == "rocket_hideout_b2f"), "over B2F: {maps:?}");
+        assert!(blocking_items(&taken, &key, LIFT, None).is_empty(), "nothing more to take");
+    }
+
+    /// The finder names a ball only when it is on the way: with every ball of the Hideout taken but the MOON STONE and the way to the lift
+    /// open (B1F's barrier opened by its grunt's defeat), no ball is named; and the way's balls are named in the order it meets them.
+    #[test]
+    fn a_ball_off_the_way_is_not_named() {
+        let mut w = world();
+        hideout_after_the_lift_key(&mut w, &["LiftKey"]);
+        let b1f = w.maps.iter_mut().find(|m| m.id == "rocket_hideout_b1f").unwrap();
+        // RocketHideout_B1F_EventScript_RemoveBarrier (scripts.inc 56-62): METATILE_SilphCo_HideoutFloor_ShadeFull and _HideoutFloor, open.
+        for (c, metatile) in [(Cell(20, 19), 0x282), (Cell(21, 19), 0x281), (Cell(20, 20), 0x282), (Cell(21, 20), 0x281)] {
+            b1f.set_metatile(c, metatile, false);
+        }
+        let key = At { map: "rocket_hideout_b4f".into(), cell: Cell(3, 3), elevation: 3 };
+        assert!(route(&w, &key, LIFT, None).is_some(), "B1F's corridor leads down to the lift once its barrier is open");
+        assert!(blocking_items(&w, &key, LIFT, None).is_empty(), "no ball shuts a way that is open");
+        assert!(blocking_items(&w, &key, "nowhere_at_all", None).is_empty(), "no ball for a place no way reaches");
     }
     /// The Rocket Hideout's spinner floor (B2F and B3F) is part of the way down to GIOVANNI (0.16.0 R-12): a way from B1F's entrance to
     /// B4F exists, every step of it is one the game takes (`step` slides the player on a spinner tile as `Game::spin_step` does), and
@@ -395,6 +539,86 @@ mod tests {
         assert!(!way.is_empty());
         let there = At { map: "water_labyrinth".into(), cell: beside, elevation: w.map("water_labyrinth").elevation(beside) };
         assert!(route_surfing(&w, &there, "five_island_harbor", None).is_some_and(|p| !p.is_empty()), "a way with SURF from beside the man to Five Island's harbor");
+    }
+
+    /// BUG-9267638e census, over every map: every cell a warp puts the player on has at least one way off that is not a warp straight
+    /// back to the map he came from.
+    ///
+    /// - The warps counted are FireRed's own (a `LANE` leads where its neighbour does), and only the ones a step takes: the warp fires
+    ///   (`Map::fires`), and a step from a cell beside it lands on the warp's map. FireRed also has warp events that no step reaches,
+    ///   such as the third cell of the Safari Zone's North-East arrow pair, which is a wall.
+    /// - The landing is the game's (`arrival_cell`; a pad's own cell, as `Game::arrive` does).
+    /// - A way off is a step the game takes from the landing (`step`: walls, ledges, elevations, the people the world places). It
+    ///   counts when it lands on floor, across a map's edge, or on a warp to anywhere but the map he left.
+    ///
+    /// On 549df225 three landings failed this, each boxed in by stairs lanes back where the player came from:
+    /// - the S.S. Anne 2F corridor's (30, 2), from the captain's office;
+    /// - Pokemon Tower 2F (4, 10), from 3F;
+    /// - Pokemon Tower 5F (18, 10), from 6F.
+    ///
+    /// `rooms::keeps_arrival_way_off` is the fix. The landings named in `KNOWN` have no step off in the data. FireRed itself moves the player off them, and each is checked to
+    /// still be such a landing, so the list cannot go stale. Any other landing with no way off fails the census.
+    #[test]
+    fn every_warp_arrival_has_a_way_off_that_is_no_warp_straight_back() {
+        /// The landings FireRed moves the player off by its own script or layout, as (map, cell, why).
+        const KNOWN: [(&str, (i32, i32), &str); 2] = [
+            // The Elite Four's doorway is shipped blocked. LORELEI's room's OnFrame script walks the player in from it
+            // (pokemon_league.inc 10-17, PokemonLeague_EventScript_EnterRoom: Common_Movement_WalkUp5). The rooms after hers are
+            // entered through doors that FireRed ships shut and a script opens (PokemonLeague_EventScript_SetDoorOpen), so no
+            // step of the census takes them.
+            ("league_lorelei", (6, 12), "the League's EnterRoom walk"),
+            // FireRed's tunnel east end is rock in the first layout. It is the dug-out layout's floor, which ON_TRANSITION sets once the
+            // National Pokedex is on (ThreeIsland_DunsparceTunnel scripts.inc 5-14). The port's cave mouth it is entered from, (38, 5),
+            // stands in a pocket of the port that no walk reaches but the dug-out tunnel (checked below).
+            ("three_island_dunsparce_tunnel", (25, 5), "the dug-out tunnel's floor"),
+        ];
+        let w = world();
+        let dirs = [NORTH, SOUTH, WEST, EAST];
+        let mut landings: std::collections::BTreeSet<(String, (i32, i32), u8, String)> = Default::default();
+        let mut untaken = 0;
+        for from in &w.maps {
+            for warp in from.warps.iter().filter(|x| x.source_index != crate::LANE && from.fires(x) && w.maps.iter().any(|d| d.id == x.map)) {
+                let taken = dirs.iter().any(|d| {
+                    let beside = Cell(warp.at.0 - d.0, warp.at.1 - d.1);
+                    from.terrain_walkable(beside) && step(&w, &At { map: from.id.clone(), cell: beside, elevation: from.elevation(beside) }, *d).is_some_and(|a| a.map == warp.map)
+                });
+                if !taken {
+                    untaken += 1;
+                    continue;
+                }
+                let cell = if warp.map == from.id { warp.to } else { crate::arrival_cell(&w, &warp.map, warp.to).0 };
+                let e = w.map(&warp.map).elevation(cell);
+                let elevation = if e != 0 && e != 15 { e } else { from.elevation(warp.at) };
+                landings.insert((warp.map.clone(), (cell.0, cell.1), elevation, from.id.clone()));
+            }
+        }
+        let (mut faults, mut known): (Vec<String>, Vec<&str>) = (Vec::new(), Vec::new());
+        for (map, (x, y), elevation, from) in &landings {
+            let (m, cell) = (w.map(map), Cell(*x, *y));
+            let at = At { map: map.clone(), cell, elevation: *elevation };
+            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some() && !m.warp_taken_at(cell.offset(*d)).is_some_and(|back| back.map == *from));
+            if off {
+                continue;
+            }
+            match KNOWN.iter().find(|k| k.0 == map && k.1 == (*x, *y)) {
+                Some(k) => known.push(k.0),
+                None => {
+                    let steps: Vec<String> = dirs.iter().map(|d| format!("{d:?} {:?}", step(&w, &at, *d).map(|a| (a.map, a.cell)))).collect();
+                    faults.push(format!("{map} {cell:?} (from {from}): {}", steps.join(", ")));
+                }
+            }
+        }
+        println!("{} warp landings ({untaken} warps no step takes left out), {} known, {} with no way off but a warp straight back", landings.len(), known.len(), faults.len());
+        assert!(landings.len() > 900, "{} landings", landings.len());
+        assert!(faults.is_empty(), "{} landings with no way off: {faults:#?}", faults.len());
+        for k in KNOWN {
+            assert!(known.contains(&k.0), "{} {:?} ({}) has a way off now: take it out of KNOWN", k.0, k.1, k.2);
+        }
+        // The Dunsparce Tunnel's east end: in the first layout no walk from the port's harbour reaches the cell before the cave mouth.
+        let port = w.map("three_isle_port");
+        let harbour = port.warps.iter().find(|x| x.map == "three_island_harbor").expect("the port's harbour door").at;
+        let at = At { map: port.id.clone(), cell: harbour, elevation: port.elevation(harbour) };
+        assert!(route(&w, &at, "three_isle_port", Some(Cell(38, 6))).is_none(), "the port's east pocket is reached on foot");
     }
 
     /// The maps a way passes, in order.

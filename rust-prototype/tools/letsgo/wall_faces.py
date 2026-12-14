@@ -94,8 +94,9 @@ def map_samples(out, entry, fm, ground, bridge_cover):
     node_tris = [(p, t) for p, _, t in mats]
     import scenery_kinds
     cells = world_fit.line_pieces(fm, node_tris, bool(entry.get('cave'))) | world_fit.building_cells(fm, world_fit.body_boxes(by_scene))
-    # CE-3: a bridge's rails stand on cells FireRed blocks and cover them (the importer's cover says so too).
-    cells |= set(bridge_cover(fm, [t for _, m_, t in mats if scenery_kinds.is_bridge(m_)], ground))
+    # CE-3: a bridge's rails stand on cells FireRed blocks and cover them (the importer's cover says so too); CE-3b: so does its deck.
+    cells |= set(bridge_cover(fm, [t for _, m_, t in mats if scenery_kinds.is_bridge(m_)], ground,
+                              decks=[t for _, m_, t in mats if scenery_kinds.is_bridge_deck(m_)]))
     return whole_cells(drawn_samples(node_tris, ground), cells)
 
 

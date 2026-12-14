@@ -260,6 +260,52 @@ def part_kind(p, cave):
     return 'rock' if count.get('rock', 0) > count.get('ground', 0) + count.get('paving', 0) else 'ground'
 
 
+FILL_ABOVE = world_fit.HIGH   # SF-5c: tiles; a prop's fill (a planter's soil) lies at least this far over the bottom of the props round it
+
+
+def object_of(path):
+    """SF-5c: the object a node hangs from: the node after the model's objects node (`*_obj`), e.g. Vermilion's planter
+    `town006_00_obj/plant006_00`; None for a node of the model's terrain."""
+    segs = (path or '').split('/')
+    for k, s in enumerate(segs[:-1]):
+        if s.endswith('_obj'):
+            return segs[k + 1]
+    return None
+
+
+def prop_fills(parts):
+    """SF-5c (BUG-b331d1d2): the keys of the parts of ground that are a prop's own fill (a planter's soil): a part of kind ground that hangs
+    from the same object (object_of) as a prop part, lies inside that prop's plan box and between its bottom and its top, and stands at least
+    FILL_ABOVE over the bottom of the object's props round it (it is in the prop, not the floor under it). Such a part is the prop's: model_parts
+    gives it the prop's kind, so it stands, goes (SF-5) and stays with its prop, and terrain.heightmap never reads it as ground. Vermilion's planter
+    in front of its house (town006_00 `plant006_00`: a box of `plant01_area02` round a sheet of `soil05_com_soil01_com`, a material the kinds table
+    calls ground) stood on FireRed's walkable cell (13, 18): SF-5 took the box away and left the soil, and the height map read its top, a third of
+    a tile over the paving, as the ground there; R2 (the ground meets the placed Fan Club) set it down, the samples it set down and one round them
+    were taken from Let's Go's ground and left to the game, and on the Fan Club's front row (13 and 14, 17), which R2's quads do not cover, the
+    game drew its kit grass: a flat green patch at the doorstep."""
+    by_obj = {}
+    for p in parts:
+        o = object_of(p.get('path'))
+        if o is not None and p['kind'] in ('ground', 'prop'):
+            by_obj.setdefault(o, []).append(p)
+    out = set()
+    for ps in by_obj.values():
+        props = [p for p in ps if p['kind'] == 'prop']
+        for g in ps:
+            if g['kind'] != 'ground':
+                continue
+            x0, x1, z0, z1 = g['bbox']
+            low, top = g['low'], top_of(g)
+            holds = [p for p in props if p['bbox'][0] <= x0 and x1 <= p['bbox'][1] and p['bbox'][2] <= z0 and z1 <= p['bbox'][3]
+                     and p['low'] <= low and top <= top_of(p)]
+            if not holds:
+                continue
+            bottom = min(p['low'] for p in props if p['bbox'][0] <= x1 and x0 <= p['bbox'][1] and p['bbox'][2] <= z1 and z0 <= p['bbox'][3])
+            if low - bottom >= FILL_ABOVE:
+                out.add(g['key'])
+    return out
+
+
 def notice_boards(parts):
     """BL-3264: the parts of Let's Go's notice board (a node `signboard_keiziban`). Of it only the glass pane reached the
     game's files and hung in the air beside FireRed's sign: none of it is drawn, and the game stands its signpost on
@@ -267,14 +313,16 @@ def notice_boards(parts):
     return {p['key'] for p in parts if any(s.startswith('signboard_keiziban') for s in (p.get('path') or '').split('/'))}
 
 
-def model_parts(m, root, cave, decode, placed=None, tree_of=None):
-    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles. `placed`: a
-    world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here.
+def model_parts(m, root, cave, decode, placed=None, tree_of=None, groups=None):
+    """Every connected part (as gf2glb.convert names them: group, lowest vertex) with its triangles in tiles (of the groups `groups`
+    names, every group when None). `placed`: a world_fit.Placed of the model at `root`, whose vertices are used (and shared) instead of decoding each mesh here.
     With `tree_of(m, mesh, mesh index)` ({vertex: its tree}, gf2glb.tree_ids), a part of a batched tree mesh carries
     `tree` = (group, its tree): `things` takes a tree whole. A part that holds two trees' vertices stops with TreeCrownError."""
     tx, tz, s = root
     out = []
     for gi, grp in enumerate(m['groups']):
+        if groups is not None and gi not in groups:
+            continue
         mesh = m['meshes'][grp['mesh']]
         if placed is not None:
             n, pos = placed(grp['mesh'])
@@ -314,6 +362,13 @@ def model_parts(m, root, cave, decode, placed=None, tree_of=None):
             p['key'] = (gi, p['first'])
             p['kind'] = part_kind(p, cave)
             out.append(p)
+    if not cave:
+        # SF-5c: a planter's soil is the planter's (prop_fills): it stands, goes and stays with its box
+        fills = prop_fills(out)
+        for p in out:
+            if p['key'] in fills:
+                p['kind'] = 'prop'
+                p['fill'] = True
     return out
 
 

@@ -1209,7 +1209,8 @@ fn hex(bytes: &[u8]) -> String {
 /// only their own packs.
 fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[crate::notes::Recipe]) -> Result<String, String> {
     let mut added = String::new();
-    let (scripts, field_maps) = letsgo_plan(groups);
+    let plan = letsgo_plan(groups);
+    let scripts = &plan.scripts;
     let whole = scripts.len() == LETSGO_SCRIPTS.len();
     let made = |group: &str| groups.iter().any(|g| g.group == group);
     // The folders the scripts to run write into: the scenery and the rooms into letsgo, the people and the
@@ -1294,16 +1295,18 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             // What a group makes starts empty, as in a whole import: a piece its new recipe no longer makes must
             // not stay behind from the old one.
             // The scenery made for some maps only keeps every other map's files: the field importer clears the files of the maps it makes.
-            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), field_maps.as_deref()), made("letsgo_rooms")).map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
+            // The rooms made for some rooms only keep every other room's: the rooms importer clears the files of the rooms it makes (D-1108).
+            clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
+                .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
         let total = scripts.len();
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
         cx.activity(&format!("Building Let's Go models: {first} (1 of {total})"), Some(0.0));
-        let mut cmd = letsgo_import_cmd(work, &romfs, &scripts, whole, field_maps.as_deref());
+        let mut cmd = letsgo_import_cmd(work, &romfs, scripts, whole, &plan);
         // import_all.py prints "== <script>" as it starts each of its stages.
         let output = run_tool_with(&mut cmd, cx, false, |cx, seen: &str| {
-            if let Some((i, name)) = letsgo_stage(seen, &scripts) {
+            if let Some((i, name)) = letsgo_stage(seen, scripts) {
                 // The Pokémon stage is the long one: it prints "pokemon <n>/<total> ..." per kind. The scenery stage
                 // prints "field: <area> (n of N)" per area.
                 match (pokemon_progress(seen).filter(|_| name == POKEMON_STAGE), field_progress(seen).filter(|_| name == FIELD_STAGE)) {
@@ -1318,7 +1321,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
                 }
             }
         })
-        .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), &scripts) })?;
+        .map_err(|e| if e == CANCELLED { e } else { letsgo_stop_message(cx.stop.as_ref(), scripts) })?;
         // The count is the importer's last line, so it is read once the importer has ended.
         added = pokemon_count(&output);
         cx.mark("Let's Go: copying what was made into the game's folder");
@@ -1420,29 +1423,47 @@ const STAGES: [(&str, &str); 9] = [
 ];
 
 /// The command that runs the importer's scripts over the unpacked game.
-fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, field_maps: Option<&str>) -> std::process::Command {
+fn letsgo_import_cmd(work: &Path, romfs: &Path, scripts: &[&str], whole: bool, plan: &LetsGoPlan) -> std::process::Command {
     let mut cmd = python_cmd(work, "tools/letsgo/import_all.py");
     cmd.arg(romfs);
     if !whole {
         cmd.arg("--only").arg(scripts.join(","));
     }
     // Set for an update's areas and for nothing else: a variable the player's own environment holds must not narrow a whole run.
-    match field_maps {
+    match plan.field_maps.as_deref() {
         Some(maps) => cmd.env("FR3D_LETSGO_FIELD_MAPS", maps),
         None => cmd.env_remove("FR3D_LETSGO_FIELD_MAPS"),
+    };
+    // The rooms the same way (D-1108): the rooms importer makes these over the rooms the game has and keeps every other room as it is.
+    match plan.rooms.as_deref() {
+        Some(rooms) => cmd.env("FR3D_LETSGO_ROOMS", rooms),
+        None => cmd.env_remove("FR3D_LETSGO_ROOMS"),
     };
     cmd
 }
 
+/// What an update makes: the scripts to run and the areas the two groups that can be made for some of their areas are made for.
+#[derive(Debug, PartialEq)]
+struct LetsGoPlan {
+    scripts: Vec<&'static str>,
+    /// The scenery made for some maps only (`FR3D_LETSGO_FIELD_MAPS`, comma between).
+    field_maps: Option<String>,
+    /// The rooms made for some rooms only (`FR3D_LETSGO_ROOMS`, rooms.json's room names, comma between), D-1108.
+    rooms: Option<String>,
+}
+
 /// The scripts to run for these groups and, when the scenery is made for some maps only (`Recipe::areas`), the maps the field importer
 /// is told to make (`FR3D_LETSGO_FIELD_MAPS`, comma between): then only its field script runs of the scenery's four, and every other
-/// map, the kit, the battle arenas and the spawns stay as the game has them.
-fn letsgo_plan(groups: &[crate::notes::Recipe]) -> (Vec<&'static str>, Option<String>) {
+/// map, the kit, the battle arenas and the spawns stay as the game has them. When the rooms are made for some rooms only, the rooms
+/// importer is told which (`FR3D_LETSGO_ROOMS`): every other room stays as the game has it (D-1108).
+fn letsgo_plan(groups: &[crate::notes::Recipe]) -> LetsGoPlan {
     let scripts = crate::notes::stages_of(groups, &LETSGO_SCRIPTS);
-    let Some(maps) = groups.iter().find(|g| g.group == "letsgo_scenery").and_then(|g| g.areas.as_ref()) else { return (scripts, None) };
+    let areas = |group: &str| groups.iter().find(|g| g.group == group).and_then(|g| g.areas.as_ref()).map(|a| a.join(","));
+    let rooms = areas("letsgo_rooms");
+    let Some(maps) = areas("letsgo_scenery") else { return LetsGoPlan { scripts, field_maps: None, rooms } };
     let scenery = &groups.iter().find(|g| g.group == "letsgo_scenery").expect("found above").stages;
     let scripts = scripts.into_iter().filter(|s| *s == LETSGO_SCRIPTS[0] || !scenery.iter().any(|x| x == s)).collect();
-    (scripts, Some(maps.join(",")))
+    LetsGoPlan { scripts, field_maps: Some(maps), rooms }
 }
 
 /// The scripts alone, in that order (recipes.json names each group's).
@@ -1946,17 +1967,21 @@ mod tests {
         };
         // The scenery for two maps, with the people it pulls in (whole) and the rooms (whole).
         let some = [group("letsgo_scenery", Some(vec!["pewter", "route24"])), group("letsgo_people", None), group("letsgo_rooms", None)];
-        let (scripts, maps) = super::letsgo_plan(&some);
-        assert_eq!(maps.as_deref(), Some("pewter,route24"));
-        assert_eq!(scripts, ["import_letsgo_field.py", "import_letsgo_rooms.py", "import_letsgo_trainers.py"], "the field script alone of the scenery's four");
+        let plan = super::letsgo_plan(&some);
+        assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter,route24"), None), "the rooms whole");
+        assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_rooms.py", "import_letsgo_trainers.py"], "the field script alone of the scenery's four");
         // The scenery whole: all four of its scripts and no map list.
         let whole = [group("letsgo_scenery", None)];
-        let (scripts, maps) = super::letsgo_plan(&whole);
-        assert_eq!(maps, None);
-        assert_eq!(scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
+        let plan = super::letsgo_plan(&whole);
+        assert_eq!(plan.field_maps, None);
+        assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_kit.py", "import_letsgo_battle.py", "import_letsgo_spawns.py"]);
         // No scenery in the plan: no map list, the scripts of the groups made.
-        let (scripts, maps) = super::letsgo_plan(&[group("letsgo_rooms", None)]);
-        assert_eq!((maps, scripts), (None, vec!["import_letsgo_rooms.py"]));
+        let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
+        assert_eq!(plan, super::LetsGoPlan { scripts: vec!["import_letsgo_rooms.py"], field_maps: None, rooms: None });
+        // D-1108: the rooms for two rooms, with the scenery for one map: each list goes to its own importer.
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter"])), group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
+        assert_eq!((plan.field_maps.as_deref(), plan.rooms.as_deref()), (Some("pewter"), Some("SSAnne_2F_Corridor,SilphCo_3F")));
+        assert_eq!(plan.scripts, ["import_letsgo_field.py", "import_letsgo_rooms.py"]);
     }
 
     /// SETUP-BY-AREA: the work copy of an update that names maps keeps every other map's files (only the field importer clears the maps it
@@ -1978,11 +2003,19 @@ mod tests {
         };
         let present = || (letsgo.join("route3_1.glb").is_file(), letsgo.join("rooms").join("a.json").is_file());
         fill();
-        let (_, maps) = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, maps.as_deref()), false).unwrap();
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", Some(vec!["pewter", "route24"]))]);
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
         assert_eq!(present(), (true, true), "an update of two maps empties nothing: the importer clears those maps itself");
-        let (_, maps) = super::letsgo_plan(&[group("letsgo_scenery", None)]);
-        super::clear_made(&letsgo, super::clears_whole_scenery(true, maps.as_deref()), false).unwrap();
+        // D-1108: an update of two rooms empties no room either (import_letsgo's own rule: rooms made, and made whole).
+        let plan = super::letsgo_plan(&[group("letsgo_rooms", Some(vec!["SSAnne_2F_Corridor", "SilphCo_3F"]))]);
+        super::clear_made(&letsgo, false, plan.rooms.is_none()).unwrap();
+        assert_eq!(present(), (true, true), "an update of two rooms empties nothing: the rooms importer clears those rooms itself");
+        let plan = super::letsgo_plan(&[group("letsgo_rooms", None)]);
+        super::clear_made(&letsgo, false, plan.rooms.is_none()).unwrap();
+        assert_eq!(present(), (true, false), "the rooms whole empty the rooms' folder");
+        fill();
+        let plan = super::letsgo_plan(&[group("letsgo_scenery", None)]);
+        super::clear_made(&letsgo, super::clears_whole_scenery(true, plan.field_maps.as_deref()), false).unwrap();
         assert_eq!(present(), (false, true), "a whole scenery empties its files and leaves the rooms'");
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -1992,16 +2025,22 @@ mod tests {
     /// areas passes exactly those maps.
     #[test]
     fn the_importer_command_carries_the_areas_of_an_update_and_removes_a_stray_variable_from_a_whole_import() {
-        let env_of = |cmd: &std::process::Command| cmd.get_envs().find(|(k, _)| *k == "FR3D_LETSGO_FIELD_MAPS").map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        let env = |cmd: &std::process::Command, name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        let env_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_FIELD_MAPS");
+        let rooms_of = |cmd: &std::process::Command| env(cmd, "FR3D_LETSGO_ROOMS");
+        let plan = |field_maps: Option<&str>, rooms: Option<&str>| super::LetsGoPlan { scripts: vec![], field_maps: field_maps.map(String::from), rooms: rooms.map(String::from) };
         let work = Path::new("work");
         let romfs = Path::new("romfs");
         let all = &LETSGO_SCRIPTS[..];
-        let whole = super::letsgo_import_cmd(work, romfs, all, true, None);
-        assert_eq!(env_of(&whole), Some(None), "a whole import removes the variable from the child's environment");
-        let some = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, Some("pewter,route24"));
+        let whole = super::letsgo_import_cmd(work, romfs, all, true, &plan(None, None));
+        assert_eq!((env_of(&whole), rooms_of(&whole)), (Some(None), Some(None)), "a whole import removes both variables from the child's environment");
+        let some = super::letsgo_import_cmd(work, romfs, &["import_letsgo_field.py"], false, &plan(Some("pewter,route24"), None));
         assert_eq!(env_of(&some), Some(Some("pewter,route24".to_string())), "an update of named areas passes exactly those maps");
-        let other = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, None);
+        assert_eq!(rooms_of(&some), Some(None), "and no rooms");
+        let other = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, None));
         assert_eq!(env_of(&other), Some(None), "an update of other groups removes it too");
+        let rooms = super::letsgo_import_cmd(work, romfs, &["import_letsgo_rooms.py"], false, &plan(None, Some("SSAnne_2F_Corridor,SilphCo_3F")));
+        assert_eq!(rooms_of(&rooms), Some(Some("SSAnne_2F_Corridor,SilphCo_3F".to_string())), "D-1108: an update of named rooms passes exactly those rooms");
     }
 
     #[test]

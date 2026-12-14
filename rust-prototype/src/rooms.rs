@@ -1665,7 +1665,8 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
 /// gives one cell of the landing a warp (Red's room: (10, 2) of a landing two cells wide), but the piece is drawn across its
 /// whole width, so a cell beside the warp looked like the stairs and could be stood on without going down. Every open
 /// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`) except a cell another map's
-/// warp arrives at (`World::arrival_cells`, D-1024), (its marker is its neighbour's, so it is drawn and counted as the same way through).
+/// warp arrives at (`World::arrival_cells`, D-1024), (its marker is its neighbour's, so it is drawn and counted as the same way through),
+/// and except a cell that is an arrival cell's way off (`keeps_arrival_way_off`, BUG-9267638e).
 pub fn complete_stair_warps(map: &mut Map, arrivals: Option<&HashSet<Cell>>) {
     if !map.indoor || room(map).is_none() {
         return;
@@ -1698,9 +1699,43 @@ pub fn complete_stair_warps(map: &mut Map, arrivals: Option<&HashSet<Cell>>) {
             }
         }
     }
+    // BUG-9267638e: a lane never takes an arrival cell's last way off.
+    let lanes: Vec<Cell> = add.iter().map(|a| a.0).collect();
+    let m: &Map = map;
+    add.retain(|a| !keeps_arrival_way_off(m, arrivals, &lanes, a.0));
     for (at, to, dest) in add {
         map.warps.push(Warp { at, map: dest, to, source_index: LANE, to_indoor: None }); // `World::load` sets it for every warp after
     }
+}
+
+/// BUG-9267638e: the cells beside `at` that a step lands on as floor. Such a cell is open as the map shipped, no warp is taken
+/// there (`Map::warp_taken_at`), and it is not one of `lanes`, the cells about to get a lane warp.
+pub fn floor_beside(map: &Map, at: Cell, lanes: &[Cell]) -> Vec<Cell> {
+    [Cell(0, -1), Cell(0, 1), Cell(-1, 0), Cell(1, 0)]
+        .into_iter()
+        .map(|d| at.offset(d))
+        .filter(|c| map.shipped_walkable(*c) && map.warp_taken_at(*c).is_none() && !lanes.contains(c))
+        .collect()
+}
+
+/// BUG-9267638e: whether the lane cell `c` stays plain floor. It does when it is beside a cell another map's warp arrives at
+/// (`World::arrival_cells`), and that cell would have no floor to step onto (`floor_beside`) if the cells of `lanes` were lane warps.
+///
+/// FireRed lands the player who comes down from the captain's office on the S.S. Anne 2F corridor's stairs warp, (30, 2)
+/// (SSAnne_2F_Corridor map.json warp 2, MB_UP_RIGHT_STAIR_WARP). He walks off south onto (30, 3), plain floor (MB_NORMAL, no
+/// warp event); walls close the stairs' other three sides. A directional stairs warps only for the key pressed towards it
+/// (field_control_avatar.c 825-854, 924-942), so (30, 3) is no way back up. The game draws the stairs two cells tall
+/// (31..32, 2..3), so the lane rule made (30, 3) a warp to the office. Every step off the arrival then went straight back up,
+/// and the player could not leave the ship. D-1024 keeps the arrival cell itself floor; this keeps its way off floor too.
+///
+/// The same rule holds on three other floors:
+/// - Pokemon Tower 2F (4, 10), coming down from 3F: (4, 9) and (4, 11).
+/// - Pokemon Tower 5F (18, 10), coming down from 6F: (18, 9) and (18, 11).
+/// - The Celadon Condominiums' 2F and 3F, whose stairs warps stand side by side: (11, 3), (12, 3) and (12, 3).
+///
+/// FireRed has plain floor on each of those cells.
+pub fn keeps_arrival_way_off(map: &Map, arrivals: Option<&HashSet<Cell>>, lanes: &[Cell], c: Cell) -> bool {
+    arrivals.is_some_and(|a| a.iter().any(|x| (x.0 - c.0).abs() + (x.1 - c.1).abs() == 1 && floor_beside(map, *x, lanes).is_empty()))
 }
 
 /// The released stretch (FA-15): the indoor maps of these places.
@@ -2916,6 +2951,32 @@ mod tests {
         }
     }
 
+    /// BUG-9267638e (play test K06 on 549df225). The player came down from the captain's office (the HM01 beat) onto the
+    /// S.S. Anne 2F corridor's stairs at (30, 2). He could not leave: (30, 3), the only open cell beside it, was a lane warp back up.
+    /// In FireRed (30, 3) is plain floor (MB_NORMAL, no warp event, SSAnne_2F_Corridor map.json) and the way off the stairs.
+    /// Here it is floor too. The step south lands on it, the walk from (30, 2) reaches the corridor and the ship's way out, and
+    /// the stairs still go up from (30, 3).
+    #[test]
+    fn the_captains_stairs_on_the_ss_anne_2f_corridor_lead_off_onto_its_floor() {
+        use crate::route::{At, reach_report, step};
+        let w = world();
+        let corridor = w.maps.iter().find(|m| m.source == "SSAnne_2F_Corridor").unwrap();
+        let office = w.maps.iter().find(|m| m.source == "SSAnne_CaptainsOffice").unwrap();
+        let stairs = office.warps.iter().find(|x| x.map == corridor.id && x.source_index != LANE).expect("the office's stairs down");
+        assert_eq!((stairs.to, crate::arrival_cell(&w, &corridor.id, stairs.to).0), (Cell(30, 2), Cell(30, 2)), "the office's stairs land on (30, 2)");
+        assert!(w.arrival_cells()[&corridor.id].contains(&Cell(30, 2)));
+        assert!(!corridor.warps.iter().any(|x| x.at == Cell(30, 3)), "(30, 3) is FireRed's floor: no warp, no lane");
+        assert_eq!(floor_beside(corridor, Cell(30, 2), &[]), vec![Cell(30, 3)], "(30, 3) is the stairs' one way off");
+        let at = |c: Cell| At { map: corridor.id.clone(), cell: c, elevation: corridor.elevation(c) };
+        assert_eq!(step(&w, &at(Cell(30, 2)), crate::SOUTH), Some(at(Cell(30, 3))), "the step south off the stairs lands on the corridor's floor");
+        let reach = reach_report(&w, &at(Cell(30, 2)));
+        let cells = |id: &str| reach.iter().find(|(m, _)| m == id).map_or(0, |r| r.1);
+        assert!(cells(&corridor.id) > 30, "the corridor is reached: {reach:?}");
+        assert!(cells("ssanne_1f_corridor") > 0, "the way down to 1F, and off the ship, is reached: {reach:?}");
+        // The stairs still go up: from (30, 3) the step north onto (30, 2), FireRed's own stairs warp, takes him to the office.
+        assert_eq!(step(&w, &at(Cell(30, 3)), crate::NORTH).map(|a| a.map), Some(office.id.clone()));
+    }
+
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
     /// A stair's model goes up or down by where its warp leads: over every stair warp of every built room the way drawn is compared with the
     /// way of the stair it arrives at (one up and one down, never two alike) and with FireRed's floor in the two map names (up when the other
@@ -3759,11 +3820,12 @@ mod tests {
     }
 
     /// BL-3256: every cell drawn as a stairs' way on and off warps, in every built room: nothing that looks like stairs can
-    /// be stood on without going down (or up), and every arrival cell is itself a way back.
+    /// be stood on without going down (or up), and every arrival cell is itself a way back. There are two exceptions. An arrival
+    /// cell is plain floor (D-1024). So is the cell that is an arrival's only way off (BUG-9267638e, `keeps_arrival_way_off`).
     #[test]
     fn every_cell_of_the_stairs_warps_in_every_room() {
         let w = world();
-        let (mut stairs, mut lanes) = (0, 0);
+        let (mut stairs, mut lanes, mut kept) = (0, 0, HashSet::new());
         // D-1024: a cell another map's warp arrives at is plain floor, not a lane cell.
         let arrivals = w.arrival_cells();
         for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
@@ -3773,7 +3835,11 @@ mod tests {
             }
             for piece in p.pieces.iter().filter(|q| q.stairs.is_some()) {
                 let (_, entry) = piece.stairs.unwrap();
-                let lane: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && !arrivals.get(&m.id).is_some_and(|a| a.contains(c))).collect();
+                let open: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && !arrivals.get(&m.id).is_some_and(|a| a.contains(c))).collect();
+                // BUG-9267638e: the cells that would be lanes but are an arrival's way off. The lane cells are the open ones with no FireRed warp.
+                let would_be: Vec<Cell> = open.iter().copied().filter(|c| !m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)).collect();
+                let lane: Vec<Cell> = open.iter().copied().filter(|c| !keeps_arrival_way_off(m, arrivals.get(&m.id), &would_be, *c)).collect();
+                kept.extend(open.iter().filter(|c| !lane.contains(c)).map(|c| (m.source.clone(), *c)));
                 if !lane.iter().any(|c| m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)) {
                     continue;
                 }
@@ -3800,6 +3866,9 @@ mod tests {
                 }
             }
         }
+        let mut kept: Vec<(String, Cell)> = kept.into_iter().collect();
+        kept.sort_by_key(|(s, c)| (s.clone(), c.0, c.1));
+        println!("{stairs} stairs, {lanes} lane cells, {} kept as an arrival's way off: {kept:?}", kept.len());
         assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
         let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
         assert!(bedroom.warps.iter().any(|x| x.at == Cell(10, 2)), "the stairwell's own cell warps down");
@@ -3890,7 +3959,8 @@ mod tests {
 
     /// Silph Co 2F (pokefirered data/maps/SilphCo_2F): the warp to 3F at (28, 2) is MB_UP_LEFT_STAIR_WARP (0x6D, taken walking west) and leads onto
     /// the flight at x 26-27; the warp to 1F at (30, 2) is MB_DOWN_RIGHT_STAIR_WARP (0x6E, taken walking east) and leads onto the flight at x 31-32.
-    /// The one-wide column between them, (29, 1), has no warp leading onto it: it is set dressing. Each warp is its flight's step.
+    /// The one-wide column between them, (29, 1), has no warp leading onto it: it is the wall under the floor sign (D-1107), no stairs. Each warp is
+    /// its flight's step.
     #[test]
     fn silph_co_2f_has_its_up_flight_west_and_its_down_flight_east_by_its_warps() {
         let w = world();
@@ -3900,9 +3970,32 @@ mod tests {
         let way_of = |c: Cell| p.pieces.iter().find(|q| q.cells.contains(&c) && STAIRS.contains(&q.kind.as_str())).map(|q| q.stairs.map(|(up, _)| up));
         assert_eq!(way_of(Cell(27, 2)), Some(Some(true)), "the flight west of the 0x6D warp goes up");
         assert_eq!(way_of(Cell(31, 2)), Some(Some(false)), "the flight east of the 0x6E warp goes down");
-        assert_eq!(way_of(Cell(29, 1)), Some(None), "the column between them is set dressing");
+        assert_eq!(way_of(Cell(29, 1)), None, "the column between them is the wall with the floor sign, no stairs (D-1107)");
         let steps = stair_steps(m, &p);
         assert!(steps.contains(&(Cell(28, 2), true)) && steps.contains(&(Cell(30, 2), false)), "each warp is its flight's step: {steps:?}");
+    }
+
+    /// D-1107: on every Silph Co. floor the cell FireRed's floor sign stands on (bg_event SilphCo_<n>F_EventScript_FloorSign, pokefirered
+    /// data/maps/SilphCo_<n>F/map.json) is Building metatile 0x271 with 0x269 above it, which draw Silph Co.'s own tiles: the sign plate. The plan
+    /// draws it as FireRed does: wall, no stairs piece of any kind on it, and one floor sign hung on the wall's face there, facing the room.
+    #[test]
+    fn every_silph_co_floor_sign_is_the_wall_with_its_sign_and_no_stairs() {
+        let w = world();
+        let building = |id: u16| ("primary/building".to_string(), id);
+        let mut floors = 0;
+        for m in w.maps.iter().filter(|m| m.source.starts_with("SilphCo_") && m.source.ends_with('F')) {
+            let sign = m.signs.iter().find(|s| s.script.ends_with("_EventScript_FloorSign")).unwrap_or_else(|| panic!("{}: no floor sign", m.source)).at;
+            assert_eq!((metatile(m, sign), metatile(m, Cell(sign.0, sign.1 - 1))), (building(0x271), building(0x269)), "{}: the sign's metatiles", m.source);
+            let p = plan(m);
+            let on = |c: Cell| p.pieces.iter().filter(|q| q.cells.contains(&c)).map(|q| q.kind.as_str()).collect::<Vec<_>>();
+            assert_eq!(on(sign), vec!["floor sign"], "{}: the sign's cell {sign:?} holds the floor sign alone, no stairs", m.source);
+            assert!(p.walls.iter().any(|b| b.rect == Rect::of_cell(sign)), "{}: the sign's cell {sign:?} is wall", m.source);
+            assert!(!p.floor.contains(&sign), "{}: no floor on the sign's cell {sign:?}", m.source);
+            let hung = p.pieces.iter().find(|q| q.kind == "floor sign").unwrap();
+            assert_eq!((hung.class, hung.front, hung.cells.clone()), (Class::Wall, Side::South, vec![Cell(sign.0, sign.1 - 1), sign]), "{}", m.source);
+            floors += 1;
+        }
+        assert_eq!(floors, 11, "Silph Co.'s eleven floors");
     }
 
     /// Every Pokemon Center's 1F escalator (metatiles 2d8 and 2d9, room-kinds.json): the piece is both cells, the one a player steps on to be
@@ -3966,22 +4059,10 @@ mod tests {
         eprintln!("stairs census: {decided} planned stairs have a FireRed stairs warp (up or down), {} have none, {} disagree", undecided.len(), bad.len());
         // The stairs the census cannot judge, each with its reason (the warps are pokefirered data/maps/<map>/map.json):
         // - CeladonCity_Hotel: the hotel's warps are its three exits to Celadon City ((3,10), (4,9), (5,10)); it has no way to another floor, its staircase is set dressing.
-        // - SilphCo_1F..11F, the one cell of metatile 0x271 (behaviour 0x00, blocked) beside its stair warps: every Silph stair warp is 0x6C-0x6F and leads
-        //   onto the flight beside it, never onto this cell; it is the stairwell's back, not a way between floors.
         // - PokemonMansion_1F, the six at x 5 and 11, y 21, 26, 31: no stairs warp of the mansion leads onto them; they are scenery, not ways between floors.
+        // (Silph Co.'s one cell of metatile 0x271 between its stair warps on every floor is no stairs: it is the wall under the floor sign, D-1107.)
         let expected: Vec<&str> = vec![
             "CeladonCity_Hotel stairs up at [Cell(0, 2), Cell(1, 2)]: no FireRed stairs warp leads onto it",
-            "SilphCo_1F stairs at [Cell(30, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_2F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_3F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_4F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_5F stairs at [Cell(29, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_6F stairs at [Cell(25, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_7F stairs at [Cell(20, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_8F stairs at [Cell(27, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_9F stairs at [Cell(17, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_10F stairs at [Cell(7, 1)]: no FireRed stairs warp leads onto it",
-            "SilphCo_11F stairs at [Cell(8, 1)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(11, 21)]: no FireRed stairs warp leads onto it",
             "PokemonMansion_1F stairs at [Cell(5, 26)]: no FireRed stairs warp leads onto it",

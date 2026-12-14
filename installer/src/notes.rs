@@ -520,9 +520,11 @@ fn to_make_of(table: Vec<Recipe>, dir: &Path, from: &str, sources: &[Source], ag
     made
 }
 
-/// The groups whose import can be made for some of its areas: the scenery's field importer takes the maps to make
-/// (`FR3D_LETSGO_FIELD_MAPS`) and makes a map as a whole run does (design section 5, R1). The other groups' scripts make their whole group.
-const AREA_GROUPS: [&str; 1] = ["letsgo_scenery"];
+/// The groups whose import can be made for some of its areas, with the manifest (under the game's `assets`) whose other entries are kept:
+/// the scenery's field importer takes the maps to make (`FR3D_LETSGO_FIELD_MAPS`) and makes a map as a whole run does (design section 5,
+/// R1); the rooms importer takes the rooms to make (`FR3D_LETSGO_ROOMS`, rooms.json's room names) and makes a room as a whole run does,
+/// each room in a process of its own (D-1108). The other groups' scripts make their whole group.
+const AREA_GROUPS: [(&str, &str); 2] = [("letsgo_scenery", "letsgo/scenery.json"), ("letsgo_rooms", "letsgo/rooms/rooms.json")];
 /// What a row's `areas` may name besides maps: the scenery's other stages, which this version makes whole.
 const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 
@@ -530,12 +532,13 @@ const STAGE_AREAS: [&str; 3] = ["kit", "battle", "spawns"];
 /// the player did not ask for it all again, the note holds no row the table lacks, and every row the note lacks names its areas (never "all",
 /// never a stage of the group).
 fn areas_to_make(r: &Recipe, notes: &[Note], dir: &Path, given: &[(u64, String)], again: bool, key: &dyn Fn(&[Source]) -> Vec<(u64, String)>) -> Option<Vec<String>> {
-    if again || !AREA_GROUPS.contains(&r.group.as_str()) || files_missing(dir, r) {
+    let Some(&(_, listing)) = AREA_GROUPS.iter().find(|(group, _)| *group == r.group) else { return None };
+    if again || files_missing(dir, r) {
         return None;
     }
-    // The importer makes some maps over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
+    // The importer makes some areas over the game's manifest and keeps the entries of the rest: a manifest that is gone or cannot be read
     // leaves it nothing to keep, so the whole group is made (the same rule the item pictures' listings follow).
-    let manifest = std::fs::read_to_string(dir.join("assets").join("letsgo/scenery.json")).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    let manifest = std::fs::read_to_string(dir.join("assets").join(listing)).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
     if !manifest.is_some_and(|m| m.is_object()) {
         return None;
     }
@@ -1077,7 +1080,15 @@ mod tests {
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"])), ("row-b", serde_json::json!("all"))]), "letsgo_scenery"), Some(None), "one row for all areas: the whole group");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3", "kit"]))]), "letsgo_scenery"), Some(None), "a row that names a stage of the group: the whole group");
         assert_eq!(areas_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), "letsgo_people"), Some(None), "the people pulled in by the scenery: whole");
-        assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "the rooms' scripts make the whole group");
+        // D-1108: the rooms the same way, over their own manifest (rooms/rooms.json): none, or one that cannot be read, makes them whole.
+        assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "no rooms.json: the rooms whole");
+        let rooms_manifest = dir.join("assets/letsgo/rooms/rooms.json");
+        std::fs::create_dir_all(rooms_manifest.parent().unwrap()).unwrap();
+        std::fs::write(&rooms_manifest, b"[").unwrap();
+        assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(None), "a rooms.json that cannot be read: the rooms whole");
+        std::fs::write(&rooms_manifest, br#"{"rooms": {}}"#).unwrap();
+        assert_eq!(areas_of(table.clone(), "letsgo_rooms"), Some(Some(vec!["route24".to_string()])), "the rooms its one missing row names (the importer makes every room for a name it does not know)");
+        std::fs::remove_file(&rooms_manifest).unwrap();
         assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &both, true).iter().map(|r| r.areas.clone()).collect::<Vec<_>>(), vec![None; 6], "the player asked for it all again: every group whole");
         let other = [Source { name: "game.nsp".into(), size: 8, fingerprint: "abc".into() }, Source { name: "update.nsp".into(), size: 3, fingerprint: "def".into() }];
         assert_eq!(to_make_of(by_area(&[("row-a", serde_json::json!(["route3"]))]), &dir, "Let's Go", &other, false).iter().find(|r| r.group == "letsgo_scenery").unwrap().areas, None, "other game files: the whole group");
