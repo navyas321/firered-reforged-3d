@@ -56,6 +56,8 @@ def attempt(mid, make, say=lambda line: print(line, flush=True)):
         return True, make()
     except (SystemExit, Exception) as stop:
         if not collecting():
+            if isinstance(stop, MemoryError):
+                raise par.out_of_memory(f'field: {mid}') from stop      # Setup's stop shows this line, not a bare "MemoryError"
             raise
         say(f'STOP {mid}: {type(stop).__name__}: {stop}')
         return False, None

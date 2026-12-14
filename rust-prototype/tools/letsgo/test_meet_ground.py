@@ -57,8 +57,9 @@ def gate_and_house(rows, wall_front, arrow=None):
     wall = box_building(0.0, 8.0, 1.0, wall_front)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='m')
-    parts = staticmethod(lambda r: [wall])
-    models = type('M', (), {'aparts': parts, 'boxes': parts})()      # (Models.boxes: building_of reads the boxes of the parts)
+    parts = staticmethod(lambda r, trees=True: [wall])
+    # (Models.boxes: building_of reads the boxes of the parts; Models.lighten: building_parts lets go a model it read only for its buildings)
+    models = type('M', (), {'aparts': parts, 'boxes': parts, 'lighten': staticmethod(lambda r: None)})()
     entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
     if arrow:
         entry['arrow'] = arrow

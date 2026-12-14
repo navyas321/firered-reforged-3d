@@ -300,6 +300,12 @@
     "elevator"
    ]
   },
+  "floor sign": {
+   "class": "wall",
+   "letsgo": [
+    "plate"
+   ]
+  },
   "plant": {
    "class": "piece",
    "letsgo": [
@@ -1289,12 +1295,19 @@
     "25e",
     "25f",
     "266",
-    "267",
-    "269",
-    "271"
+    "267"
    ],
    "kind": "stairs",
    "note": "purple-carpet stairs with white rails (Rocket Hideout, Silph Co), 3x3; walkable cells are their warps"
+  },
+  {
+   "tileset": "primary/building",
+   "ids": [
+    "269",
+    "271"
+   ],
+   "kind": "floor sign",
+   "note": "D-1107: the floor sign plate on the wall between Silph Co.'s stairs (271 is the cell its floor sign bg_event stands on, 269 the wall above it). Both draw the second tileset's tiles, and Silph Co.'s eleven floors are the only maps that use them: with its tiles they draw the sign plate (was listed with the purple-carpet stairs, so each floor planned a stairs cell in the wall)"
   },
   {
    "tileset": "primary/building",

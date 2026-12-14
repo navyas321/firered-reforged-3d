@@ -138,6 +138,37 @@ def peak_memory():
         m.close()
 
 
+# The most one part of the field import has held in a real run: the largest of the 44 maps measured in the whole run of ticket 20261213-232215-9420
+# ("field memory:" lines, a part's peak commit, one map to a part): safari_zone_center. Only used to tell a player, before the field stage, that
+# the memory it may take is below what its biggest map needs (`memory_note`); it decides nothing, the gate below still measures each run.
+FIELD_LARGEST_PEAK = 5_730_852_864
+
+
+def _gb(n):
+    return '%.1f GB' % (n / (1 << 30))
+
+
+def memory_note(free, share, largest=FIELD_LARGEST_PEAK):
+    """The plain words Setup says before the field stage when the memory it may take (`share` of the `free` memory at the start, import_all.py's
+    MEMORY_SHARE) is below what the stage's biggest map needs at its peak (`largest`): how much is free, how much the biggest map needs, and what
+    to do. None when it is enough, or when the free memory could not be read (free = 0). It says so and Setup goes on: it stops nothing."""
+    if not free or free * share >= largest:
+        return None
+    return ('memory: this PC has about %s of memory free and the scenery step may use %s of it; its biggest map needs about %s at its peak. '
+            'Close other programs (a browser, a game) now, or Setup will be slow or stop with "ran out of memory". Setup goes on.'
+            % (_gb(free), _gb(int(free * share)), _gb(largest)))
+
+
+def out_of_memory(what):
+    """The error that ends a unit of work whose process ran out of memory (a MemoryError), named for the player: Setup's `stop_cause` shows the last
+    line of the stage's last traceback, so this text is that line ("MemoryError: <what> ran out of memory ...") instead of a bare "MemoryError"."""
+    try:
+        left = ' (about %s of memory could still be given when it stopped)' % _gb(free_commit())
+    except (OSError, ValueError, AttributeError):
+        left = ''
+    return MemoryError('%s ran out of memory%s: close other programs (a browser, a game) and run Setup again' % (what, left))
+
+
 class MemoryGate:
     """Whether one more unit of work may start now, from memory measured in this run, never from a figure set by hand.
     `measure(peak)` is told the most a worker process held by the end of a unit (a room, a map): the figure is the largest of

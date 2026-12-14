@@ -1,0 +1,9 @@
+{
+  "id": "route24-bridge-deck-covers-railing",
+  "areas": [
+    "route24"
+  ],
+  "changes": "A cell FireRed blocks that a Let's Go bridge's deck lies over shows the bridge, whatever ground lies under the deck: no rock and no stone block of the game's is stood on it. At the south end of Route 24's Nugget Bridge, where Let's Go's bank rises under the deck, FireRed's east railing drew a row of raised sandstone blocks on the deck",
+  "gains": "Route 24's Nugget Bridge with its deck clear from end to end, without the row of raised blocks along its east railing",
+  "at": "0.20.3"
+}
