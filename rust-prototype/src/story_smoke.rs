@@ -486,6 +486,9 @@ pub(super) struct StorySmoke {
     still_due: Option<usize>,
     /// What each beat's picture was asked for on: the beat, the map and the screen the game said were up at that frame (`picture_states` of the result).
     still_states: Vec<StillState>,
+    /// The ways between two maps (a door, stairs, a ladder, a hole, a warp pad) the leg has gone through and their pictures (way-NNN-*.png, which
+    /// the play-test's look sheet ways.jpg collects).
+    ways: WayPictures,
     /// Act::Sprint: the ticks each step took, and the cell of the step last counted.
     sprint: Vec<u8>,
     sprint_from: Option<Cell>,
@@ -1097,6 +1100,7 @@ pub(super) fn drive(
         if m != s.game.map {
             let act = sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)).map(|a| format!("{a:?}")).unwrap_or_default();
             sm.note(format!("left {m} {c:?} for {} {:?} (act {act}, elevation {})", s.game.map, s.game.position, s.game.elevation));
+            sm.ways.changed(&m, &s.game.map);
             sm.beat_t = 0;
         }
     }
@@ -1136,12 +1140,23 @@ pub(super) fn drive(
     // Brock's BOULDERBADGE is set by the gym's script while the field fades in from the battle, and its still was nearly black).
     // The beat's still shows the beat: it is asked for the first frame the beat's own condition holds on a lit screen (and taken once the box shows the whole line), not when the field is
     // free again (a battle beat was pictured at home after the whiteout, the TOWN MAP beat after the map had closed).
-    let holds = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white }) && (beat.reached)(&seen);
+    let lit_now = lit(Covers { fade: fade.alpha(), battle_black: director.player.black, script_fade: field.fade.overlay().1, legendary_black: blur.alpha(), opening_white: director.player.white });
+    let holds = lit_now && (beat.reached)(&seen);
     // The picture is of the whole line: the box prints it a letter at a time (K02.1's story-01 caught DAISY's line as "A"), so a beat met
     // while a line prints is pictured when the box has finished it. `take_still` decides that after the box's own update of this frame (this
     // system runs before it, so the printer it could read here is the last frame's), and the beat is reached only once its still is taken.
     sm.still_due = (holds && sm.still_beat != Some(sm.beat)).then_some(sm.beat);
     let still_now = sm.still_due.is_some();
+    // The picture of a way between two maps is taken the first lit frame after it (the way's fade has lifted), never on a frame a beat's still is
+    // asked for (one picture a frame): the way waits for the next lit frame.
+    if lit_now && !still_now {
+        if let Some(way) = sm.ways.take() {
+            crate::flat_check::shoot(&mut c, path.with_file_name(&way.file));
+            sm.still_states.push(StillState::of(&way.what, &s.game.map, picture_screen(battle.active, s.game.dialogue.is_some(), menu.open, bag.open, team.open, town.blocks_field())));
+            sm.note(format!("the way {} is pictured ({})", way.what, way.file));
+            sm.shots.push(way.file);
+        }
+    }
     // Not while the after-battle evolution scene is up (K02.3 story-02, Brock's BOULDERBADGE: the badge is set by the gym's script while the battle's
     // evolution plays, and the still showed "BULBASAUR is evolving!"): `take_still` waits for it too, and a beat is reached once its still is asked for.
     if beat_is_reached(busy, menus, holds, sm.still_beat, sm.beat) {
@@ -2130,6 +2145,38 @@ fn a_menu_is_up(menu: bool, bag: bool, team: bool, town_map: bool) -> bool {
     menu || bag || team || town_map
 }
 
+/// The ways between two maps a leg goes through, waiting for their picture. A way is a map change, whatever its kind (a door, stairs, a ladder,
+/// a hole, a warp pad): the look sheet is where a reader sees whether it reads as that.
+#[derive(Default)]
+pub(super) struct WayPictures {
+    /// (map left, map arrived at) of each change not pictured yet.
+    waiting: Vec<(String, String)>,
+    /// Pictures taken so far (numbers the files).
+    taken: usize,
+}
+
+/// One picture asked for: the file (way-NNN-<first map left>-<last map arrived at>.png) and what it is of, every map change since the last one.
+pub(super) struct WayPicture {
+    pub file: String,
+    pub what: String,
+}
+
+impl WayPictures {
+    fn changed(&mut self, from: &str, to: &str) {
+        self.waiting.push((from.to_string(), to.to_string()));
+    }
+
+    /// The picture for the changes waiting (the caller says the screen is lit). Several changes before one lit frame (a way through straight to
+    /// another way) are one picture of where the player came out, and its text says each of them.
+    fn take(&mut self) -> Option<WayPicture> {
+        let (first, last) = (self.waiting.first()?.0.clone(), self.waiting.last()?.1.clone());
+        let what = self.waiting.iter().map(|(a, b)| format!("{a} to {b}")).collect::<Vec<_>>().join(", then ");
+        self.waiting.clear();
+        self.taken += 1;
+        Some(WayPicture { file: format!("way-{:03}-{first}-{last}.png", self.taken), what })
+    }
+}
+
 /// What a story picture was asked for on: the beat, the map the game had loaded and the screen that was up (written to the result, so a picture
 /// is read against what the game said it showed).
 #[derive(Clone, Debug, PartialEq, serde::Serialize)]
@@ -2600,6 +2647,23 @@ mod tests {
         app.update();
         assert_eq!(app.world().resource::<StorySmoke>().shots.len(), 1, "and not again");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The ways between maps are pictured one file each, named in the order gone through, with the maps left and arrived at, so the look sheet
+    /// (playtest.ps1 New-LookSheet: story-* and way-* png, sorted by name) lists them in order; nothing waiting asks for no picture.
+    #[test]
+    fn a_way_between_two_maps_is_pictured_once_by_name() {
+        let mut ways = WayPictures::default();
+        assert!(ways.take().is_none(), "no way gone through: no picture");
+        ways.changed("mt_moon_1f", "mt_moon_b1f");
+        let one = ways.take().unwrap();
+        assert_eq!((one.file.as_str(), one.what.as_str()), ("way-001-mt_moon_1f-mt_moon_b1f.png", "mt_moon_1f to mt_moon_b1f"));
+        assert!(ways.take().is_none(), "and not again");
+        ways.changed("pallet", "home");
+        ways.changed("home", "pallet");
+        let two = ways.take().unwrap();
+        assert_eq!((two.file.as_str(), two.what.as_str()), ("way-002-pallet-pallet.png", "pallet to home, then home to pallet"));
+        assert!(ways.take().is_none());
     }
 
     /// A frame the walker leaves early (`drive` returns before it asks) asks for no picture: the due still of the frame before is forgotten
