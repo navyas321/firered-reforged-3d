@@ -2127,7 +2127,7 @@ pub(super) fn drive(
                     sm.view_shot = false;
                     if sm.sub as usize == VIEWS.len() {
                         // D-563: every warp of the map shows a door or a marker; the gaps go to tour-result.json for the playtest to file.
-                    if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(&s.world, s.world.map(&map)) {
+                    if let Some(gaps) = firered_native_prototype::rooms::warps_without_marker(s.world.map(&map)) {
                         for c in gaps {
                             let to = s.world.map(&map).warps.iter().find(|x| x.at == c).map(|x| x.map.clone()).unwrap_or_default();
                             sm.tour_warp_gaps.push((map.clone(), c.0, c.1, to));
