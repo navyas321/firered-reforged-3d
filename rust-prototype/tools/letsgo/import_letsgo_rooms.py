@@ -3148,6 +3148,63 @@ def _make_one(room):
     return made
 
 
+def files_of(entry):
+    """Every file under the rooms' folder a manifest entry names ("letsgo/rooms/<file>"), as paths inside that folder."""
+    found = set()
+    if isinstance(entry, dict):
+        for v in entry.values():
+            found |= files_of(v)
+    elif isinstance(entry, list):
+        for v in entry:
+            found |= files_of(v)
+    elif isinstance(entry, str) and entry.startswith("letsgo/rooms/"):
+        found.add(entry[len("letsgo/rooms/"):])
+    return found
+
+
+def rooms_to_update(named, known, old):
+    """D-1108: the rooms Setup's update names (FR3D_LETSGO_ROOMS) are made over the rooms the game has, every other room kept as it is.
+    Returns the set of rooms to make, or None for a whole run: no room named, a room this importer does not know (a row written before
+    rows named rooms by rooms.json's names), or a manifest with nothing to keep."""
+    named = set(named)
+    if not named or named - set(known) or not isinstance(old, dict) or not isinstance(old.get("rooms"), dict):
+        return None
+    return named
+
+
+def files_to_clear(old_rooms, remade):
+    """The files only the remade rooms' old entries name: a piece a room no longer makes must not stay behind (a whole run starts empty).
+    A file a kept room also names (a picture two rooms of one model share) stays."""
+    kept = set()
+    for name, entry in old_rooms.items():
+        if name not in remade:
+            kept |= files_of(entry)
+    gone = set()
+    for name, entry in old_rooms.items():
+        if name in remade:
+            gone |= files_of(entry)
+    return sorted(gone - kept)
+
+
+def merged_update(old, made_rooms, left, unbound, order, remade):
+    """The manifest of an update (D-1108) as a whole run writes it: each room in rooms.json's order, a remade room's new entry (or none,
+    if it is no longer built) and every other room's old one; the rooms left and the pieces below the bound likewise, in a whole run's order.
+    `left` is this run's [(room, why)], `unbound` its {(room, kind): scale}."""
+    rooms = {}
+    for name in order:
+        if name in remade:
+            if name in made_rooms:
+                rooms[name] = made_rooms[name]
+        elif name in old["rooms"]:
+            rooms[name] = old["rooms"][name]
+    rank = {name: i for i, name in enumerate(order)}
+    left_all = [(e["map"], e["why"]) for e in old.get("left", []) if e["map"] not in remade] + list(left)
+    left_all.sort(key=lambda e: rank.get(e[0], len(rank)))
+    unbound_all = {(e["map"], e["kind"]): e["scale"] for e in old.get("unbound", []) if e["map"] not in remade}
+    unbound_all.update(unbound)
+    return rooms, left_all, unbound_all
+
+
 def import_rooms(romfs, out, proto=PROTO, log=print):
     """Every room of rooms.json (the ones FR3D_ONLY_ROOMS names, if it is set), by every core but one: each room is made by one process
     and the results are joined in the rooms' own order, so the files and rooms.json are those of one core (FR3D_IMPORT_WORKERS=1:
@@ -3161,6 +3218,27 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
     dest = os.path.join(out, "rooms")
     os.makedirs(dest, exist_ok=True)
     rows = [r for r in rooms_data["rooms"] if not ONLY or r["map"] in ONLY]
+    # D-1108: an update names the rooms its rows change; the others keep what the game has. Anything it cannot read makes every room.
+    named = [n for n in os.environ.get("FR3D_LETSGO_ROOMS", "").split(",") if n]
+    old = None
+    if named:
+        try:
+            old = load_json(os.path.join(dest, "rooms.json"))
+        except (OSError, ValueError):
+            old = None
+        remade = rooms_to_update(named, [r["map"] for r in rooms_data["rooms"]], old)
+        if remade is None:
+            log(f"rooms: FR3D_LETSGO_ROOMS names {sorted(set(named))}: a room this importer does not make, or no manifest to keep, so every room is made")
+            old = None
+            for entry in os.listdir(dest):
+                path = os.path.join(dest, entry)
+                shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+        else:
+            for f in files_to_clear(old["rooms"], remade):
+                if os.path.isfile(os.path.join(dest, f)):
+                    os.remove(os.path.join(dest, f))
+            rows = [r for r in rows if r["map"] in remade]
+            log(f"rooms: making {len(rows)} of {len(rooms_data['rooms'])} rooms (FR3D_LETSGO_ROOMS: {sorted(remade)}); every other room is kept as the game has it")
     count = [0]
 
     def said(name):
@@ -3214,6 +3292,8 @@ def import_rooms(romfs, out, proto=PROTO, log=print):
         shutil.copy2(source, target)
     for stale in glob.glob(os.path.join(work, "rooms-*")):
         shutil.rmtree(stale, ignore_errors=True)
+    if old is not None:
+        manifest["rooms"], left, unbound = merged_update(old, manifest["rooms"], left, unbound, [r["map"] for r in rooms_data["rooms"]], set(r["map"] for r in rows))
     with open(os.path.join(dest, "rooms.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=1)
     doubled = doubled_bases(manifest)
