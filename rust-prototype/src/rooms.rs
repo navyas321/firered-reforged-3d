@@ -650,8 +650,8 @@ pub struct Plan {
 impl Plan {
     /// A stairwell is open under a way-down stairs piece (`plan`). When the room does not draw that piece (the importer left it out, RC-19:
     /// no flight fits FireRed's cells) nothing stands in the well, so its cells keep the room's own floor: a left-out piece never leaves a
-    /// hole. Returns the cells given their floor.
-    pub fn close_undrawn_stairwells(&mut self, drawn: impl Fn(&str) -> bool) -> Vec<Cell> {
+    /// hole.
+    pub fn close_undrawn_stairwells(&mut self, drawn: impl Fn(&str) -> bool) {
         let shut: Vec<Cell> = self
             .pieces
             .iter()
@@ -659,8 +659,7 @@ impl Plan {
             .flat_map(|p| p.cells.iter().copied())
             .filter(|c| !self.floor.contains(c))
             .collect();
-        self.floor.extend(shut.iter().copied());
-        shut
+        self.floor.extend(shut);
     }
 
     /// FA-5, FA-11: a room with a fixture of no row or an unclear one is not built.
