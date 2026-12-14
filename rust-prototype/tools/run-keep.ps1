@@ -18,7 +18,8 @@ function Remove-EarlierBuilds {
 }
 
 # Copies the files of a failed run into <KeepRoot>\<Build>-<Stamp>[-<Name>] and returns that folder; a file that does not exist is named in a warning.
-function Save-FailedRun([string[]]$Files, [string]$KeepRoot, [string]$Build, [string]$Stamp, [string]$Name) {
+function Save-FailedRun {
+    [CmdletBinding()] param([string[]]$Files, [string]$KeepRoot, [string]$Build, [string]$Stamp, [string]$Name)
     $dest = Join-Path $KeepRoot ($Build + '-' + $Stamp + $(if ($Name) { '-' + ($Name -replace '[^\w-]+', '_') } else { '' }))
     New-Item -ItemType Directory $dest | Out-Null   # no -Force: a folder of the same name (two runs of one build in one second) is an error, named by PowerShell, and nothing is overwritten
     foreach ($f in @($Files | Where-Object { $_ })) {
