@@ -953,7 +953,7 @@ class Rules(unittest.TestCase):
             cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 0.), (x0, 1., 0.)]}
             return [(material, (0, 1, 2), cols, None), (material, (0, 2, 3), cols, None)] * 2   # four triangles: not a stray bit
         mdl = R.Model.__new__(R.Model)
-        mdl.lump_cache, mdl.m = {}, {"materials": [{"name": "body"}, {"name": "lamp"}], "bones": [{"name": "ma"}]}
+        mdl.lump_cache, mdl.objects, mdl.m = {}, {}, {"materials": [{"name": "body"}, {"name": "lamp"}], "bones": [{"name": "ma"}]}
         parts = tri(0, 100, 0) + tri(40, 60, 1) + tri(110, 150, 0) + tri(170, 230, 0) + tri(250, 290, 0) + tri(300, 400, 0) + tri(340, 360, 1)
         mdl.triangles = lambda bones, drop=(): parts
         self.assertAlmostEqual(mdl.twin_cut(0), 200.0)
@@ -971,7 +971,7 @@ class Rules(unittest.TestCase):
             cols = {0: [(x0, 0., 0.), (x1, 0., 0.), (x1, 1., 0.), (x0, 1., 0.)]}
             return [(0, (0, 1, 2), cols, None), (0, (0, 2, 3), cols, None)] * 2
         mdl = R.Model.__new__(R.Model)
-        mdl.lump_cache, mdl.m = {}, {"materials": [{"name": "body"}], "bones": [{"name": "ma"}]}
+        mdl.lump_cache, mdl.objects, mdl.m = {}, {}, {"materials": [{"name": "body"}], "bones": [{"name": "ma"}]}
         parts = tri(0, 100) + tri(150, 190) + tri(170, 230) + tri(210, 250) + tri(300, 400)
         mdl.triangles = lambda bones, drop=(): parts
         low = lambda tris: {min(p[0] for p in t[2][0]) for t in tris}
