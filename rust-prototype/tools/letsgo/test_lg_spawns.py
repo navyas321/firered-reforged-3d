@@ -128,3 +128,22 @@ def test_the_whole_way_from_the_romfs_to_spawns_json():
             assert 'name' in str(e)
         else:
             raise AssertionError('an unnamed area passed')
+
+
+def test_pikachus_encount_data_p_file_goes_the_whole_way_too():
+    """A Pikachu edition dump holds encount_data_p.bin (Eevee's holds _e): the same made-up tables read from the _p file give the same spawns, and the file named is the _p."""
+    with tempfile.TemporaryDirectory() as tmp:
+        romfs, out = os.path.join(tmp, 'romfs'), os.path.join(tmp, 'out')
+        enc = os.path.join(romfs, sp.PARAM, 'encount')
+        os.makedirs(enc)
+        os.makedirs(os.path.join(romfs, sp.PARAM, 'placement', 'table'))
+        open(os.path.join(enc, 'encount_data_p.bin'), 'wb').write(build_encount([(sp.fnv1a64('forest001'), True, 31, 90), (sp.fnv1a64('road001'), True, 12, 150)]))
+        open(os.path.join(romfs, sp.NAMES), 'wb').write(build_names(['forest001', 'road001']))
+        sp.main(romfs, out)
+        made = json.load(open(os.path.join(out, 'spawns.json'), encoding='utf-8'))
+        assert made['source'] == 'encount_data_p.bin', made['source']
+        assert made['maps']['viridian_forest'] == {'zone': 'forest001', 'max_out': 31, 'stay_secs': 90}
+        # with both files the Pikachu one is read first (the order of FILES)
+        open(os.path.join(enc, 'encount_data_e.bin'), 'wb').write(build_encount([(sp.fnv1a64('forest001'), True, 5, 90)]))
+        sp.main(romfs, out)
+        assert json.load(open(os.path.join(out, 'spawns.json'), encoding='utf-8'))['source'] == 'encount_data_p.bin'

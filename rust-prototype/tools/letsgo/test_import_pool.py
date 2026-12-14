@@ -599,12 +599,81 @@ def test_what_a_kind_does_to_the_manifest_is_done_in_its_order():
     assert manifest[3] == {'key': 'ghost', 'file': 'f', 'height': 5}, 'what was done before an error stays'
 
 
+def make_romfs(root, all_, skip=(), pikachu=True):
+    """A made-up Let's Go RomFS: every folder and file the stages read (import_all.READS), empty, but those named in `skip`; no game file is used."""
+    for d in all_.ROOT_DIRS:
+        if 'bin/archive/' + d not in skip:
+            os.makedirs(os.path.join(root, 'bin', 'archive', d), exist_ok=True)
+    for reads in all_.READS.values():
+        for kind, what in reads:
+            if kind == 'any':
+                what = what[0] if pikachu else what[1]
+            if what in skip or any(what.startswith(k + '/') for k in skip):   # a folder taken away takes what is inside it
+                continue
+            path = os.path.join(root, *what.split('/'))
+            if kind == 'dir':
+                os.makedirs(path, exist_ok=True)
+            else:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, 'wb').close()
+
+
+def test_preflight_names_every_file_the_chosen_stages_read():
+    all_ = load('import_all')
+    stages = all_.chosen(None)
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_)
+        assert all_.romfs_misses(root, stages) == [], all_.romfs_misses(root, stages)
+    # each folder or file a stage reads, taken away alone: the miss names it and the stage that needs it
+    wanted = sorted({(what, script) for script, reads in all_.READS.items() for kind, what in reads if kind != 'any'})
+    assert len(wanted) >= 14, wanted
+    roots = ['bin/archive/' + d for d in all_.ROOT_DIRS]
+    for what, script in wanted:
+        with tempfile.TemporaryDirectory() as root:
+            make_romfs(root, all_, skip=(what,))
+            miss = all_.romfs_misses(root, stages)
+            assert len(miss) == 1 and what in miss[0] and "does not look like a Let's Go RomFS root" in miss[0], (what, miss)
+            if what not in roots and what != 'bin/archive/field/buildmodel.gfpak':
+                assert script in miss[0], (what, script, miss)   # the kit and the rooms both read buildmodel.gfpak: named once, for the first stage
+            if what not in roots:
+                # a run of only the stages that never read it does not need it
+                others = [st for st in stages if what not in [w for _, w in all_.READS.get(st[0], [])]]
+                assert all_.romfs_misses(root, others) == [], (what, all_.romfs_misses(root, others))
+
+
+def test_preflight_takes_pikachus_or_eevees_spawns_file_and_names_both_when_neither_is_there():
+    all_ = load('import_all')
+    spawns = [('import_letsgo_spawns.py', True)]
+    for pikachu in (True, False):
+        with tempfile.TemporaryDirectory() as root:
+            make_romfs(root, all_, pikachu=pikachu)
+            assert all_.romfs_misses(root, spawns) == [], (pikachu, all_.romfs_misses(root, spawns))
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_)
+        os.remove(os.path.join(root, 'bin', 'field', 'param', 'encount', 'encount_data_p.bin'))
+        miss = all_.romfs_misses(root, spawns)
+        assert len(miss) == 1 and 'encount_data_p.bin or bin/field/param/encount/encount_data_e.bin' in miss[0], miss
+
+
+def test_a_dump_that_lacks_a_file_ends_main_with_a_named_sentence_before_any_stage_runs():
+    all_ = load('import_all')
+    with tempfile.TemporaryDirectory() as root:
+        make_romfs(root, all_, skip=('bin/field/param/placement/table/ZoneNameHashTable.tbl',))
+        try:
+            all_.main(root, 'import_letsgo_spawns.py')
+        except SystemExit as e:
+            text = str(e)
+        else:
+            raise AssertionError('a dump with no name table was let through')
+        assert 'ZoneNameHashTable.tbl' in text and 'import_letsgo_spawns.py' in text and 'does not look like' in text, text
+        assert not os.path.exists(os.path.join(root, 'out')), 'nothing is written'
+
+
 def test_preflight_names_the_first_miss_and_writes_nothing():
     all_ = load('import_all')
     with tempfile.TemporaryDirectory() as root:
         assert 'does not look like' in all_.preflight(root)[0], 'a folder with no bin/archive is not a RomFS root'
-        for d in ('field', 'pokemon', 'chara', 'background'):
-            os.makedirs(os.path.join(root, 'bin', 'archive', d))
+        make_romfs(root, all_)
         assert all_.preflight(root) == [], all_.preflight(root)
         assert 'no stage named' in all_.preflight(root, 'import_nothing.py')[0], 'an --only that names no stage is a miss'
         assert sorted(os.listdir(root)) == ['bin'], 'a preflight writes nothing'

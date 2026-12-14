@@ -136,20 +136,59 @@ def chosen(only):
 
 MODULES = ('numpy', 'lz4', 'texture2ddecoder', 'PIL')
 
+# What each stage reads from the player's own RomFS, as the stage's code reads it unconditionally (paths from the RomFS root, '/'-separated): a folder
+# ('dir'), a file ('file'), or the first of several files that is there ('any': Pikachu's dump has encount_data_p.bin, Eevee's encount_data_e.bin).
+# A dump that lacks one (a partial copy, another tool's folder layout) stops here with the file named, not later in a stage with a raw traceback.
+READS = {
+    'import_letsgo_field.py': [('dir', 'bin/archive/field')],
+    'import_letsgo_kit.py': [('file', 'bin/archive/field/buildmodel.gfpak')],
+    'import_letsgo_rooms.py': [('dir', 'bin/field/model'), ('dir', 'bin/field/model/anm'), ('file', 'bin/archive/field/buildmodel.gfpak')],
+    'import_letsgo_battle.py': [('dir', 'bin/archive/background')],
+    'import_letsgo_spawns.py': [('any', ('bin/field/param/encount/encount_data_p.bin', 'bin/field/param/encount/encount_data_e.bin')),
+                                ('file', 'bin/field/param/placement/table/ZoneNameHashTable.tbl')],
+    'import_letsgo_trainers.py': [('dir', 'bin/archive/chara/data/tr'), ('dir', 'bin/archive/chara/data/ob')],
+    'import_letsgo_pokemon.py': [('dir', 'bin/archive/pokemon'), ('file', 'bin/pokelib/personal/personal_total.bin')],
+    'import_letsgo_effects.py': [('dir', 'bin/battle/waza'), ('dir', 'bin/battle/waza/sequence')],
+    'import_letsgo_items.py': [('file', 'bin/archive/capture/capture_game.gfpak'), ('file', 'bin/message/English/common/itemname.dat'),
+                               ('file', 'bin/app/icon_item/itemdummy.arc')],
+}
+ROOT_DIRS = ('field', 'pokemon', 'chara', 'background')   # bin/archive/<these>: what a Let's Go RomFS root has, whatever stage runs
+
+
+def romfs_misses(romfs, stages):
+    """What the chosen stages read that the player's RomFS does not have, as words (empty = all there): the four archive folders of a RomFS root, then,
+    for each stage, each folder or file in READS, named with the stage that needs it. Reads only."""
+    misses = []
+    archive = os.path.join(romfs, 'bin', 'archive')
+    missing = [f'bin/archive/{d}' for d in ROOT_DIRS if not os.path.isdir(os.path.join(archive, d))]
+    seen = set(missing)
+    for script, _ in stages:
+        for kind, what in READS.get(script, []):
+            if kind == 'any':
+                if not any(os.path.isfile(os.path.join(romfs, *w.split('/'))) for w in what):
+                    missing.append(' or '.join(what) + f' (for {script})')
+                continue
+            if what in seen:
+                continue
+            seen.add(what)
+            path = os.path.join(romfs, *what.split('/'))
+            if not (os.path.isdir(path) if kind == 'dir' else os.path.isfile(path)):
+                missing.append(f'{what} (for {script})')
+    if missing:
+        misses.append(f"{romfs} does not look like a Let's Go RomFS root: it lacks {', '.join(missing)}")
+    return misses
+
 
 def preflight(romfs, only=None):
     """The misses a run would meet in its first seconds, as a list of words (empty = go): the RomFS folders main() reads, the stages --only names, a script
     for each stage, the python modules the stages import. Reads only (the line's hand-in check, design/PROCESS-AUDIT-MECHANISMS-2026-12-13.md M1)."""
     misses = []
-    archive = os.path.join(romfs, 'bin', 'archive')
-    missing = [d for d in ('field', 'pokemon', 'chara', 'background') if not os.path.isdir(os.path.join(archive, d))]
-    if missing:
-        misses.append(f"{romfs} does not look like a Let's Go RomFS root (missing bin/archive/{missing})")
     try:
         stages = chosen(only)
     except SystemExit as e:
         misses.append(str(e))
         stages = []
+    misses = romfs_misses(romfs, stages) + misses
     absent = [s for s, _ in stages if not os.path.isfile(os.path.join(HERE, s))]
     if absent:
         misses.append(f'no script for the stage(s) {absent} in {HERE}')
@@ -162,11 +201,10 @@ def preflight(romfs, only=None):
 def main(romfs, only=None):
     """only: run these stages alone, over the assets folders as they are (Setup does this when only some of the
     groups are out of date: it puts the game's own folders here first, so a stage finds what the others made)."""
-    archive = os.path.join(romfs, 'bin', 'archive')
-    missing = [d for d in ('field', 'pokemon', 'chara', 'background') if not os.path.isdir(os.path.join(archive, d))]
-    if missing:
-        raise SystemExit(f'{romfs} does not look like a Let\'s Go RomFS root (missing bin/archive/{missing})')
     stages = chosen(only)
+    lacking = romfs_misses(romfs, stages)
+    if lacking:
+        raise SystemExit(lacking[0])
     os.makedirs(MODELS, exist_ok=True)
     seed_manifest()
     out = os.path.join(ASSETS, 'letsgo')
