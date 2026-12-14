@@ -263,6 +263,15 @@ pub(super) fn shift_pages(trainer: &str, next: &str, player: &str) -> [String; 2
 }
 /// The line a question shows by itself under the pages above it: "Use next POKéMON?" for the player's own faint, none for the SHIFT question
 /// (its words are the two pages).
+/// The engine's Modern switch (engine::set_modern): the game's one switch; in this program's tests, the test thread's own, since the tests
+/// run side by side and the library they call is built without its own tests' switch (a test that turned Modern on changed another's numbers).
+pub(crate) fn engine_set_modern(modern: bool) {
+    #[cfg(test)]
+    firered_native_prototype::engine::set_modern_on_this_thread(modern);
+    #[cfg(not(test))]
+    firered_native_prototype::engine::set_modern(modern);
+}
+
 fn next_question(ask: &UseNext) -> Option<&'static str> {
     (!ask.shift).then_some(USE_NEXT_LINE)
 }
@@ -422,7 +431,7 @@ impl Screen {
             }
         }
         // The rules go with the numbers the battle has: never Modern's rules on FireRed's numbers (D-308 point 2).
-        firered_native_prototype::engine::set_modern(self.modern);
+        engine_set_modern(self.modern);
     }
     /// The answer to "Forget which move?": 0-3 forgets that move, 4 is "Do not learn". FireRed's lines
     /// follow, then the next question's lines, if any (BL-2967).
@@ -3825,7 +3834,7 @@ mod tests {
         for modern in [false, true] {
             s.data.use_modern_numbers(modern);
             let screen_data = if modern { firered_native_prototype::battle::Data::source().with_modern_numbers().expect("the battle screen's Modern numbers load") } else { firered_native_prototype::battle::Data::source() };
-            firered_native_prototype::engine::set_modern(modern);
+            crate::battle_screen::engine_set_modern(modern);
             let engine = firered_native_prototype::engine::active().expect("the engine's data");
             // Left out: MOVE_UNAVAILABLE (a marker, no move); an added move under FireRed's rules (added_moves: Modern's tables alone hold it,
             // and nothing offers it under FireRed's); and under Modern's, an added move the engine does not build yet (engine.rs ADDED_NOT_ON_ENGINE:
@@ -3845,7 +3854,7 @@ mod tests {
         }
         s.data.use_modern_numbers(false);
         // The engine's rules switch is this test thread's own (tests): put back as it starts, FireRed's.
-        firered_native_prototype::engine::set_modern(false);
+        crate::battle_screen::engine_set_modern(false);
         assert!(compared > 0, "no move was compared");
         assert!(differ.is_empty(), "{} moves differ: {differ:#?}", differ.len());
     }
