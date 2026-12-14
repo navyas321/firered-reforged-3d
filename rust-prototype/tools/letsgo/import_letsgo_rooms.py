@@ -343,9 +343,9 @@ def fit(e, quarter, want):
 
 # 0.20.0 rooms-kanto-rest (D-903): the rooms the recipe row `rooms-kanto-rest` builds (its `rooms_built`, kept equal to this list by a test; the tools carry no
 # recipes.json at Setup, so room_rules.json holds the list). Only they take the rule "a piece the room draws before one it leaves out"; every room that shipped
-# before (pinned or not) keeps its nearest pick as shipped, except the six shipped rooms of DRAWN_FIRST_SHIPPED, whose changes the stills
-# of job k1-r798-rooms2 answered (find rooms-drawn-piece-first-changes-six-shipped-picks).
-# rooms-drawn-piece-first-changes-six-ship: the stills' answer for the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF): seven of the eight pieces it moves are right, a
+# before (pinned or not) keeps its nearest pick as shipped, except the six shipped rooms of DRAWN_FIRST_SHIPPED, whose changes were read
+# case by case from job k1-r798-rooms2's PICKDIFF (find rooms-drawn-piece-first-changes-six-shipped-picks).
+# rooms-drawn-piece-first-changes-six-ship: the reading of the six shipped rooms it changes (job k1-r798-rooms2's PICKDIFF, case by case): seven of the eight pieces it moves are right, a
 # piece drawn at its own size in place of one scaled to nothing (Game Corner's slot machine, Silph Co's 1F fountain and plant, 3F plant, 4F boxes, 8F
 # computer, 2F plant: seven pieces in six rooms: the six rooms are the list below, the 2F stairs are the eighth change); the 2F stairs turning into the flat kaidan_frame1 is not, a frame is no way up. So the rule takes a way up only when it is one
 # (`way_ok`, the 0.17.2 test: it reaches the height it leads to and its body stands over half its cells), and these rooms take the rule too.
@@ -357,7 +357,20 @@ DRAWN_FIRST_SHIPPED = tuple(_RULES["drawn_first_shipped"])
 def is_drawn_first(name, way_ok, drawn):
     """Whether a candidate counts as "a piece the room draws" for the pick: the room takes the rule, the piece is a way up when the kind is one
     (a flat frame is not a way up, however it is scaled), and the room does not leave it out (`draws`)."""
-    return (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) and way_ok and drawn
+    return takes_the_rule(name) and way_ok and drawn
+
+
+def takes_the_rule(name):
+    """Whether the room takes the rule "a piece the room draws before one it leaves out": a room of DRAWN_FIRST or DRAWN_FIRST_SHIPPED."""
+    return name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED
+
+
+def takes_over(name, cost, drawn, held_cost, held_drawn):
+    """Whether a candidate (its cost, and whether it counts as drawn) replaces the nearest one the pick holds of the same place: in a room that takes the
+    rule a drawn piece comes before one that is not and then the lower cost decides; every other room keeps the plain lower cost as shipped."""
+    if takes_the_rule(name):
+        return (not drawn, cost) < (not held_drawn, held_cost)
+    return cost < held_cost
 # RC-11i: a piece scaled below this (squeeze's own 0.5, `min(sx, sz) >= 0.5`) is left out of its room by the pick below (its cells show blocks); at or above
 # it the room draws it, even when it covers under half its cells (that is logged, not left out); a way up below it is drawn too when scaled whole to
 # STAIRS_BOUND (see `draws`). One name for the bound the pick already used.
@@ -2597,7 +2610,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
                             # the room draws (`draws`: not left out by the fallback below, and a way up where the kind is one) before one it leaves out. Every other room keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
-                            if nearest is None or (nearest[1] == place and (((not drawn, cost) < (not nearest_drawn, nearest[0][0])) if (name in DRAWN_FIRST or name in DRAWN_FIRST_SHIPPED) else (cost < nearest[0][0]))):
+                            if nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn)):
                                 nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.

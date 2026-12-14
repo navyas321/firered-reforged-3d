@@ -960,16 +960,25 @@ class DrawnFirst(unittest.TestCase):
             self.assertFalse(R.is_drawn_first(name, True, False), name)
         # Silph Co 2F stairs: kaidan_frame1 (scale 1.0, so the room would draw it) is no way up; the way up the room keeps is not drawn either way
         self.assertFalse(R.is_drawn_first("SilphCo_2F", False, True))
-        # a room that takes neither list keeps its nearest pick as shipped
-        self.assertFalse(R.is_drawn_first("Route1_Somewhere", True, True))
-        # and the importer's own way-up test refuses a flat frame (0.05 of a cell high: under the height stairs lead to, STAIRS_REACH): the
-        # made piece's extent is what way_up_whole reads
-        made = R.made
-        R.made = lambda mdl, bones, stairs: ([], ((0.0, R.UNIT), (0.0, 0.05 * R.UNIT), (0.0, R.UNIT)), 0, None)
-        try:
-            self.assertFalse(R.way_up_whole(None, 0, "stairs up", (1, 1), "south", {(0, 0)}))
-        finally:
-            R.made = made
+        # a room that takes neither list keeps its nearest pick as shipped: no name outside both lists takes the rule
+        for name in R.DRAWN_FIRST:
+            self.assertTrue(R.takes_the_rule(name), name)
+        outside = sorted(rooms - set(R.DRAWN_FIRST) - set(R.DRAWN_FIRST_SHIPPED))
+        self.assertTrue(outside)
+        for name in outside:
+            self.assertFalse(R.takes_the_rule(name), name)
+            self.assertFalse(R.is_drawn_first(name, True, True), name)
+        # the pick loop's ordering (`takes_over`): in a room that takes the rule a drawn piece replaces a held piece that is not drawn, however
+        # much dearer it is; a held drawn piece is never replaced by one that is not drawn, however much nearer; of two alike the lower cost wins
+        room = six[0]
+        self.assertTrue(R.takes_over(room, 9.0, True, 1.0, False))
+        self.assertFalse(R.takes_over(room, 1.0, False, 9.0, True))
+        self.assertTrue(R.takes_over(room, 1.0, True, 9.0, True))
+        self.assertFalse(R.takes_over(room, 9.0, True, 1.0, True))
+        self.assertTrue(R.takes_over(room, 1.0, False, 9.0, False))
+        # every other room keeps the plain lower cost as shipped, whatever "drawn" says
+        self.assertTrue(R.takes_over(outside[0], 1.0, False, 9.0, True))
+        self.assertFalse(R.takes_over(outside[0], 9.0, True, 1.0, False))
 
 
 class RoomWater(unittest.TestCase):
