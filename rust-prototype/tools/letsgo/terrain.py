@@ -439,3 +439,57 @@ def sample_lerp(res, grid, x, z):
 
 from ledge_rule import sample  # noqa: E402,F401  (the one bilinear sample of a height grid; the ledge rule reads the ground by it)
 
+
+def up_ground(files):
+    """The ground triangles of scene files that face up (world places, tiles): a ground material's (scenery_kinds.is_ground), no tree's, hedge's
+    or boulder's, whose normal's y is above scenery_kinds.FLOOR_NORMAL: a cliff's face is drawn ground but no place to stand. DrawnGround's."""
+    import os
+    import world_fit
+    out = []
+    for f in files:
+        if not os.path.exists(f):
+            continue
+        for _, mat, tri in world_fit.glb_triangles(f, materials=True):
+            own = (mat or '').split('|')[0]
+            if scenery_kinds.is_ground(own) and scenery_kinds.standing_piece(own) is None and tri_normal_y(tri) > scenery_kinds.FLOOR_NORMAL:
+                out.append(tri)
+    return out
+
+
+class DrawnGround:
+    """BUG-b38add71: the ground the game draws at a place of a map that keeps its own Let's Go ground, outdoors, which a fill stands on
+    (standing_glb.seat_fill; the float census reads the same). Drawn there are the map's scene files' ground that faces up (`up_ground`) and
+    the height grid where the game draws its own (presentation.rs spawn_hole_ground: each hole sample and the samples round it, never on a
+    FireRed water cell, `water(x, z)`). `at(x, z)` is the height of those nearest the grid's there (the ground the grid stands for: the grid
+    is the highest ground at each sample, terrain.heightmap, then levelled), or the grid's own where nothing is drawn. On 0.20.5's files the
+    import stood 3,915 fills on the grid alone, 0.01 tile and more off the ground drawn under them: 1,393 by 0.1 and more, up to 2.5 at
+    Pewter City's west edge, where the levelling raised the grid over the model's lawn at a cliff's foot."""
+
+    def __init__(self, triangles, res, grid, holes=(), water=lambda x, z: False):
+        self.res, self.grid, self.water = res, grid, water
+        self.cells = {}
+        for tri in triangles:
+            for cx in range(int(math.floor(min(v[0] for v in tri))), int(math.floor(max(v[0] for v in tri))) + 1):
+                for cz in range(int(math.floor(min(v[2] for v in tri))), int(math.floor(max(v[2] for v in tri))) + 1):
+                    self.cells.setdefault((cx, cz), []).append(tri)
+        self.holes = set()
+        for j, row in enumerate(holes or ()):
+            for i, v in enumerate(row):
+                if v is True or v == '1':
+                    self.holes |= {(i + a, j + b) for a in (-1, 0, 1) for b in (-1, 0, 1)}
+
+    def at(self, x, z):
+        g = sample(self.res, self.grid, x, z)
+        heights = []
+        for (ax, ay, az), (bx, by, bz), (cx, cy, cz) in self.cells.get((int(math.floor(x)), int(math.floor(z))), []):
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if d == 0:
+                continue
+            l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+            l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+            if min(l1, l2, 1 - l1 - l2) >= 0:
+                heights.append(l1 * ay + l2 * by + (1 - l1 - l2) * cy)
+        i, j = round((x + 0.5) * self.res - 0.5), round((z + 0.5) * self.res - 0.5)
+        if (i, j) in self.holes and not self.water(round((i + 0.5) / self.res - 0.5), round((j + 0.5) / self.res - 0.5)):
+            heights.append(g)
+        return min(heights, key=lambda v: abs(v - g)) if heights else g

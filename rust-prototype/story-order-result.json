@@ -385,11 +385,11 @@
     "why": "a branch that does something needs no state"
   },
   {
-    "beat": "The ferry from Vermilion City to One Island",
-    "map": "vermilion",
-    "result": "in order",
-    "who": "FerrySailor",
-    "why": "set by the beat \"The captain's HM01\""
+    "beat": "With BILL from Cinnabar Island to One Island",
+    "map": "cinnabar_center",
+    "result": "no gated branch",
+    "who": "Bill",
+    "why": "no branch of the script that does something stands behind a gate"
   },
   {
     "beat": "One Island's Pokemon Center: the METEORITE and the TRI-PASS",

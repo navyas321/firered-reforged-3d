@@ -1372,6 +1372,89 @@ def door_key(rec, door):
     return (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
 
 
+def instance_doors(models, mid, rec, log=print):
+    """BUG-268a6413: the doors Let's Go sets for the buildings of a model that have no doorway node of their own, as doors an entry may pair
+    with (world_fit.fit_moves `spare`): the zone's door instances (placement.gfpak, door_panels.instances) that no doorway frame of the model
+    holds (door_panels.pair), each with its middle and box in cells as the model is read (`rec['root']`, SCALE), opening south (a door model
+    is set unturned: door_panels.pair), no parts of its own (its building is the one whose parts its box touches: building_of), and
+    `instance`, its place in the zone's list (door_panel_entry sets that instance as its panel), and `building_box`, the box of the building
+    round it (world_fit.spare_takes: an entry it may take lies in that box and ahead of the door). A turned instance is never placed and is left
+    out. Saffron's Fighting Dojo (town011_door03) and Vermilion's houses (town006_door01, 02) have such doors. On an error (the door pictures
+    were not exported) a door step's one line, and none."""
+    def read():
+        insts = models.door_instances_of_model(rec['name'])
+        if not insts:
+            return []
+        door_models = {n: models.door_model(mid, n) for n in sorted({i['model'] for i in insts})}
+        centre = {n: dm['centre_x'] for n, dm in door_models.items()}
+        depth = {n: (dm['bounds'][0][2], dm['bounds'][1][2]) for n, dm in door_models.items()}      # as door_panel_entry pairs them
+        frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
+        _, _, without = door_panels.pair(frames, insts, centre, depth)
+        out = []
+        for k in without:
+            i = insts[k]
+            if any(r != 0.0 for r in i['rot']):
+                continue
+            dm = models.door_model(mid, i['model'])
+            (lx, _, lz), (hx, _, hz) = dm['bounds']
+            x = rec['root'][0] + SCALE * i['x']
+            z = rec['root'][1] + SCALE * i['z']
+            box = (x + i['scale'][0] * dm['unit'] * lx, x + i['scale'][0] * dm['unit'] * hx, z + i['scale'][2] * dm['unit'] * lz, z + i['scale'][2] * dm['unit'] * hz)
+            door = dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening='down', found=False, node=i['model'],
+                        kind=scenery_kinds.door_kind(i['model']), parts=[], instance=k)
+            # the box of the building round it (building_of, read here before any entry is paired: not kept in its cache), which
+            # world_fit.spare_takes judges an entry by
+            keep = building_of(models, rec, door)
+            _BUILDINGS.pop(door_key(rec, door), None)
+            boxes = [p['bbox'] for p in models.boxes(rec) if p['key'] in keep]
+            door['building_box'] = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
+            out.append(door)
+        return out
+    got, _ = door_step(mid, f"the doors Let's Go sets with no doorway of {rec['name']}", read, log)
+    return got or []
+
+
+def forget_buildings(rec):
+    """Drops the buildings building_of keeps for a model's doors (after its joined nodes change)."""
+    for k in [k for k, v in _BUILDINGS.items() if v[0] is rec]:
+        del _BUILDINGS[k]
+
+
+def join_split_buildings(models, pairs, fits, log=print):
+    """BUG-268a6413 (D-1125): a building the node rule splits off (building_of: a building node of its own) that fits at its entry at no scale
+    stays with the building that carried it before the node rule. `pairs`: [(entry, model record, door)], every entry of the map with a door
+    of its own. Each door Let's Go sets with no doorway of its own (instance_doors: no doorway frame, no parts, so before the node rule its
+    parts were whichever building's they touched) whose building has a node and does not fit by itself (`fits(rec, door, entry)`: place_building
+    with it alone) has that node joined (rec['joined']: no other building to building_of) when the building of another entry's door of the same
+    model then holds every part of it under that node; else nothing changes. Saffron's Fighting Dojo (bldg_kakutou, door town011_door03 at
+    (40, 12)): under its porch roof the cell in front of its door, (40, 13), is covered at every scale and fit D-595 allows, and a stand-in house
+    stood in; it is drawn with the Gym again (doorway_01_gym, its building in 0.20.5), and the entry with it (no second copy, no stand-in).
+    Returns {door_key of each joined door: the carrier's (entry, door)}."""
+    out = {}
+    for e, rec, d in pairs:
+        if d.get('instance') is None:
+            continue
+        mine = building_of(models, rec, d)
+        boxes = models.boxes(rec)
+        nodes = {object_node(p) for p in boxes if p['key'] in mine} - {None}
+        if not nodes or fits(rec, d, e):
+            continue
+        under = {p['key'] for p in boxes if p['key'] in mine and object_node(p) in nodes}
+        before = set(rec.get('joined') or ())
+        rec['joined'] = before | nodes
+        forget_buildings(rec)
+        carrier = next(((e2, d2) for e2, rec2, d2 in pairs if rec2 is rec and d2 is not d and under <= building_of(models, rec, d2)), None)
+        if carrier is None:
+            rec['joined'] = before
+            forget_buildings(rec)
+            log(f'entry {e["at"]} ({e["kind"]}): its building {sorted(nodes)} fits at no scale and no other door of {rec["name"]} carries it: as it is')
+            continue
+        log(f'entry {e["at"]} ({e["kind"]}): its building {sorted(nodes)} (door {d["node"]}) fits at no scale by itself: it stays with the building '
+            f'of entry {carrier[0]["at"]} ({carrier[1]["node"]}), as before the node rule, and that building draws this entry (BUG-268a6413, D-1125)')
+        out[door_key(rec, d)] = carrier
+    return out
+
+
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
     parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
@@ -1388,6 +1471,15 @@ def building_node(part):
     return '/'.join(names[:2]) if len(names) >= 3 else None
 
 
+def object_node(part):
+    """The building a part belongs to by the model's names (building_of): its building node under the model's object node
+    (town011_00_obj/<building>/...), None for a part of a model whose top node is the building itself (Bill's house, masaki_house_group/...;
+    the Power Plant, road010_2_00_power_plant/...) and for a door that hangs under a door node of its own (Cerulean's gym: town004_00_obj/
+    com_doorway03/doorway_01_gym): those name no building, and touching decides."""
+    n = building_node(part)
+    return n if n is not None and n.split('/')[0].lower().endswith('_obj') and not scenery_kinds.is_door_node(n) else None
+
+
 def building_of(models, rec, door):
     """The parts that make a drawn door's building: its door's parts, then every building or door part whose box
     touches the ones gathered (a gap of a tenth of a cell at most), so one building stops where the next begins."""
@@ -1401,8 +1493,13 @@ def building_of(models, rec, door):
     # The model names its buildings: the parts of one building hang under one node of their own ('town011_00_obj/bldg_kakutou/kakutou_roof', _body,
     # _wall, _glass). A part under a building node that is not the door's own is another building, whatever its box touches (Saffron's dojo
     # stands against the gym).
-    own_nodes = {building_node(p) for p in parts if p['key'] in seed} - {None}
-    other = lambda p: bool(own_nodes) and building_node(p) is not None and building_node(p) not in own_nodes
+    # BUG-268a6413: the names are those of the model's object node (object_node). A node of `rec['joined']` (join_split_buildings: a building
+    # split off that fits at its entry at no scale) is no other building: it stays with the building it touches, as before the node rule.
+    node_of = object_node
+    joined = rec.get('joined') or ()
+    touches = lambda p: p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2]
+    own_nodes = ({node_of(p) for p in parts if p['key'] in seed} - {None}) or ({node_of(p) for p in parts if touches(p)} - {None})
+    other = lambda p: bool(own_nodes) and node_of(p) is not None and node_of(p) not in own_nodes and node_of(p) not in joined
     keep = {p['key'] for p in parts if p['key'] in seed or (not other(p) and p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
                                                              p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2])}
     gap = 0.1
@@ -1645,9 +1742,12 @@ class Models:
             rec.pop(k, None)
 
     def boxes(self, rec):
-        """The key, kind and bbox of each of the model's parts (aparts), in order."""
+        """The key, kind, bbox and node path of each of the model's parts (aparts), in order. BUG-268a6413: the path is what building_of reads
+        to tell one building's parts from the next one's (building_node); without it every part's node was None, the rule never held, and a
+        door's building grew into whatever touched it: Saffron's Gym took the Fighting Dojo's walls, which stand on (38, 12), and town004_00's
+        house took the Pokemon Center beside it wherever it stood in as a house (the dojo's own stand-in stood over the Gym)."""
         if 'boxes' not in rec:
-            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec, trees=False)]
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox'], path=p.get('path')) for p in self.aparts(rec, trees=False)]
         return rec['boxes']
 
     def aparts(self, rec, trees=True):
@@ -1887,7 +1987,7 @@ def beyond_door(part, door, slack=0.05):
     return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
 
 
-def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
+def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
     """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
     rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
     the others). The walls and the door's own parts stay."""
@@ -1895,7 +1995,7 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
     off = set()
     for p in parts:
         if p['kind'] == 'building':
-            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 off.add(p['key'])
     first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
@@ -1906,14 +2006,14 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
     return set(keep) - off
 
 
-def fence_off(parts, keep, src, dst, k, ground, fm, free):
+def fence_off(parts, keep, src, dst, k, ground, fm, free, walked_only=True):
     """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
     (the part, not the cell)."""
     low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     out = set(keep)
     for p in parts:
         if any(scenery_kinds.kind(n) == 'fence' for n, _ in p['tris']):
-            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 out.discard(p['key'])
     return out
@@ -1980,7 +2080,24 @@ def choose_by_cover(fits, blocked):
     return min(fits, key=lambda f: (blocked_missing(f[1], blocked, box), f[0]))[2]
 
 
-def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False):
+def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
+    """The bound's building at a way in (round 4 of #1093: no way in loses the building it had there): next/0.17.0's, found by next/0.17.0's own
+    rule and lift (`place_building` base, r15: R-15 lifts a building by the ground under every foundation vertex). R-15a (BUG-85342e11): it
+    takes R-15a's lift where the same building fits the bound's measure there too (Victory Road 1F's cave mouth); where it does not, it keeps
+    R-15's, marked `r15`, so no way in loses its building or gets another one (the cave mouths of Cerulean Cave 1F (33, 22) and Seafoam
+    Islands 1F (6, 22) and (32, 22): at R-15a's lower lift their walls stood on cells one walks on, and they were not drawn at all)."""
+    old = place_building(models, cands, entry, fm, ground, log, pinned=pinned, base=True, r15=True)
+    if old is None:
+        return None
+    new = place_building(models, cands, entry, fm, ground, lambda *a, **k: None, pinned=pinned, base=True)
+    if new is not None and new['rec'] is old['rec'] and new['door'] is old['door'] and set(new['keep']) == set(old['keep']) \
+            and new['scale'] == old['scale'] and new.get('axis') == old.get('axis'):
+        return new
+    old['r15'] = True      # (kept at R-15's lift wherever it is measured again: SF-4d's check, its footprint and cover)
+    return old
+
+
+def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
@@ -2005,7 +2122,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     Route 23's gates stood over the cells in front of their doors).
 
     `base`: the rule of next/0.17.0, for the bound (`import_map`, round 4 of #1093: no way in loses the building it had there): none of
-    SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit."""
+    SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit. `r15`: every measure by R-15's lift, the ground under every
+    foundation vertex, as next/0.17.0 had it (`bound_building`); else R-15a's (`area_rules.sill_dy`)."""
     own = bool(cands) and cands[0][2:3] == ('own',)
     entry0_cells = [tuple(c) for c in entry['cells']]
     entry0, exits = entry, None      # SF-4d: the entry's way out (exit_cells), read when a stand-in is first judged
@@ -2029,7 +2147,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
     def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
         parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
-        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
+        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1], fm=None if r15 else fm)), item)
 
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
@@ -2064,9 +2182,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
             closed.update(tall=True, taken=taken)      # SF-4e: nothing of a stand-in over a cell one walks on or another building
         apron = (lambda k_, kx_=1.0, kz_=1.0: dict(apron=set(exits or ()) | door_front_cells(d, src, dst, k_, kx_, kz_))) if closed.get('tall') else (lambda *a_: {})
         for k in area_rules.BUILDING_SCALES:
-            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
             kept = [p for p in parts if p['key'] in keep_k]
-            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k))
+            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
             if not cells:
                 item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
                 if own and cand is cands[0]:
@@ -2078,9 +2196,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
                 # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
                 # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
                 # and fits where the whole did not. Each part is judged alone, as a fence is (`fence_off`), and only the parts that cover a cell one walks on go.
-                keep_f = porch_off(kept, keep_k, src, dst, k, ground, fm, entry['cells'], d)
+                keep_f = porch_off(kept, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15)
                 if keep_f != keep_k:
-                    cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
+                    cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                     if not cells_f:
                         return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)  # (its own building, first: no choice)
             if own and cand is cands[0] and not way_out & set(cells) and (best is None or len(cells) < len(best['cells'])):
@@ -2090,10 +2208,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         if pinned:
             fitted = None
             for k in area_rules.BUILDING_SCALES:
-                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in area_rules.pinned_axes():
-                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz))
+                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
@@ -2461,17 +2579,23 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         depth = {n: (dm['bounds'][0][2], dm['bounds'][1][2]) for n, dm in door_models.items()}      # the door's own depth from its origin (model units)
         frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
         pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre, depth)
+        # BUG-268a6413: a door Let's Go sets with no doorway of its own (instance_doors) that a building was placed by is that building's panel.
+        set_alone = {d['instance'] for _, d, *_ in items if d.get('instance') is not None}
         rep['frames_without'] += [[rec['name'], [round(c, 2) for c in rec['doors'][i]['centre']]] for i in without_instance]
-        rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame]
+        rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame if i not in set_alone]
         by_frame = dict(pairs)
         for _, d, groot, dy, fit, cells in items:
+            alone = d.get('instance')
+            if alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
+                raise door_panels.DoorPanelBug('the door %s of %s at %s is no door instance without a frame of its zone' % (d['node'], rec['name'], d['centre']))
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
-            fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
-            if fi is None:
+            fi = None if alone is not None else next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
+            if fi is None and alone is None:
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
-            if fi not in by_frame:
+            if alone is None and fi not in by_frame:
                 continue
-            inst = insts[by_frame[fi]]
+            which = alone if alone is not None else by_frame[fi]
+            inst = insts[which]
             # FireRed first: a panel only where FireRed draws a door, which is where it animates one (MB_WARP_DOOR with a metatile of its door
             # table: door_panels.door_sound; every warp door of the world data has one). An entrance FireRed draws open (a cave door such as
             # Cerulean's bike shop or Route 2's gates, an arrow warp such as a back door) gets no closed panel: Let's Go's doorway stays open,
@@ -2483,7 +2607,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
             rep['not_animated'] += [list(c) for c in still]
             door_panels.check_rotation(inst)
             facing, sliding = list(door_panels.OUT_STEP[d['opening']]), sound == 'sliding'
-            panel = (id(rec), tuple(groot), dy, fit, by_frame[fi])
+            panel = (id(rec), tuple(groot), dy, fit, which)
             if panel in panel_of:      # another frame of the same doorway, drawn for another entry at the same place: the one panel opens for both
                 record = panel_of[panel]
                 if (record['facing'], record['sliding']) != (facing, sliding):
@@ -2965,7 +3089,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         rec = md['rec']
         # SF-4b: each FireRed entry takes the Let's Go building nearest to it (its door within PAIR_REACH cells),
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
-        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave)
+        # BUG-268a6413: an entry no drawn door pairs takes a door Let's Go sets with no doorway of its own (instance_doors), within the same reach.
+        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave,
+                                      spare=instance_doors(models, mid, rec, log))
         md['fit'] = fit
         for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
             d_['kind'] = wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
@@ -2991,6 +3117,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # paired building leave their model's scene.
     ground_final = lambda x, z: terrain.sample(res, grid, x, z)
     report['buildings'] = []
+    # (set before any building of the map is judged: join_split_buildings judges its buildings by this map's measure, not the last map's)
+    area_rules.STRICT_PLACED = map_generation(mid) >= 4
+    # BUG-268a6413 (D-1125): a building split off by the node rule that fits at its entry at no scale stays with the building that carried it
+    # (join_split_buildings), and that building draws its entry; done before any building is read for this pass.
+    own_pairs = [(e_, rec_, d_) for md in md_list for tile, (rec_, d_) in md['own_doors'].items()
+                 for e_ in all_entries if tuple(e_['at']) == tile]
+    alone_fits = lambda rec_, d_, e_: (lambda pl_: pl_ is not None and not pl_['cells'])(
+        place_building(models, [(rec_, d_, 'own')], e_, fm, ground_final, lambda *a, **k: None, pinned=north))
+    joined_doors = join_split_buildings(models, own_pairs, alone_fits, lambda m: log(f'{mid}: {m}'))
     taken = {}
     for md in md_list:
         for rec_d in md['own_doors'].values():
@@ -2999,7 +3134,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     footprints = dict(buildings=[], clusters=[], hidden=[])
-    area_rules.STRICT_PLACED = map_generation(mid) >= 4
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
@@ -3031,7 +3165,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                         base_of[tuple(e_b['at'])] = ('share', host_b)
                         continue
                 cands_b = candidates(models, md_list or stand, e_b, own_b, fm, owned_doors)
-                pl_b = place_building(models, cands_b, e_b, fm, ground_final, lambda *a, **k: None, pinned=north, base=True) if cands_b else None
+                pl_b = bound_building(models, cands_b, e_b, fm, ground_final, lambda *a, **k: None, pinned=north) if cands_b else None
                 base_of[tuple(e_b['at'])] = ('place', pl_b) if pl_b else ('none',)
                 if pl_b:
                     placed_b.append((pl_b['rec'], set(pl_b['keep']), tuple(e_b['at'])))
@@ -3059,6 +3193,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if own is not None:
             theirs = building_of(models, *own)
             at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
+            if at_p is None and door_key(*own) in joined_doors and not final:
+                return WAIT      # (D-1125: its building is joined to the building of another entry, not placed yet: after every other entry)
             if at_p is not None:
                 if not usable_door(fm, e) or reaches(fm, e, covers[at_p]):
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')
@@ -3088,7 +3224,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return None
             if was[0] == 'share':      # (its building is not placed here: placed for this way in, by next/0.17.0's rule)
                 cands_b = candidates(models, md_list or stand, e, own, fm, owned_doors)
-                was = ('place', place_building(models, cands_b, e, fm, ground_final, log, pinned=north, base=True) if cands_b else None)
+                was = ('place', bound_building(models, cands_b, e, fm, ground_final, log, pinned=north) if cands_b else None)
             if was[0] == 'place' and was[1] is not None:
                 twin = next((t for r, kp, t in placed_buildings if own is not None and r is own[0] is was[1]['rec'] and set(was[1]['keep']) & kp), None)
                 if twin is not None:      # (next/0.17.0's building here is this way in's own, placed here already for another way in: no second copy)
@@ -3102,7 +3238,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if pl['rec'] is not (own or (None,))[0] and exit_cells(fm, e):
                     parts_s = [p_ for p_ in building_parts(models, pl['rec'], pl['door']) if p_['key'] in pl['keep']]
                     kx_s, kz_s = pl.get('axis') or (1.0, 1.0)
-                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s)
+                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s,
+                                                              walk=None if pl.get('r15') else area_rules.walked(fm))
                     shut = sorted(area_rules.walled_in(samples_s, exit_cells(fm, e)))      # (SF-4d's measure: walls round or on the way out)
                 if shut:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building fits by SF-4e, and next/0.17.0\'s {pl["rec"]["name"]} {pl["door"]["node"]} '
@@ -3147,9 +3284,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         report['buildings'].append(b)
         fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
+        fm_lift = None if pl.get('r15') else fm      # (covered_cells: the map for R-15a's lift; the bound's building keeps R-15's)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
-            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
-        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True))
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)]))
+        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift))
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
@@ -3764,6 +3902,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # Each placement's seat (standing_glb.seat_fill: the file to place and its height), worked out once: the second pass after fills are dropped
     # (fills_on_ways) seats the same thing on the same cell on the same ground, so it reads the first pass's answer (and its file) again.
     seated = {}
+    # BUG-b38add71: on a map that keeps its own Let's Go ground, outdoors, a fill stands on the ground the game draws under its foot (the scenes'
+    # ground that faces up, or the grid where the game draws its own: terrain.DrawnGround); on FireRed's ground and in a cave, on the grid.
+    if firered or cave:
+        fill_ground = lambda gx, gz: terrain.sample(res, grid, gx, gz)
+    else:
+        fill_ground = terrain.DrawnGround(terrain.up_ground([os.path.join(out, os.path.basename(e['path'])) for e in entries_out]), res, grid,
+                                          holes, water=lambda cx, cz: 0 <= cz < h and 0 <= cx < w and fm['tiles'][cz][cx] == 'W').at
 
     def place_fills(skip_cells):
         placed_at, sources = {}, []
@@ -3795,7 +3940,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
             at = (made_things[key], float(x), float(z), k)
             if at not in seated:
-                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), fill_ground,
                                                     os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
             path, y = seated[at]
             if path == made_things[key]:

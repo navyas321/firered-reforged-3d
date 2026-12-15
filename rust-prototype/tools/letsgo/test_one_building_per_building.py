@@ -327,6 +327,52 @@ def test_the_bound_s_rule_is_next_0_17_0_s():
         assert area_rules.placed_cells(parts, src, dst, chosen['scale'], lambda x, z: 0.0, fm, entry['cells'], closed=imp.exit_cells(fm, entry))[0] == [(3, 2)]
 
 
+def test_the_bound_measures_by_r_15_s_lift_when_asked_and_by_r_15a_s_otherwise():
+    # R-15a (BUG-85342e11): only the ground under the cells one walks on lifts a building. `place_building` r15 measures as next/0.17.0 did
+    # (R-15: the ground under every foundation vertex), for the bound (`bound_building`).
+    fm, entry = back_door_map()
+    rises = lambda x, z: 0.5 if z > 4.0 else 0.0      # the ground rises under the house's back, over the cells FireRed blocks (rows 4..7)
+    strict = area_rules.STRICT_PLACED
+    area_rules.STRICT_PLACED = False
+    try:
+        got = {}
+        for base, r15 in ((False, False), (True, False), (True, True)):
+            imp.reset_map_state()
+            got[base, r15] = imp.place_building(Models(), [house('b', 'up')], entry, fm, rises, log=lambda *a: None, base=base, r15=r15)
+    finally:
+        area_rules.STRICT_PLACED = strict
+        imp.reset_map_state()
+    parts, src, dst = got[True, True]['rec']['aparts'], got[True, True]['src'], got[True, True]['dst']
+    assert got[True, True]['dy'] == area_rules.sill_dy(parts, src, dst, 1.0, rises, 0.0) == 0.5, 'r15: every foundation vertex lifts it'
+    r15a = area_rules.sill_dy(parts, src, dst, 1.0, rises, 0.0, area_rules.walked(fm))
+    assert got[False, False]['dy'] == got[True, False]['dy'] == r15a == 0.0, 'otherwise R-15a'
+
+
+def test_the_bound_s_building_takes_r_15a_s_lift_only_where_the_same_building_still_fits():
+    # Cerulean Cave 1F (33, 22), Seafoam Islands 1F (6, 22) and (32, 22): judged at R-15a's lower lift their cave mouths stood on cells one walks
+    # on, the bound's measure kept none, and they were not drawn. The bound keeps next/0.17.0's building at R-15's lift there, and lowers it
+    # only where the same building fits (Victory Road 1F's mouth).
+    a, door_a = house('a', 'up')
+    b, door_b = house('b', 'up')
+    real = imp.place_building
+    def outcome(r15a):
+        def place(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False):
+            assert base
+            if r15:
+                return dict(rec=a, door=door_a, keep={(1, 0)}, scale=1.0, dy=0.5)
+            return r15a and dict(r15a, keep={(1, 0)}, scale=1.0, dy=0.0)
+        imp.place_building = place
+        try:
+            return imp.bound_building(Models(), [(a, door_a)], {}, {}, lambda x, z: 0.0)
+        finally:
+            imp.place_building = real
+    same = outcome(dict(rec=a, door=door_a))
+    assert same['dy'] == 0.0 and not same.get('r15'), 'the same building fits at R-15a: lowered'
+    for other in (None, dict(rec=b, door=door_b)):
+        kept = outcome(other)
+        assert kept['rec'] is a and kept['dy'] == 0.5 and kept['r15'], 'none or another at R-15a: next/0.17.0\'s building at R-15\'s lift'
+
+
 def test_the_entry_s_own_building_at_its_best_fit_keeps_no_wall_on_its_way_out():
     # round 4 of #1093 (Route 6's and Route 23's gates): the entry's own building, kept at its best fit only because nothing fits clean, is
     # not kept when that fit has walls on a cell of its way out; by next/0.17.0's rule it is

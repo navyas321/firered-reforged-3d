@@ -244,15 +244,15 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_
     world_fit.door_face = lambda d: (0.0, 0.0)
     world_fit.tile_face = lambda at, op: (0.0, 0.0)
     # Every scale of a quarter or more covers a walkable cell; only a smaller one clears.
-    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
+    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
         assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
         # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0)] if k >= 0.7 else [], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0)] if k >= 0.7 else [], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
         assert got is not None and got['cells'] == [(0, 0)]
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
         gym = dict(kind='gym', at=(1, 1), cells=[(1, 1)], map='gym')
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, {}, lambda x, z: 0.0, log=lambda *x: None)
         assert got is not None and got['scale'] >= 0.75 and got['cells'] == [(0, 0), (1, 0)] and not got['shrunk']   # a landmark keeps its own building, never below a quarter, its wall cells listed
@@ -291,18 +291,18 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
     fm = dict(tiles=['..'], behaviors=[0, 0])
     try:
         # only a width scale of 15% clears the cell: fitted, the door face fixed (the cells ask for kx), one axis at a time
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == [] and got['axis'] == (0.85, 1.0), got
         # nothing within 15% clears it: D-617, the entry is never left undrawn: the building that covers the fewest cells at its best fit is kept, its cells listed; nothing is cut
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([(0, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([(0, 0)], 0.0)
         logged = []
         kept = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True)
         assert kept is not None and kept['cells'] == [(0, 0)], kept
         assert any('STAND-IN' in l for l in logged) and any('keeps the building' in l for l in logged)
         # a door cell is never a fault: the cell the building covers is a door's
         fm2 = dict(tiles=['..'], behaviors=[0, 96])
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if (1, 0) in free else [(1, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([] if (1, 0) in free else [(1, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm2, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == []
     finally:
@@ -352,3 +352,46 @@ def test_a_building_is_the_parts_under_its_own_node_not_whatever_its_box_touches
     imp._BUILDINGS.clear()
     assert keep == {(1, 0), (1, 1), (2, 0), (4, 0)}, keep
     assert imp.building_node(dojo[0]) == 'town011_00_obj/bldg_kakutou' and imp.building_node(shed[0]) is None
+
+
+def test_the_models_own_boxes_carry_the_node_a_building_is_told_by():
+    """BUG-268a6413: building_of reads a part's node from Models.boxes, the boxes kept for every model (and handed to a run's parts). They
+    held key, kind and box only, so every part's node was None and the rule above never held in a real import: Saffron's Gym took the
+    Fighting Dojo's walls, which stand on (38, 12), and town004_00's house took the Pokemon Center beside it."""
+    def part(key, x0, x1, path, kind='building'):
+        return dict(key=key, kind=kind, bbox=(x0, x1, 0.0, 3.0), path=path, tris=[], centre=((x0 + x1) / 2, 1.5))
+    house = [part((1, 0), 0.0, 6.0, 'town004_00_obj/house/house_wall01'), part((1, 1), 0.0, 6.0, 'town004_00_obj/house/house_roof'),
+             part((2, 0), 1.0, 2.0, 'town004_00_obj/house/com_doorway/f52c', 'door')]
+    pc = [part((3, 0), 6.05, 11.0, 'town004_00_obj/bldg_pc/roof_pc'), part((3, 1), 6.05, 11.0, 'town004_00_obj/bldg_pc/window_pc')]
+    models = imp.Models('no romfs is read', 'no work folder is written')
+    rec = imp.ModelRecord(area='area04', name='town004_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                          doors=[], aparts=house + pc)
+    rec.models = models
+    assert [b['path'] for b in models.boxes(rec)] == [p['path'] for p in house + pc]
+    door = dict(node='com_doorway', centre=(1.5, 3.0), bbox=(1.0, 2.0, 2.9, 3.0), parts=[(2, 0)], opening='down')
+    imp._BUILDINGS.clear()
+    keep = imp.building_of(models, rec, door)
+    imp._BUILDINGS.clear()
+    assert keep == {(1, 0), (1, 1), (2, 0)}, keep        # the Center touches the house (a twentieth of a cell apart) and is not in it
+    # A door under a door node of its own beside its building (Cerulean's gym: town004_00_obj/com_doorway03/doorway_01_gym beside bldg_gym)
+    # names no building: the building is the one its box touches, and the Center against the gym is still another building.
+    gym = [part((4, 0), 12.0, 18.0, 'town004_00_obj/bldg_gym/gym_wall'), part((5, 0), 14.0, 15.0, 'town004_00_obj/com_doorway03/doorway_01_gym', 'door')]
+    pc2 = [part((6, 0), 18.05, 22.0, 'town004_00_obj/bldg_pc/roof_pc')]
+    rec2 = imp.ModelRecord(area='area04', name='town004_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                           doors=[], aparts=gym + pc2)
+    rec2.models = models
+    door2 = dict(node='doorway_01_gym', centre=(14.5, 3.0), bbox=(14.0, 15.0, 2.9, 3.0), parts=[(5, 0)], opening='down')
+    keep2 = imp.building_of(models, rec2, door2)
+    imp._BUILDINGS.clear()
+    assert keep2 == {(4, 0), (5, 0)}, keep2
+    # A model whose top node is the building itself (Bill's house: masaki_house_group/...) names that building's own groups, not other
+    # buildings: touching decides, and the windows and corner blocks stay with the door's house.
+    bill = [part((7, 0), 30.0, 36.0, 'masaki_house_group/masaki_house_window_group/w'), part((7, 1), 30.0, 36.0, 'masaki_house_group/masaki_house_kado_block_group/k'),
+            part((8, 0), 31.0, 32.0, 'masaki_house_group/door_light/doorway_01', 'door')]
+    rec3 = imp.ModelRecord(area='area04', name='road025_00', root=(0.0, 0.0, imp.SCALE), lane_map=None, lane_log=print, lane=None,
+                           doors=[], aparts=bill)
+    rec3.models = models
+    door3 = dict(node='doorway_01', centre=(31.5, 3.0), bbox=(31.0, 32.0, 2.9, 3.0), parts=[(8, 0)], opening='down')
+    keep3 = imp.building_of(models, rec3, door3)
+    imp._BUILDINGS.clear()
+    assert keep3 == {(7, 0), (7, 1), (8, 0)}, keep3

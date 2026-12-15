@@ -291,13 +291,33 @@ def sign_cells(fm, cave=False):
     return cells
 
 
-def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False):
+def spare_takes(door, tile):
+    """Whether a door that is no drawn doorway (fit_moves `spare`) may take an entry tile: the box of the building round it
+    (`building_box`, import_letsgo_field.instance_doors) holds or touches the entry's cell, and the entry lies ahead of the door, across
+    its opening, at most a cell to its side. A frameless door is a weaker sign than a drawn doorway (the model's house nodes hold several
+    houses: Saffron's area07_minka is one row of houses 24 cells long), so it never pairs an entry beside or away from its building: on
+    0.20.5's files this keeps Saffron's Dojo, Fan Club and Silph Co. and Vermilion's four houses, and leaves out a row of houses 4.3 cells
+    beside Saffron's (27, 21), two houses whose box ends two and seven cells short of (22, 14) and (43, 38), and Route 10's Power Plant door
+    3.5 cells beside (2, 37), whose building is already drawn for (7, 40) and shared with it (SF-4c)."""
+    b = door.get('building_box')
+    if b is None:
+        return False
+    x, z = tile
+    holds = b[0] - 0.5 <= x <= b[1] + 0.5 and b[2] - 0.5 <= z <= b[3] + 0.5
+    side = abs(x - door['centre'][0]) if door['opening'] in ('down', 'up') else abs(z - door['centre'][1])
+    return holds and side <= 1.0
+
+
+def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=()):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
     Each sign (a signboard, or a mailbox part of a building) moves onto FireRed's nearest sign cell. Returns
     (shift(part) -> (dx, dz) in tiles, report dict). entry_list: the entries to pair with (default: all the map's).
     The report also names the parts (group, lowest vertex) that are not drawn (SF-4: a building, door or sign where
-    FireRed has none: "gone_parts") and those placed on an entry ("placed_parts")."""
+    FireRed has none: "gone_parts") and those placed on an entry ("placed_parts").
+    `spare`: doors that are no drawn doorway (import_letsgo_field.instance_doors: the zone's door instances no doorway frame holds). They pair,
+    within the same `limit`, only with the entries no drawn door pairs (BUG-268a6413: Saffron's Fighting Dojo has no doorway node; Let's Go
+    sets its door, town011_door03, from the zone's placement). A spare door no entry takes is no unmatched door."""
     found = doors(all_parts)
     entry_rows = entries(fm, maps) if entry_list is None else entry_list
     tiles = [e['at'] for e in entry_rows]
@@ -309,6 +329,17 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
     pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not (kinds[j] == 'hut' and found[i].get('kind') == 'gate'))
+    drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
+    if spare:
+        free = [j for j in range(len(tiles)) if j not in pairs.values()]
+        taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
+                       ok=lambda i, j: not (kinds[free[j]] == 'hut' and spare[i].get('kind') == 'gate') and spare_takes(spare[i], tiles[free[j]]))
+        found = list(found)
+        for i, j in sorted(taken.items()):
+            pairs[len(found)] = free[j]
+            found.append(spare[i])
+            log(f"{map_id}: entry tile {tiles[free[j]]} takes the door Let's Go sets with no doorway of its own ({spare[i]['node']} at "
+                f"{spare[i]['centre'][0]:.2f},{spare[i]['centre'][1]:.2f}): its building is the one round it")
     moves = []  # (door index, dx, dz)
     report = dict(doors=[], unmatched_doors=[], unmatched_tiles=[], buildings_without_door=[], signs=[], unmatched_signs=[],
                   gone_parts=[], placed_parts=[], unmatched_door_list=[], paired=[])
@@ -347,9 +378,13 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         x0, x1, z0, z1 = _bbox(groups[gi])
         r = rects.get(k)
         rects[k] = (x0, x1, z0, z1) if r is None else (min(r[0], x0), max(r[1], x1), min(r[2], z0), max(r[3], z1))
+    # BUG-268a6413: a spare door's groups move with it, but their box keeps no other group of the model (its building is building_of's, by
+    # node). Saffron's Silph Co. door (5.3 cells from its entry) held a box whose middle is that of the group of every house of the town
+    # (x 9..57): it stayed, and its houses at the town's edges stood cut by SF-5 where one walks.
+    keeping = [r for k, r in rects.items() if moves[k][0] < drawn_n]
     for gi, vs in groups.items():
         if gi not in owner and not any(r[0] - 0.3 <= c[0] <= r[1] + 0.3 and r[2] - 0.3 <= c[1] <= r[3] + 0.3
-                                       for r in rects.values() for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
+                                       for r in keeping for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
             b = _bbox(vs)
             report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
             report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)
