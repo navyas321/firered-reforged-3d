@@ -3073,8 +3073,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 for ii_b in range(max(0, i_b - 1), min(W_g, i_b + 2)):
                     near_b[jj_b][ii_b] = True
         reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
+        log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
         r2_met = harbour_rules.met_cells(fm, near_b, res)
-        log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down; blocked cells among them {len(r2_met)}')
     for pl, rec_m, e_m, d_m in meet_jobs:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
@@ -3483,9 +3483,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 for dj in range(res):
                     for di in range(res):
                         holes[cz * res + dj][cx * res + di] = False
-        met_laid = sorted(c for c, _ in quads if c in r2_met)
-        log(f'{mid}: R2 ground quads on {len(quads)} cell(s), {len(met_laid)} of them blocked cells R2 set down (BUG-10a0a278)'
-            + (f' {met_laid[:12]}' if met_laid else '') + f'; {len(grass)} left to the kit grass (the nearest surface is grass)')
+        log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
+        log(f'{mid}: R2 blocked cells it set down, laid as the walkable ones (BUG-10a0a278): {sorted(c for c, _ in quads if c in r2_met)}')
     heights = dict(res=res, width=w, height=h, grid=grid, trees=kept_trees if firered else [])
     heights['ponds'] = [dict(level=p['level'], cells=[list(c) for c in sorted(p['set'])]) for p in ponds]
     if on_sea:
