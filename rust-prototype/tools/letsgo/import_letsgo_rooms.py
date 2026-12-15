@@ -2322,9 +2322,13 @@ def doubled_bases(manifest):
     return out
 
 
-def level_faces(model):
+FLOOR_Y = 0.0  # Let's Go's floor level in a room model (BUG-0ebaef92): the floor parts' tops lie at y = 0
+
+
+def level_faces(model, at=None):
     """The model's level faces at its floor's height (RC-2a's rule for walls, applied to floors): upward faces whose
-    height is within 15 units of the height most of the upward area lies at. [(material, face, cols, area)]."""
+    height is within 15 units of `at`, or, with none given, of the height most of the upward area lies at (room_box's bounds of a
+    model with no floor or wall part). [(material, face, cols, area)]."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
     ups, by_height = [], {}
     for mi, f, cols, nr in model.triangles(roots):
@@ -2340,7 +2344,7 @@ def level_faces(model):
         by_height[round(y / 10)] = by_height.get(round(y / 10), 0.0) + size / 2
     if not ups:
         return []
-    floor_y = max(by_height, key=by_height.get) * 10
+    floor_y = max(by_height, key=by_height.get) * 10 if at is None else at
     return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - floor_y) <= 15]
 
 
@@ -2394,14 +2398,21 @@ def ground_texture(model, texdir, above=-1e9):
     """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
     near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
     room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
+    BUG-7dd05917: only a ground inside the room counts (its face's middle within room_box). The lawn Let's Go lays round a
+    house, seen through its door, is outside the room: taken for the floor, it laid grass inside the Celadon Condominiums 1F
+    and Fuchsia's House 2. The census over the 252 rooms: of the 3 rooms whose own model has a ground face at the floor, the
+    Pewter Gym's faces are all inside, those two rooms' all outside.
     Returns (texture, cells per repeat) or (None, None)."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    (x0, x1), (z0, z1) = room_box(model)
     area, span = {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         mat = model.m["materials"][mi]
         if not (mat["shader"] or "").startswith("FieldGroundShader"):
             continue
         pa, pb, pc = (cols[0][v] for v in f)
+        if not (x0 <= (pa[0] + pb[0] + pc[0]) / 3 <= x1 and z0 <= (pa[2] + pb[2] + pc[2]) / 3 <= z1):
+            continue
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
         vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
@@ -2428,11 +2439,33 @@ def ground_texture(model, texdir, above=-1e9):
     return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
 
 
+def outside_below(model, faces):
+    """BUG-0ebaef92: whether level faces are the world outside seen below the room, not its floor: their most area is the field's
+    ground (scenery_kinds.is_ground: the city's lawn) and they lie more than a metre under Let's Go's floor level (FLOOR_Y). A lawn
+    seen below the floor is not stood on (ground_texture's rule)."""
+    area, high = {}, {}
+    for mi, f, cols, a in faces:
+        name = model.m["materials"][mi]["name"] or ""
+        area[name] = area.get(name, 0.0) + a
+        high[name] = sum(cols[0][v][1] for v in f) / 3
+    if not area:
+        return False
+    most = max(area, key=area.get)
+    return scenery_kinds.is_ground(most) and high[most] < FLOOR_Y - 100
+
+
 def floor_texture(model, texdir):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
-    faces at the floor's height, and how many cells one repeat covers."""
+    faces at the floor's height, and how many cells one repeat covers. BUG-0ebaef92: where those faces are the world outside below
+    the room (`outside_below`), the floor is read at Let's Go's floor level (FLOOR_Y) instead. A roof's model holds the city below it,
+    whose lawn (17.5 and 31 metres down) holds the most upward area: the Celadon Condominiums' and Department Store's roofs and the
+    Trainer Tower's took it for their floor and had grass. The census over every room model with no floor or wall part: those two
+    models alone (the Saffron Gym's backdrop under its rooms is no field ground, and keeps its floor)."""
+    faces = level_faces(model)
+    if outside_below(model, faces):
+        faces = level_faces(model, FLOOR_Y)
     area, span = {}, {}
-    for mi, f, cols, a in level_faces(model):
+    for mi, f, cols, a in faces:
         mat = model.m["materials"][mi]
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
@@ -2598,7 +2631,10 @@ def glb_box(path):
     return lo, hi
 
 
-LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
+# S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells. BUG-dea40d13: Let's Go names the deck's six chairs
+# t006r0301_00_ship_chair_001..006 (under t006r0301_00_ship_chair_group), with an underscore the pattern once lacked: they stayed in the
+# scene, over walkable cells (14, 11) and (13, 13) where FireRed's people stand and walk. FireRed's deck has no chair.
+LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass", re.I)
 
 
 def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
@@ -2903,6 +2939,36 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
+def search_places(room, own_folder, folders, kit, models_of):
+    """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
+    - own room: the room's own model;
+    - field kit: the kit's own piece of the kind (a Strength boulder), before any other building's;
+    - same kind of building: every model of the other folders of the room's kind of building (building_of);
+    - anywhere: every model of the other folders;
+    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.).
+      The places before it leave the room's whole folder out, so those floors were searched nowhere: Silph Co.'s floors left their
+      telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
+      the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
+      or a piece RC-19 leaves out), and takes only one that fits there: nothing the rules draw today changes."""
+    return [("own room", [room["letsgo"]]),
+            ("field kit", list(kit)),
+            ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
+            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
+            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+
+
+def fitted_run_fits(e, quarter, run):
+    """BUG-cf3f1557: whether a part on a base (extent `e`, made facing south after `quarter` quarter turns) fitted to `run` (width, depth in
+    cells, room_cover.fitted_piece) fits it by RC-11j's bound: the base cut to the run's length (along x for a run along the wall, turned
+    a quarter to lie along z for a run into the room), its other side kept, squeezed by no more than a half and covering half the run."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    if (quarter or 0) % 2:
+        w, d = d, w
+    size = (min(w, run[0]), d) if run[0] >= run[1] else (d, min(w, run[1]))
+    sx, sz = min(1.0, run[0] / max(size[0], 0.01)), min(1.0, run[1] / max(size[1], 0.01))
+    return min(sx, sz) >= 0.5 and size[0] * sx * size[1] * sz >= 0.5 * run[0] * run[1]
+
+
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
@@ -3056,6 +3122,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         cuts = {}   # D-1104: kind -> the record of its own flight cut to the plan's cells (cut_to_cells), written with its piece
+        fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
         left_why = None
@@ -3172,11 +3239,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
-                # RC-3: the room's own model, the same kind of building, then every room.
-                places = [[room["letsgo"]],
-                          list(table["kinds"][kind].get("kit", [])),   # the field kit's own piece of this kind (a Strength boulder), before any other building's
-                          [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
-                          [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
+                # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
+                named_places = search_places(room, own.folder, folders, table["kinds"][kind].get("kit", []), models_of)
+                places = [keys for _, keys in named_places]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
@@ -3241,8 +3306,18 @@ def make_rooms(run, rooms, log=print, announce=None):
                         if found:
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
-                for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
+                own_base = None   # BUG-cf3f1557: the own building's nearest part on a base of the kind, for fitted_runs
+
+                def left_out_next():
+                    """RC-3b: whether the room would draw no piece of this kind now: no place has one at all (a wall piece too: the Rocket
+                    Warehouse's one-cell shutter, which every other building's shutter is too wide for, RC-11b), or, for a piece, none fits
+                    and RC-19 would leave the nearest out (scaled below the bound). Never a way up, nor a hand row's piece."""
+                    return (not stairs and fallback is None
+                            and (nearest is None or (info["class"] == "piece" and nearest[0][6] < LEFT_OUT_BELOW)))
+                for place, keys in named_places:
                     if found:
+                        break
+                    if place == "own building" and not left_out_next():
                         break
                     best = None
                     for key in keys:
@@ -3336,8 +3411,12 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
                             # the room draws (`draws`: not left out by the fallback below, and a way up where the kind is one) before one it leaves out. Every other room keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
-                            if nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn)):
+                            # (RC-3b: the own building's rooms are a place for a piece that fits only, never the nearest one left out)
+                            if place != "own building" and (nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn))):
                                 nearest, nearest_drawn = (item, place), drawn
+                            if (place == "own building" and under is not None and not joins and not stairs and info["class"] == "piece"
+                                    and (own_base is None or cost < own_base[0][0])):
+                                own_base = (item, ext_m, q)
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
@@ -3353,6 +3432,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                 if not found and fallback is not None:
                     found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
+                runs = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                if not found and own_base is not None and left_out_next() and not frozen(name) and all(fitted_run_fits(own_base[1], own_base[2], r) for r in runs):
+                    # BUG-cf3f1557, BUG-66a5e4aa (the owner's ruling, 12-14): a piece the room would leave out, whose own building holds the
+                    # kind's part on a base, is made from that piece fitted to each of its runs (fitted_piece), one file each.
+                    fitted[kind] = runs
+                    found = own_base[0][1:] + ("own building, fitted to each of its runs (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in runs) + "): its base cut to the run, "
+                                               "turned a quarter along a run into the room, the part kept whole (fitted_piece)",)
                 if not found and nearest and info.get("near") and nearest[0][6] < LEFT_OUT_BELOW:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
@@ -3558,6 +3644,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
+            if kind in fitted:
+                # BUG-cf3f1557: one file a run, made from the piece as written; the largest run's is the kind's own (path, size), the source file goes.
+                src_file = os.path.join(dest, file)
+                runs_made = []
+                for r in fitted[kind]:
+                    vfile = f"{file[:-4]}_fit_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+                    size = room_cover.fitted_piece(src_file, os.path.join(dest, vfile), r, info["letsgo"])
+                    if size is None:
+                        raise SystemExit(f"rooms: {name}: {kind}: {item['source']} has no part on a base to fit to its runs")
+                    runs_made.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile, "size": size})
+                os.remove(src_file)
+                item["path"], item["size"] = runs_made[0]["path"], runs_made[0]["size"]
+                item["fitted"] = runs_made
+                for k in ("tops", "base_back"):
+                    item.pop(k, None)
+                worst = [min(min(1.0, v["want"][0] / v["size"][0]), min(1.0, v["want"][1] / v["size"][2])) for v in runs_made]
+                item["counted"] = [round(min(1.0, runs_made[0]["want"][0] / runs_made[0]["size"][0]), 3), round(min(1.0, runs_made[0]["want"][1] / runs_made[0]["size"][2]), 3)]
+                item["worst"] = round(min(worst), 3)
+                log(f"rooms: {name}: {kind} fitted to its runs: " + ", ".join(f"{v['want']} -> {v['size']}" for v in runs_made))
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):

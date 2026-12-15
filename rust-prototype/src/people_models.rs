@@ -318,6 +318,15 @@ pub fn settle_in(map: &crate::Map, foot: [f32; 3], cell: crate::Cell, facing: cr
     };
     settle(foot, (facing.0, facing.1), solid)
 }
+/// D-1122: a doll's largest measure, in metres: a toy on a table or a shelf, a little more than an item ball's 0.35 m.
+pub const DOLL_SIZE: f32 = 0.4;
+/// D-1122: the scale a Pokemon's model is drawn at as a doll (`Npc::is_doll`), from its footprint at its drawn size (`Row::foot`: half its
+/// width, its reach behind and in front) and its height: its largest measure brought to DOLL_SIZE, never larger than the model.
+pub fn doll_scale(foot: Option<[f32; 3]>, height: f32) -> f32 {
+    let [half, behind, ahead] = foot.unwrap_or([0., 0., 0.]);
+    let largest = (2. * half).max(behind + ahead).max(height);
+    if largest > DOLL_SIZE { DOLL_SIZE / largest } else { 1. }
+}
 /// How a thing or a Pokemon placed as an object is drawn: the decision, apart from the drawing (presentation.rs carries it out).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Plan {

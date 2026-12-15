@@ -66,11 +66,12 @@ pub(super) fn button(role: Role, d: Device) -> String {
     }
 }
 
-/// The words of a line: FireRed's by label, or the table's own.
-pub(super) fn words(intro: &Intro, w: Words) -> String {
+/// The words of a line: FireRed's by label, or the table's own, which name SELECT as the device in use does (`select`, from
+/// `ride_field::select_name`; BUG-5cc668d8).
+pub(super) fn words(intro: &Intro, w: Words, select: &str) -> String {
     match w {
         Words::FireRed(label) => intro.pages(label, "", "").map(|p| p.join(" ").replace('\n', " ")).unwrap_or_default(),
-        Words::Own(s) => s.to_string(),
+        Words::Own(s) => guide::naming_select(s, select),
     }
 }
 
@@ -192,6 +193,7 @@ pub(super) fn controller(root: &mut ChildSpawnerCommands, kit: &Kit, d: Device, 
 /// One page of the guide, on FireRed's blue: the bar, the picture of the device, the lines.
 pub(super) fn page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pad: &Pad, n: usize) {
     let d = device(pad);
+    let select = super::ride_field::select_name(pad);
     let pages = guide::PAGES;
     let n = n.min(pages.len() - 1);
     let p = &pages[n];
@@ -215,14 +217,14 @@ pub(super) fn page(root: &mut ChildSpawnerCommands, kit: &Kit, intro: &Intro, pa
             });
             parts::panel(body, Node { width: px(t::CONTROLS_PAGE_W.min(560.)), padding: UiRect::all(px(t::PANEL_PAD)), flex_direction: FlexDirection::Column, row_gap: px(t::PANEL_ROW_GAP), ..default() }, |pn| {
                 if let Some(w) = p.intro {
-                    pn.spawn(kit.text(t::DIALOGUE, words(intro, w), t::INK));
+                    pn.spawn(kit.text(t::DIALOGUE, words(intro, w, select), t::INK));
                     pn.spawn(kit.text(t::BODY_SMALL, "The buttons lit on the picture are the ones that do something.", t::INK_SOFT));
                 }
                 for c in p.controls {
                     pn.spawn(Node { column_gap: px(t::PANEL_PAD), align_items: AlignItems::Center, ..default() }).with_children(|row| {
                         row.spawn(Node { width: px(190.), flex_shrink: 0., ..default() }).with_child(kit.text(t::TAB, button(c.role, d), if c.soon { t::INK_SOFT } else { t::INK }));
                         row.spawn(Node { flex_direction: FlexDirection::Column, row_gap: px(4.), ..default() }).with_children(|col| {
-                            col.spawn(kit.text(t::BODY, words(intro, c.words), if c.soon { t::INK_SOFT } else { t::INK }));
+                            col.spawn(kit.text(t::BODY, words(intro, c.words, select), if c.soon { t::INK_SOFT } else { t::INK }));
                             if c.soon {
                                 col.spawn((Node { padding: UiRect::axes(px(8.), px(2.)), align_self: AlignSelf::FlexStart, ..default() }, BackgroundColor(SOON_CHIP), BorderRadius::all(px(8.)))).with_child(kit.text(t::BODY_SMALL, "soon", Color::WHITE));
                             }
@@ -368,14 +370,16 @@ mod tests {
         let (screen_w, screen_h) = (1280., 720.);
         let room = screen_h - 52. - 2. * 28. - 2. * t::PANEL_PAD;
         for d in [Device::Xbox, Device::PlayStation, Device::Keyboard] {
+            // SELECT as the device names it (`ride_field::select_name`): its button on a controller, N on the keyboard.
+            let select = if d == Device::Keyboard { "N" } else { pad_name(d, Gb::Select) };
             for (n, page) in guide::PAGES.iter().enumerate() {
                 let mut height = 0.;
                 if let Some(w) = page.intro {
-                    height += lines(t::DIALOGUE, &words(&intro, w), panel) as f32 * line_h(t::DIALOGUE) + t::PANEL_ROW_GAP + line_h(t::BODY_SMALL) + t::PANEL_ROW_GAP;
+                    height += lines(t::DIALOGUE, &words(&intro, w, select), panel) as f32 * line_h(t::DIALOGUE) + t::PANEL_ROW_GAP + line_h(t::BODY_SMALL) + t::PANEL_ROW_GAP;
                 }
                 for c in page.controls {
                     let label = lines(t::TAB, &button(c.role, d), label_w) as f32 * line_h(t::TAB);
-                    let text = lines(t::BODY, &words(&intro, c.words), words_w) as f32 * line_h(t::BODY) + if c.soon { 24. } else { 0. };
+                    let text = lines(t::BODY, &words(&intro, c.words, select), words_w) as f32 * line_h(t::BODY) + if c.soon { 24. } else { 0. };
                     height += label.max(text) + t::PANEL_ROW_GAP;
                 }
                 assert!(height <= room, "{d:?} page {n}: its lines are {height:.0}px high, the box has {room:.0}px");

@@ -736,6 +736,19 @@ def log_ledges(fm, before, after, log=print):
     if os.environ.get('FR3D_LEDGE_TABLE'):
         for c in sorted(before):
             log(f"{fm['id']}: LEDGE {c[0]} {c[1]} before {before[c][0] - before[c][1]:.3f} after {after[c][0] - after[c][1]:.3f}")
+
+
+def firered_levels(fm, grid, res, log=print):
+    """S-31 and S-2 on FireRed's ground, one rule for every map that stands on it (the field importer's FireRed maps, and the Sevii caves:
+    make_sevii, BUG-f351f9b6): no riser between two cells one walks on at one level (level_walkable), each ledge with FireRed's drop
+    (ledge_ground), then level again (the ledge's own blend leaves a step beside it). Changes `grid` in place."""
+    level_walkable(fm, grid, res, log=log)
+    before = ledge_drops(fm, res, grid)
+    ledge_ground(fm, grid, res, log)
+    level_walkable(fm, grid, res, log=log)
+    log_ledges(fm, before, ledge_drops(fm, res, grid), log)
+
+
 # Where a ledge's top and foot are read, this far toward the drop from the cell's centre: world_gaps_report.py's ledges() (0.3 and
 # 0.7); a town's raised ledge (ledge_ground, D-740) is built to read as a ledge there. They place the ridge; no ledge is judged by them (R24). The game's lip on Let's Go ground reads its top at the same 0.3 (presentation.rs spawn_ledge_lips: `edge - 0.2` with the
 # front at the jump edge 0.5) and its foot at 0.8 (`edge + 0.3`).
@@ -2618,7 +2631,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         root = (r['root'][0], r['root'][1], SCALE)
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
-        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
+        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')),
+                                            walkable=(lambda x, z, fm=fm: area_rules.walkable(fm, x, z)) if r['cave'] else None)
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     lane = None
     if MAPS.get(mid, {}).get('lane'):
@@ -2715,12 +2729,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         new = [[round(v + offset, 3) for v in row] for row in new]
         blend_edges(fm, new, res, residuals)
         soften_edges(fm, new, res, maps, made, log=log)
-        level_walkable(fm, new, res, log=log)
         grid = new
-        before_ledges = ledge_drops(fm, res, grid)
-        ledge_ground(fm, grid, res, log)
-        level_walkable(fm, grid, res, log=log)      # the ledge's own blend leaves a step beside it
-        log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
+        firered_levels(fm, grid, res, log)
         if not cave:
             stairs_slope(fm, grid, res, log)
     else:
@@ -4150,6 +4160,15 @@ def sevii_islands(maps):
                   key=lambda mid: (stand_in.ISLAND_TILESETS.index(stand_in.secondary(maps[mid])), mid))
 
 
+def sevii_cave_ground(fm, log=print):
+    """SV-3: a Sevii cave's ground, FireRed's own (terrain.firered_ground: every row with a ledge is a step of half a tile), levelled by the rules
+    of every map on FireRed's ground (firered_levels, BUG-f351f9b6: Dotted Hole 1F's, Icefall Cave 1F's and Mt. Ember Ruby Path 1F's side
+    ledges made their whole rows steps, half-tile risers between cells one walks on at one level). Returns (res, grid)."""
+    res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
+    firered_levels(fm, grid, res, log)
+    return res, grid
+
+
 def make_sevii(mid, fm, models, out, log=print):
     """SV-3, SV-4 (design SEVII-look-by-rule): a Sevii cave Let's Go has no model of. Its floor and walls are FireRed's cells
     (one level: every Sevii cave cell is at elevation 3), worn in its donor's own floor and wall pictures at the donor's rate,
@@ -4168,7 +4187,7 @@ def make_sevii(mid, fm, models, out, log=print):
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
         rates[kind] = stand_in.picture_rate(faces, looks[kind])
     h, w = len(fm['tiles']), len(fm['tiles'][0])
-    res, grid = terrain.firered_ground(fm['tiles'], 0.0, 4)
+    res, grid = sevii_cave_ground(fm, log)
     ground = lambda x, z: terrain.sample(res, grid, x, z)
     # SV-10: the map in each layout FireRed's own scripts show it in (the Dunsparce Tunnel's dug-out tunnel); one layout for every other map.
     shown = stand_in.layouts(fm)

@@ -240,6 +240,12 @@ impl Npc {
     pub fn always_there(&self) -> bool {
         self.flag.is_empty() || self.flag == "0"
     }
+    /// A doll (D-1122): an object FireRed gives its maps' doll script (`<map>_EventScript_Doll`: LORELEI's house on Four Island, COPYCAT's
+    /// room). It is drawn as the toy it is, a Pokemon's model at a doll's size (people_models::doll_scale) resting on the furniture of its
+    /// cell as an item ball does, never a Pokemon standing on the floor or inside a table.
+    pub fn is_doll(&self) -> bool {
+        self.script.ends_with("_EventScript_Doll")
+    }
 }
 /// The Poke Dollar sign, the one money character every text of the game carries: a glyph of the project's own signs fonts
 /// (fonts/fr3d-signs-*.ttf, made by tools/make_signs_font.py) at a private-use code point, so it is text like any other
@@ -643,8 +649,9 @@ impl World {
                 m.metatile_attributes = Some([table(primary)?, table(secondary)?]);
             }
         }
-        // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
-        let arrivals = w.arrival_cells();
+        // D-1024: the cell another map's warp puts the player on, and the floor at the foot of a down-left stairs he lands on, is plain
+        // floor, never a stairs' lane warp (`landing_floor`).
+        let arrivals = w.landing_floor();
         for m in &mut w.maps {
             rooms::complete_stair_warps(m, arrivals.get(&m.id));
         }
@@ -682,6 +689,21 @@ impl World {
         for w in self.maps.iter().flat_map(|m| m.warps.iter()).filter(|w| w.source_index != LANE) {
             if self.maps.iter().any(|d| d.id == w.map) {
                 out.entry(w.map.clone()).or_default().insert(arrival_cell(self, &w.map, w.to).0);
+            }
+        }
+        out
+    }
+    /// The cells a stairs' lanes leave as plain floor (rooms.rs `complete_stair_warps`, D-1024), by map: each cell a warp puts the player
+    /// on (`arrival_cells`), and, below a down-left stairs (MB_DOWN_LEFT_STAIR_WARP 0x6F) a warp lands him on, the open cell south of it:
+    /// FireRed's own floor (MB_NORMAL, no warp) at the foot of the drawn stairs. He was once set down there (BUG-d65a974e: he now lands on
+    /// the stairs, `arrival_cell`); it stays floor, so no stairs gains a lane and no room's plan changes.
+    pub fn landing_floor(&self) -> HashMap<String, HashSet<Cell>> {
+        let mut out = self.arrival_cells();
+        for w in self.maps.iter().flat_map(|m| m.warps.iter()).filter(|w| w.source_index != LANE) {
+            let Some(m) = self.maps.iter().find(|d| d.id == w.map) else { continue };
+            let below = w.to.offset(SOUTH);
+            if m.behavior(w.to) == 0x6F && m.terrain_walkable(below) {
+                out.entry(w.map.clone()).or_default().insert(below);
             }
         }
         out
@@ -781,9 +803,21 @@ pub const MB_FALL_WARP: u16 = 0x66;
 /// event takes the player only from one of them: the step onto it needs IsWarpMetatileBehavior (field_control_avatar.c 856-860, 901-922: a
 /// cave door, a ladder, a hole, a warp pad, a Lavaridge warp, a door, an escalator, the union room's), and TryArrowWarp (825-854) needs an
 /// arrow warp 0x62..0x65 (IsArrowWarpMetatileBehavior 944-958) or a directional stairs 0x6C..0x6F (IsDirectionalStairWarpMetatileBehavior
-/// 924-942) under the key he holds, which the game takes on the step onto it. `Map::warp_taken_at` is the rule (D-1106).
+/// 924-942) under the key he holds, which the game takes on the step onto it, a directional stairs only that way (`stair_way`).
+/// `Map::warp_taken_by` is the rule (D-1106, BUG-d65a974e).
 pub fn warp_tile(behavior: u16) -> bool {
     matches!(behavior, 0x60..=0x6F | 0x71)
+}
+/// The way a directional stairs is taken (BUG-d65a974e): IsDirectionalStairWarpMetatileBehavior (field_control_avatar.c 924-942) takes the
+/// left stairs (MB_UP_LEFT_STAIR_WARP 0x6D, MB_DOWN_LEFT_STAIR_WARP 0x6F) only while the player walks west, the right ones (0x6C, 0x6E) only
+/// east. A directional stairs is not in IsWarpMetatileBehavior (901-922): a step onto it any other way is a step onto floor, and he lands on
+/// it coming up or down (`arrival_cell`). None for any other tile.
+pub fn stair_way(behavior: u16) -> Option<Cell> {
+    match behavior {
+        0x6C | 0x6E => Some(EAST),
+        0x6D | 0x6F => Some(WEST),
+        _ => None,
+    }
 }
 /// MB_STRENGTH_BUTTON (metatile_behaviors.h 27): Victory Road's floor switch. A boulder pushed onto it runs the coord event on its cell
 /// (HandleBoulderActivateVictoryRoadSwitch).
@@ -1066,8 +1100,29 @@ impl Map {
     /// the player on (Seafoam, the Dotted Hole, the Mansion, Victory Road), the Game Corner's (11, 13), Lance's room's way in and the Hall of
     /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script may open it with setmetatile (the League's doors,
     /// which `set_metatile` makes cave doors, MB_CAVE_DOOR, the metatile's own behaviour).
+    /// A directional stairs is such a cell too, whichever way he steps onto it (what the rooms, the diagonals and the boulders read); the step
+    /// itself takes it only its own way (`warp_taken_by`).
     pub fn warp_taken_at(&self, c: Cell) -> Option<&Warp> {
         self.warps.iter().find(|w| w.at == c && self.fires(w))
+    }
+    /// BUG-d65a974e: the warp a step onto `c` going `d` takes (`Game::arrive`, route.rs): `warp_taken_at`'s, except that a directional
+    /// stairs is taken only going its own way (`warp_way`); any other way it is floor (FireRed's TryArrowWarp, field_control_avatar.c
+    /// 825-850: only the held key that way warps from it).
+    pub fn warp_taken_by(&self, c: Cell, d: Cell) -> Option<&Warp> {
+        self.warps.iter().find(|w| w.at == c && self.fires(w) && self.warp_way(w).is_none_or(|way| way == d))
+    }
+    /// The directional stairs' warp taken by the key `d` from where he stands on `c` (TryArrowWarp: standing on it, the key held its way;
+    /// what lies beyond it does not matter). None for any other cell or way, and for a warp that is no directional stairs.
+    pub fn stair_warp(&self, c: Cell, d: Cell) -> Option<&Warp> {
+        self.warps.iter().find(|w| w.at == c && self.fires(w) && self.warp_way(w) == Some(d))
+    }
+    /// The one way the warp `w` is taken, or None where any step onto it takes it: a directional stairs' (`stair_way`); a lane the game adds
+    /// beside one (BL-3256, `LANE`) is the same way through, taken the same way as the FireRed warp it copies (the same place, the same cell).
+    pub fn warp_way(&self, w: &Warp) -> Option<Cell> {
+        if w.source_index == LANE {
+            return self.warps.iter().find(|v| v.source_index != LANE && v.map == w.map && v.to == w.to).and_then(|v| stair_way(self.behavior(v.at)));
+        }
+        stair_way(self.behavior(w.at))
     }
     /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
     pub fn fires(&self, w: &Warp) -> bool {
@@ -1263,8 +1318,8 @@ pub fn collision(world: &World, id: &str, p: Cell, elevation: u8, d: Cell) -> Co
     if ledge(m.behavior(q), d) {
         return Collision::Ledge;
     }
-    // TryDoorWarp and the down-left stair landing are handled before ordinary collision in field_control_avatar.c.
-    if d == NORTH && [0x69, 0x6f].contains(&m.behavior(q)) && m.warps.iter().any(|w| w.at == q) {
+    // TryDoorWarp is handled before ordinary collision in field_control_avatar.c (a directional stairs is not a door: BUG-d65a974e).
+    if d == NORTH && m.behavior(q) == 0x69 && m.warps.iter().any(|w| w.at == q) {
         return Collision::None;
     }
     // The Mew truck stands on FireRed's own truck cells, which the map blocks: pushing it is the way the player meets it (mew_truck.rs).
@@ -1407,12 +1462,18 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
-/// The cell a warp puts the player on, and the way he then faces if the warp's cell moved him: a door and FireRed's down-left stair landing
-/// both put him on the room-side cell to the south, an up stair or an arrow warp's tile on the cell to the north; the rest leave him on the
-/// warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`) and for the landing question (flight::can_land).
+/// The cell a warp puts the player on, and the way he then faces: a door puts him on the room-side cell to the south, a south arrow warp's
+/// or a regular warp's tile on the cell to the north; a directional stairs leaves him ON the stairs facing away from its way (BUG-d65a974e:
+/// field_fadetransition.c ExitStairsMovement 922-946 walks him in place onto it, facing east from the left stairs, west from the right, and
+/// he walks off it; the down-left stairs once moved him south, into a pocket at Pokemon Tower 5F whose only way out was the stairs back);
+/// the rest leave him on the warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`), the way-finder (route.rs) and
+/// the landing question (flight::can_land).
 pub fn arrival_cell(world: &World, map: &str, to: Cell) -> (Cell, Option<Cell>) {
     let m = world.map(map);
-    let d = if [0x69, 0x6f].contains(&m.behavior(to)) {
+    if let Some(way) = stair_way(m.behavior(to)) {
+        return (to, Some(Cell(-way.0, -way.1)));
+    }
+    let d = if m.behavior(to) == 0x69 {
         Some(SOUTH)
     } else if [0x65, 0x67].contains(&m.behavior(to)) {
         Some(NORTH)
@@ -1695,6 +1756,12 @@ impl Game {
             }
             return;
         }
+        // TryArrowWarp (field_control_avatar.c 825-850, BUG-d65a974e): standing on a directional stairs, the key held its way (west for the
+        // left stairs, east for the right) takes its warp, whatever lies beyond it.
+        if !diagonal && world.map(&self.map).stair_warp(self.position, d).is_some() {
+            self.arrive(world);
+            return;
+        }
         self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
         // FL-4: a low flyer with SURF on goes out over the water and comes in from it, as the same press moves it on the land.
         if self.last_collision == Collision::Elevation && self.skims() {
@@ -1832,8 +1899,9 @@ impl Game {
         let here = world.map(&self.map);
         // A lift's door (a warp of FireRed's to MAP_DYNAMIC) goes where the dynamic warp says; the other warps go where they go.
         let dynamic = if here.dynamic_warps.contains(&self.position) { self.dynamic_warp.clone() } else { None };
-        // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken (`Map::warp_taken_at`); where a hole drops him is not a way back.
-        let ordinary = here.warp_taken_at(self.position).map(|w| (w.map.clone(), w.to));
+        // D-1106: only a warp tile's warp, or an exit mat's side cell's, is taken; where a hole drops him is not a way back. A directional
+        // stairs only the way it leads (BUG-d65a974e, `Map::warp_taken_by`: the way he steps, which is the way he faces).
+        let ordinary = here.warp_taken_by(self.position, self.facing).map(|w| (w.map.clone(), w.to));
         if let Some((to_map, to)) = dynamic.or(ordinary) {
             // SetupWarp (field_control_avatar.c 982-983): a warp into a lift's door remembers the cell it was taken from, on the
             // map it was taken from, as the lift's dynamic warp: the way out of the lift goes back to the floor it came from.
@@ -2461,9 +2529,10 @@ mod tests {
                     problems.push(format!("{here}: no such map"));
                     continue;
                 }
-                // Where `arrive` puts the player: the arrival tile, or one step off a door threshold.
+                // Where `arrive` puts the player: the arrival tile, or one step off a door threshold (a directional stairs stepped its way).
                 let mut g = Game::new(&w, &m.id);
                 g.position = warp.at;
+                g.facing = m.warp_way(warp).unwrap_or(g.facing);
                 g.arrive(&w);
                 let dest = w.map(&g.map);
                 if !dest.in_bounds(g.position) {
@@ -2493,6 +2562,69 @@ mod tests {
 {lost:?}");
     }
 
+    /// BUG-d65a974e (play test K10, v0.20.5): coming up to Pokemon Tower 5F the game put the player one cell south of its stairs, (4, 11), in a
+    /// pocket of 10 cells whose only way out was the stairs back down, and the step north onto them took them. FireRed lands him ON the
+    /// stairs (field_fadetransition.c ExitStairsMovement 922-946), facing away from their way, and he walks off them; a directional stairs is
+    /// no warp tile (IsWarpMetatileBehavior, field_control_avatar.c 901-922) and is taken only by the key held its way (TryArrowWarp 825-850,
+    /// IsDirectionalStairWarpMetatileBehavior 924-942: west for the left stairs, east for the right). The rule, over every directional stairs
+    /// of the world: he lands on the stairs he arrives at, facing away; from on them their own way takes them, and no other way does.
+    #[test]
+    fn a_directional_stairs_lands_him_on_it_and_is_taken_only_its_own_way() {
+        let w = world();
+        // Up from 4F: west onto 4F's up-left stairs (4, 10) lands him on 5F's down-left stairs (4, 10), facing east.
+        let mut g = Game::new(&w, "pokemon_tower_4f");
+        g.position = Cell(5, 10);
+        complete(&mut g, &w, WEST, false);
+        assert_eq!((&*g.map, g.position, g.facing), ("pokemon_tower_5f", Cell(4, 10), EAST), "5F's landing is its stairs");
+        let landing = g.clone();
+        // North off them is the floor, not the way back down; the whole floor and its stairs up to 6F are reached from the landing.
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("pokemon_tower_5f", Cell(4, 9)));
+        let at = route::At { map: landing.map.clone(), cell: landing.position, elevation: landing.elevation };
+        assert!(route::route(&w, &at, "pokemon_tower_6f", None).is_some(), "5F's stairs up to 6F are reached from the landing");
+        // West on them is the way back down, onto 4F's stairs, facing east.
+        let mut back = landing.clone();
+        complete(&mut back, &w, WEST, false);
+        assert_eq!((&*back.map, back.position, back.facing), ("pokemon_tower_4f", Cell(4, 10), EAST));
+        // 5F's up-right stairs (18, 10): south onto them from the floor he stands on them; east from on them takes them up to 6F.
+        let mut up = Game::new(&w, "pokemon_tower_5f");
+        up.position = Cell(18, 9);
+        complete(&mut up, &w, SOUTH, false);
+        assert_eq!((&*up.map, up.position), ("pokemon_tower_5f", Cell(18, 10)), "south onto the stairs is no warp");
+        complete(&mut up, &w, EAST, false);
+        assert_eq!(&*up.map, "pokemon_tower_6f");
+
+        // Every directional stairs of the world that leads onto another map's directional stairs.
+        let mut stairs = 0;
+        for m in &w.maps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE && x.map != m.id && m.fires(x)) {
+                let Some(way) = m.warp_way(warp) else { continue };
+                if !w.maps.iter().any(|d| d.id == warp.map) {
+                    continue;
+                }
+                let Some(back_way) = stair_way(w.map(&warp.map).behavior(warp.to)) else { continue };
+                stairs += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.facing = way;
+                g.arrive(&w);
+                assert_eq!((&*g.map, g.position, g.facing), (warp.map.as_str(), warp.to, Cell(-back_way.0, -back_way.1)), "{here}: he lands on the stairs, facing away");
+                for d in [NORTH, SOUTH, WEST, EAST] {
+                    let mut next = g.clone();
+                    complete(&mut next, &w, d, false);
+                    if d == back_way {
+                        assert_ne!(next.map, g.map, "{here}: their own way from on them takes the stairs");
+                    } else if w.map(&g.map).warp_taken_by(g.position.offset(d), d).is_none() {
+                        // (A step onto another warp that way takes that one: the Celadon Condominiums' up and down stairs stand side by side.)
+                        assert_eq!(next.map, g.map, "{here}: {d:?} from on the stairs is no warp");
+                    }
+                }
+            }
+        }
+        assert!(stairs >= 120, "{stairs} directional stairs");
+    }
+
     /// 0.18.1 (BUG-e603951b, BUG-bb1e2fee): wherever a door, a stair, a lift, FLY or a heal puts the player, he can walk on from there: the cell is
     /// inside the map, one the game's own collision lets him stand on, and he has a first step off it in some way (or it is itself a warp that
     /// leads on). Every one of the world's warps, each lift's way out to the floor it was taken from, every heal and every FLY spot.
@@ -2518,6 +2650,7 @@ mod tests {
             for warp in &m.warps {
                 let mut g = Game::new(&w, &m.id);
                 g.position = warp.at;
+                g.facing = m.warp_way(warp).unwrap_or(g.facing);
                 g.arrive(&w);
                 seen += 1;
                 if let Some(p) = check(&g.map, g.position) {
@@ -3212,25 +3345,33 @@ mod tests {
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
     }
+    /// BUG-d65a974e: the house's stairs are FireRed's directional stairs (TryArrowWarp, field_control_avatar.c 825-850). North from the floor
+    /// onto 1F's up-right stairs he stands on them; east from on them takes them up, and he lands ON the bedroom's down-left stairs facing
+    /// east (field_fadetransition.c ExitStairsMovement 922-946), then walks off them onto the room's floor.
     #[test]
     fn bedroom_stair_landing_steps_onto_the_room_floor() {
         let w = world();
         let mut g = Game::new(&w, "home");
         g.position = Cell(10, 3);
         complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(10, 2)), "north onto the stairs is no warp");
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((&*g.map, g.position, g.facing), ("bedroom", Cell(10, 2), EAST));
+        complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 3)));
     }
+    /// BUG-d65a974e: the bedroom's down-left stairs: north onto them from the floor he stands on them; west from on them takes them down,
+    /// onto 1F's up-right stairs, facing west.
     #[test]
-    fn bedroom_down_stair_warp_can_be_entered_from_the_room_floor() {
+    fn bedroom_down_stair_warp_is_taken_west_from_on_it() {
         let w = world();
-        assert_eq!(
-            collision(&w, "bedroom", Cell(10, 3), 0, NORTH),
-            Collision::None
-        );
+        assert_eq!(collision(&w, "bedroom", Cell(10, 3), 0, NORTH), Collision::None);
         let mut g = Game::new(&w, "bedroom");
         g.position = Cell(10, 3);
         complete(&mut g, &w, NORTH, false);
-        assert_eq!((&*g.map, g.position), ("home", Cell(10, 2)));
+        assert_eq!((&*g.map, g.position), ("bedroom", Cell(10, 2)), "north onto the stairs is no warp");
+        complete(&mut g, &w, WEST, false);
+        assert_eq!((&*g.map, g.position, g.facing), ("home", Cell(10, 2), WEST));
     }
     #[test]
     fn source_ledges() {
@@ -4318,7 +4459,10 @@ mod tests {
             panic!("no way from {} {:?} to {goal} in {} places", start.map, start.position, seen.len());
         }
         let mut game = Game::new(&world, "rocket_hideout_b1f");
-        game.position = world.map("rocket_hideout_b1f").warps.iter().find(|w| w.map == "rocket_hideout_b2f").unwrap().at;
+        let b1f = world.map("rocket_hideout_b1f");
+        let stairs = b1f.warps.iter().find(|w| w.map == "rocket_hideout_b2f").unwrap();
+        game.position = stairs.at;
+        game.facing = b1f.warp_way(stairs).unwrap_or(game.facing);
         game.arrive(&world);
         assert_eq!(game.map, "rocket_hideout_b2f");
         // B2F's way down to B3F stands a few cells from where B1F's stairs come out (FireRed's own layout: the arrows guard the
