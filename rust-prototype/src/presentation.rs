@@ -4534,7 +4534,10 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let cut_back = letsgo && m.indoor && firered_native_prototype::rooms::built(m);
     // D-862: the Let's Go building the player himself stands under (its eaves over a door) is not one the boom is kept out of.
     let own = if letsgo && !m.indoor { building_over(world, &around, scenery, target.x, target.z).map(|b| (b.0, b.1)) } else { None };
-    for step in 3..((longest * 10.).ceil() as i32 + 1) {
+    // Where the run of points under a building's eaves the boom is passing began (None out of it).
+    let mut eaves_from: Option<f32> = None;
+    let last = (longest * 10.).ceil() as i32;
+    for step in 3..last + 1 {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -4588,14 +4591,38 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         });
         // D-862 (#828, owner: "Yes solid"): a Let's Go building is solid for the boom, whatever fades, up to its roof (the import's
         // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
-        let lg_building = letsgo && !m.indoor
+        // BUG-99f3e107: over a cell the building does not stand on, the box is its eaves or porch, open air the boom passes under
+        // (`under_eaves`). The eye never stops there (it would stand in the eaves): a boom that ends under them ends before them, as before.
+        let boxed = letsgo && !m.indoor
             && building_over(world, &around, scenery, point.x, point.z).is_some_and(|(id, i, top)| Some((id, i)) != own && point.y < top);
+        let eaves = boxed && under_eaves(m, cell);
+        let lg_building = boxed && !eaves;
         if hull || lg_building || ((building || solid) && !faded) {
-            distance = (t - 0.25).max(0.25);
+            distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
+        }
+        eaves_from = if eaves { eaves_from.or(Some(t)) } else { None };
+        if step == last {
+            distance = eaves_from.map_or(longest, |e| (e - 0.25).max(0.25));
         }
     }
     distance
+}
+
+/// Whether a Let's Go building's box over the cell `c` is open air under its eaves or a porch roof, not its body (D-862 keeps the boom out of
+/// the body): any cell FireRed's building does not stand on (the boom's own rule: not a tall blocking cell; ledges and water are open), unless
+/// it is a door set in the building's wall (a warp with a blocking cell beside it, across the way one walks into it: the Pokemon Center's door
+/// between its walls). The boxes are the footprints overhangs included (M1), and the player walks under them: Route 7's east gate stands its
+/// wall on the far side of the column one walks out of its door, under a canopy 1.4 above the ground, and its box reaches 0.735 over that
+/// column; two steps north of the door, out from under it, the boom along the column was stopped 0.4 behind RED and the camera went over the
+/// roof, 80 degrees down, where under the canopy it had been at his own pitch. A cave's mouth is rock, never eaves: in a cave every box holds.
+pub(super) fn under_eaves(m: &firered_native_prototype::Map, c: Cell) -> bool {
+    let open = |p: Cell| m.in_bounds(p) && m.tiles[p.1 as usize].as_bytes()[p.0 as usize] != b'X';
+    if super::world_fill::is_cave(m) || !open(c) {
+        return false;
+    }
+    !m.warps.iter().any(|w| w.at == c)
+        || firered_native_prototype::doors::way_of(m, c).is_some_and(|d| open(Cell(c.0 + d.1, c.1 + d.0)) && open(Cell(c.0 - d.1, c.1 - d.0)))
 }
 
 /// The Let's Go building over the point (x, z) of the current map's frame (the point on whichever map of `near` it falls on): its map, its
@@ -5652,6 +5679,56 @@ mod tests {
             clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
             clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
         );
+    }
+
+    /// BUG-99f3e107: Route 7's east gate as 0.20.5 draws it (route7_height.json: the gate's box, overhangs included, x 14.765 to 20.779, z 8.4 to
+    /// 11.6, its roof 2.42; the hut's box). Its wall stands on the far side of the column x 15 one walks out of its door (15, 10), under a
+    /// canopy, and its box reaches 0.735 over that column. Walking north out of the door, RED was under the gate (his own building) at (15, 9)
+    /// and the camera at his own pitch; at (15, 8), 0.4 out from under it, the boom along the column stopped at the box and the camera went over
+    /// the roof, 80 degrees down from close (way-014: forward y -0.96). The box over a cell one walks on is open air under the eaves or a porch
+    /// (`under_eaves`): the boom passes under it, and the camera keeps his pitch all the way out; the gate's body still holds the boom.
+    #[test]
+    fn the_boom_passes_under_a_porch_over_the_cells_one_walks_on() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route7");
+        let door = m.warps.iter().find(|w| w.map == "route7_gate_east").expect("Route 7's door into its east gate").at;
+        assert_eq!(door, Cell(15, 10));
+        // The column out of the door is under the gate's eaves, its door too (a cell one walks on either side of it); the gate's own cells are
+        // not, nor a door set in a wall between them (Viridian City's Pokemon Center).
+        assert!([Cell(15, 9), door, Cell(15, 11), Cell(15, 8), Cell(15, 12)].into_iter().all(|c| under_eaves(m, c)), "the column and the ledge below");
+        assert!(!under_eaves(m, Cell(16, 10)) && !under_eaves(m, Cell(16, 8)));
+        assert!(!under_eaves(world.map("viridian"), Cell(26, 26)), "the Center's door, between its blocked cells");
+        assert!(!under_eaves(world.map("seafoam_islands_1f"), Cell(6, 21)), "a cave's mouth is rock");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let gate = [14.765, 20.779, 8.4, 11.6];
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[5.878, 9.797, 12.134, 15.057], gate];
+        heights.tops = vec![2.627, 2.42];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("route7".into(), vec!["letsgo/route7_0.glb".into()]);
+        scenery.heights.insert("route7".into(), heights);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = |at: Cell| Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        // The camera a step leaves (`animate`): the eased view, its boom kept clear along the lifted way, the eye.
+        let view = |at: Cell| {
+            let (lifted, boom) = eased_view(&world, "route7", &scenery, true, head(at), 0., 0.42, longest);
+            let direction = boom_direction(0., lifted);
+            let boom = boom.min(clear_boom_up_to(&world, "route7", &scenery, true, head(at), direction, longest).max(MIN_BOOM));
+            (lifted, boom, eye_of(head(at), direction, boom, |_, _| 0.))
+        };
+        let in_gate = |eye: Vec3| eye.x >= gate[0] && eye.x <= gate[1] && eye.z >= gate[2] && eye.z <= gate[3] && eye.y < 2.42;
+        // Out of the door and north along the column: his own pitch and the whole boom, the eye out of the gate.
+        for z in [10, 9, 8, 7, 6] {
+            let (pitch, boom, eye) = view(Cell(15, z));
+            assert!(pitch == 0.42 && (boom - longest).abs() < 1e-4 && !in_gate(eye), "(15, {z}): pitch {} degrees, boom {boom}, eye {eye:?}", pitch.to_degrees());
+        }
+        // The eye never stops under the eaves: a boom that would end there ends before them, as it did before.
+        let short = clear_boom_up_to(&world, "route7", &scenery, true, head(Cell(15, 8)), boom_direction(0., 0.42), 2.);
+        assert!(short < 0.5, "a boom of 2 from (15, 8) ends under the canopy: cut to {short}");
+        // One column east, on the gate's own cells: the body stops the boom, and the eye is lifted over its roof.
+        let (pitch, boom, eye) = view(Cell(16, 7));
+        assert!(pitch > 0.42 && boom >= MIN_BOOM && !in_gate(eye), "(16, 7): pitch {pitch}, boom {boom}, eye {eye:?}");
     }
 
     /// Pallet Town drawn from Let's Go's scenery, by the import's own measures (0.20.2's pallet_height.json: its three buildings with their
