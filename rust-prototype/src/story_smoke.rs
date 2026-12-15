@@ -2104,7 +2104,14 @@ pub(super) fn drive(
                             Some(d) => keys.press(arrow(d, &p)),
                             None => sm.push_to = None,
                         },
-                        None => next(sm),
+                        None => {
+                            // What the act leaves (K19.2, BUG-a8d01daf: the 3F's boulder at (33, 18) was left with no note): each boulder of the
+                            // map as the plan reads it.
+                            let m = s.world.map(map);
+                            let left: Vec<String> = m.npcs.iter().filter(|n| n.pushable()).map(|n| format!("{:?} (invisible {}, leaving {:?}, behaviour {:#x})", n.at, n.invisible, n.leaving, m.behavior(n.at))).collect();
+                            sm.note(format!("no push left on {map} from {} {:?}; its boulders: {}", at.map, at.cell, left.join(", ")));
+                            next(sm)
+                        }
                     }
                 }
             }
