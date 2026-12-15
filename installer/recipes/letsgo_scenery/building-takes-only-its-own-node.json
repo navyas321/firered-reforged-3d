@@ -1,0 +1,28 @@
+{
+  "id": "building-takes-only-its-own-node",
+  "areas": [
+    "cape_brink",
+    "celadon",
+    "cerulean",
+    "cinnabar_island",
+    "five_island",
+    "five_isle_meadow",
+    "four_island",
+    "fuchsia",
+    "lavender",
+    "one_island",
+    "resort_gorgeous",
+    "route16",
+    "route25",
+    "route5",
+    "route8",
+    "safari_zone_west",
+    "saffron",
+    "sevault_canyon",
+    "three_island",
+    "vermilion"
+  ],
+  "changes": "A building of a town model is the parts under its own node (town011_00_obj/bldg_gym, town004_00_obj/house, ...), never a neighbouring building whose box touches it: the boxes every model keeps now carry each part's node, so the rule that says so holds in a real import (BUG-268a6413). Saffron's Gym no longer carries the Fighting Dojo's walls onto (38, 12); town004_00's house no longer carries the Pokemon Center beside it wherever it stands in as a house (Saffron's dojo, Lavender, Route 25, Cape Brink and others), nor its Center the house; Celadon's Gym and Center, Fuchsia's Gym, Center and houses and Saffron's Center and Mart no longer carry the houses round them",
+  "gains": "Each building drawn once, as itself: no Pokemon Center glued to a house, no dojo inside the Saffron Gym's walls and no walls over the cells beside it one walks on",
+  "at": "1.0.0"
+}

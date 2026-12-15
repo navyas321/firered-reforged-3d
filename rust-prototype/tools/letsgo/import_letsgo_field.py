@@ -1303,8 +1303,16 @@ def building_of(models, rec, door):
     # The model names its buildings: the parts of one building hang under one node of their own ('town011_00_obj/bldg_kakutou/kakutou_roof', _body,
     # _wall, _glass). A part under a building node that is not the door's own is another building, whatever its box touches (Saffron's dojo
     # stands against the gym).
-    own_nodes = {building_node(p) for p in parts if p['key'] in seed} - {None}
-    other = lambda p: bool(own_nodes) and building_node(p) is not None and building_node(p) not in own_nodes
+    # BUG-268a6413: the names are those of the model's object node (town011_00_obj/<building>/...): a model whose top node is the building
+    # itself (Bill's house, masaki_house_group/...; the Power Plant, road010_2_00_power_plant/...) names its parts, not other buildings, and
+    # touching decides there. A door that hangs under a door node of its own beside its building (Cerulean's gym: town004_00_obj/com_doorway03/
+    # doorway_01_gym beside town004_00_obj/bldg_gym) names no building: its building is the one whose parts its box touches.
+    def node_of(p):
+        n = building_node(p)
+        return n if n is not None and n.split('/')[0].lower().endswith('_obj') and not scenery_kinds.is_door_node(n) else None
+    touches = lambda p: p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2]
+    own_nodes = ({node_of(p) for p in parts if p['key'] in seed} - {None}) or ({node_of(p) for p in parts if touches(p)} - {None})
+    other = lambda p: bool(own_nodes) and node_of(p) is not None and node_of(p) not in own_nodes
     keep = {p['key'] for p in parts if p['key'] in seed or (not other(p) and p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
                                                              p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2])}
     gap = 0.1
@@ -1547,9 +1555,12 @@ class Models:
             rec.pop(k, None)
 
     def boxes(self, rec):
-        """The key, kind and bbox of each of the model's parts (aparts), in order."""
+        """The key, kind, bbox and node path of each of the model's parts (aparts), in order. BUG-268a6413: the path is what building_of reads
+        to tell one building's parts from the next one's (building_node); without it every part's node was None, the rule never held, and a
+        door's building grew into whatever touched it: Saffron's Gym took the Fighting Dojo's walls, which stand on (38, 12), and town004_00's
+        house took the Pokemon Center beside it wherever it stood in as a house (the dojo's own stand-in stood over the Gym)."""
         if 'boxes' not in rec:
-            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox']) for p in self.aparts(rec, trees=False)]
+            rec['boxes'] = [dict(key=p['key'], kind=p['kind'], bbox=p['bbox'], path=p.get('path')) for p in self.aparts(rec, trees=False)]
         return rec['boxes']
 
     def aparts(self, rec, trees=True):
