@@ -1031,7 +1031,7 @@ mod tests {
     }
 
     /// BUG-c4a18854 (look|berry_forest|trees-as-dirt-blocks), on the real world.json: the two forests the kit alone draws (Berry Forest,
-    /// Pattern Bush) draw their trees. Every blocked cell of theirs is a tree (their tilesets' own trees, tools/import_world.py
+    /// Pattern Bush) draw their trees. Every blocked cell of theirs but a signpost's is a tree (their tilesets' own trees, tools/import_world.py
     /// TREE_ANCHORS: before, none was, and the kit stood its stone on each) or on a way out's path, where nothing stands (the general
     /// tileset's path 219 to 221 south to the next route, before a raised block each); and no cave mouth is set in those ways out (three
     /// stood in Berry Forest's, between the camera and the player), while they are still the ways out the fillers keep clear of.
@@ -1046,7 +1046,8 @@ mod tests {
             let mut trees = 0;
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
-                    if tile(m, x, z) != b'X' || out.contains(&Cell(x, z)) {
+                    // A signpost's cell shows its sign (Berry Forest's two), never a stone.
+                    if tile(m, x, z) != b'X' || out.contains(&Cell(x, z)) || is_signpost(m, Cell(x, z)) {
                         continue;
                     }
                     assert!(is_tree(m, metatile(m, x, z)), "{id} ({x}, {z}): metatile {} is no tree: the kit's stone stands there", metatile(m, x, z));
