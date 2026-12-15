@@ -240,6 +240,12 @@ impl Npc {
     pub fn always_there(&self) -> bool {
         self.flag.is_empty() || self.flag == "0"
     }
+    /// A doll (D-1122): an object FireRed gives its maps' doll script (`<map>_EventScript_Doll`: LORELEI's house on Four Island, COPYCAT's
+    /// room). It is drawn as the toy it is, a Pokemon's model at a doll's size (people_models::doll_scale) resting on the furniture of its
+    /// cell as an item ball does, never a Pokemon standing on the floor or inside a table.
+    pub fn is_doll(&self) -> bool {
+        self.script.ends_with("_EventScript_Doll")
+    }
 }
 /// The Poke Dollar sign, the one money character every text of the game carries: a glyph of the project's own signs fonts
 /// (fonts/fr3d-signs-*.ttf, made by tools/make_signs_font.py) at a private-use code point, so it is text like any other

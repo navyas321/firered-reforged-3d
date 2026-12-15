@@ -2330,17 +2330,25 @@ fn foe_trainer_key_in(specs: &[&str], made: impl Fn(&str) -> bool) -> Option<&'s
 }
 /// A thing or a Pokemon placed as an object, not a person (the people table's kind, BL-3184): it never plays a talking move, rests
 /// this far above the ground (a ball on a table), and is drawn whether or not the people's models are on; a Pokemon's model
-/// follows the POKEMON models setting instead.
+/// follows the POKEMON models setting instead. `size` is the share of its model's size it is drawn at: 1, or a doll's (D-1122,
+/// people_models::doll_scale), which its footprint follows too.
 #[derive(Component)]
 pub(super) struct Thing {
     pub rest: f32,
     pub pokemon: bool,
+    pub size: f32,
+    /// From the object's own cell to where it is drawn, in cells (x, z): a doll in the wall row on the piece below it (D-1122).
+    pub shift: Vec2,
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
+    spawn_sized(c, catalog, key, role, at, 1.)
+}
+/// `spawn` at `size` times the model's own size (a doll, D-1122).
+pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3, size: f32) -> Entity {
     c.spawn((
         Character::new(key, role),
         SceneRoot(catalog.scene(key)),
-        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
+        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale) * size)),
         Visibility::Hidden,
     ))
     .observe(scene_ready)
@@ -2821,13 +2829,14 @@ pub(super) fn update(
                     if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
                         // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
-                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
+                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|t| firered_native_prototype::people_models::table().foot_of_key(&root.key).map(|f| f.map(|v| v * t.size))) {
                             Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
                                 let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
                                 ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
                             }
                             _ => (at, facing),
                         };
+                        let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         if thing.is_none() {

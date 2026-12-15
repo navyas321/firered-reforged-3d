@@ -814,6 +814,16 @@ pub fn thing_lift(rest: f32) -> f32 {
 pub fn surface_at(plan: &Plan, c: Cell) -> Option<&Piece> {
     plan.pieces.iter().find(|p| p.class == Class::Piece && p.cells.contains(&c))
 }
+/// D-1122: what a doll at `c` rests on, and the cell it is drawn on: the piece standing on its cell, or, for a doll in the wall row, the piece
+/// standing against that wall on the cell below. FireRed draws that piece's top in the wall row, where the doll sits (LORELEI's PIDGEOT and
+/// FEAROW on her bookshelf); in three dimensions the row is wall and the piece stands on the cell below it (FA-6), so the doll is drawn there.
+pub fn doll_rest(plan: &Plan, c: Cell) -> Option<(&Piece, Cell)> {
+    if let Some(p) = surface_at(plan, c) {
+        return Some((p, c));
+    }
+    let below = Cell(c.0, c.1 + 1);
+    surface_at(plan, below).filter(|p| p.against_wall && p.front == Side::South).map(|p| (p, below))
+}
 /// BL-3291: whether `piece`, though its room was imported with one piece for all its cells (a released room, RC-24), is laid
 /// as whole pieces over them after all: its kind repeats, and one piece at its own width and depth (`size`, as made facing
 /// south), drawn at the middle of the cells and never stretched, does not reach under every thing FireRed lays on them (the
@@ -1939,9 +1949,10 @@ mod tests {
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
     /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays here until rooms-cinnabar-gym-gate-rule.
-    const FIXTURE_CELLS_NOT_BUILT: usize = 2_518;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 2_475;
     // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310), less Cinnabar's Gym, now a room (rooms-cinnabar-gym-gate-rule): its 313 fixture cells (piece rule 36, structure 277) = 2,997.
     // BUG-a75f8d23: less Five Island's Rocket Warehouse, now a room (its orange tables' front row is the table's, no railing): its 479 fixture cells (piece rule 131, structure 348) = 2,518.
+    // D-1122: less LORELEI's house on Four Island, now a room (her dolls rest on her furniture, Npc::is_doll): its 43 fixture cells (piece rule 22, structure 21) = 2,475.
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -2047,6 +2058,7 @@ mod tests {
                 "FourIsland_Harbor",
                 "FourIsland_House1",
                 "FourIsland_House2",
+                "FourIsland_LoreleisHouse",
                 "FourIsland_Mart",
                 "FourIsland_PokemonCenter_1F",
                 "FourIsland_PokemonCenter_2F",
@@ -2419,8 +2431,9 @@ mod tests {
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
         // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755, less Cinnabar's Gym (rooms-cinnabar-gym-gate-rule): piece rule 36, structure 277 (211 -> 175, 3,095 -> 2,818),
-        // less the Rocket Warehouse (BUG-a75f8d23): piece rule 131, structure 348 (175 -> 44, 2,818 -> 2,470).
-        assert_eq!(rules, [("no rule", 4), ("piece rule", 44), ("structure", 2_470)]);
+        // less the Rocket Warehouse (BUG-a75f8d23): piece rule 131, structure 348 (175 -> 44, 2,818 -> 2,470), less LORELEI's house (D-1122): piece rule 22,
+        // structure 21 (44 -> 22, 2,470 -> 2,449).
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 22), ("structure", 2_449)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
@@ -3348,8 +3361,9 @@ mod tests {
         let mut inside = Vec::new();
         for m in built_maps(&w) {
             let p = plan(m);
-            // (a newspaper or clipboard is an object lying on its table, not a person standing in it)
-            for n in m.npcs.iter().filter(|n| !n.invisible && n.graphics != "OBJ_EVENT_GFX_CLIPBOARD") {
+            // (a newspaper or clipboard is an object lying on its table, not a person standing in it; so is a doll, D-1122: LORELEI's rest
+            // on her tables and her bookshelf at a doll's size)
+            for n in m.npcs.iter().filter(|n| !n.invisible && n.graphics != "OBJ_EVENT_GFX_CLIPBOARD" && !n.is_doll()) {
                 for q in p.pieces.iter().filter(|q| q.class == Class::Piece && !q.stand && q.stairs.is_none()) {
                     if q.rect.covers(n.at) > 0.02 {
                         inside.push(format!("{}: {} at {:?} stands in the {} at {:?}", m.source, n.name, n.at, q.kind, q.cells));
@@ -3402,6 +3416,60 @@ mod tests {
         }
         assert!(built(m), "the warehouse is a built room");
         assert!(rooms().rooms.iter().any(|r| r.map == m.source && r.status.is_empty()), "rooms.json gives it no status");
+    }
+
+    /// D-1122 (BUG-a75f8d23, the other half): LORELEI's house on Four Island is built. Her dolls (FireRed's doll script, Npc::is_doll) rest on
+    /// the furniture under them as a ball does, never stand in it as people do (RC-21 holds): SEEL, PIKACHU, MEOWTH and CHANSEY on the
+    /// yellow table, PSYDUCK on the checked one, and PIDGEOT and FEAROW, in the wall row, on the bookshelf standing against that wall below
+    /// them. The rest stand on her floor. Every doll is drawn as a thing (no person of the people table), a Pokemon's at a doll's size.
+    #[test]
+    fn lorelei_s_dolls_rest_on_her_furniture_and_her_house_is_built() {
+        let w = world();
+        // Every object of the import, its hiding flag or not (World::load keeps free play's, those with none; a Story game's actors hold the rest).
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        let all: Vec<(String, crate::Npc)> = raw["maps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|m| m["npcs"].as_array().into_iter().flatten().map(move |n| (m["source"].as_str().unwrap_or_default().to_string(), n)))
+            .map(|(s, n)| (s, serde_json::from_value::<crate::Npc>(n.clone()).unwrap()))
+            .collect();
+        let dolls: Vec<(&str, &crate::Npc)> = all.iter().filter(|(_, n)| n.is_doll()).map(|(s, n)| (s.as_str(), n)).collect();
+        let count = |source: &str| dolls.iter().filter(|(s, _)| *s == source).count();
+        assert_eq!((count("FourIsland_LoreleisHouse"), count("SaffronCity_CopycatsHouse_2F"), dolls.len()), (14, 2, 16), "FireRed's dolls: LORELEI's 13 Pokemon and her LAPRAS doll, COPYCAT's 2");
+        let people = crate::people_models::table();
+        for (source, n) in &dolls {
+            assert!(!people.is_person(&n.graphics), "{source}: the doll {} is drawn as a person", n.graphics);
+            if let Some(row) = people.row(&n.graphics).filter(|r| r.kind == crate::people_models::Kind::Pokemon) {
+                let s = crate::people_models::doll_scale(row.foot, 0.);
+                let [half, behind, ahead] = row.foot.expect("a Pokemon's footprint");
+                assert!(s < 1. && ((2. * half).max(behind + ahead) * s - crate::people_models::DOLL_SIZE).abs() < 1e-4, "{}: drawn {s}", n.graphics);
+            }
+        }
+        let m = w.maps.iter().find(|m| m.source == "FourIsland_LoreleisHouse").expect("LORELEI's house");
+        assert!(built(m), "LORELEI's house is a built room");
+        assert!(rooms().rooms.iter().any(|r| r.map == m.source && r.status.is_empty()), "rooms.json gives it no status");
+        let p = plan(m);
+        assert!(p.complete(), "missing {:?}, unclear {:?}", p.missing, p.unclear);
+        let mut on: Vec<(String, String, Cell)> = dolls
+            .iter()
+            .filter(|(s, _)| *s == m.source)
+            .filter_map(|(_, n)| doll_rest(&p, n.at).map(|(q, c)| (n.graphics.trim_start_matches("OBJ_EVENT_GFX_").to_string(), q.kind.clone(), c)))
+            .collect();
+        on.sort_by(|x, y| x.0.cmp(&y.0));
+        let want: Vec<(String, String, Cell)> = [
+            ("CHANSEY", "table", Cell(10, 4)),
+            ("FEAROW", "bookshelf", Cell(10, 1)),
+            ("MEOWTH", "table", Cell(9, 4)),
+            ("PIDGEOT", "bookshelf", Cell(9, 1)),
+            ("PIKACHU", "table", Cell(9, 3)),
+            ("PSYDUCK", "table", Cell(6, 4)),
+            ("SEEL", "table", Cell(10, 3)),
+        ]
+        .into_iter()
+        .map(|(g, k, c)| (g.to_string(), k.to_string(), c))
+        .collect();
+        assert_eq!(on, want);
     }
 
     /// `look-cinnabar-gym-black-gap-under-left-l`: a wall one cell thick with floor on both sides is drawn as ONE partition across the middle of its

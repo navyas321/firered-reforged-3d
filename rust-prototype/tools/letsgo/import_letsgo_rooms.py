@@ -2913,6 +2913,24 @@ def counter_bars(name, laid, entry, bare_kinds, dest, released):
                     raise SystemExit(f"rooms: {name}: the counter round a corner has no straight bar (room_cover.straight_run cut none from {os.path.basename(src)}): its corner would stay open")
 
 
+def search_places(room, own_folder, folders, kit, models_of):
+    """RC-3's places for a piece of a room, in the order they are searched: [(place, model keys)].
+    - own room: the room's own model;
+    - field kit: the kit's own piece of the kind (a Strength boulder), before any other building's;
+    - same kind of building: every model of the other folders of the room's kind of building (building_of);
+    - anywhere: every model of the other folders;
+    - own building (RC-3b, BUG-cf3f1557, BUG-66a5e4aa): the other models of the room's own Let's Go folder (the other floors of Silph Co.).
+      The places before it leave the room's whole folder out, so those floors were searched nowhere: Silph Co.'s floors left their
+      telephone out while 9F's phone on its table fits their cells, and the Rocket Warehouse (dressed by Silph Co. 1F) had no shutter while
+      the other floors' fit its one cell. make_rooms searches this place only where the room would draw no piece of the kind (none found,
+      or a piece RC-19 leaves out), and takes only one that fits there: nothing the rules draw today changes."""
+    return [("own room", [room["letsgo"]]),
+            ("field kit", list(kit)),
+            ("same kind of building", [k for f in folders if building_of(f) == room["building"] and f != own_folder for k in models_of(f)]),
+            ("anywhere", [k for f in folders if building_of(f) != room["building"] and f != own_folder for k in models_of(f)]),
+            ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
+
+
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
@@ -3182,11 +3200,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                     scaled.append((name, kind, round(sqh[0], 2), round(sqh[1], 2)))  # named by hand: counted like any other
                 found = (mdl, bone, e, under, None, sc, "by hand: " + hand[0]["why"])
             else:
-                # RC-3: the room's own model, the same kind of building, then every room.
-                places = [[room["letsgo"]],
-                          list(table["kinds"][kind].get("kit", [])),   # the field kit's own piece of this kind (a Strength boulder), before any other building's
-                          [k for f in folders if building_of(f) == room["building"] and f != own.folder for k in models_of(f)],
-                          [k for f in folders if building_of(f) != room["building"] and f != own.folder for k in models_of(f)]]
+                # RC-3: the room's own model, the same kind of building, then every room; RC-3b: then the room's own building.
+                named_places = search_places(room, own.folder, folders, table["kinds"][kind].get("kit", []), models_of)
+                places = [keys for _, keys in named_places]
                 # RC-11c: in that order, the first place with a candidate that fits its cells within a quarter wins
                 # (the nearest in size there); RC-11i: when none fits anywhere, RC-3's order decides again (the first
                 # place with any candidate, the nearest in size there), scaled down as far as it must be and counted.
@@ -3251,8 +3267,17 @@ def make_rooms(run, rooms, log=print, announce=None):
                         if found:
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
-                for place, keys in zip(("own room", "field kit", "same kind of building", "anywhere"), places):
+
+                def left_out_next():
+                    """RC-3b: whether the room would draw no piece of this kind now: no place has one at all (a wall piece too: the Rocket
+                    Warehouse's one-cell shutter, which every other building's shutter is too wide for, RC-11b), or, for a piece, none fits
+                    and RC-19 would leave the nearest out (scaled below the bound). Never a way up, nor a hand row's piece."""
+                    return (not stairs and fallback is None
+                            and (nearest is None or (info["class"] == "piece" and nearest[0][6] < LEFT_OUT_BELOW)))
+                for place, keys in named_places:
                     if found:
+                        break
+                    if place == "own building" and not left_out_next():
                         break
                     best = None
                     for key in keys:
@@ -3346,7 +3371,8 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # RC-19: the nearest in size of the first place with a candidate; in a room that takes the rule (DRAWN_FIRST or DRAWN_FIRST_SHIPPED), a piece
                             # the room draws (`draws`: not left out by the fallback below, and a way up where the kind is one) before one it leaves out. Every other room keeps the plain nearest as shipped.
                             drawn = is_drawn_first(name, way_ok, draws(item))
-                            if nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn)):
+                            # (RC-3b: the own building's rooms are a place for a piece that fits only, never the nearest one left out)
+                            if place != "own building" and (nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn))):
                                 nearest, nearest_drawn = (item, place), drawn
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
