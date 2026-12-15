@@ -67,6 +67,67 @@ def test_a_neighbour_not_made_before_gives_nothing():
     assert f.neighbour_ground_squares(fm, maps, {}) == []
 
 
+def test_a_neighbour_made_after_gives_every_cell_it_draws_without_its_file():
+    """BUG-7fe14cbb: b comes after a in the table (`later`): it has no height file when a is made, but it draws ground on every cell of its
+    own that is not water (its model's or the game's), so a's ground is cut at a's edge over each such cell, as b's is cut at b's edge."""
+    fm, maps, _ = pair()
+    assert f.neighbour_ground_squares(fm, maps, {}, later={'b'}) == [(0.5, 3.5, 1.5, 3.5)]
+    tri = [(1.0, 1.0), (3.0, 1.0), (2.0, 3.0)]       # a's piece runs 1.5 past a's edge z = 1.5, over b
+    got, changed = pieces(tri, f.neighbour_ground_squares(fm, maps, {}, later={'b'}))
+    assert changed and max(z for poly in got for _, z in poly) == Fraction(3, 2)
+
+
+def test_a_later_neighbours_water_cell_gives_no_square():
+    fm, maps, _ = pair()
+    maps['b']['tiles'][0][1] = 'W'                    # b's cell (1, 0), at a's (2, 2): water, whose ground b may not lay
+    sq = f.neighbour_ground_squares(fm, maps, {}, later={'b'})
+    assert all(not (s[0] <= 2.0 <= s[1] and s[2] <= 2.0 <= s[3]) for s in sq)
+    assert sorted(sq) == [(0.5, 1.5, 1.5, 2.5), (0.5, 3.5, 2.5, 3.5), (2.5, 3.5, 1.5, 2.5)]
+
+
+def test_a_later_neighbours_file_is_never_read():
+    """R1: a later map's height file on disk (a stale one of an earlier run) changes nothing: a lone run equals the whole run."""
+    fm, maps, made = pair(['000000'] * 4)            # every sample its own model's: as a made-before neighbour, it would give nothing
+    assert f.neighbour_ground_squares(fm, maps, made) == []
+    assert f.neighbour_ground_squares(fm, maps, made, later={'b'}) == f.neighbour_ground_squares(fm, maps, {}, later={'b'}) == [(0.5, 3.5, 1.5, 3.5)]
+
+
+def test_the_named_seams_are_cut_on_the_earlier_maps_side():
+    """The three seams of the record, on the real world: each earlier map's edge is cut over its later neighbour's dry cells."""
+    from test_field_cascade import real_world_or_skip
+    real_world_or_skip()
+    maps = f.world()
+    for a, b in (('lavender', 'route12'), ('cerulean', 'route24'), ('route7', 'saffron_connection')):
+        later = f.later_in_table(a)
+        assert b in later, (a, b)
+        before = f.neighbour_ground_squares(maps[a], maps, {})
+        assert before == [], (a, before)               # the rule this replaces: no square without the neighbour's file
+        c = next(c for c in maps[a]['connections'] if c['map'] == b)
+        tiles = maps[b]['tiles']
+        wa, ha, wb, hb, o = len(maps[a]['tiles'][0]), len(maps[a]['tiles']), len(tiles[0]), len(tiles), c['offset']
+        at = {'down': lambda x, z: (x + o, ha + z), 'up': lambda x, z: (x + o, z - hb), 'left': lambda x, z: (x - wb, z + o),
+              'right': lambda x, z: (wa + x, z + o)}[c['direction']]
+        sq = f.neighbour_ground_squares(maps[a], maps, {}, later=later)
+        inside = lambda x, z: any(s[0] < x < s[1] and s[2] < z < s[3] for s in sq)
+        for zb in range(hb):
+            for xb in range(wb):
+                assert inside(*at(xb, zb)) == (tiles[zb][xb] != 'W'), (a, b, xb, zb, tiles[zb][xb])
+
+
+def test_a_dry_sample_nothing_of_the_map_draws_is_the_games_ground():
+    """BUG-7fe14cbb: the cut above rests on the later map drawing every dry cell of its own. A sample the map's files draw nothing over (no
+    land, water or standing piece) that is no hole was drawn by no one (or by a neighbour's piece running on over it): it becomes a hole, the
+    game's ground. A water cell is left to the water rules; a sample with something drawn, or already a hole, is not listed."""
+    fm = {'tiles': [['.', '.'], ['W', 'X']]}
+    res = 2
+    holes = [[False] * 4 for _ in range(4)]
+    holes[3][3] = True                                         # cell (1, 1), last sample: already the game's
+    layers = {(0, 0): [(0.0, 'land', 'grass_a')], (0, 1): [(0.0, 'water', 'sea_com')], (1, 0): [(0.5, 'standing', 'tree_a')],
+              (2, 2): [(0.0, 'land', 'cliff_a')]}
+    got = f.bare_samples(fm, layers, holes, res)
+    assert got == [(0, 2), (0, 3), (1, 1), (1, 2), (1, 3), (2, 3), (3, 2)]       # cell (0, 1) is water: none of its samples
+
+
 def test_the_cut_covers_each_side_with_its_own_offset_and_joins_touching_cells():
     fm = {'tiles': tiles(4, 3), 'connections': [{'map': 'r', 'direction': 'right', 'offset': 1}, {'map': 'u', 'direction': 'up', 'offset': 0}]}
     maps = {'r': {'tiles': tiles(2, 2)}, 'u': {'tiles': tiles(4, 1)}}
