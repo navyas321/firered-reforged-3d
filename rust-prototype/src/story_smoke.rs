@@ -834,6 +834,20 @@ fn talk_spots(m: &firered_native_prototype::Map, person: Cell, only_face: Option
         .collect()
 }
 
+/// The cell of a sign named `script` that an Act::Read reads (`Who::Sign`). A sign of several cells, such as one of Silph Co.'s CARD KEY doors
+/// (four bg_events, read from either side), is read at the cell beside the kept spot (`kept`); else at the cell whose spot the walk reaches in
+/// the fewest steps (`steps`); else at the first listed. K14.6 on 29c507e698 (12-15): 11F's Door lists (5, 16) first, read only from inside
+/// the boardroom at (5, 15), and the walk stood on the west strip for the rest of the leg; from there it is (5, 17), read from (5, 18).
+fn read_at<'m>(m: &'m firered_native_prototype::Map, script: &str, kept: Option<(Cell, Cell)>, steps: impl Fn(Cell) -> Option<usize>) -> Option<&'m firered_native_prototype::Sign> {
+    let signs = || m.signs.iter().filter(move |g| g.script.ends_with(script));
+    let spots = |g: &firered_native_prototype::Sign| talk_spots(m, g.at, g.facing.as_deref().and_then(side)).into_iter().map(|(spot, _)| spot).collect::<Vec<_>>();
+    if let Some(g) = kept.and_then(|(at, face)| signs().find(|g| at.offset(face) == g.at)) {
+        return Some(g);
+    }
+    let reached = first_reached(signs().map(|g| g.at), |c| signs().find(|g| g.at == c).map_or_else(Vec::new, spots), steps);
+    reached.and_then(|c| signs().find(|g| g.at == c)).or_else(|| signs().next())
+}
+
 /// Of several people (`people`), the one a walk-up goes to (`Who::Reachable`): the one with a talk spot (`spots`) the walk reaches in the
 /// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
 fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
@@ -940,7 +954,7 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
                 .map(|c| (c, None))
         }
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
-        Who::Sign(l) => m.signs.iter().find(|g| g.script.ends_with(l)).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+        Who::Sign(l) => read_at(m, l, sm.talk_spot, |c| route(&s.world, at, map, Some(c)).map(|w| w.len())).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
     };
     let Some((person, only_face)) = found else {
@@ -3317,6 +3331,25 @@ mod tests {
         let lift_side = At { map: "silph_co_11f".into(), cell: Cell(13, 4), elevation: w.map("silph_co_11f").elevation(Cell(13, 4)) };
         assert!(route(&w, &strip, "silph_co_11f", Some(Cell(5, 18))).is_some(), "the strip reaches the door's south side");
         assert!(route(&w, &lift_side, "silph_co_11f", Some(Cell(5, 18))).is_none(), "the lift's side does not (3F's doors shut: no pad way round)");
+    }
+
+    /// K14.6 on 29c507e698: 11F's CARD KEY door is four signs, (5, 16) listed first. Shut, it is read from the west strip at (5, 17) (from
+    /// (5, 18)) and from inside the boardroom at (5, 16); a spot kept keeps its own cell.
+    #[test]
+    fn a_door_of_several_signs_is_read_at_the_cell_the_walk_reaches() {
+        use firered_native_prototype::{World, game_data};
+        let mut w = World::load(&game_data("world.json")).unwrap();
+        let f11 = w.maps.iter_mut().find(|m| m.id == "silph_co_11f").unwrap();
+        for (x, y) in [(5, 16), (6, 16), (5, 17), (6, 17)] {
+            f11.set_metatile(Cell(x, y), 0x2ce, true);
+        }
+        let m = w.map("silph_co_11f");
+        let from = |c: Cell| At { map: "silph_co_11f".into(), cell: c, elevation: m.elevation(c) };
+        let read = |c: Cell, kept: Option<(Cell, Cell)>| read_at(m, "Door", kept, |spot| route(&w, &from(c), "silph_co_11f", Some(spot)).map(|way| way.len())).map(|g| g.at);
+        assert_eq!(m.signs.iter().find(|g| g.script.ends_with("Door")).map(|g| g.at), Some(Cell(5, 16)), "FireRed lists (5, 16) first");
+        assert_eq!(read(Cell(2, 6), None), Some(Cell(5, 17)), "from the west strip");
+        assert_eq!(read(Cell(5, 14), None), Some(Cell(5, 16)), "from the boardroom");
+        assert_eq!(read(Cell(2, 6), Some((Cell(6, 18), firered_native_prototype::NORTH))), Some(Cell(6, 17)), "the kept spot's own cell");
     }
 
     /// BUG-7395570d (K11.2): a run resumed past a beat's Heal acts knows the Center a run from the chain's start would hold, so a weak
