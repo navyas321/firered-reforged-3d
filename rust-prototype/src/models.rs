@@ -695,6 +695,9 @@ pub(super) struct Scenery {
     /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
     /// kit draws no door of its own there.
     pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// BL-3283: the entries each map's import found no Let's Go building for (`fit.no_building`, the entry's middle): the kit draws FireRed's
+    /// building behind their doors, on a map drawn from Let's Go scenery too (world_fill::doorless_rows).
+    pub no_building: HashMap<String, Vec<[f32; 2]>>,
     /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
     /// stands its signpost on every other signpost.
     pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
@@ -2293,6 +2296,12 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .collect();
         if !doors.is_empty() {
             out.doors.insert(map.clone(), doors);
+        }
+        let doorless: Vec<[f32; 2]> = entry["fit"]["no_building"].as_array().into_iter().flatten()
+            .filter_map(|e| Some([e[0].as_f64()? as f32, e[1].as_f64()? as f32]))
+            .collect();
+        if !doorless.is_empty() {
+            out.no_building.insert(map.clone(), doorless);
         }
         let signs = entry["fit"]["signs"].as_array().into_iter().flatten()
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))

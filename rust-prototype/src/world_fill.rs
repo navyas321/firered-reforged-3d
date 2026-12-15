@@ -623,6 +623,48 @@ pub fn drawn_doors(m: &Map, indoor: &dyn Fn(&str) -> bool, drawn: &[Cell]) -> Ve
     doors
 }
 
+/// BL-3283 on a map drawn from Let's Go scenery: the rows of the kit's door table for the entries its import found no Let's Go building for
+/// (`fit.no_building`, each entry's middle): each row holding a warp into a building within a tile of an entry (door_rule.kit_body_cells'
+/// own choice). The import leaves its fills off those doorways' bodies and draws nothing there; the kit draws the door and the building
+/// behind it, as on a map it dresses (Route 16's lower gate's east door (27, 13), the Safari Zone's way out (26, 30), the Celadon Mansion's
+/// back door (30, 4): bare ground before).
+pub fn doorless_rows(m: &Map, indoor: &dyn Fn(&str) -> bool, entries: &[[f32; 2]]) -> Vec<KitDoor> {
+    let near = |c: &Cell| entries.iter().any(|e| (c.0 as f32 - e[0]).abs() <= 1.01 && (c.1 as f32 - e[1]).abs() <= 1.01);
+    let mine: Vec<Cell> = m.warps.iter().filter(|w| indoor(&w.map) && near(&w.at)).map(|w| w.at).collect();
+    kit_doors(m, indoor).into_iter().filter(|d| d.members.iter().any(|c| mine.contains(c))).collect()
+}
+
+/// D-1128: the frame the kit draws round each door of `rows` on a map drawn from Let's Go scenery, BL-3283's body cut down: the cells of the
+/// body (`building_body`, and the doorway's own blocked cells) beside the doorway in its own row, each way until the first cell that is not
+/// the body's or that a Let's Go building's drawn box (x0, x1, z0, z1) stands over, and the row of those cells straight behind the doorway and
+/// them. The rest of the body is left to the fillers, as before (kit stone over the whole body was a bigger change of look than the bare
+/// doorway: the Safari Zone's 80 cells).
+pub fn door_frame(m: &Map, rows: &[KitDoor], boxes: &[[f32; 4]]) -> Vec<Cell> {
+    let under = |c: Cell| boxes.iter().any(|b| b[0] <= c.0 as f32 && c.0 as f32 <= b[1] && b[2] <= c.1 as f32 && c.1 as f32 <= b[3]);
+    let mut out: Vec<Cell> = Vec::new();
+    for d in rows {
+        let body = building_body(m, d);
+        // The doorway's own blocked cells (warps one only arrives on: the Celadon Mansion's (29, 5) and (31, 5)) are the frame's too.
+        let framed = |c: Cell| (body.contains(&c) || (d.members.contains(&c) && m.in_bounds(c) && tile(m, c.0, c.1) == b'X')) && !under(c);
+        let side = Cell(d.into.1.abs(), d.into.0.abs());
+        let along = |c: &Cell| c.0 * side.0 + c.1 * side.1;
+        let (Some(&lo), Some(&hi)) = (d.span.iter().min_by_key(|c| along(c)), d.span.iter().max_by_key(|c| along(c))) else { continue };
+        let mut front: Vec<Cell> = d.span.clone();
+        for (from, step) in [(lo, Cell(-side.0, -side.1)), (hi, side)] {
+            let mut c = from.offset(step);
+            while framed(c) {
+                front.push(c);
+                out.push(c);
+                c = c.offset(step);
+            }
+        }
+        out.extend(front.iter().map(|c| c.offset(d.into)).filter(|&c| framed(c)));
+    }
+    let mut seen: Vec<Cell> = Vec::new();
+    out.retain(|c| if seen.contains(c) { false } else { seen.push(*c); true });
+    out
+}
+
 /// BL-3283: the building behind a door the kit draws: the blocked cells of FireRed's building, from the cells behind the
 /// face and beside it in the face's row, over blocked cells that are no tree, fence, sign or signpost, no further than `BODY_REACH`
 /// along the face past the doorway's ends and `BODY_DEEP` behind it. Every door has one: what the door is in.
@@ -1321,6 +1363,48 @@ mod tests {
         assert!(mouth_cells(route16).contains(&Cell(21, 6)), "the gatehouse's way out");
         let gate = [19.68, 25.2, 3.0, 8.99];
         assert_eq!(filler_boxes(route16, &[gate]), vec![gate]);
+    }
+
+    /// BL-3283 on a map drawn from Let's Go scenery (BUG-4a8817d1, BUG-cc951acb, BUG-1c56079a): 0.20.5's import found no Let's Go building
+    /// for Route 16's lower gate's east door (27, 13), the Safari Zone's way out (26, 30) and the Celadon Mansion's back door (30, 4)
+    /// (`fit.no_building`) and left its fills off the building behind each, for the kit to draw; the kit drew its doors only on the maps it
+    /// dresses, and the three were bare ground. Each entry has its row of the kit's door table and, D-1128, a frame of its body: the cells
+    /// beside the doorway in its row and the row straight behind, off the Let's Go buildings' boxes. No filler stands in the door or its frame.
+    #[test]
+    fn a_doorless_entry_of_a_lets_go_map_gets_the_kits_door_in_a_frame() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let indoor = |id: &str| world.maps.iter().find(|m| m.id == id).is_some_and(|m| m.indoor);
+        let cells = |v: &[(i32, i32)]| v.iter().map(|&(x, z)| Cell(x, z)).collect::<Vec<_>>();
+        // (map, the import's entry, the row's tile, the Let's Go boxes there (0.20.5's <map>_height.json), the frame)
+        let cases: [(&str, [f32; 2], Cell, Vec<[f32; 4]>, Vec<Cell>); 3] = [
+            // The doorway (27, 11) to (27, 14), walked into westward: the column behind it.
+            ("route16", [27., 13.], Cell(27, 13), vec![[19.681, 25.199, 3.005, 8.995], [19.947, 23.672, 11.5, 14.5]],
+             cells(&[(26, 11), (26, 12), (26, 13), (26, 14)])),
+            // The doorway (24, 30) to (27, 30), walked into southward: the row's blocked cells either side, five each, and the row behind.
+            ("safari_zone_center", [26., 30.], Cell(25, 30), vec![],
+             (19..=23).chain(28..=32).map(|x| Cell(x, 30)).chain((19..=32).map(|x| Cell(x, 31))).collect()),
+            // The doorway (29, 4) to (31, 4), walked into southward: two blocked cells either side, and the row behind with the doorway's own
+            // blocked warps (29, 5) and (31, 5); Let's Go's mansion begins at 8.95.
+            ("celadon", [30., 4.], Cell(30, 4), vec![[26.818, 33.183, 8.954, 11.804], [33.5, 41.45, 8.064, 11.064]],
+             cells(&[(27, 4), (28, 4), (32, 4), (33, 4), (27, 5), (28, 5), (29, 5), (30, 5), (31, 5), (32, 5), (33, 5)])),
+        ];
+        for (id, entry, tile, boxes, want) in cases {
+            let m = world.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id}"));
+            let rows = doorless_rows(m, &indoor, &[entry]);
+            assert_eq!(rows.iter().map(|d| d.cell).collect::<Vec<_>>(), vec![tile], "{id}: one row of the kit's door table");
+            let frame = door_frame(m, &rows, &boxes);
+            let (mut got, mut want) = (frame.clone(), want);
+            got.sort_by_key(|c| (c.0, c.1));
+            want.sort_by_key(|c| (c.0, c.1));
+            assert_eq!(got, want, "{id}: the frame of {:?}", rows[0]);
+            assert!(frame.len() < building_body(m, &rows[0]).len(), "{id}: the rest of the body is left to the fillers");
+            // The fillers, the frame covering its cells (spawn_fillers' `bodies`), the area's model nothing: none in the door or the frame.
+            let filled = fillers(m, &|x, z| if frame.contains(&Cell(x, z)) { 1. } else { 0. }, false, &[], false, 3);
+            let door: Vec<Cell> = rows[0].span.iter().chain(rows[0].members.iter()).copied().collect();
+            assert!(!filled.iter().any(|f| frame.contains(&f.0) || door.contains(&f.0)), "{id}: a filler in the door or its frame");
+            // An entry with its Let's Go building (none listed): no kit door.
+            assert!(doorless_rows(m, &indoor, &[]).is_empty());
+        }
     }
 
     /// BUG-17b513b8: since #1156 the rock beside a cave's exit is undergrowth at full size, kept clear of the opening, and its crown reached
