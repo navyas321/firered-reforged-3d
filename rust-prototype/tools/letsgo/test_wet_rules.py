@@ -112,6 +112,19 @@ class Wet(unittest.TestCase):
         self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(files[0], 'rb').read()).hexdigest(), "the cut file's hash is set")
         self.assertFalse(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None), "the step ran: the entries name the files")
 
+    def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
+        # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on
+        # the ground and is not it (scenery_kinds.standing_piece). 0.20.5's shore boulders lost the faces over the water and stood off the grid.
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7]
+        ground = os.path.join(folder, 'ground.glb')
+        boulder = os.path.join(folder, 'boulder.glb')
+        hr.write_walk(ground, [((2, 0), 'grass01_com')], {}, [], grid, 1)
+        hr.write_walk(boulder, [((2, 0), 'rock01_com_grass01_com')], {}, [], grid, 1)
+        self.assertEqual(wet_rules.cut_ground(ground, {(2, 0): -0.5}), 2, "the ground's two triangles above the water's level are cut")
+        self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
+        self.assertEqual(len(hr.triangles_uv(boulder)), 2)
+
     def test_the_raised_cells_ground_is_written_as_a_file_of_its_own_and_the_samples_are_set(self):
         tiles = ['.....']
         folder, files, grid = self.made(range(5), [2], tiles)

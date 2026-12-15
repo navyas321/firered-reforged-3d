@@ -185,7 +185,9 @@ def _copy_material(out, j, b, i):
 def cut_ground(path, level_of):
     """The triangles of the file's ground (the materials `scenery_kinds.is_ground` says) whose middle lies on a cell of `level_of` ({(x, z): water
     level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made shorter in place, nothing else of the file
-    moves). Returns the number of triangles dropped."""
+    moves). Returns the number of triangles dropped. A tree, hedge or boulder is not ground, whatever its material's kind (C39, BUG-85342e11: a
+    boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills' boulders at the shore, 231 of them left
+    standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their foot cut away)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -199,7 +201,8 @@ def cut_ground(path, level_of):
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                if not scenery_kinds.is_ground(name.split('|')[0]) or 'indices' not in p:
+                own = name.split('|')[0]
+                if not scenery_kinds.is_ground(own) or scenery_kinds.standing_piece(own) is not None or 'indices' not in p:
                     continue
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
