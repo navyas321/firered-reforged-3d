@@ -33,7 +33,16 @@ fn owns(w: &Seen, kind: &str) -> bool {
 
 /// The room the player stands in still has a boulder to push (one not yet through a hole).
 fn boulders_left(w: &Seen, map: &str) -> bool {
-    w.s.game.map == map && w.s.world.map(map).npcs.iter().any(|n| n.pushable() && !n.invisible)
+    w.s.game.map == map && boulders_in(&w.field.actors, map)
+}
+
+/// A boulder of `map` is still in the room: one of the field's own people, there (`present`), with the boulder's script. The field's
+/// people are read, not the world's copy of the room: that copy is made again from them only while a script runs (field_screen.rs
+/// `update`: with none running only the people's cells are synced, Actors::sync_fixture), so a boulder that fell through stays in it,
+/// on its hole, until then (K16.3, BUG-08d25b3b: both of the 1F's boulders were down and the beat still saw them). Before the room's
+/// people are made (`map` not yet theirs) none is known to be gone.
+fn boulders_in(actors: &firered_native_prototype::actors::Actors, map: &str) -> bool {
+    actors.map != map || actors.actors.iter().any(|a| a.present && a.object.script == "EventScript_StrengthBoulder")
 }
 
 /// A line the game (or a battle) said, lower case, a line break a space.
@@ -122,3 +131,34 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Answer(false), Act::Go("cinnabar_island", None)],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firered_native_prototype::actors::{Actors, Data as ActorData};
+
+    /// K16.3 (BUG-08d25b3b, on 8d80bf6 with #1160): both of the Seafoam Islands 1F's boulders went down their holes, and the beat "The 1F's
+    /// boulders pushed into its holes" stood, because it read the world's copy of the room, which keeps a boulder that fell (only the
+    /// people's cells are synced while no script runs). The field's own people say the boulders are gone.
+    #[test]
+    fn a_boulder_down_its_hole_is_gone_from_the_field_while_the_world_s_copy_keeps_it() {
+        let core = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+        // The imported world as it is, with every boulder (story_smoke_boulders.rs's test reads it so).
+        let mut world: firered_native_prototype::World =
+            serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let mut actors = Actors::default();
+        assert!(boulders_in(&actors, "seafoam_islands_1f"), "before the room's people are made none is known gone");
+        actors.load(&ActorData::source(), "seafoam_islands_1f", &state, &[]).unwrap();
+        let ids: Vec<u16> = actors.actors.iter().filter(|a| a.present && a.object.script == "EventScript_StrengthBoulder").map(|a| a.object.local_id).collect();
+        assert_eq!(ids.len(), 2, "the 1F has two boulders");
+        assert!(boulders_in(&actors, "seafoam_islands_1f"));
+        for id in &ids {
+            actors.remove(*id, &mut state);
+        }
+        assert!(!boulders_in(&actors, "seafoam_islands_1f"), "both are down: none is left in the room");
+        actors.sync_fixture(&mut world);
+        let kept = world.map("seafoam_islands_1f").npcs.iter().filter(|n| n.pushable() && !n.invisible).count();
+        assert_eq!(kept, 2, "the world's copy keeps them while no script runs, so the beat does not read it");
+    }
+}
