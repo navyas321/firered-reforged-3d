@@ -636,21 +636,32 @@ mod tests {
         assert!(far < 36., "{far}");
     }
 
-    /// 0.18.0, "Battles in the world": a ledge (a step of a metre) in the camera's lower corner is no place for the row's camera. With the ledge
-    /// along the whole east side of the way RED faces, the row turns (never moves RED) to the way that leaves the foreground clear.
+    /// A ledge step (a metre) on the cells round the far lower corner of the straight row's camera foreground (`foreground_clear`'s corner
+    /// sample), and nowhere else: the row's own ground is open and level whichever way it turns.
+    fn corner_ledge(red: Vec3, local: Vec3, way: Vec2) -> (Frame, Vec2) {
+        let straight = Frame::at_red(red, local, Frame::yaw_towards(way));
+        let p = straight.world(Vec3::new(-4., 0., 7.5));
+        (straight, Vec2::new(p.x, p.z))
+    }
+
+    /// 0.18.0, "Battles in the world" (BUG-96f02404): a ledge (a step of a metre) in the camera's lower corner is no place for the row's camera.
+    /// With a ledge in the straight row's foreground, the row turns (never moves RED) to a way that leaves the foreground clear.
     #[test]
     fn the_row_is_laid_where_the_cameras_foreground_has_no_ledge() {
         let red = Vec3::new(16., 0., 9.);
         let local = Vec3::new(-0.3, 0., 3.9);
-        let ledge = |_x: f32, z: f32| if z > 11. { 1.0 } else { 0. };
+        let way = Vec2::new(1., 0.);
+        let (straight, corner) = corner_ledge(red, local, way);
+        let ledge = move |x: f32, z: f32| if (Vec2::new(x, z) - corner).length() < 0.7 { 1.0 } else { 0. };
         let ground = open(&|_, _| true, &|_, _| false, &ledge);
-        let f = find(red, local, Vec2::new(1., 0.), false, &ground, &|_| true).expect("a row stands");
+        assert!(fits_pass(straight, false, &ground, &PASSES[0]) && !foreground_clear(straight, &ground), "the straight row fits, the ledge in its foreground");
+        let f = find(red, local, way, false, &ground, &|_| true).expect("a row stands");
         assert!(foreground_clear(f, &ground), "the camera's foreground is clear of the ledge: {f:?}");
         assert!((f.world(local) - red).length() < 1e-4, "RED stays where he stands");
-        // The same ledge is no hindrance when it is far from the camera (the row's own turn is unchanged on open ground).
+        // On open ground the row's own turn is unchanged: the straight one.
         let flat = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
-        let g = find(red, local, Vec2::new(1., 0.), false, &flat, &|_| true).unwrap();
-        assert!(foreground_clear(g, &flat));
+        let g = find(red, local, way, false, &flat, &|_| true).unwrap();
+        assert!(foreground_clear(g, &flat) && (g.yaw - straight.yaw).abs() < 1e-5, "{g:?}");
     }
 
     /// BUG-96f02404: the finders that lay the row by its standing places alone (`find_standing`, and `find_squeezed` at each spacing) take a
@@ -659,11 +670,14 @@ mod tests {
     fn the_standing_finders_turn_the_row_away_from_a_ledge_in_the_foreground_too() {
         let red = Vec3::new(16., 0., 9.);
         let local = Vec3::new(-0.3, 0., 3.9);
-        let ledge = |_x: f32, z: f32| if z > 11. { 1.0 } else { 0. };
+        let way = Vec2::new(1., 0.);
+        let (straight, corner) = corner_ledge(red, local, way);
+        let ledge = move |x: f32, z: f32| if (Vec2::new(x, z) - corner).length() < 0.7 { 1.0 } else { 0. };
         let ground = open(&|_, _| true, &|_, _| false, &ledge);
+        assert!(!foreground_clear(straight, &ground));
         let points = [local, Vec3::new(0., 0., 2.2), Vec3::new(0., 0., -2.2)];
         let st = Standing { points: &points, free: &[], line_end: -2.2, trainer_at: None };
-        for (name, f) in [("find_standing", find_standing(red, local, Vec2::new(1., 0.), &ground, &st)), ("find_squeezed", find_squeezed(red, local, Vec2::new(1., 0.), &ground, &st))] {
+        for (name, f) in [("find_standing", find_standing(red, local, way, &ground, &st)), ("find_squeezed", find_squeezed(red, local, way, &ground, &st))] {
             let f = f.unwrap_or_else(|| panic!("{name}: a row stands"));
             assert!(foreground_clear(f, &ground), "{name}: the camera's foreground is clear of the ledge: {f:?}");
             assert!((f.world(local) - red).length() < 1e-4, "{name}: RED stays where he stands");
