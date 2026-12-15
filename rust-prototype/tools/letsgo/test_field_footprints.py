@@ -29,9 +29,11 @@ def free_cells(fm, maps):
 
 
 # D-617 (the owner: a missing building is worse than eaves over a path): a building at an entry that has a door keeps its best pinned fit
-# even where its walls still cover cells one walks on. Saffron's Gym is the one such building left; its two cells are the known leftover
-# (find saffron-gym-covers-two-walkable-cells), listed here so that any other cell under any building fails.
-KNOWN = {'saffron': [([46.0, 12.0], [(38, 12), (43, 12)])]}
+# even where its walls still cover cells one walks on. Since BUG-268a6413 Saffron's Gym is its own node (bldg_gym) and the Fighting Dojo
+# (bldg_kakutou) its own; the Dojo fits at its entry at no scale (its porch roof, 1.9 up, over (40, 13)), so by D-1125 it stays with the Gym,
+# as in 0.20.5, and the Gym's building covers (38, 12) under the Dojo's walls (0.20.5: (38, 12) and (43, 12)); BUG-268a6413 stays open for it.
+# Listed here so that any other cell under any building fails.
+KNOWN = {'saffron': [([46.0, 12.0], [(38, 12)])]}
 
 
 def under(fm, maps, rec):
@@ -60,36 +62,36 @@ def test_saffron_the_rows_cells_are_clear_and_each_building_is_its_own():
     rec = doc()['maps']['saffron']
     covered = {tuple(c) for b in rec['buildings'] + rec['clusters'] for c in b['cells']}
     by_entry = {tuple(b['entry']): b for b in rec['buildings']}
-    # #588's cells: (57, 27) in front of the Route 8 gate is clear; (38, 12) and (43, 12) beside the gym's porch are still under the Gym's walls
-    # (D-617, KNOWN above) and under no other building.
+    # #588's cells: (57, 27) in front of the Route 8 gate is clear; (43, 12) beside the gym's porch is clear since the Gym is the parts under its
+    # own node (BUG-268a6413); (38, 12) is under the Fighting Dojo's walls, which stay with the Gym's building (D-1125, KNOWN).
     assert area_rules.walkable(fm, 57, 27) and (57, 27) not in covered
-    for c in ((38, 12), (43, 12)):
-        assert area_rules.walkable(fm, *c) and [b['entry'] for b in rec['buildings'] + rec['clusters'] if list(c) in [list(x) for x in b['cells']]] == [[46.0, 12.0]], c
-    # The gym stands on its own door with its own building, the dojo's parts not in it (the model's nodes: bldg_gym, bldg_kakutou).
+    assert area_rules.walkable(fm, 43, 12) and (43, 12) not in covered
+    # The gym stands on its own door with its own building and the Dojo's (the model's nodes: bldg_gym, bldg_kakutou); the Dojo's entry has no
+    # building of its own in the record: the Gym's draws it.
     gym = by_entry[(46.0, 12.0)]
     assert (gym['model'], gym['door']) == ('town011_00', 'doorway_01_gym'), gym
+    assert (40.0, 12.0) not in by_entry, by_entry.get((40.0, 12.0))
     # The Route 8 gate's entry is an east arrow warp: its gate stands east of the warp cell, the cell one walks up by left open.
     gate = next(e for e in world_fit.entries(fm, maps) if e['map'] == 'route8_gate_west')
     assert gate['cells'] == [(58, 27)] and gate['arrow'] == 'right' and world_fit.entry_face(gate, 'left') == (58.5, 27)
     assert (58, 27) in by_entry and all(c[0] >= 58 for c in by_entry[(58.0, 27.0)]['cells']), by_entry.get((58, 27))
 
 
-def test_silph_co_is_left_out_and_stood_in_and_no_building_of_saffron_stands_on_a_cell_one_walks_on():
+def test_silph_co_is_its_own_building_and_no_building_of_saffron_stands_on_a_cell_one_walks_on():
     maps = register_areas.world()
     fm = maps['saffron']
     rec = doc()['maps']['saffron']
     silph = next(e for e in world_fit.entries(fm, maps) if e['map'] == 'silph_co_1f')
     assert silph['cells'] == [(33, 30)]
-    # D-894 (rule of D-614): Silph Co.'s own model has no door node and no fit within the bound clears the walkable cells under it, so it is hidden whole;
-    # the kit's stand-in building stands on its entry. Exactly one building is hidden on Saffron, and it is the one standing over Silph Co.'s entry.
-    assert len(rec['hidden']) == 1, rec['hidden']
-    # The hidden building is the model's own node of Silph Co. (the tree and the two shadows that touch it are parts of the same cluster and go with it).
-    assert 'town011_00_obj/yamabuki_buil' in rec['hidden'][0]['nodes'], rec['hidden'][0]['nodes']
-    assert any(area_rules.walkable(fm, *c) for c in rec['hidden'][0]['cells']), rec['hidden']
-    assert tuple(silph['at']) in {tuple(b['entry']) for b in rec['buildings']}, 'a stand-in stands on the Silph Co. entry'
+    # D-894 (rule of D-614) stood Silph Co. in: its own model has no door node. BUG-268a6413: its door is the one Let's Go sets with no doorway
+    # (town011_door02, instance_doors), so its own building (town011_00_obj/yamabuki_buil) stands at its entry by that door; no other piece
+    # of the record is Silph Co.'s and none is hidden.
+    by_entry = {tuple(b['entry']): b for b in rec['buildings']}
+    assert (by_entry[tuple(silph['at'])]['model'], by_entry[tuple(silph['at'])]['door']) == ('town011_00', 'town011_door02'), by_entry.get(tuple(silph['at']))
+    assert not rec['hidden'], rec['hidden']
+    assert not any('yamabuki' in n for b in rec['clusters'] for n in b['nodes']), rec['clusters']
     # 0 walkable cells under any building the importer leaves on Saffron (the door and warp cells a building's face stands on excepted)
     assert under(fm, maps, rec) == KNOWN['saffron']
-
 
 
 def test_check_footprints_passes_the_record_it_wrote_and_reports_by_name_a_different_hidden_building(tmp_path, monkeypatch):
@@ -100,7 +102,7 @@ def test_check_footprints_passes_the_record_it_wrote_and_reports_by_name_a_diffe
     monkeypatch.delenv('FR3D_WRITE_FIELD_FOOTPRINTS', raising=False)
     imp.check_footprints('saffron', rec, log=lambda *a: None, path=str(path))
     assert imp.check_footprints('saffron', rec, log=lambda *a: None, path=str(path)) is None
-    other = dict(rec, hidden=[])
+    other = dict(rec, hidden=[rec['clusters'][0]])
     lines = []
     differs = imp.check_footprints('saffron', other, log=lines.append, path=str(path))
     assert differs == ['hidden[0]'], differs
