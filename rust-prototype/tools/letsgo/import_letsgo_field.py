@@ -1049,14 +1049,76 @@ def water_cut(tx, tz, cells, extent):
     return cut
 
 
-def area_sea_lift(offset, laid=False):
+def area_sea_lift(offset, laid=False, seam=0.0):
     """SF-9e (BUG-588436be): how far (tiles) an area's water file (SF-9: `sea_*`, `river_*` of the model's area folder) moves with the model it
     is the water of, given how far the map moved that model's bridges (CE-3: the map's offset, S-1 / WR-7's level to its neighbours). The
     sea, a file of its own, stayed at Let's Go's level while its model went down: Route 13's road013_00 went down 2.15, and its sea lay 1.15
     over its shores and over its own bridge, the walkway one walks at the seam with Route 12 (RED seen through the water, his cap above it);
     Cinnabar's (2.69) and Route 20's (2.19) the same. Down, the sea goes down with it. Up, it stays where it was, under the model's ground
-    (raised with the model it would lie on the model's own water). A laid sea (SV-8: stand_in.SEAS, a Sevii stand-in's) keeps its own level."""
-    return 0.0 if laid else min(0.0, offset)
+    (raised with the model it would lie on the model's own water). A laid sea (SV-8: stand_in.SEAS, a Sevii stand-in's) keeps its own level.
+    SF-9f: `seam` (tiles), what the map's seams did to its ground at a point (`seam_fields`' low): the sea goes down with that too, by the same
+    rule, never up past its own level."""
+    return 0.0 if laid else min(0.0, offset + seam)
+
+
+def without_seams(fm, level, res):
+    """CE-3c, SF-9f (BUG-4952e9cf): the height map a model-ground map would have with no neighbour: its own ground at its level (`level`: S-1's
+    offset added) through the map's own steps after the levelling (S-31's easing, S-2's ledges, CE-4's stairs), but none of WR-7's blend and
+    border easing. The map's height map less this is what its seams did to its ground (`seam_fields`). `level` is not changed."""
+    quiet = lambda *_: None      # noqa: E731  (the map's own steps log once, for the height map the game draws)
+    still = [row[:] for row in level]
+    level_walkable(fm, still, res, log=quiet)
+    ledge_ground(fm, still, res, quiet)
+    level_walkable(fm, still, res, log=quiet)
+    stairs_slope(fm, still, res, quiet)
+    return still
+
+
+def seam_fields(fm, seam, res):
+    """CE-3c, SF-9f (BUG-4952e9cf): from `seam` (the height map's samples less `without_seams`': what WR-7's blend toward a neighbour and the
+    easing that follows it did to the ground), two functions of a point (x, z) in tiles, or (None, None) where the seams did nothing.
+
+    walk(x, z): the change of the walk at the point, read from the samples of the cells one walks on only: the bilinear blend of those of the
+    four samples round the point that lie on a walkable cell, else the nearest such sample within one cell, else the change at the point. A
+    bridge moves by it (`gf2glb.convert`'s bridge_band): its deck stays the walk one walks on, and its rails and posts move with the walk between
+    them, not with the water beside (Route 12's boardwalk stood at the map's level, 1.3 to 1.9 over the walk of its last rows, eased down 2.4 to
+    Route 13's walkway).
+    low(x, z): the least change within one cell of the point (every sample), so a sea that goes down by it (area_sea_lift) never stands over
+    the walk beside it; the caller takes the lesser of it and WR-7's blend at the point, which meets the neighbour's ground at the edge."""
+    if not any(abs(v) > 0.0005 for row in seam for v in row):
+        return None, None
+    H, W = len(seam), len(seam[0])
+    on = [[area_rules.walkable(fm, i // res, j // res) for i in range(W)] for j in range(H)]
+    # the least change within one cell (res samples) of each sample: by rows, then by columns
+    rows_min = [[min(row[max(0, i - res):i + res + 1]) for i in range(W)] for row in seam]
+    low_grid = [[min(rows_min[jj][i] for jj in range(max(0, j - res), min(H, j + res + 1))) for i in range(W)] for j in range(H)]
+
+    def walk(x, z):
+        gx = min(max((x + 0.5) * res - 0.5, 0.0), W - 1.0)
+        gz = min(max((z + 0.5) * res - 0.5, 0.0), H - 1.0)
+        i0, j0 = min(int(gx), W - 2) if W > 1 else 0, min(int(gz), H - 2) if H > 1 else 0
+        fx, fz = gx - i0, gz - j0
+        total = weight = 0.0
+        for dj, wz in ((0, 1.0 - fz), (1, fz)):
+            for di, wx in ((0, 1.0 - fx), (1, fx)):
+                j, i = min(j0 + dj, H - 1), min(i0 + di, W - 1)
+                if on[j][i] and wz * wx > 0.0:
+                    total += seam[j][i] * wz * wx
+                    weight += wz * wx
+        if weight > 1e-9:
+            return total / weight
+        best = None
+        for j in range(max(0, int(gz) - res), min(H, int(gz) + res + 2)):
+            for i in range(max(0, int(gx) - res), min(W, int(gx) + res + 2)):
+                if on[j][i]:
+                    d = (i - gx) ** 2 + (j - gz) ** 2
+                    if best is None or d < best[0]:
+                        best = (d, seam[j][i])
+        return best[1] if best is not None else terrain.sample(res, seam, x, z)
+
+    def low(x, z):
+        return terrain.sample(res, low_grid, x, z)
+    return walk, low
 
 
 def sea_cells(cells, model_wet, down):
@@ -2757,8 +2819,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     bent = False        # MC-10: a cave's floor levelled: its own triangles are bent to the new ground, never taken away
     reshaped = None     # the samples where the ground the game stands on differs from the model's own, bar one level
     band_residuals = None      # D-1016 (b): the blend of the model's own ground, which its ground pieces in the band take too
+    seam_walk = seam_low = None      # CE-3c, SF-9f: what the seams did to the walk and to the ground (seam_fields), a model-ground map's only
     map_offset = 0.0
-    bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset only, never the ground's per-sample change
+    bridge_o = 0.0      # CE-3: how far the bridge's geometry moves (tiles): the map's offset, never the ground's per-sample change (CE-3c: but what the seams did to the walk, on a model-ground map)
     if firered:
         res, new = terrain.firered_ground(fm['tiles'], 0.0, 8, south=({z for x, z, d in ledge_cells(fm) if d == (0, 1)} if north else None))  # 8 per tile: steep terrace faces
         dshift = 0.0
@@ -2813,6 +2876,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log_ledges(fm, before_ledges, ledge_drops(fm, res, grid), log)
         if not cave:
             stairs_slope(fm, grid, res, log)
+            # CE-3c, SF-9f (BUG-4952e9cf): what the seams did to the ground (WR-7's blend toward a lower or higher neighbour and the easing that
+            # follows it), for the bridges and the area's sea, which are drawn from the model and move with the map as a whole (CE-3, SF-9e)
+            still = without_seams(fm, level, res)
+            seam_walk, seam_low = seam_fields(fm, [[a - b for a, b in zip(ra, rb)] for ra, rb in zip(grid, still)], res)
         diff = [[abs(a - b) > 0.004 for a, b in zip(ra, rb)] for ra, rb in zip(grid, level)]
         if any(any(r) for r in diff) and cave and MAPS.get(mid, {}).get('terraced'):
             # MC-10: a cave's levelled floor is the model's own floor bent to it (convert's `bend`): its triangles and its walls' feet follow the
@@ -3372,7 +3439,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True
             return False
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        bridge_dy = (bridge_o if firered else md['offset'] + map_offset) / s     # CE-3: the bridge moves by the map's offset only
+        bridge_dy = (bridge_o if firered else md['offset'] + map_offset) / s     # CE-3: the bridge moves by the map's offset (CE-3c: and by the seams' change of the walk, bridge_band)
         # BL-3264: a sign moved onto FireRed's sign cell is set on the model's own ground there (apply_shift).
         seat = lambda x, z, old=old, mres=md['res'], tx=tx, tz=tz: terrain.sample(mres, old, x * s + tx, z * s + tz) / s
         seat_keys = {(p['group'], p['first']) for p in rec['wparts'] if world_fit.is_sign(p, md['cave'])}
@@ -3389,6 +3456,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
+                              bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
                               thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
@@ -3413,10 +3481,20 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     water_on(c, tx, tz, wet) or area_rules.cell_of(c[0] * SCALE + tx, c[1] * SCALE + tz) in under_bridge)
                 dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
                 # SF-9e (BUG-588436be): the sea goes down with its model, as the model's bridges do (CE-3); a laid sea keeps its own level (SV-8)
-                down = area_sea_lift(bridge_o if firered else md.get('offset', 0.0) + map_offset, laid=bool(stand) or 'sea_root' in md)
+                laid = bool(stand) or 'sea_root' in md
+                off = bridge_o if firered else md.get('offset', 0.0) + map_offset
+                down = area_sea_lift(off, laid=laid)
+                # SF-9f (BUG-4952e9cf): and by what the seams did to the ground under and beside it, at each of its corners (the lesser of WR-7's
+                # blend there and the least change within a cell): it meets the neighbour's sea at the edge and stands under the walk beside it
+                sea_band = None
+                if seam_low is not None and not laid:
+                    def sea_band(x, z, tx=tx, tz=tz, off=off, down=down):
+                        at_x, at_z = x * SCALE + tx, z * SCALE + tz
+                        return (area_sea_lift(off, seam=min(blend_at(fm, band_residuals or [], at_x, at_z), seam_low(at_x, at_z))) - down) / SCALE
                 # the sea kept by triangle lies only on FireRed's water cells (and under its bridges) inside the map, on every map
                 cut = water_cut(tx, tz, sea_cells(set(W_cells) | set(under_bridge) | wet_land_cells(fm), model_wet, down), (w, h))
-                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None)
+                info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root_, drop=drop, cut=cut, lift=(lambda x, z, d=down / SCALE: d) if down else None,
+                                     band=sea_band, band_ground=(lambda n: scenery_kinds.kind(n) == 'water') if sea_band else None)
                 if without_meshes(dst, info):
                     log(mid, 'water from', area_, name, 'no water cell of this map is in it: no scene listed', info)
                     continue
