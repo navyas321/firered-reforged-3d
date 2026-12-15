@@ -1939,8 +1939,9 @@ mod tests {
     /// map imported, changes it; `the_fixture_cells_not_built_are_each_built_by_a_rule_or_need_nothing` says what each of them is).
     /// 0.20.0 rooms-kanto-rest: the line's 7,586 less the fixture cells of the six rooms it builds (Power Plant 1,960, Saffron Gym 272, Fuchsia Gym 102,
     /// Celadon Restaurant 69, Route 5 and Route 6 gates 50 each: 2,503) = 5,083. Cinnabar's Gym stays here until rooms-cinnabar-gym-gate-rule.
-    const FIXTURE_CELLS_NOT_BUILT: usize = 2_997;
+    const FIXTURE_CELLS_NOT_BUILT: usize = 2_518;
     // + the nine Sevii harbours (rooms-sevii-harbours-rc): 1,773 fixture cells fewer: piece rule 18, structure 1,755 (the line's 5,083 less these = 3,310), less Cinnabar's Gym, now a room (rooms-cinnabar-gym-gate-rule): its 313 fixture cells (piece rule 36, structure 277) = 2,997.
+    // BUG-a75f8d23: less Five Island's Rocket Warehouse, now a room (its orange tables' front row is the table's, no railing): its 479 fixture cells (piece rule 131, structure 348) = 2,518.
 
     fn built_maps(w: &World) -> Vec<&Map> {
         w.maps.iter().filter(|m| built(m)).collect()
@@ -2042,6 +2043,7 @@ mod tests {
                 "FiveIsland_PokemonCenter_1F",
                 "FiveIsland_PokemonCenter_2F",
                 "FiveIsland_ResortGorgeous_House",
+                "FiveIsland_RocketWarehouse",
                 "FourIsland_Harbor",
                 "FourIsland_House1",
                 "FourIsland_House2",
@@ -2416,8 +2418,9 @@ mod tests {
         println!("census: by rule {rules:?}; no rule yet {no_rule:?}");
         assert_eq!(total, FIXTURE_CELLS_NOT_BUILT);
         let rules: Vec<(&str, usize)> = rules.into_iter().collect();
-        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755, less Cinnabar's Gym (rooms-cinnabar-gym-gate-rule): piece rule 36, structure 277 (211 -> 175, 3,095 -> 2,818).
-        assert_eq!(rules, [("no rule", 4), ("piece rule", 175), ("structure", 2_818)]);
+        // 0.20.0 rooms-kanto-rest (no rule 4, piece rule 229, structure 4,850) less the nine Sevii harbours (rooms-sevii-harbours-rc): piece rule 18, structure 1,755, less Cinnabar's Gym (rooms-cinnabar-gym-gate-rule): piece rule 36, structure 277 (211 -> 175, 3,095 -> 2,818),
+        // less the Rocket Warehouse (BUG-a75f8d23): piece rule 131, structure 348 (175 -> 44, 2,818 -> 2,470).
+        assert_eq!(rules, [("no rule", 4), ("piece rule", 44), ("structure", 2_470)]);
         let no_rule: Vec<(&str, usize)> = no_rule.iter().map(|(k, n)| (k.as_str(), *n)).collect();
         assert_eq!(
             no_rule,
@@ -3370,6 +3373,31 @@ mod tests {
         for m in released {
             assert_eq!(now["rooms"][m], shipped["rooms"][m]["plan"], "{m}: a new rule changed the plan of a released room");
         }
+    }
+
+    /// BUG-a75f8d23: Five Island's Rocket Warehouse is built. Its orange tables are two cells deep: the orange top (3f0 3f1, or 3f2 3f3 in the
+    /// wall row of the back wall's tables) over the front, its orange panel with slats (3f8 3f9, FireRed's map.bin). The kind table called the
+    /// front a railing, a structure no rule lays, so its 14 blocked cells had no place and the room waited with a status. The front is the
+    /// table's: every one of the 14 cells is in a table piece, and the room's plan is complete.
+    #[test]
+    fn the_rocket_warehouse_is_built_with_its_tables_two_cells_deep() {
+        let w = world();
+        let m = w.maps.iter().find(|m| m.source == "FiveIsland_RocketWarehouse").expect("the warehouse");
+        let fronts: Vec<Cell> = (0..m.height() as i32)
+            .flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z)))
+            .filter(|&c| matches!(metatile(m, c), (ref ts, 0x3f8 | 0x3f9) if ts == "secondary/silph_co"))
+            .collect();
+        assert_eq!(fronts.len(), 14, "the tables' fronts as the map ships");
+        let p = plan(m);
+        assert!(p.complete(), "missing {:?}, unclear {:?}", p.missing, p.unclear);
+        for c in &fronts {
+            assert_eq!(cell_kind(m, *c), CellKind::Kind("table".into()), "{c:?}: the front is the table's");
+            assert!(p.pieces.iter().any(|q| q.kind == "table" && q.cells.contains(c)), "{c:?}: in a table piece");
+            let top = Cell(c.0, c.1 - 1);
+            assert!(matches!(metatile(m, top).1, 0x3f0..=0x3f3), "{top:?}: the orange top over the front");
+        }
+        assert!(built(m), "the warehouse is a built room");
+        assert!(rooms().rooms.iter().any(|r| r.map == m.source && r.status.is_empty()), "rooms.json gives it no status");
     }
 
     /// `look-cinnabar-gym-black-gap-under-left-l`: a wall one cell thick with floor on both sides is drawn as ONE partition across the middle of its
