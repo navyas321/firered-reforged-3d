@@ -261,7 +261,20 @@ def dry_cells(fm):
     return {(x, z) for z in range(h) for x in range(w) if fm['tiles'][z][x] != 'W'}
 
 
-def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
+def met_cells(fm, near, res):
+    """BUG-10a0a278: the blocked cells ('X') holding a sample of `near` (rows of booleans on the map's sample grid: the samples R2's meeting of
+    the placed buildings set down, and the ring round them, whose Let's Go ground is taken away)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = set()
+    for j, row in enumerate(near):
+        for i, v in enumerate(row):
+            x, z = i // res, j // res
+            if v and 0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X':
+                out.add((x, z))
+    return out
+
+
+def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=None, met=()):  # `holes`: the height map's holes (what the files do not draw is known from the files themselves)
     """R2: [(cell, full material name)] for each walkable cell with a sample that has no Let's Go ground or has water over it,
     with the nearest walk surface's material within REACH; and the cells left alone because the nearest surface is grass.
     D-890 (a cave floor): the floor's surface is any land of the model's own (its rock and ground are the floor), the nearest one at whatever
@@ -270,7 +283,11 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     E4 (the S.S. ANNE dock, BUG-f1e51c63): `dry` takes every dry cell (`dry_cells`: the pier's blocked edges too), not only the walkable ones, and
     each takes the nearest walk surface at any distance, never grass: no cell of the pier is left to the game's own grass (the path to the truck,
     whose nearest Let's Go land is Vermilion's lawn, was a strip of grass on the sea); `bed` (the harbour sea's level) makes land lying under it the sea's bed (sea_00's grass floor
-    at -2, seen where the sea is cut for Let's Go's own pier), not the ground of the cell over it."""
+    at -2, seen where the sea is cut for Let's Go's own pier), not the ground of the cell over it.
+    BUG-10a0a278 (Vermilion, the Fan Club's back wall): `met` are the blocked cells whose ground R2's meeting of a placed building set down
+    (`met_cells`). Their Let's Go ground was taken away as a walkable cell's is, so each is laid the same way (a quad of the nearest walk
+    surface, or left to the kit grass where that is grass); a blocked cell R2 did not reshape is still left to the game. Never in a cave (the
+    game draws no ground on a cave's blocked cells) and never on water."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     layers, rates = classes(files, w, h, res)
     if bed is not None:
@@ -290,7 +307,8 @@ def plan_walk(fm, files, grid, holes, res, cave=False, keep=(), dry=False, bed=N
     needs = {}
     for z in range(h):
         for x in range(w):
-            if not (area_rules.walkable(fm, x, z) or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
+            laid = (not cave and (x, z) in met and fm['tiles'][z][x] != 'W')
+            if not (area_rules.walkable(fm, x, z) or laid or (fill is not None and (x, z) in fill)) or fm['tiles'][z][x] == 'L' or (x, z) in keep:
                 continue
             n = 0
             for dj in range(res):
