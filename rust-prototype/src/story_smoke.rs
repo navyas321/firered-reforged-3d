@@ -993,8 +993,9 @@ impl UnlockWorld {
     }
 }
 
-/// Every place the walk reaches from `from` on the act's maps (`route::step`, the walk's own rules), with the fewest steps to each.
-fn unlock_reach(world: &firered_native_prototype::World, from: &At, maps: &[&str]) -> std::collections::HashMap<At, usize> {
+/// Every place the walk reaches from `from` on the act's maps and on the goal's map `target` (`route::step`, the walk's own rules), with
+/// the fewest steps to each: the way out of the Mansion ends on Cinnabar Island, which is not one of its floors.
+fn unlock_reach(world: &firered_native_prototype::World, from: &At, maps: &[&str], target: &str) -> std::collections::HashMap<At, usize> {
     use firered_native_prototype::{EAST, NORTH, SOUTH, WEST};
     let mut seen = std::collections::HashMap::from([(from.clone(), 0usize)]);
     let mut queue = std::collections::VecDeque::from([from.clone()]);
@@ -1002,7 +1003,7 @@ fn unlock_reach(world: &firered_native_prototype::World, from: &At, maps: &[&str
         let n = seen[&at];
         for d in [NORTH, SOUTH, WEST, EAST] {
             let Some(next) = step(world, &at, d) else { continue };
-            if maps.contains(&next.map.as_str()) && !seen.contains_key(&next) {
+            if (maps.contains(&next.map.as_str()) || next.map == target) && !seen.contains_key(&next) {
                 seen.insert(next.clone(), n + 1);
                 queue.push_back(next);
             }
@@ -1062,7 +1063,7 @@ fn unlock_plan(
             break;
         }
         set_unlock_maps(&mut plan.world, live, if first.is_none() { Some(at.map.as_str()) } else { None }, maps, &st, core);
-        let reach = unlock_reach(&plan.world, &from, maps);
+        let reach = unlock_reach(&plan.world, &from, maps, target);
         if first.is_some() && unlock_goal(&plan.world, &reach, target, who) {
             found = first;
             break;
@@ -3778,12 +3779,13 @@ mod tests {
         assert_eq!(look(&f2), look(w.map("pokemon_mansion_2f")), "the 2F, left pressed, loads as shipped");
     }
 
-    /// K16.10: the walk reads the Mansion's statues to the SECRET KEY. As the game holds them (the floor he stands on as his reads left it,
-    /// every other as he left it), from the way in and from where K16.10 stood (1F at (5, 6), the 2F pressed and the 1F turned back, the
-    /// flag clear), each plan names a statue reached on the floors as they would load, its read is made (its script on the state, its
-    /// `setmetatile`s on its floor) and he stands beside it; within six reads a spot beside the SECRET KEY's ball on B1F is reached.
+    /// K16.10 and K16.12: the walk reads the Mansion's statues to the SECRET KEY, and then out to Cinnabar Island. As the game holds them
+    /// (the floor he stands on as his reads left it, every other as he left it), from the way in and from where K16.10 stood (1F at (5, 6),
+    /// the 2F pressed and the 1F turned back, the flag clear), each plan names a statue reached on the floors as they would load, its read
+    /// is made (its script on the state, its `setmetatile`s on its floor) and he stands beside it; within six reads a spot beside the SECRET
+    /// KEY's ball on B1F is reached, and from there, within six more, the island.
     #[test]
-    fn the_mansion_s_statues_are_read_to_the_secret_key() {
+    fn the_mansion_s_statues_are_read_to_the_secret_key_and_out() {
         use super::{UnlockWorld, as_entered, run_for_plan, unlock_goal, unlock_plan, unlock_reach, unlock_scripts};
         use firered_native_prototype::field::Vm;
         let core = firered_native_prototype::core::Data::source();
@@ -3808,32 +3810,46 @@ mod tests {
                 at.elevation = live.map("pokemon_mansion_1f").elevation(at.cell);
             }
             let mut plan = UnlockWorld { world: live.clone(), key: None };
-            let mut reads = Vec::new();
-            let reached = loop {
-                plan.refresh(&game, &at.map, MANSION_FLOORS, &state, &core);
-                if unlock_goal(&plan.world, &unlock_reach(&plan.world, &at, MANSION_FLOORS), "pokemon_mansion_b1f", Some("ItemSecretKey")) {
-                    break true;
+            // The SECRET KEY (K16's "The Mansion's SECRET KEY"), then the way out to the island ("Out to Cinnabar Island with the SECRET KEY").
+            for (target, who) in [("pokemon_mansion_b1f", Some("ItemSecretKey")), ("cinnabar_island", None)] {
+                let mut reads = Vec::new();
+                let reached = loop {
+                    plan.refresh(&game, &at.map, MANSION_FLOORS, &state, &core);
+                    let reach = unlock_reach(&plan.world, &at, MANSION_FLOORS, target);
+                    if unlock_goal(&plan.world, &reach, target, who) {
+                        // He walks to the goal: beside the SECRET KEY's ball (5, 7), the nearest such cell.
+                        if let Some(w) = who {
+                            let ball = super::goal_people(&plan.world, target, w)[0];
+                            let (next, _) = reach.iter().filter(|(a, _)| a.map == target && spots.iter().any(|d| a.cell == ball.offset(*d))).min_by_key(|(_, n)| **n).unwrap();
+                            at = next.clone();
+                        }
+                        break true;
+                    }
+                    if reads.len() >= 6 {
+                        break false;
+                    }
+                    let (mp, c) = unlock_plan(&mut plan, &game, &state, &core, &at, MANSION_FLOORS, "Statue", target, who)
+                        .unwrap_or_else(|| panic!("k16_10 {k16_10}, to {target}: no plan after the reads {reads:?}"));
+                    let reach = unlock_reach(&plan.world, &at, MANSION_FLOORS, target);
+                    let spot = reach.iter().filter(|(a, _)| a.map == mp && spots.iter().any(|d| a.cell == c.offset(*d))).min_by_key(|(_, n)| **n).map(|(a, _)| a.clone());
+                    let spot = spot.unwrap_or_else(|| panic!("k16_10 {k16_10}, to {target}: the planned statue {mp} {c:?} is not reached"));
+                    // He walks there: each floor he enters loads as the flag says; on the statue's floor the read is made.
+                    if mp != at.map {
+                        as_entered(floor(&mut game, &mp), &state, &core);
+                    }
+                    let script = game.map(&mp).signs.iter().find(|g| g.at == c).unwrap().script.clone();
+                    let f = floor(&mut game, &mp);
+                    run_for_plan(Vm::start(scripts, &script).unwrap(), &core, &mut state, |cell, t, i| f.set_metatile(cell, t, i));
+                    reads.push((mp, c));
+                    at = spot;
+                };
+                assert!(reached, "k16_10 {k16_10}: {target} is not reached after the reads {reads:?}");
+                if target == "pokemon_mansion_b1f" {
+                    assert!(!reads.is_empty(), "the way in alone does not reach B1F's SECRET KEY: the statues are read");
+                } else {
+                    assert!(!reads.is_empty(), "from the SECRET KEY no way leads out with the switch as it is: a statue is read first (K16.12)");
                 }
-                if reads.len() >= 6 {
-                    break false;
-                }
-                let (mp, c) = unlock_plan(&mut plan, &game, &state, &core, &at, MANSION_FLOORS, "Statue", "pokemon_mansion_b1f", Some("ItemSecretKey"))
-                    .unwrap_or_else(|| panic!("k16_10 {k16_10}: no plan after the reads {reads:?}"));
-                let reach = unlock_reach(&plan.world, &at, MANSION_FLOORS);
-                let spot = reach.iter().filter(|(a, _)| a.map == mp && spots.iter().any(|d| a.cell == c.offset(*d))).min_by_key(|(_, n)| **n).map(|(a, _)| a.clone());
-                let spot = spot.unwrap_or_else(|| panic!("k16_10 {k16_10}: the planned statue {mp} {c:?} is not reached"));
-                // He walks there: each floor he enters loads as the flag says; on the statue's floor the read is made.
-                if mp != at.map {
-                    as_entered(floor(&mut game, &mp), &state, &core);
-                }
-                let script = game.map(&mp).signs.iter().find(|g| g.at == c).unwrap().script.clone();
-                let f = floor(&mut game, &mp);
-                run_for_plan(Vm::start(scripts, &script).unwrap(), &core, &mut state, |cell, t, i| f.set_metatile(cell, t, i));
-                reads.push((mp, c));
-                at = spot;
-            };
-            assert!(reached, "k16_10 {k16_10}: the SECRET KEY is not reached after the reads {reads:?}");
-            assert!(!reads.is_empty(), "the way in alone does not reach B1F's SECRET KEY: the statues are read");
+            }
         }
     }
 
