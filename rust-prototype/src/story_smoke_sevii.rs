@@ -36,11 +36,15 @@ const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
 const FLAG_RESCUED_LOSTELLE: u16 = 0x2A3;
 
 pub(super) const BEATS: &[Beat] = &[
-    // ---- S01: the ferry from Vermilion City, One Island's Pokemon Center (BILL's METEORITE and CELIO's TRI-PASS), the METEORITE to Two Island.
+    // ---- S01: with BILL from Cinnabar Island, One Island's Pokemon Center (BILL's METEORITE and CELIO's TRI-PASS), the METEORITE to Two Island.
+    // S01 starts where K17 ends: BILL's offer declined, he waits in Cinnabar's Center. Vermilion's sailor has no SEAGALLOP before One
+    // Island's Center has been seen (VermilionCity scripts.inc 52-74), and Cinnabar is no walk from Vermilion (S01.1, round 65, stood at
+    // Cinnabar's gym with "no way to vermilion"). BILL asked again sails (CinnabarIsland_PokemonCenter_1F scripts.inc 29-50: YES sets
+    // VAR_MAP_SCENE_CINNABAR_ISLAND_2 to 1 and warps out, where Cinnabar's frame script boards the SEAGALLOP to One Island).
     Beat {
-        name: "The ferry from Vermilion City to One Island",
+        name: "With BILL from Cinnabar Island to One Island",
         reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "One Island")],
+        acts: &[Act::Answer(true), Act::Talk("cinnabar_center", "Bill")],
     },
     Beat {
         name: "One Island's Pokemon Center: the METEORITE and the TRI-PASS",
@@ -175,6 +179,20 @@ mod tests {
         let help = body("TwoIsland_JoyfulGameCorner_EventScript_HelpFindLostelleScene");
         assert!(help.windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_MAP_SCENE_THREE_ISLAND && h(x, 3) == 2), "the Game Corner scene sets Three Island's scene to 2");
         assert!(at("Into Two Island's Joyful Game Corner: the owner asks after LOSTELLE") < at("Three Island's bikers fought"));
+    }
+
+    /// S01 sails with BILL from Cinnabar's Center (round 65): his YES sets the scene Cinnabar's frame script boards the SEAGALLOP by.
+    #[test]
+    fn s01_sails_with_bill_from_cinnabar_s_center() {
+        use firered_native_prototype::field::Data as Scripts;
+        const VAR_MAP_SCENE_CINNABAR_ISLAND_2: u16 = 0x408A; // vars.h 190
+        let s = Scripts::source();
+        let fr = &s.bytes[..s.firered_len];
+        let setvar = s.handlers.iter().position(|h| h == "ScrCmd_setvar").unwrap() as u8;
+        let a = s.label("CinnabarIsland_PokemonCenter_1F_EventScript_Bill").unwrap() as usize;
+        let h = |b: &[u8], i: usize| u16::from_le_bytes([b[i], b[i + 1]]);
+        assert!(fr[a..a + 160].windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_MAP_SCENE_CINNABAR_ISLAND_2 && h(x, 3) == 1), "BILL's YES sets the sail's scene");
+        assert!(matches!(BEATS[0].acts, [Act::Answer(true), Act::Talk("cinnabar_center", "Bill")]));
     }
 
     /// The bikers are started by stepping on triggers, not by a trainer's sight (BUG-737c1749): the walk's goal is a battle trigger at scene 3,
