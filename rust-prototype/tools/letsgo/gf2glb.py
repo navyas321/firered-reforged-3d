@@ -52,6 +52,7 @@ def read_file(path):
 
 
 _FITTED = {}
+SEATED = [0]      # C39b: the parts the last convert set down by seat_moves_only (`stand`), for the import's log; no file holds it
 
 
 def load_model(mdl_path):
@@ -1328,6 +1329,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
             if seat_moves_only and not bent:
+                SEATED[0] += len(seated)
                 pos = [pos[v] if owner[v] in seated else pos_in[v] for v in range(len(pos))]      # C39b: only a seated part from the 32-bit places
             pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
                                                                                     for v, (x, y, z) in enumerate(pos)]

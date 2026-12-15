@@ -3372,6 +3372,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
                       if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
+        gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
@@ -3383,6 +3384,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+        if gf2glb.SEATED[0]:
+            log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
