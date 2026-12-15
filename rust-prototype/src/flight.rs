@@ -770,8 +770,10 @@ mod tests {
                 let mut queue = VecDeque::new();
                 seen.insert((map.to_string(), home));
                 queue.push_back((map.to_string(), home, e0));
+                // The walk spreads over the maps the warps lead to: it stops at 40,000 places, past every tile of the home map that a walk reaches
+                // (an exit mat stood on and walked across, BUG-04b7f29b, adds places: at 20,000 it stopped short of Cerulean's east corridor).
                 while let Some(node) = queue.pop_front() {
-                    if seen.len() > 20_000 {
+                    if seen.len() > 40_000 {
                         break;
                     }
                     for d in WAYS {
@@ -829,10 +831,11 @@ mod tests {
         let into = (g.map.clone(), g.position);
         // Inside: the way up the room to the hole, as the landing question's walk goes it (west 1, north 5, east 2, north 1).
         walk(&mut g, WEST, 1, &mut log);
-        walk(&mut g, NORTH, 4, &mut log);
+        walk(&mut g, NORTH, 5, &mut log);
         walk(&mut g, EAST, 2, &mut log);
         walk(&mut g, NORTH, 1, &mut log);
-        assert_eq!((g.map.as_str(), g.position), ("cerulean", Cell(31, 7)), "in {into:?}:
+        // Out on the yard's mat, a south arrow (BUG-04b7f29b: a warp leaves him on it).
+        assert_eq!((g.map.as_str(), g.position), ("cerulean", Cell(31, 8)), "in {into:?}:
 {}", log.join("
 "));
     }
