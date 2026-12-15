@@ -695,6 +695,9 @@ pub(super) struct Scenery {
     /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
     /// kit draws no door of its own there.
     pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// BL-3283: the entries each map's import found no Let's Go building for (`fit.no_building`, the entry's middle): the kit draws FireRed's
+    /// building behind their doors, on a map drawn from Let's Go scenery too (world_fill::doorless_rows).
+    pub no_building: HashMap<String, Vec<[f32; 2]>>,
     /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
     /// stands its signpost on every other signpost.
     pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
@@ -756,6 +759,8 @@ pub(super) struct Heights {
     pub ground_tint: Option<[f32; 3]>,
     /// The sea's surface level where the import measured it (a harbour map): a water cell the model's ground leaves bare is drawn as sea at this level, never as a hole.
     pub water: Option<f32>,
+    /// BUG-1a1549b5: the lowest water the map's own files draw, where the import measured it under the grid's lowest ground (`floor_level`).
+    pub water_floor: Option<f32>,
     /// The cells a neighbouring area's model draws on this map (the import lists them): the game draws no ground of its own there.
     pub neighbour: std::collections::HashSet<(i32, i32)>,
     /// M1: the ground footprints (x0, x1, z0, z1) of the buildings the area's models draw, overhangs included.
@@ -786,7 +791,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -978,6 +983,12 @@ impl Heights {
     /// The lowest ground of the height map.
     pub fn lowest(&self) -> f32 {
         self.grid.iter().copied().fold(f32::MAX, f32::min)
+    }
+    /// The lowest thing the map draws over its own cells (WR-9's floor lies under it): its lowest ground, or its lowest water where the import
+    /// measured that lower (BUG-1a1549b5: Cerulean's sea, a sea_00 donor at -0.5 under a town at about 9; the floor, under the ground alone,
+    /// lay over the river). A height file of an older import has no `water_floor`: its ground's lowest, as before.
+    pub fn floor_level(&self) -> f32 {
+        self.water_floor.map_or(self.lowest(), |w| w.min(self.lowest()))
     }
     /// Samples along x (the grid's row length).
     pub fn columns(&self) -> usize {
@@ -2138,6 +2149,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             .collect();
         let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
         let water = h["water"].as_f64().map(|v| v as f32);
+        let water_floor = h["water_floor"].as_f64().map(|v| v as f32);
         let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
         let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
         let fills = h["fill"].as_array().map(|list| list.iter()
@@ -2174,6 +2186,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 floor_tint,
                 ground_tint,
                 water,
+                water_floor,
                 neighbour,
                 buildings,
                 tops,
@@ -2293,6 +2306,12 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .collect();
         if !doors.is_empty() {
             out.doors.insert(map.clone(), doors);
+        }
+        let doorless: Vec<[f32; 2]> = entry["fit"]["no_building"].as_array().into_iter().flatten()
+            .filter_map(|e| Some([e[0].as_f64()? as f32, e[1].as_f64()? as f32]))
+            .collect();
+        if !doorless.is_empty() {
+            out.no_building.insert(map.clone(), doorless);
         }
         let signs = entry["fit"]["signs"].as_array().into_iter().flatten()
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
@@ -4673,6 +4692,32 @@ mod tests {
             assert_eq!(sc.heights[&format!("m{i}")].grid, [i as f32], "m{i} has its own file's heights");
         }
         assert!(!sc.heights.contains_key("gone") && sc.left_out == ["gone"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// BUG-1a1549b5: the WR-9 floor lies under the map's lowest water where the import wrote it under the lowest ground (Cerulean's river,
+    /// 8.7 under its town: the floor, 2.5 under the ground alone, lay over the water); a file without it keeps its ground's lowest.
+    #[test]
+    fn the_floor_level_is_under_the_maps_lowest_water_where_the_import_wrote_it() {
+        use super::parse_heights;
+        let dir = std::env::temp_dir().join(format!("fr3d-water-floor-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = |extra: Option<f32>| {
+            let mut h = serde_json::json!({"res": 1, "width": 2, "height": 1, "grid": [[9.0, 8.2]], "trees": [], "holes": [], "cover": [[1.0, 1.0]], "buildings": [], "edge_tints": {}});
+            if let Some(w) = extra {
+                h["water_floor"] = serde_json::json!(w);
+            }
+            h
+        };
+        std::fs::write(dir.join("letsgo/river_height.json"), height(Some(-0.5)).to_string()).unwrap();
+        std::fs::write(dir.join("letsgo/older_height.json"), height(None).to_string()).unwrap();
+        let manifest = serde_json::json!({"river": {"scenes": [], "heights": "letsgo/river_height.json"}, "older": {"scenes": [], "heights": "letsgo/older_height.json"}});
+        let read = parse_heights(&dir, &manifest);
+        assert_eq!(read["river"].floor_level(), -0.5, "the river's water, under its lowest ground 8.2");
+        assert_eq!(read["older"].floor_level(), 8.2, "an older import: the ground's lowest, as before");
+        let mut h = super::Heights::new(1, 2, 1, vec![9.0, 8.2]);
+        h.water_floor = Some(9.5);
+        assert_eq!(h.floor_level(), 8.2, "never above the ground's lowest");
         std::fs::remove_dir_all(&dir).ok();
     }
 

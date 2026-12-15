@@ -1,0 +1,7 @@
+{
+  "id": "effects-sheet-cells-read",
+  "areas": "all",
+  "changes": "Setup now reads how many cells each of Let's Go's effect pictures is divided into, where it had guessed them from the frames a slot plays. A sheet of cells (FLAMETHROWER's strip of eight flames, the four sparks of RAZOR LEAF's hit) was drawn whole, every cell at once on one square; and a round flash some slots play eight frames of was taken for a sheet, so it kept the quarter with two straight edges. The game now draws a sheet one cell at a time, and every slot of a round flash draws it whole",
+  "gains": "one flame, spark or puff at a time in the moves' effects (FLAMETHROWER, EMBER, THUNDERBOLT, RAZOR LEAF and 103 more), and no straight-edged flash left",
+  "at": "1.0.0"
+}

@@ -20,6 +20,10 @@ use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy};
 /// BLAINE's highest Pokemon is 47 (CHARIZARD Y in place of ARCANINE, D-289); ARTICUNO is 50: the lead trains to 50 once, before the sea.
 const ARTICUNO_LEVEL: u8 = 50;
 
+/// The B4F's two boulders' hiding flags (include/constants/flags.h): a B3F boulder's fall clears one (its template's trainer-type field).
+const FLAG_HIDE_SEAFOAM_B4F_BOULDER_1: u16 = 0x4C;
+const FLAG_HIDE_SEAFOAM_B4F_BOULDER_2: u16 = 0x4D;
+
 /// The Mansion's four floors, and the Gym: the maps whose switches and machines `Act::Unlock` reads.
 const MANSION: &[&str] = &["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"];
 const GYM: &[&str] = &["cinnabar_gym"];
@@ -33,7 +37,16 @@ fn owns(w: &Seen, kind: &str) -> bool {
 
 /// The room the player stands in still has a boulder to push (one not yet through a hole).
 fn boulders_left(w: &Seen, map: &str) -> bool {
-    w.s.game.map == map && w.s.world.map(map).npcs.iter().any(|n| n.pushable() && !n.invisible)
+    w.s.game.map == map && boulders_in(&w.field.actors, map)
+}
+
+/// A boulder of `map` is still in the room: one of the field's own people, there (`present`), with the boulder's script. The field's
+/// people are read, not the world's copy of the room: that copy is made again from them only while a script runs (field_screen.rs
+/// `update`: with none running only the people's cells are synced, Actors::sync_fixture), so a boulder that fell through stays in it,
+/// on its hole, until then (K16.3, BUG-08d25b3b: both of the 1F's boulders were down and the beat still saw them). Before the room's
+/// people are made (`map` not yet theirs) none is known to be gone.
+fn boulders_in(actors: &firered_native_prototype::actors::Actors, map: &str) -> bool {
+    actors.map != map || actors.actors.iter().any(|a| a.present && a.object.script == "EventScript_StrengthBoulder")
 }
 
 /// A line the game (or a battle) said, lower case, a line break a space.
@@ -78,7 +91,13 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Down to the Seafoam Islands' B2F", reached: |w| w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Go("seafoam_islands_b2f", None)] },
     Beat { name: "The B2F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b2f") && w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Push("seafoam_islands_b2f")] },
     Beat { name: "Down to the Seafoam Islands' B3F", reached: |w| w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Go("seafoam_islands_b3f", None)] },
-    Beat { name: "The B3F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b3f") && w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Push("seafoam_islands_b3f")] },
+    // B3F has four boulders and two holes, and only the two whose falls show the B4F's boulders count: B4F's current stops when both of
+    // those are shown (SeafoamIslands_B4F_EventScript_CheckStoppedCurrent: FLAG_HIDE_SEAFOAM_B4F_BOULDER_1 and _2 clear, K16.6).
+    Beat {
+        name: "The B3F's boulders pushed into its holes",
+        reached: |w| w.s.game.map == "seafoam_islands_b3f" && !w.session.state.events.flag_get(FLAG_HIDE_SEAFOAM_B4F_BOULDER_1) && !w.session.state.events.flag_get(FLAG_HIDE_SEAFOAM_B4F_BOULDER_2),
+        acts: &[Act::Push("seafoam_islands_b3f")],
+    },
     sail!("Down to the Seafoam Islands' B4F, its current plugged", "seafoam_islands_b4f"),
     // ARTICUNO (level 50, a fixed battle): its battle leaves no line and no trainer; its own flag (FLAG_FOUGHT_ARTICUNO, 0x2BE) is the witness.
     Beat {
@@ -87,7 +106,9 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
     sail!("Cinnabar Island by sea", "cinnabar_island"),
-    Beat { name: "Healed at Cinnabar's Center", reached: |w| w.s.game.map == "cinnabar_center" && healthy(w.session), acts: &[Act::Go("cinnabar_center", None), Act::Heal("cinnabar_center")] },
+    // "Cinnabar Island by sea" is reached on the island's water (K16.8: at 23,10, height 1, still surfing), where a walk finds no way
+    // (route() has no water, BUG-3587b8d3): the way to the Center is sailed, the jump onto the land a step of it.
+    Beat { name: "Healed at Cinnabar's Center", reached: |w| w.s.game.map == "cinnabar_center" && healthy(w.session), acts: &[Act::Sail("cinnabar_center", None), Act::Heal("cinnabar_center")] },
     // ---- The Pokemon Mansion: its trainers, its statues and the SECRET KEY on B1F.
     into!("Into the Pokemon Mansion's 1F", "pokemon_mansion_1f"),
     Beat {
@@ -109,9 +130,15 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // ---- BLAINE's Gym: the door opens when Cinnabar is entered with the SECRET KEY; the machines are answered until a way to him is open.
     Beat { name: "Into Cinnabar's Gym", reached: |w| w.s.game.map == "cinnabar_gym", acts: &[Act::Go("cinnabar_island", None), Act::Heal("cinnabar_center"), Act::Go("cinnabar_gym", None)] },
+    // His CHARIZARD Mega Evolves only for a player who holds the KEY STONE (mega_teams.rs row_for, MG-13b: BLAINE's row needs it); without
+    // it he keeps FireRed's ARCANINE (K17.2 on 7c35224: the badge and TM38, no Mega line, from a made state with no KEY STONE).
     Beat {
         name: "BLAINE's VOLCANOBADGE and TM38 (his CHARIZARD Mega Evolves)",
-        reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 6) && has_item(w.session, "ITEM_TM38") && said(w, "mega evolved into"),
+        reached: |w| {
+            w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 6)
+                && has_item(w.session, "ITEM_TM38")
+                && (said(w, "mega evolved into") || !has_item(w.session, "ITEM_KEY_STONE"))
+        },
         acts: &[Act::Unlock(GYM, "Quiz", "cinnabar_gym", Some("Blaine")), Act::Heal("cinnabar_center"), Act::Talk("cinnabar_gym", "Blaine")],
     },
     // ---- BILL's scene as the player comes out (VAR_MAP_SCENE_CINNABAR_ISLAND 1): the offer is answered NO; he says he waits at the Center
@@ -122,3 +149,34 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Answer(false), Act::Go("cinnabar_island", None)],
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use firered_native_prototype::actors::{Actors, Data as ActorData};
+
+    /// K16.3 (BUG-08d25b3b, on 8d80bf6 with #1160): both of the Seafoam Islands 1F's boulders went down their holes, and the beat "The 1F's
+    /// boulders pushed into its holes" stood, because it read the world's copy of the room, which keeps a boulder that fell (only the
+    /// people's cells are synced while no script runs). The field's own people say the boulders are gone.
+    #[test]
+    fn a_boulder_down_its_hole_is_gone_from_the_field_while_the_world_s_copy_keeps_it() {
+        let core = firered_native_prototype::core::Data::source();
+        let mut state = firered_native_prototype::core::State::new(&core, 42, 1234);
+        // The imported world as it is, with every boulder (story_smoke_boulders.rs's test reads it so).
+        let mut world: firered_native_prototype::World =
+            serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let mut actors = Actors::default();
+        assert!(boulders_in(&actors, "seafoam_islands_1f"), "before the room's people are made none is known gone");
+        actors.load(&ActorData::source(), "seafoam_islands_1f", &state, &[]).unwrap();
+        let ids: Vec<u16> = actors.actors.iter().filter(|a| a.present && a.object.script == "EventScript_StrengthBoulder").map(|a| a.object.local_id).collect();
+        assert_eq!(ids.len(), 2, "the 1F has two boulders");
+        assert!(boulders_in(&actors, "seafoam_islands_1f"));
+        for id in &ids {
+            actors.remove(*id, &mut state);
+        }
+        assert!(!boulders_in(&actors, "seafoam_islands_1f"), "both are down: none is left in the room");
+        actors.sync_fixture(&mut world);
+        let kept = world.map("seafoam_islands_1f").npcs.iter().filter(|n| n.pushable() && !n.invisible).count();
+        assert_eq!(kept, 2, "the world's copy keeps them while no script runs, so the beat does not read it");
+    }
+}

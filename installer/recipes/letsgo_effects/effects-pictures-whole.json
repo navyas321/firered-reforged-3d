@@ -1,0 +1,7 @@
+{
+  "id": "effects-pictures-whole",
+  "areas": "all",
+  "changes": "Let's Go keeps many of its move effects' pictures as a quarter or a half (a round flash as the quarter with its light in one corner) and draws them twice across and down, mirrored. The game drew the kept quarter as it was, so the flash's light ended at two straight edges of its square: the hard-edged orange patch FLAMETHROWER leaves on the Pokémon it hits. Each such picture is now made the way Let's Go draws it, whole (66 pictures, worn by 95 moves' effects)",
+  "gains": "round, soft flashes and halos in the moves' effects (FLAMETHROWER, EMBER, THUNDERBOLT, ICE BEAM and 91 more), with no straight-edged patch",
+  "at": "1.0.0"
+}

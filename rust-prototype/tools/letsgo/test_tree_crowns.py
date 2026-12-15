@@ -252,6 +252,26 @@ def test_one_tree_set_down_moves_its_own_crown_and_no_other():
     assert {dy[part_of[v]] for v in moved} == {7.0} and not clash
 
 
+
+def test_a_tree_the_seat_does_not_apply_to_keeps_its_part_where_the_other_moves_put_it():
+    # C39b (BUG-85342e11): on a map that keeps its own ground only a foot on ground the import reshaped is set down; stand(x, z) is None
+    # elsewhere, and that tree and its crown keep the parts' other moves (no seat, no exact foot height).
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    tris, cols, truth = batch(trees)
+    owner = tree_crowns.owners(tris, cols)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    comps = gf2glb.components(len(pos), [t[2] for t in tris])
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner)
+    first = {(pos[p['foot']][0], pos[p['foot']][2]) for p in pieces if p['foot'] is not None and 0 in p['verts']}
+    stand = lambda x, z: (7.0 if (x, z) in first else None)
+    dy, exact, clash = scenery_kinds.standing_seats(pieces, pos, comps, stand)
+    part_of = {v: ci for ci, comp in enumerate(comps) for v in comp}
+    seated = {v for v in truth if part_of[v] in dy}
+    assert seated == {v for v, t in truth.items() if t == 0}, "only the first tree (its trunk and its crown) is set down"
+    trunk = {v for p in pieces if p['foot'] is not None and 0 in p['verts'] for v in p['verts']}
+    assert exact and set(exact) <= trunk and not clash, "the only foot set exactly is the first tree's"
+
+
 def test_standing_pieces_stop_when_a_crown_has_no_owner():
     trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[:2]]
     tris, cols, truth = batch(trees)
