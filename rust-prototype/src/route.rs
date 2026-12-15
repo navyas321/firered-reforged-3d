@@ -56,6 +56,10 @@ const ITEM_BALL: &str = "OBJ_EVENT_GFX_ITEM_BALL";
 
 /// `step`; with `balls` Some, over the cells item balls stand on too (`collide`), each one passed written down.
 fn step_by(world: &World, at: &At, d: Cell, mut balls: Option<&mut Passed>) -> Option<At> {
+    // TryArrowWarp (BUG-d65a974e, `Game::tick`): standing on a directional stairs, its own way takes its warp whatever lies beyond it.
+    if let Some(w) = world.map(&at.map).stair_warp(at.cell, d) {
+        return Some(warped(world, &at.map, w, at.elevation));
+    }
     let c = collide(world, &at.map, at.cell, stepping(world, at), d, &mut balls);
     let distance = match c {
         Collision::None => 1,
@@ -66,7 +70,7 @@ fn step_by(world: &World, at: &At, d: Cell, mut balls: Option<&mut Passed>) -> O
     if distance == 2 && !world.map(&map).walkable(to) {
         return None;
     }
-    Some(spin(world, arrive(world, map, to, at.elevation), &mut balls))
+    Some(spin(world, arrive(world, map, to, at.elevation, d), &mut balls))
 }
 
 /// `step` for a player who has SURF (0.19.0, the sea routes): the jump from land onto the water the Pokemon carries him on, and from the
@@ -102,7 +106,7 @@ fn spin(world: &World, at: At, balls: &mut Option<&mut Passed>) -> At {
             break;
         }
         let Some((map, to)) = world.destination(&at.map, at.cell.offset(d)) else { break };
-        at = arrive(world, map, to, at.elevation);
+        at = arrive(world, map, to, at.elevation, d);
         let b = world.map(&at.map).behavior(at.cell);
         if b == MB_STOP_SPINNING {
             break;
@@ -114,25 +118,25 @@ fn spin(world: &World, at: At, balls: &mut Option<&mut Passed>) -> At {
     at
 }
 
-/// Game::arrive and update_elevation: a warp tile takes the player to its warp; a door's threshold is cleared. A warp event fires on
-/// arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::warp_taken_at`): where a hole drops him is floor.
-fn arrive(world: &World, map: String, cell: Cell, elevation: u8) -> At {
-    let (mut map, mut cell) = (map, cell);
-    if let Some(w) = world.map(&map).warp_taken_at(cell) {
-        map = w.map.clone();
-        cell = w.to;
-        let m = world.map(&map);
-        let d = if m.behavior(cell) == 0x69 {
-            Some(SOUTH)
-        } else if [0x65, 0x67].contains(&m.behavior(cell)) {
-            Some(NORTH)
-        } else {
-            None
-        };
-        if let Some(d) = d.filter(|d| m.terrain_walkable(cell.offset(*d))) {
-            cell = cell.offset(d);
-        }
+/// Game::arrive and update_elevation: a step going `d` onto a warp tile takes the player to its warp, a directional stairs only its own way
+/// (BUG-d65a974e, `Map::warp_taken_by`). A warp event fires on arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106):
+/// where a hole drops him is floor.
+fn arrive(world: &World, map: String, cell: Cell, elevation: u8, d: Cell) -> At {
+    match world.map(&map).warp_taken_by(cell, d) {
+        Some(w) => warped(world, &map, w, elevation),
+        None => at_cell(world, map, cell, elevation),
     }
+}
+
+/// Where the warp `w` of the map `from` puts the player, as `Game::arrive_at` does: a warp to the same map (a pad) on its cell, any other
+/// where the game's one rule says (`arrival_cell`: a door's threshold cleared, a directional stairs' own cell).
+fn warped(world: &World, from: &str, w: &crate::Warp, elevation: u8) -> At {
+    let cell = if w.map == from { w.to } else { crate::arrival_cell(world, &w.map, w.to).0 };
+    at_cell(world, w.map.clone(), cell, elevation)
+}
+
+/// The player at `cell` of `map`, his elevation as update_elevation leaves it.
+fn at_cell(world: &World, map: String, cell: Cell, elevation: u8) -> At {
     let e = world.map(&map).elevation(cell);
     let elevation = if e != 0 && e != 15 { e } else { elevation };
     At { map, cell, elevation }
@@ -504,6 +508,21 @@ mod tests {
         assert!(by_land.is_none() && !by_sea.is_empty(), "the plant is reached over the water only, so the K15 beat sails");
     }
 
+    /// K16 (story_smoke_volcano.rs) starts where K15 ends, by ZAPDOS in the Power Plant (5, 10): its doors lead out to Route 10's far bank
+    /// (pokefirered data/maps/PowerPlant/map.json, warps to MAP_ROUTE10), so a walk finds no way to Saffron's Center (BUG-07c6b16b stood
+    /// there); a way by sea leads to Route 10's Center, and from its door a walk reaches Saffron's Center.
+    #[test]
+    fn the_power_plant_is_left_by_sea_to_route_10_s_center() {
+        let w = world();
+        let start = At { map: "power_plant".into(), cell: Cell(5, 10), elevation: w.map("power_plant").elevation(Cell(5, 10)) };
+        assert!(route(&w, &start, "saffron_center", None).is_none(), "no walk leaves the plant's bank");
+        let by_sea = route_surfing(&w, &start, "route10_center", None).expect("a way over Route 10's water to its Center");
+        assert!(!by_sea.is_empty());
+        let door = w.map("route10").warps.iter().find(|x| x.map == "route10_center").expect("Route 10's Center door").at;
+        let center = At { map: "route10".into(), cell: door, elevation: w.map("route10").elevation(door) };
+        assert!(route(&w, &center, "saffron_center", None).is_some(), "from Route 10's Center a walk reaches Saffron's Center");
+    }
+
     /// P03 and P04 (story_smoke_rainbow.rs): FireRed's Icefall Cave (FourIsland map.json: its door at (38, 12); the entrance's way out at
     /// (17, 30), FourIsland_IcefallCave_Entrance map.json) is joined to Four Island's harbor by water. From the back room, where LORELEI's
     /// thanks leave the player (FourIsland_IcefallCave_Back scripts.inc 77-86) and P04 begins, a walk finds no way to the harbor:
@@ -581,6 +600,9 @@ mod tests {
                 let taken = dirs.iter().any(|d| {
                     let beside = Cell(warp.at.0 - d.0, warp.at.1 - d.1);
                     from.terrain_walkable(beside) && step(&w, &At { map: from.id.clone(), cell: beside, elevation: from.elevation(beside) }, *d).is_some_and(|a| a.map == warp.map)
+                }) || from.warp_way(warp).is_some_and(|d| {
+                    // A directional stairs is taken from on it too, its own way (TryArrowWarp, BUG-d65a974e).
+                    step(&w, &At { map: from.id.clone(), cell: warp.at, elevation: from.elevation(warp.at) }, d).is_some_and(|a| a.map == warp.map)
                 });
                 if !taken {
                     untaken += 1;
@@ -596,7 +618,9 @@ mod tests {
         for (map, (x, y), elevation, from) in &landings {
             let (m, cell) = (w.map(map), Cell(*x, *y));
             let at = At { map: map.clone(), cell, elevation: *elevation };
-            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some() && !m.warp_taken_at(cell.offset(*d)).is_some_and(|back| back.map == *from));
+            // A way off is a step that does not go straight back (a directional stairs' own way from its landing is the warp back, BUG-d65a974e;
+            // a step onto an exit mat any other way than its arrow's is a step onto floor, BUG-04b7f29b).
+            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some_and(|a| a.map != *from || map == from) && !m.warp_taken_by(cell.offset(*d), *d).is_some_and(|back| back.map == *from));
             if off {
                 continue;
             }

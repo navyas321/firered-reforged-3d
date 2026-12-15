@@ -7,8 +7,8 @@ x = f0, y = f1, z = f2, rotation f3 to f5, scale f6 to f8), in the area model's 
 A door model is drawn with its origin at that point: a single door's origin is its right-hand hinge (its middle stands `centre_x` from it),
 a pair of leaves (the Center, the Gym, the Mart) is centred on it, and z is the doorway's front face.
 
-A door belongs to the doorway whose box holds it, one frame to one instance; what is left over on either side is returned, never guessed at (the import lists it, and the test on the
-game's own data for Pallet Town and Viridian City requires none).
+A door belongs to the doorway whose box holds it (its frames: one doorway may be drawn as several), one doorway to one instance; what is left over
+on either side is returned, never guessed at (the import lists it, and the test on the game's own data for Pallet Town and Viridian City requires none).
 """
 import os
 import re
@@ -127,6 +127,18 @@ def zone_models(romfs):
     return out
 
 
+def zone_of(zones, model):
+    """The placement zone of the area model `model` (`zones`: zone_models): the zone whose row names its collision file, else, for a model that
+    is a part of another (`<stem>_<n>_00`), the zone of `<stem>_00` (BUG-b7ca2646): Let's Go draws Route 12 with three models at one root
+    (road012_00, road012_2_00 and road012_3_00, letsgo_roots.json) and places the route as ONE zone, road012, whose row names road012_00's
+    collision file alone; the parts are modelled in the zone's units (the fishing house's door, town008_door01 at (8704, 11170) in road012's
+    zone, stands in road012_3_00's doorway). None when neither is named: such a model has no door."""
+    if model in zones:
+        return zones[model]
+    part = re.fullmatch(r'([a-z0-9_]+?)_\d+_00', model)
+    return zones.get(part.group(1) + '_00') if part else None
+
+
 # The step out of a doorway (cells: x east, z south) for each side the doorway opens to (world_fit.door: 'down' = +z, south).
 OUT_STEP = {'down': (0, 1), 'up': (0, -1), 'left': (-1, 0), 'right': (1, 0)}
 
@@ -192,25 +204,52 @@ def frame_raw(door, root):
                 bbox=((x0 - tx) / s, (x1 - tx) / s, (z0 - tz) / s, (z1 - tz) / s))
 
 
-def pair(frames, insts, centre_x):
+def doorways(frames):
+    """{the doorway's first frame: [its frames]}: the frames facing south, those whose boxes overlap or touch (one doorway drawn as several
+    frames: the Pewter Museum's doorway_01_museum ends at z 466.002, where its surround nibi_m_entrance begins) in one doorway, through any
+    chain of them. Frames facing another way are in none (a door model is set unturned: only a south-facing doorway is one it fits)."""
+    down = [fi for fi, f in enumerate(frames) if f['opening'] == 'down']
+    first = {fi: fi for fi in down}
+
+    def of(fi):
+        while first[fi] != fi:
+            fi = first[fi]
+        return fi
+    for n, a in enumerate(down):
+        for b in down[n + 1:]:
+            p, q = frames[a]['bbox'], frames[b]['bbox']
+            if p[0] <= q[1] and q[0] <= p[1] and p[2] <= q[3] and q[2] <= p[3]:
+                ra, rb = of(a), of(b)
+                first[max(ra, rb)] = min(ra, rb)
+    out = {}
+    for fi in down:
+        out.setdefault(of(fi), []).append(fi)
+    return out
+
+
+def pair(frames, insts, centre_x, depth=None):
     """(pairs [(frame index, instance index)], frames with no instance, instances with no frame).
-    A door belongs to the doorway whose box holds it: its middle (origin x plus the model's `centre_x`) across the box and its z within the
-    box's depth (Let's Go sets a door in the frame's own opening). A pair is made only where a frame holds exactly one door and the door
-    lies in exactly one frame; a frame that holds two, a door that lies in two, a frame facing another way than south (a door model is set
-    unturned: only a south-facing doorway is one it fits) and what holds nothing are returned as left over on both sides, never guessed at."""
+    A door belongs to the doorway whose frames hold it: its middle (origin x plus the model's `centre_x`) across a frame's box and its own
+    depth meeting the box's depth (Let's Go sets a door in the frame's own opening). The depth is the door's origin z plus its model's z
+    bounds (`depth`: {model: (low, high)}, model units, scaled as the door is), so a door whose face stands a few units in front of the box
+    is held (BUG-b7ca2646: Cinnabar's Gym, the box ends at z 12780, the door's face at 12785 and its back at 12761); with no depth given a
+    door is its origin z alone. A doorway drawn as several frames (`doorways`) holds a door in any of them, and a door it holds is the door
+    of each of its frames. A pair is made only where a doorway holds exactly one door and the door lies in exactly one doorway; a doorway that
+    holds two, a door that lies in two, a frame facing another way than south (a door model is set unturned: only a south-facing doorway is
+    one it fits) and what holds nothing are returned as left over on both sides, never guessed at."""
+    ways = doorways(frames)
     holds = {}
-    for fi, f in enumerate(frames):
-        if f['opening'] != 'down':
-            continue
-        x0, x1, z0, z1 = f['bbox']
+    for d, members in ways.items():
         for ii, i in enumerate(insts):
-            if x0 <= i['x'] + centre_x[i['model']] * i['scale'][0] <= x1 and z0 <= i['z'] <= z1:
-                holds.setdefault(fi, []).append(ii)
+            lo, hi = sorted(i['z'] + k * i['scale'][2] for k in (depth or {}).get(i['model'], (0.0, 0.0)))
+            mid = i['x'] + centre_x[i['model']] * i['scale'][0]
+            if any(frames[fi]['bbox'][0] <= mid <= frames[fi]['bbox'][1] and lo <= frames[fi]['bbox'][3] and hi >= frames[fi]['bbox'][2] for fi in members):
+                holds.setdefault(d, []).append(ii)
     taken = {}
-    for fi, found in holds.items():
+    for d, found in holds.items():
         for ii in found:
-            taken.setdefault(ii, []).append(fi)
-    pairs = [(fi, found[0]) for fi, found in sorted(holds.items()) if len(found) == 1 and len(taken[found[0]]) == 1]
+            taken.setdefault(ii, []).append(d)
+    pairs = sorted((fi, found[0]) for d, found in holds.items() if len(found) == 1 and len(taken[found[0]]) == 1 for fi in ways[d])
     used_f, used_i = {f for f, _ in pairs}, {i for _, i in pairs}
     return pairs, [i for i in range(len(frames)) if i not in used_f], [i for i in range(len(insts)) if i not in used_i]
 

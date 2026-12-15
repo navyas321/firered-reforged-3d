@@ -1,0 +1,30 @@
+{
+  "id": "doors-on-every-drawn-firered-door",
+  "areas": [
+    "celadon",
+    "cinnabar_island",
+    "five_island",
+    "four_island",
+    "fuchsia",
+    "one_island",
+    "pewter",
+    "route12",
+    "route16",
+    "route22",
+    "route6",
+    "route8",
+    "safari_zone_center",
+    "safari_zone_east",
+    "safari_zone_north",
+    "saffron",
+    "seven_island",
+    "six_island",
+    "three_island",
+    "two_island",
+    "vermilion",
+    "water_path"
+  ],
+  "changes": "Every doorway where FireRed draws a door on a building that is drawn has Let's Go's door, shut, opening as the player walks through: a building fitted along one axis has its door fitted with it (Celadon's Dept. Store, two houses and the hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Pokémon Center); a door whose face stands just in front of its doorway's box, or in the doorway's surround, is that doorway's (Cinnabar's Gym, a Three Island house, the Safari Zone office, the Pewter Museum, Route 22's north gate); Route 12's fishing house takes its door from Let's Go's one zone of Route 12. The door lists of the maps that draw these buildings change with them. Nothing else of these maps changes",
+  "gains": "shut doors in the last 15 doorways that had none, that open as the player walks in and out",
+  "at": "1.0.0"
+}

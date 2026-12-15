@@ -695,6 +695,9 @@ pub(super) struct Scenery {
     /// SF-4: the FireRed entry cells each map's Let's Go buildings stand on (the import's `fit.buildings`); the
     /// kit draws no door of its own there.
     pub doors: HashMap<String, Vec<firered_native_prototype::Cell>>,
+    /// BL-3283: the entries each map's import found no Let's Go building for (`fit.no_building`, the entry's middle): the kit draws FireRed's
+    /// building behind their doors, on a map drawn from Let's Go scenery too (world_fill::doorless_rows).
+    pub no_building: HashMap<String, Vec<[f32; 2]>>,
     /// BL-3264: the FireRed sign cells each map's Let's Go signs were moved onto (the import's `fit.signs`); the game
     /// stands its signpost on every other signpost.
     pub signs: HashMap<String, Vec<firered_native_prototype::Cell>>,
@@ -707,6 +710,9 @@ pub(super) struct Scenery {
     /// V-1: a scene that is drawn only while a person of FireRed's is there: by map id and scene number, the map and picture of the
     /// object (Vermilion's S.S. ANNE is the object `OBJ_EVENT_GFX_SS_ANNE` of `ssanne_exterior`, gone when its hide flag is set).
     pub gone_with: HashMap<(String, usize), (String, String)>,
+    /// SV-10: a scene the import made for one layout of its map (FireRed's `setmaplayoutindex`: the Dunsparce Tunnel's dug-out tunnel), by
+    /// map id and scene number: the layout's name ("first" for the first one). It is drawn only while the map shows that layout (`off_layout`).
+    pub layouts: HashMap<(String, usize), String>,
     /// S9 (SSANNE-whole-fix): the ship drawn at FireRed's berth by a map's scenery, which is the one that sails: by map id, its scene number,
     /// the cell the hull's middle and north side lie on, and its length, depth and top in cells (S11's solid box).
     pub berths: HashMap<String, Berth>,
@@ -1227,6 +1233,21 @@ pub(super) struct RoomLook {
     /// of the piece that blocks it: the game stands that kind's own Let's Go piece over the cell (a counter's run lengthened with its own
     /// mesh and material, a desk, plant or machine as the room's piece of that kind): a cell that blocks the player is never drawn as open floor.
     pub fill: Vec<(firered_native_prototype::Cell, f32, String)>,
+    /// The straight bar of each counter the game leaves out (RC-19, `left_out_bar`): the cells of such a counter are in `fill`, and are drawn
+    /// with its own bar laid along them, as a counter's run is lengthened, not with blocks (presentation.rs spawn_fill).
+    pub left_out_bars: HashMap<String, (Handle<Scene>, Vec3)>,
+}
+/// The bar of a piece of a room's manifest that the game leaves out (RC-19: `unbound`, the room not released) and that the import cut a
+/// straight bar for (`run`, tools/letsgo/import_letsgo_rooms.py counter_bars): the bar's file and size. The gatehouse counters: the Route
+/// 12 gate's counter, below the squeeze bound, showed its cells as blocks of the wall's picture; they are drawn with its bar. None for a piece
+/// the game draws, or one with no bar.
+pub(super) fn left_out_bar(p: &serde_json::Value, released: bool) -> Option<(String, [f32; 3])> {
+    if !p["unbound"].is_number() || released {
+        return None;
+    }
+    let path = p["run"]["path"].as_str()?;
+    let n = |i: usize| p["run"]["size"][i].as_f64().unwrap_or(1.) as f32;
+    Some((path.to_owned(), [n(0), n(1), n(2)]))
 }
 /// The wall's second picture: laid over the wall's sides in the `band` (cells above the wall's foot), as a strip `post` cells
 /// wide at each end of a side and, when the band does not reach the wall's height, along the whole side.
@@ -1274,6 +1295,9 @@ pub(super) struct RoomPiece {
     pub lamp: Option<(Vec3, Vec3)>,
     /// 0.17.2: a straight bar of this piece's own mesh and material (the import cuts it from its straight part), for a run of blocking cells the piece's curved or large shape leaves open: its made size.
     pub run: Option<(Handle<Scene>, Vec3)>,
+    /// BUG-cf3f1557: the files the import made for each of the kind's runs (rooms.json `fitted`, rooms::fitted_runs): the run (width, depth in
+    /// cells, its side's frame), the file's scene and its size. Empty when rooms.json has none: the kind's own is laid on every run.
+    pub fitted: Vec<([f32; 2], Handle<Scene>, Vec3)>,
 }
 /// A door cut from its piece: its scene, and its box in the piece's own frame (made facing south, floor at y=0,
 /// centred on x and z), in cells.
@@ -1354,7 +1378,14 @@ impl Scenery {
     pub fn berths_ship(&self, map: &str) -> bool {
         self.gone_with.keys().any(|(m, _)| m == map)
     }
+    /// SV-10: whether scene `i` of map `id` is made for another layout than the one the map shows now (`showing`: Map::layout_showing, None
+    /// while it shows its first): such a scene is not drawn. A scene made for no layout in particular is drawn in every one.
+    pub fn off_layout(&self, id: &str, i: usize, showing: Option<&str>) -> bool {
+        self.layouts.get(&(id.to_string(), i)).is_some_and(|l| l != showing.unwrap_or(FIRST_LAYOUT))
+    }
 }
+/// SV-10: the name the import gives a map's first layout (tools/letsgo/stand_in.py FIRST_LAYOUT).
+const FIRST_LAYOUT: &str = "first";
 impl RoomArt {
     /// The look of a map, when it is a room the builder makes (rooms.json, every fixture named) and the import has
     /// its floor, its wall and a piece for every kind its plan holds; otherwise None, and the room keeps today's
@@ -1514,7 +1545,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     return None;
                 }
                 if p["joined_into"].is_string() {
-                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, anim: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }));
+                    return Some((kind.clone(), RoomPiece { scene: None, joins: None, mirror: None, anim: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }));
                 }
                 let size = p["size"].as_array()?;
                 let f = |i: usize| size.get(i).and_then(|v| v.as_f64()).unwrap_or(1.).max(0.01) as f32;
@@ -1539,6 +1570,7 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
                     }),
                     lamp: box_of(&p["lamp"]),
                     run: p["run"]["path"].as_str().map(|f| (scene_of(f), Vec3::new(p["run"]["size"][0].as_f64().unwrap_or(1.) as f32, p["run"]["size"][1].as_f64().unwrap_or(1.) as f32, p["run"]["size"][2].as_f64().unwrap_or(1.) as f32))),
+                    fitted: firered_native_prototype::rooms::fitted_runs(p).into_iter().map(|f| (f.want, scene_of(&f.path), Vec3::from(f.size))).collect(),
                 }))
             })
             .collect();
@@ -1573,7 +1605,16 @@ fn load_rooms(server: &AssetServer, materials: &mut Assets<StandardMaterial>) ->
             .filter_map(|f| Some((firered_native_prototype::Cell(f["at"][0].as_i64()? as i32, f["at"][1].as_i64()? as i32), f["h"].as_f64()? as f32, f["kind"].as_str()?.to_string())))
             .collect();
         let wall_rows = r["wall"]["rows"].as_f64().filter(|c| *c > 0.05).map(|c| c as f32).unwrap_or(wall.1);
-        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill });
+        let left_out_bars = r["pieces"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(kind, p)| {
+                let (f, size) = left_out_bar(p, released)?;
+                Some((kind.clone(), (server.load(GltfAssetLabel::Scene(0).from_asset(f)), Vec3::from(size))))
+            })
+            .collect();
+        out.rooms.insert(map.clone(), RoomLook { floor, wall, wall_rows, trim, pieces, panels, water, fill, left_out_bars });
     }
     out
 }
@@ -2065,6 +2106,115 @@ pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
     let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
     manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
 }
+/// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
+fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
+    let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let Some(h) = heights {
+        let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
+        let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        let trees = h["trees"].as_array().into_iter().flatten()
+            .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
+        let res = num("res").max(1);
+        let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+        let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
+        // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
+        let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let width = num("width");
+        for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
+            if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
+                if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
+                    *v = 0.;
+                }
+            }
+        }
+        let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
+            .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
+            .collect();
+        let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let water = h["water"].as_f64().map(|v| v as f32);
+        let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
+        let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let fills = h["fill"].as_array().map(|list| list.iter()
+            .filter(|f| f["drawn"].as_bool() == Some(true))
+            .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+            .collect());
+        let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+            .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+        let ponds = h["ponds"].as_array().into_iter().flatten()
+            .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+            .collect();
+        let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
+            .map(|b| {
+                let v = |i: usize| b[i].as_f64().map(|v| v as f32);
+                match (v(0), v(1), v(2), v(3), v(4)) {
+                    (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
+                    // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
+                    // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
+                    _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
+                }
+            })
+            .collect();
+        let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
+        let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
+        if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
+            let n = grid.len();
+            let cells = num("width") * num("height");
+            return Some(Heights {
+                res: res as f32, width: num("width"), height: num("height"), grid, trees,
+                holes: if holes.len() == n { holes } else { vec![] },
+                cover: if cover.len() == cells { cover } else { vec![] },
+                edge_tints,
+                floor_tint,
+                ground_tint,
+                water,
+                neighbour,
+                buildings,
+                tops,
+                fills,
+                grass_missing,
+                ponds,
+                walked_ground: h["walked_ground"].as_bool() == Some(true),
+                lift: 0.,
+                moved: vec![],
+            });
+        }
+    }
+    None
+}
+/// Every height file of the manifest read and parsed on worker threads (BUG-09b8d42a: the game's thread read the 156 files, 59 MB, one after
+/// another while the window stood blank). Only the maps `scenery_from` keeps are read. A fault that stops the game in a height file still
+/// stops it, by its own message: a worker's panic is carried to the caller.
+fn parse_heights(root: &std::path::Path, manifest: &serde_json::Value) -> HashMap<String, Heights> {
+    let jobs: Vec<(&String, &serde_json::Value)> = manifest.as_object().into_iter().flatten()
+        .filter(|(_, e)| e["heights"].is_string() && !entry_left_out(e, root))
+        .collect();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8).min(jobs.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| {
+            let mut got = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((map, entry)) = jobs.get(i) else { break };
+                if let Some(h) = heights_of(map, root, entry) {
+                    got.push(((*map).clone(), h));
+                }
+            }
+            got
+        })).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
@@ -2074,6 +2224,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     };
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
+    let mut heights = parse_heights(&root, &manifest);
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
         // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
@@ -2088,6 +2239,9 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
             .map(|(i, (e, p))| {
                 if let (Some(m), Some(g)) = (e["gone_with"]["map"].as_str(), e["gone_with"]["graphics"].as_str()) {
                     out.gone_with.insert((map.clone(), i), (m.to_string(), g.to_string()));
+                }
+                if let Some(l) = e["layout"].as_str() {
+                    out.layouts.insert((map.clone(), i), l.to_string());
                 }
                 if e["rides_ship"].as_bool() == Some(true) {
                     out.rides_ship.entry(map.clone()).or_default().push(i);
@@ -2143,6 +2297,12 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         if !doors.is_empty() {
             out.doors.insert(map.clone(), doors);
         }
+        let doorless: Vec<[f32; 2]> = entry["fit"]["no_building"].as_array().into_iter().flatten()
+            .filter_map(|e| Some([e[0].as_f64()? as f32, e[1].as_f64()? as f32]))
+            .collect();
+        if !doorless.is_empty() {
+            out.no_building.insert(map.clone(), doorless);
+        }
         let signs = entry["fit"]["signs"].as_array().into_iter().flatten()
             .filter_map(|s| Some(firered_native_prototype::Cell(s["cell"][0].as_i64()? as i32, s["cell"][1].as_i64()? as i32)))
             .collect();
@@ -2151,86 +2311,8 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         if !blocks.is_empty() {
             out.blocks.insert(map.clone(), blocks);
         }
-        let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        if let Some(h) = heights {
-            let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
-            let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            let trees = h["trees"].as_array().into_iter().flatten()
-                .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
-            let res = num("res").max(1);
-            let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
-            let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
-            // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
-            let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-            let width = num("width");
-            for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
-                if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
-                    if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
-                        *v = 0.;
-                    }
-                }
-            }
-            let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
-                .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
-                .collect();
-            let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let water = h["water"].as_f64().map(|v| v as f32);
-            let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
-            let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let fills = h["fill"].as_array().map(|list| list.iter()
-                .filter(|f| f["drawn"].as_bool() == Some(true))
-                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
-                .collect());
-            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
-                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
-            let ponds = h["ponds"].as_array().into_iter().flatten()
-                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
-                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
-                .collect();
-            let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
-                .map(|b| {
-                    let v = |i: usize| b[i].as_f64().map(|v| v as f32);
-                    match (v(0), v(1), v(2), v(3), v(4)) {
-                        (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
-                        // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
-                        // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
-                        _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
-                    }
-                })
-                .collect();
-            let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
-            let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
-            if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
-                let n = grid.len();
-                let cells = num("width") * num("height");
-                out.heights.insert(map.clone(), Heights {
-                    res: res as f32, width: num("width"), height: num("height"), grid, trees,
-                    holes: if holes.len() == n { holes } else { vec![] },
-                    cover: if cover.len() == cells { cover } else { vec![] },
-                    edge_tints,
-                    floor_tint,
-                    ground_tint,
-                    water,
-                    neighbour,
-                    buildings,
-                    tops,
-                    fills,
-                    grass_missing,
-                    ponds,
-                    walked_ground: h["walked_ground"].as_bool() == Some(true),
-                    lift: 0.,
-                    moved: vec![],
-                });
-            }
+        if let Some(h) = heights.remove(map) {
+            out.heights.insert(map.clone(), h);
         }
     }
     out
@@ -2317,17 +2399,25 @@ fn foe_trainer_key_in(specs: &[&str], made: impl Fn(&str) -> bool) -> Option<&'s
 }
 /// A thing or a Pokemon placed as an object, not a person (the people table's kind, BL-3184): it never plays a talking move, rests
 /// this far above the ground (a ball on a table), and is drawn whether or not the people's models are on; a Pokemon's model
-/// follows the POKEMON models setting instead.
+/// follows the POKEMON models setting instead. `size` is the share of its model's size it is drawn at: 1, or a doll's (D-1122,
+/// people_models::doll_scale), which its footprint follows too.
 #[derive(Component)]
 pub(super) struct Thing {
     pub rest: f32,
     pub pokemon: bool,
+    pub size: f32,
+    /// From the object's own cell to where it is drawn, in cells (x, z): a doll in the wall row on the piece below it (D-1122).
+    pub shift: Vec2,
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
+    spawn_sized(c, catalog, key, role, at, 1.)
+}
+/// `spawn` at `size` times the model's own size (a doll, D-1122).
+pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3, size: f32) -> Entity {
     c.spawn((
         Character::new(key, role),
         SceneRoot(catalog.scene(key)),
-        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
+        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale) * size)),
         Visibility::Hidden,
     ))
     .observe(scene_ready)
@@ -2808,13 +2898,14 @@ pub(super) fn update(
                     if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
                         // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
-                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
+                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|t| firered_native_prototype::people_models::table().foot_of_key(&root.key).map(|f| f.map(|v| v * t.size))) {
                             Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
                                 let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
                                 ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
                             }
                             _ => (at, facing),
                         };
+                        let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         if thing.is_none() {
@@ -3984,6 +4075,20 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    /// The gatehouse counters: the bar a left-out counter (RC-19: `unbound`, the room not released) is drawn with is the one the import cut
+    /// for it (`run`); a drawn piece, a released room's and a left-out piece with no bar have none.
+    #[test]
+    fn a_left_out_counter_keeps_the_bar_the_import_cut_for_it() {
+        let run = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter_run.glb", "size": [0.8, 0.65, 0.571]});
+        let left_out = serde_json::json!({"path": "letsgo/rooms/route12_northentrance_1f_counter.glb", "unbound": 0.107, "run": run});
+        assert_eq!(super::left_out_bar(&left_out, false), Some(("letsgo/rooms/route12_northentrance_1f_counter_run.glb".to_string(), [0.8, 0.65, 0.571])));
+        assert_eq!(super::left_out_bar(&left_out, true), None, "a released room keeps its own piece");
+        let drawn = serde_json::json!({"path": "letsgo/rooms/route7_eastentrance_counter.glb", "run": run});
+        assert_eq!(super::left_out_bar(&drawn, false), None, "a drawn counter lengthens its own run (RoomPiece::run)");
+        let barless = serde_json::json!({"path": "letsgo/rooms/x_counter.glb", "unbound": 0.2});
+        assert_eq!(super::left_out_bar(&barless, false), None, "no bar: its cells show blocks");
+    }
+
     #[test]
     fn a_water_record_gives_both_colours_the_picture_and_the_cells_and_each_missing_one_is_named() {
         let ok = serde_json::json!({"texture": "t.png", "cells": 6.0, "color": [0.25, 0.5, 1.0], "net_color": [0.9, 0.9, 0.9]});
@@ -4070,7 +4175,7 @@ mod tests {
         let mut art = RoomArt::default();
         art.rooms.insert(
             map.source.clone(),
-            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new() },
+            RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces: HashMap::new(), panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() },
         );
         assert!(art.look(map).is_some(), "{} has a look with no piece in the import", map.source);
         let missing = art.missing(map);
@@ -4099,14 +4204,14 @@ mod tests {
                 let mut art = RoomArt::default();
                 let pieces: HashMap<String, RoomPiece> = if drawn {
                     down.iter()
-                        .map(|p| (p.kind.clone(), RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }))
+                        .map(|p| (p.kind.clone(), RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }))
                         .collect()
                 } else {
                     HashMap::new()
                 };
                 art.rooms.insert(
                     map.source.clone(),
-                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() },
+                    RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() },
                 );
                 art.look(map).expect("a look").1
             };
@@ -4143,13 +4248,13 @@ mod tests {
         use std::collections::HashMap;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json");
         let plans: serde_json::Value = serde_json::from_str(include_str!("../room-plans.json")).expect("room-plans.json");
-        let piece = || RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None };
+        let piece = || RoomPiece { anim: None, scene: None, joins: None, mirror: None, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() };
         let mut art = RoomArt::default();
         let mut stairs_rooms = 0;
         for map in world.maps.iter().filter(|m| rooms::built(m)) {
             let Some(laid) = plans["rooms"][map.source.as_str()].as_array() else { continue };
             let pieces: HashMap<String, RoomPiece> = laid.iter().map(|p| (p["kind"].as_str().unwrap().to_string(), piece())).collect();
-            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new() });
+            art.rooms.insert(map.source.clone(), RoomLook { floor: (Handle::default(), 1.), wall: (Handle::default(), 1.), wall_rows: 1., trim: None, pieces, panels: HashMap::new(), water: None, fill: Vec::new(), left_out_bars: HashMap::new() });
             assert_eq!(art.missing(map), Vec::<String>::new(), "{}: the room misses a piece the import makes", map.source);
             stairs_rooms += usize::from(rooms::plan(map).pieces.iter().any(|p| p.stairs.is_some()));
         }
@@ -4554,6 +4659,51 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// BUG-09b8d42a: the height files are read on worker threads (`parse_heights`), not one after another on the game's thread. Every map
+    /// the manifest keeps gets its own file's heights, more maps than there are workers included; a map left out is not given any.
+    #[test]
+    fn every_kept_map_gets_its_own_height_file_read_on_the_workers() {
+        use super::{parse_heights, scenery_from};
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-workers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = |v: f32| serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[v]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": [], "edge_tints": {}});
+        let mut manifest = serde_json::Map::new();
+        for i in 0..40 {
+            std::fs::write(dir.join(format!("letsgo/m{i}_height.json")), height(i as f32).to_string()).unwrap();
+            manifest.insert(format!("m{i}"), serde_json::json!({"scenes": [], "ground": "firered", "heights": format!("letsgo/m{i}_height.json")}));
+        }
+        manifest.insert("gone".into(), serde_json::json!({"scenes": [{"path": "letsgo/gone_0.glb"}], "heights": "letsgo/m0_height.json"}));
+        let manifest = serde_json::Value::Object(manifest);
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let read = parse_heights(&dir, &manifest);
+        assert_eq!(read.len(), 40, "every kept map's file is read, the left-out map's is not");
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        for i in 0..40 {
+            assert_eq!(sc.heights[&format!("m{i}")].grid, [i as f32], "m{i} has its own file's heights");
+        }
+        assert!(!sc.heights.contains_key("gone") && sc.left_out == ["gone"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A height file the game stops on (a building box with no roof height, D-862) still stops it by its own message when it is read
+    /// on a worker thread: the worker's panic is carried to the game's.
+    #[test]
+    #[should_panic(expected = "m7: a building box of its height file has no roof height")]
+    fn a_height_file_fault_read_on_a_worker_still_stops_the_game_by_name() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-fault-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let mut manifest = serde_json::Map::new();
+        for i in 0..12 {
+            let buildings = if i == 7 { serde_json::json!([[0.0, 1.0, 0.0, 1.0]]) } else { serde_json::json!([]) };
+            let height = serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[0.0]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": buildings, "edge_tints": {}});
+            std::fs::write(dir.join(format!("letsgo/m{i}_height.json")), height.to_string()).unwrap();
+            manifest.insert(format!("m{i}"), serde_json::json!({"scenes": [], "heights": format!("letsgo/m{i}_height.json")}));
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
+        scenery_from(&dir.join("letsgo/scenery.json"));
+    }
+
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover
     /// when the game loads the map, so its own filler stands there; a map without the file, and the other cells, keep theirs.
     #[test]
@@ -4603,6 +4753,31 @@ mod tests {
         assert!(sc.sails("ssanne_exterior") && b.scene == 0);
         let f = b.footprint();
         assert!((f[0] - 16.85).abs() < 0.01 && (f[2] - 43.15).abs() < 0.01 && f[1] == 14.5 && (f[3] - 23.0).abs() < 0.01, "{f:?}: x 16.8 to 43.2, z 14.5 to 23.0 (the design's berth)");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// SV-10: a scene the manifest makes for one layout of its map is drawn only while the map shows that layout ("first" for its first);
+    /// a scene with no layout, and every scene of an install from before, is drawn in every layout.
+    #[test]
+    fn a_scene_made_for_one_layout_is_drawn_only_while_its_map_shows_it() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-layout-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let manifest = serde_json::json!({
+            "tunnel": {"scenes": [{"path": "letsgo/t_0.glb", "layout": "first"}, {"path": "letsgo/t_things.glb", "layout": "first"},
+                                  {"path": "letsgo/t_1.glb", "layout": "dug_out"}, {"path": "letsgo/t_2.glb", "layout": "dug_out"}]},
+            "cave": {"scenes": [{"path": "letsgo/c_0.glb"}]}
+        });
+        for f in ["t_0", "t_things", "t_1", "t_2", "c_0"] {
+            std::fs::write(dir.join(format!("letsgo/{f}.glb")), b"glb").unwrap();
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        let drawn = |showing: Option<&str>| (0..4).filter(|&i| !sc.off_layout("tunnel", i, showing)).collect::<Vec<_>>();
+        assert_eq!(drawn(None), vec![0, 1], "the first layout: its own walls and ladders");
+        assert_eq!(drawn(Some("dug_out")), vec![2, 3], "the dug-out tunnel: its own");
+        assert!(!sc.off_layout("cave", 0, None) && !sc.off_layout("cave", 0, Some("dug_out")), "a scene of no layout is drawn in every one");
+        assert!(!super::Scenery::default().off_layout("tunnel", 0, Some("dug_out")), "no manifest: nothing is held back");
         std::fs::remove_dir_all(&dir).ok();
     }
 

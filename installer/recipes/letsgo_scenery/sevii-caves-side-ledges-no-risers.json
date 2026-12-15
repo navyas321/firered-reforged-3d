@@ -1,0 +1,11 @@
+{
+  "id": "sevii-caves-side-ledges-no-risers",
+  "areas": [
+    "dotted_hole_1f",
+    "icefall_cave_1f",
+    "mt_ember_ruby_path_1f"
+  ],
+  "changes": "A Sevii cave's ground is levelled by the rules of every map on FireRed's ground: two cells one walks on at one level never stand a half-tile step apart, and each ledge keeps a drop the game draws its lip over",
+  "gains": "no half-tile risers across the floors of Dotted Hole 1F, Icefall Cave 1F and Mt. Ember's Ruby Path 1F beside their side ledges",
+  "at": "1.0.0"
+}

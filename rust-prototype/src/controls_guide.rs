@@ -85,6 +85,24 @@ pub struct Page {
     pub controls: &'static [Control],
 }
 
+/// One of the game's own lines as the player reads it (BUG-5cc668d8): where it names SELECT (the word alone, not DESELECT) it says `select`,
+/// the button as the device in use names it (the game's `ride_field::select_name`: View or Create on a controller, N on the keyboard).
+/// FireRed's own lines are FireRed's words and are not touched.
+pub fn naming_select(text: &str, select: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("SELECT") {
+        let before = rest[..at].chars().next_back();
+        let after = rest[at + "SELECT".len()..].chars().next();
+        let word = !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric);
+        out.push_str(&rest[..at]);
+        out.push_str(if word { select } else { "SELECT" });
+        rest = &rest[at + "SELECT".len()..];
+    }
+    out.push_str(rest);
+    out
+}
+
 const fn c(role: Role, words: Words) -> Control {
     Control { role, words, soon: false }
 }
@@ -202,6 +220,20 @@ mod tests {
             let all: Vec<&Control> = PAGES.iter().flat_map(|p| p.controls).filter(|c| c.role == role).collect();
             assert!(!all.is_empty() && all.iter().all(|c| c.soon), "{role:?} is not built yet");
         }
+    }
+
+    /// BUG-5cc668d8: the game's own lines that name SELECT (the ride line: the BICYCLE is used from the BAG or SELECT) say the device's own
+    /// button; DESELECT and FireRed's own lines are left as they are.
+    #[test]
+    fn the_game_s_own_lines_name_select_as_the_device_does() {
+        let ride = PAGES.iter().flat_map(|p| p.controls).find(|c| c.role == Role::Ride).expect("the ride line").words;
+        let Words::Own(text) = ride else { panic!("the ride line is the game's own") };
+        assert!(text.contains("SELECT"), "the line names SELECT: {text}");
+        for name in ["View", "Create", "N"] {
+            let read = naming_select(text, name);
+            assert!(read.ends_with(&format!("BAG or {name}.")) && !read.contains("SELECT"), "{read}");
+        }
+        assert_eq!(naming_select("DESELECT one. SELECT, then SELECTS.", "View"), "DESELECT one. View, then SELECTS.");
     }
 
     /// Nothing that is soon is lit on the drawing of the controller; the first page lights the main buttons.
