@@ -97,7 +97,8 @@ pub(super) enum Act {
     /// the map is reached (`who` None), or when there is a way to stand beside the person of that script on it.
     Unlock(&'static [&'static str], &'static str, &'static str, Option<&'static str>),
     /// Push the boulders of the map into its holes (0.19.0, the Seafoam Islands): the player walks to the map, then, boulder by boulder, to
-    /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes.
+    /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes. Where no
+    /// push is found from where he stands, he walks to a cell beside a boulder from which one is, through other maps if need be.
     Push(&'static str),
     /// Birth Island's triangle of stones (P13), touched until DEOXYS wakes: from the cell `story_smoke_after::triangle_plan` gives for the
     /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
@@ -522,6 +523,8 @@ pub(super) struct StorySmoke {
     /// as they were when the last sign was read, to tell.
     spent: Vec<(String, Cell)>,
     read_cells: Option<u64>,
+    /// Act::Push: the cell of the map to walk to when no push is found from where the player stands (story_smoke_boulders::spot).
+    push_to: Option<Cell>,
     /// Where this run's first beat stands in the whole chain (None for the RUNNING SHOES proofs, whose beats are their own).
     chain_start: Option<usize>,
     /// The fault the run found and has not written yet, and whether one was found (the result is never a pass then).
@@ -1623,6 +1626,7 @@ pub(super) fn drive(
         sm.take_map = None;
         sm.spent.clear();
         sm.read_cells = None;
+        sm.push_to = None;
     };
     match act {
         Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
@@ -1827,14 +1831,33 @@ pub(super) fn drive(
             }
         }
         Act::Push(map) => {
-            if s.game.map != map {
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
-                    keys.press(arrow(d, &p));
+            let plan = if s.game.map == map { super::story_smoke_boulders::plan(&s.world, map, at.cell) } else { None };
+            match plan {
+                Some(presses) => {
+                    sm.push_to = None;
+                    keys.press(arrow(presses[0], &p));
                 }
-            } else {
-                match super::story_smoke_boulders::plan(&s.world, map, at.cell) {
-                    Some(presses) => keys.press(arrow(presses[0], &p)),
-                    None => next(sm),
+                None if s.game.map != map && sm.push_to.is_none() => {
+                    if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                        keys.press(arrow(d, &p));
+                    }
+                }
+                None => {
+                    // No push from where he stands: to a cell of the map from which one is, through other maps if need be (K16.4: the
+                    // Seafoam Islands' B1F, whose boulder at 22,8 is reached from the ladder's part only through the 1F).
+                    if sm.push_to.is_none_or(|c| s.game.map == map && at.cell == c) {
+                        sm.push_to = super::story_smoke_boulders::spot(&s.world, map, &at);
+                        if let Some(c) = sm.push_to {
+                            sm.note(format!("no push from {} {:?}: to {c:?} on {map}, from where one is", at.map, at.cell));
+                        }
+                    }
+                    match sm.push_to {
+                        Some(c) => match route(&s.world, &at, map, Some(c)).and_then(|way| way.first().copied()) {
+                            Some(d) => keys.press(arrow(d, &p)),
+                            None => sm.push_to = None,
+                        },
+                        None => next(sm),
+                    }
                 }
             }
         }
