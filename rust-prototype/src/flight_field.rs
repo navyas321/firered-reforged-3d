@@ -58,7 +58,7 @@ fn watched(world: &World, field: &field_screen::Field, state: &firered_native_pr
             for k in 1..=i32::from(o.trainer_sight) {
                 out.insert(Cell(o.at.0 + d.0 * k, o.at.1 + d.1 * k));
                 let step = Cell(o.at.0 + d.0 * (k - 1), o.at.1 + d.1 * (k - 1));
-                if collision(world, map, step, o.elevation, d) != Collision::None {
+                if collision(world, map, step, o.made_elevation(world.map(map)), d) != Collision::None {
                     break;
                 }
             }

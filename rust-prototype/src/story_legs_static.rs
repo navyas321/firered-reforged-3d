@@ -42,6 +42,7 @@ mod tests {
             for (beat, act) in &leg.acts {
                 let (map, cell, stays) = match *act {
                     Act::Go(map, cell) | Act::Sprint(map, cell) => (Some(map), cell.map(|(x, y)| Cell(x, y)), true),
+                    Act::Clear(map, (x, y)) => (Some(map), Some(Cell(x, y)), true),
                     Act::Talk(map, _) | Act::Meet(map, _) | Act::Read(map, _) | Act::Heal(map) | Act::Train(map, ..) | Act::Push(map) | Act::Unlock(_, _, map, _) => (Some(map), None, true),
                     Act::Sail(map, _) | Act::Ferry(map, _, _) => (Some(map), None, false),
                     _ => (None, None, true),

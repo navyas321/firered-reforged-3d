@@ -147,3 +147,77 @@ def test_a_fills_pieces_each_stand_on_the_ground_under_their_own_foot():
     assert len(feet) == 2 and feet[0][2][1] != feet[1][2][1]
     assert float_census.on_the_grid(feet, rising) == [], 'both feet on the grid to the last bit'
     assert json.loads(json.dumps(y)) == y
+
+
+def test_where_the_grid_changes_under_a_placed_fill_only_its_own_pieces_move_and_only_in_that_placement():
+    # BUG-d0c5aab6: standing_glb.seat_again, after the wet rules' W1 raised samples under fills seated before it. One thing placed on three
+    # cells is one mesh the three placements share; the middle one's second tree stands where the ground rose.
+    import glb_merge
+    d = tempfile.mkdtemp()
+    thing = os.path.join(d, 'thing.glb')
+    thing_glb(thing)
+    flat = lambda x, z: 0.4
+    points = []
+    for z in (7.0, 10.0, 13.0):
+        path, y = standing_glb.seat_fill(thing, (5.0, z, 0.8), flat, os.path.join(d, 'c.glb'))
+        assert path == thing
+        points.append((5.0, y, z, 0.8))
+    fills = os.path.join(d, 'fills.glb')
+    glb_merge.merge([(thing, points)], fills)
+    raised = lambda x, z: 0.4 + (0.25 if abs(z - 10.0) < 0.5 and x > 5.0 else 0.0)
+    feet = lambda: float_census.read_scene(fills)[0]
+    assert len(float_census.on_the_grid(feet(), raised)) == 1, 'as placed, the middle placement\'s second tree is off the raised grid'
+    before = standing_glb.Glb(fills)
+    shared = [n['mesh'] for n in before.j['nodes'] if 'mesh' in n]
+    assert len(shared) == 3 and len(set(shared)) == 1
+    assert standing_glb.seat_again(fills, flat, raised) == 1
+    assert float_census.on_the_grid(feet(), raised) == [], 'every foot on the grid as it is now, to the last bit'
+    g = standing_glb.Glb(fills)
+    meshes = [n['mesh'] for n in g.j['nodes'] if 'mesh' in n]
+    assert meshes[0] == meshes[2] == shared[0] and meshes[1] != shared[0], 'the middle placement draws a copy of its own'
+    ai = before.j['meshes'][shared[0]]['primitives'][0]['attributes']['POSITION']
+    assert g.read(ai) == before.read(ai), 'the other placements keep the mesh as it was, bit for bit'
+    assert standing_glb.seat_again(fills, flat, raised) == 0, 'run again: nothing to move'
+
+
+def ground_glb(path, faces):
+    """A scene of ground: `faces` [(material, [three (x, y, z) corners])]."""
+    g = gf2glb.GLB()
+    by = {}
+    for mat, tri in faces:
+        by.setdefault(mat, []).append(tri)
+    prims = []
+    for mat, tris in by.items():
+        mi = g.material(mat, None, False, True, color=(0.4, 0.6, 0.3, 1.0), extras=dict(kind=0, shader='FieldGroundShader', tex=[], cloud=-1))
+        pos = [v for tri in tris for v in tri]
+        prims.append(dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True)), indices=g.acc(list(range(len(pos))), 'SCALAR', comp=5125, target=34963),
+                          material=mi, mode=4))
+    g.j['meshes'].append(dict(primitives=prims))
+    g.j['nodes'].append(dict(name='ground', mesh=0))
+    g.j['scenes'][0]['nodes'].append(0)
+    g.save(path)
+    return path
+
+
+def test_the_ground_a_fill_stands_on_is_the_drawn_ground_that_faces_up_nearest_the_grid_or_the_grid_where_the_game_draws_its_own():
+    # BUG-b38add71: on a map that keeps its own ground the game draws the model's ground, not the grid; 0.20.5's Pewter City stood its west
+    # edge's fill trees on the grid, 2.5 tiles over the lawn the model draws at a cliff's foot (the levelling raised the grid there).
+    import terrain
+    d = tempfile.mkdtemp()
+    lawn = [('grass01_com', [(0.0, 6.84, 0.0), (4.0, 6.84, 4.0), (4.0, 6.84, 0.0)]), ('grass01_com', [(0.0, 6.84, 0.0), (0.0, 6.84, 4.0), (4.0, 6.84, 4.0)])]
+    face = [('cliff01_01_area03_rock01_02_area03', [(0.0, 6.84, 1.0), (0.0, 10.3, 1.0), (4.0, 10.3, 1.4)])]        # a cliff's face: drawn, no place to stand
+    mound = [('grass01_com', [(2.0, 7.34, 2.0), (3.0, 7.34, 3.0), (3.0, 7.34, 2.0)])]
+    up = terrain.up_ground([ground_glb(os.path.join(d, 'g.glb'), lawn + face + mound)])
+    assert len(up) == 3, 'the face is left out'
+    lawn_y, mound_y = standing_glb.f32(6.84), standing_glb.f32(7.34)      # as the file holds them
+    grid = [[9.37] * 4 for _ in range(4)]
+    at = terrain.DrawnGround(up, 1, grid).at
+    assert at(1.0, 2.0) == lawn_y, 'the lawn under a grid the levelling raised'
+    assert at(2.9, 2.2) == mound_y, 'where the lawn and a mound are drawn: the one nearer the grid'
+    low = [[6.9] * 4 for _ in range(4)]
+    assert terrain.DrawnGround(up, 1, low).at(2.9, 2.2) == lawn_y, 'the mound is not the ground the lower grid stands for'
+    holes = ['0000', '0000', '0000', '0001']
+    assert terrain.DrawnGround(up, 1, grid, holes).at(1.6, 2.0) == 9.37, 'beside a hole the game draws the grid: a fill stands on it'
+    wet = lambda cx, cz: (cx, cz) == (2, 2)
+    assert terrain.DrawnGround(up, 1, grid, holes, wet).at(1.6, 2.0) == lawn_y, 'never on a FireRed water cell'
+    assert terrain.DrawnGround(up, 1, grid).at(6.0, 6.0) == 9.37, 'nothing drawn: the grid'

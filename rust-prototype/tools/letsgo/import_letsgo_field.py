@@ -3917,6 +3917,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # Each placement's seat (standing_glb.seat_fill: the file to place and its height), worked out once: the second pass after fills are dropped
     # (fills_on_ways) seats the same thing on the same cell on the same ground, so it reads the first pass's answer (and its file) again.
     seated = {}
+    # BUG-b38add71: on a map that keeps its own Let's Go ground, outdoors, a fill stands on the ground the game draws under its foot (the scenes'
+    # ground that faces up, or the grid where the game draws its own: terrain.DrawnGround); on FireRed's ground and in a cave, on the grid.
+    if firered or cave:
+        fill_ground = lambda gx, gz: terrain.sample(res, grid, gx, gz)
+    else:
+        fill_ground = terrain.DrawnGround(terrain.up_ground([os.path.join(out, os.path.basename(e['path'])) for e in entries_out]), res, grid,
+                                          holes, water=lambda cx, cz: 0 <= cz < h and 0 <= cx < w and fm['tiles'][cz][cx] == 'W').at
 
     def place_fills(skip_cells):
         placed_at, sources = {}, []
@@ -3948,7 +3955,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
             at = (made_things[key], float(x), float(z), k)
             if at not in seated:
-                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), lambda gx, gz: terrain.sample(res, grid, gx, gz),
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), fill_ground,
                                                     os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
             path, y = seated[at]
             if path == made_things[key]:
