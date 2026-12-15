@@ -3284,7 +3284,39 @@ mod tests {
                 }
             }
         }
-        assert!(lifts >= 3, "Silph Co.'s two lift rides and the Rocket Hideout's are in the chain ({lifts})");
+        assert!(lifts >= 2, "Silph Co.'s lift ride to 7F and the Rocket Hideout's are in the chain ({lifts})");
+    }
+
+    /// BUG-be766524 (K14.5): the rival's room at Silph Co. 7F's west end is reached by 3F's warp pad (13, 14), in the room between 3F's
+    /// CARD KEY doors. Out of the lift on 7F, with 3F's Door1 shut (silphco_doors.inc 27-34) and Door2 open as the beat reads it, the
+    /// way-finder walks the stairs down to 3F and the pad to his trigger cell (2, 4). With Door2 shut too there is no way: 7F's own doors
+    /// do not lead there.
+    #[test]
+    fn the_rival_on_silph_7f_is_reached_by_the_3f_pad() {
+        use firered_native_prototype::{World, game_data};
+        let mut w = World::load(&game_data("world.json")).unwrap();
+        let shut = |w: &mut World, x: i32| {
+            let f3 = w.maps.iter_mut().find(|m| m.id == "silph_co_3f").unwrap();
+            for y in 11..=13 {
+                for dx in 0..2 {
+                    f3.set_metatile(Cell(x + dx, y), 0x2ce, true);
+                }
+            }
+        };
+        shut(&mut w, 9);
+        let out = At { map: "silph_co_7f".into(), cell: Cell(23, 4), elevation: w.map("silph_co_7f").elevation(Cell(23, 4)) };
+        assert!(route(&w, &out, "silph_co_7f", Some(Cell(2, 4))).is_some(), "Door2 open: by 3F's pad");
+        let beat = chain().into_iter().find(|b| b.name == "The rival on 7F").unwrap();
+        assert!(matches!(beat.acts.first(), Some(Act::Read("silph_co_3f", "Door2"))), "the beat opens 3F's Door2 first");
+        shut(&mut w, 20);
+        assert!(route(&w, &out, "silph_co_7f", Some(Cell(2, 4))).is_none(), "both 3F doors shut: no way");
+        // 11F: GIOVANNI's door (5, 16) is read from the west strip, which 7F's pad (5, 8) lands on; the lift's side of 11F has no way to it.
+        let rival = At { map: "silph_co_7f".into(), cell: Cell(2, 4), elevation: w.map("silph_co_7f").elevation(Cell(2, 4)) };
+        assert!(route(&w, &rival, "silph_co_11f", Some(Cell(2, 6))).is_some(), "from his room by 7F's pad");
+        let strip = At { map: "silph_co_11f".into(), cell: Cell(2, 6), elevation: w.map("silph_co_11f").elevation(Cell(2, 6)) };
+        let lift_side = At { map: "silph_co_11f".into(), cell: Cell(13, 4), elevation: w.map("silph_co_11f").elevation(Cell(13, 4)) };
+        assert!(route(&w, &strip, "silph_co_11f", Some(Cell(5, 18))).is_some(), "the strip reaches the door's south side");
+        assert!(route(&w, &lift_side, "silph_co_11f", Some(Cell(5, 18))).is_none(), "the lift's side does not (3F's doors shut: no pad way round)");
     }
 
     /// BUG-7395570d (K11.2): a run resumed past a beat's Heal acts knows the Center a run from the chain's start would hold, so a weak

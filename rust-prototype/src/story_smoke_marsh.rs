@@ -73,22 +73,23 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // The rival's Mega row (E3, trainers 432 to 434) waits for work/mega-part-2 (#439) to merge into next/0.17.0; its rule is decided (D-289): his
     // partner at 40 is BLASTOISE (432), VENUSAUR (433) or CHARIZARD (434), and the CHARIZARD holds CHARIZARD X (distinct from Y, the best-looking).
+    // His room at 7F's west end (x 0-5, y 4-9) has no walking way in: its ways in are the warp pads from 3F (13, 14) to (5, 4) and from 11F
+    // (2, 5) to (5, 8) (SilphCo_3F, SilphCo_7F map.json). 3F's pad stands in the room between its CARD KEY doors (silphco_doors.inc 27-42):
+    // Door2 opens it from the hall, and the way-finder walks 7F's stairs down to 3F, the pad and the room to (2, 4). 7F's own doors do not
+    // lead there (K14.5, BUG-be766524: all three read, no way to (2, 4)).
     Beat {
         name: "The rival on 7F",
         reached: |w| super::story_smoke::won(w.session, "TRAINER_RIVAL_SILPH_CHARMANDER"),
-        acts: &[
-            Act::Read("silph_co_7f", "Door1"),
-            Act::Read("silph_co_7f", "Door2"),
-            Act::Read("silph_co_7f", "Door3"),
-            Act::Go("silph_co_7f", Some((2, 4))),
-        ],
+        acts: &[Act::Read("silph_co_3f", "Door2"), Act::Go("silph_co_7f", Some((2, 4)))],
     },
     Beat { name: "LAPRAS from Silph Co.", reached: |w| owns(w, "LAPRAS"), acts: &[Act::Talk("silph_co_7f", "LaprasGuy")] },
-    // ---- 11F: GIOVANNI at the two trigger cells behind the door, then the president's MASTER BALL.
+    // ---- 11F: GIOVANNI at the two trigger cells behind the door, then the president's MASTER BALL. His boardroom's one way in is the CARD
+    // KEY door at (5, 16) (silphco_doors.inc 173-177), from 11F's west strip, and that strip is reached only by 7F's pad (5, 8) to (2, 5):
+    // the lift and the stairs open on 11F's east side, which leads to neither (SilphCo_11F map). From the rival's room the pad is beside him.
     Beat {
-        name: "The lift to 11F",
+        name: "Into 11F by 7F's pad",
         reached: |w| w.s.game.map == "silph_co_11f",
-        acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_11f"), Act::LiftDoor],
+        acts: &[Act::Go("silph_co_11f", Some((2, 6)))],
     },
     Beat {
         name: "GIOVANNI on 11F",
