@@ -701,6 +701,26 @@ pub(super) const CLICK_SECS: f32 = 25. / 60.;
 const CLICK_AT_SECS: f32 = CLICK_SECS * 0.99;
 const CATCH_FANFARE_SECS: f32 = CLICK_AT_SECS + (95. - 40.) / 60.;
 const CLICK_DONE_SECS: f32 = CLICK_AT_SECS + (315. - 40.) / 60.;
+
+/// How dark the caught ball is drawn `after` seconds past its click (0 none to 1 black), as FireRed's SpriteCB_ThrowBall_DoClick darkens
+/// it (BUG-4aaecb82): on the click's frame BlendPalettes(the ball's palette, 6, RGB_BLACK), held; on frame 60 (20 frames on)
+/// BeginNormalPaletteFade(the ball's palette, 2, 6, 0, RGB_BLACK), whose object pass (palette.c UpdateNormalPaletteFade: two steps a
+/// change, two frames' wait between) puts the ball at 6/16 until 25 frames past the click, 4/16 until 29, 2/16 until 33, then none.
+pub(super) fn click_shade(after: f32) -> f32 {
+    let frame = after * 60.;
+    let y = if frame < 0. {
+        0.
+    } else if frame < 25. {
+        6.
+    } else if frame < 29. {
+        4.
+    } else if frame < 33. {
+        2.
+    } else {
+        0.
+    };
+    y / 16.
+}
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
@@ -1542,6 +1562,14 @@ impl Player {
         }
     }
     /// The ball the stage draws in a slot: the first is the one every battle has (`ball` and its fellows), the second a double's.
+    /// How dark the catch's ball is drawn now (0 none to 1 black): FireRed's darkening at the click (`click_shade`), only while the
+    /// ball clicks shut; never at any other beat.
+    pub fn ball_shade(&self) -> f32 {
+        match self.current {
+            Some(Beat::Click) => click_shade(self.t - CLICK_AT_SECS),
+            _ => 0.,
+        }
+    }
     pub fn ball_view(&self, slot: usize) -> BallView {
         if slot == 0 {
             BallView { ball: self.ball, side: self.ball_side, from: self.ball_from, hand: self.ball_hand, item: self.ball_item, clip: self.ball_clip }
@@ -3974,6 +4002,35 @@ fainted!".into(), id: None },
         let free = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut], [None, None]);
         assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.open"]);
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None])), ["recall"]);
+    }
+
+    /// BUG-4aaecb82: the caught ball darkens at its click as FireRed's SpriteCB_ThrowBall_DoClick darkens it (6/16 toward black on the
+    /// click's frame, faded back from 20 frames on), through the real beats; never before the click, and never in a catch that breaks out.
+    #[test]
+    fn the_caught_ball_darkens_at_its_click_and_is_back_to_its_colour_after() {
+        let run = |events: Vec<ShowEvent>| -> Vec<(bool, f32)> {
+            let mut p = Player::default();
+            p.queue.extend(turn_beats(&events, false, "PIDGEY", true));
+            let mut seen = Vec::new();
+            for _ in 0..2400 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                let clicked = std::mem::take(&mut p.sounds).contains(&Ask::Hook("ball.click"));
+                seen.push((clicked, p.ball_shade()));
+            }
+            seen
+        };
+        let caught = run(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick]);
+        let click = caught.iter().position(|(c, _)| *c).expect("the ball clicks");
+        assert!(caught[..click].iter().all(|(_, s)| *s == 0.), "no shade before the click");
+        assert_eq!(caught[click].1, 6. / 16., "6/16 toward black on the click's frame");
+        assert_eq!(caught[click + 20].1, 6. / 16., "held until the fade back begins");
+        let back = click + caught[click..].iter().position(|(_, s)| *s == 0.).expect("the shade is over");
+        assert!((back - click) as f32 > 30. && (back - click) as f32 <= 34., "faded back about 33 frames past the click: {}", back - click);
+        assert!(caught[click..back].windows(2).all(|w| w[1].1 <= w[0].1), "it only lightens");
+        assert!(caught[back..].iter().all(|(_, s)| *s == 0.), "back to its own colour for the rest of the click");
+        let free = run(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut]);
+        assert!(free.iter().all(|(_, s)| *s == 0.), "a ball that breaks open is never darkened");
+        assert_eq!((click_shade(-0.01), click_shade(0.), click_shade(26. / 60.), click_shade(30. / 60.), click_shade(40. / 60.)), (0., 6. / 16., 4. / 16., 2. / 16., 0.));
     }
 
     /// The stat arrows' sound up or down; the status animations' own sounds (poison six times, 13 frames apart; the
