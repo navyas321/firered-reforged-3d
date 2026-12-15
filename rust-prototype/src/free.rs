@@ -139,7 +139,8 @@ mod tests {
                 break;
             }
         }
-        assert_eq!((g.map.as_str(), g.position), ("home", Cell(4, 7)));
+        // He stands on the mat (BUG-04b7f29b), and pushing back south takes it at once.
+        assert_eq!((g.map.as_str(), g.position), ("home", Cell(4, 8)));
         for _ in 0..35 {
             c.tick(&mut g, &w, [0., 1.], false, false);
             if g.map == "pallet" {
@@ -829,6 +830,16 @@ impl Controller {
         self.yaw += diff.clamp(-0.22, 0.22);
         game.facing = facing(vector);
         let m = world.map(&game.map);
+        // TryArrowWarp (field_control_avatar.c 825-838; BUG-d65a974e, BUG-04b7f29b): standing on a directional stairs or an exit mat, the
+        // stick held its way takes its warp at once, whatever lies beyond it, as the key does on the grid (Game::step). A warp lands him on
+        // a mat (`arrival_cell`), its way behind him: pushed back that way, he goes out without a step off it first.
+        if game.sky.is_none()
+            && distance(self.position, [game.position.0 as f32, game.position.1 as f32]) < 0.30
+            && m.stair_warp(game.position, game.facing).is_some()
+        {
+            self.warp(game, world, game.position);
+            return;
+        }
         let running =
             run && game.running_shoes && m.allow_running && m.behavior(game.position) != 0x0a;
         let stride = 1. / match (game.surf, game.mount) {
