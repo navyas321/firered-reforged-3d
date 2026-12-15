@@ -132,11 +132,14 @@ class Records(unittest.TestCase):
         self.assertIsNone(T.move_of('ee006'))
 
 
-def block(slots, shows=()):
-    """An emitter block with texture slots [(picture id, count, table)]; `shows`: per slot (wrap across, wrap down, repeat) bytes."""
+def block(slots, shows=(), cells=()):
+    """An emitter block with texture slots [(picture id, count, table)]; `shows`: per slot (wrap across, wrap down, repeat) bytes;
+    `cells`: per slot the (across, down) floats of its cells (none written: 0, as a block without them)."""
     b = bytearray(0xa80)
     for k, (pid, count, table) in enumerate(slots):
         struct.pack_into('<Q', b, P.SLOT_ID + P.SLOT_ID_STEP * k, pid)
+        if k < len(cells):
+            struct.pack_into('<2f', b, P.SLOT_CELLS + P.SLOT_CELLS_STEP * k, *map(float, cells[k]))
         if k < len(shows):
             b[P.SLOT_ID + P.SLOT_ID_STEP * k + P.SLOT_WRAP:P.SLOT_ID + P.SLOT_ID_STEP * k + P.SLOT_WRAP + 2] = bytes(shows[k][:2])
             b[P.SLOT_REPEAT + P.SLOT_REPEAT_STEP * k] = shows[k][2]
@@ -184,6 +187,22 @@ class Particles(unittest.TestCase):
         self.assertEqual(E.form_of(dict(s0, wrap=[None, 'mirror'])), '')      # an unknown wrap is never guessed
         b = block([(4, 0, [])], shows=[(5, 0, 0)])
         self.assertEqual(P.slot_of(b, 0, names, infos)['wrap'], [None, 'mirror'])
+
+    def test_a_slot_divides_its_picture_into_the_cells_it_names_not_the_ones_its_frame_table_reaches(self):
+        # BUG-740ff713: the fire strip 8 x 1; a round flash whose frame table runs to 8 is one cell; a tall strip of cells that are not square
+        names = {7: 'fxpt_2_fire005_m', 4: 'fxpt_1_circle001_m', 9: 'fxpt_2_under004_m'}
+        infos = {'fxpt_2_fire005_m': dict(w=1024, h=128), 'fxpt_1_circle001_m': dict(w=512, h=512), 'fxpt_2_under004_m': dict(w=512, h=1024)}
+        b = block([(7, 5, list(range(5))), (4, 8, list(range(8))), (9, 6, list(range(6)))], cells=[(8, 1), (1, 1), (1, 8)])
+        s0, s1, s2 = (P.slot_of(b, k, names, infos) for k in range(3))
+        self.assertEqual((s0['across'], s0['down'], s0['cells'], s0['frames'], s0['layout']), (8, 1, 8, 5, 'read'))
+        self.assertEqual((s1['across'], s1['down'], s1['cells'], s1['layout']), (1, 1, 1, 'read'))
+        self.assertEqual((s2['across'], s2['down'], s2['cells'], s2['layout']), (1, 8, 8, 'read'))
+        # the round flash is one picture, so its slot drawn twice both ways, mirrored, saves it whole (E.form_of); a sheet keeps its cells
+        self.assertEqual(E.form_of(dict(s1, wrap=['mirror', 'mirror'], repeat=[2, 2])), 'mm')
+        self.assertEqual(E.form_of(dict(s0, wrap=['mirror', 'mirror'], repeat=[2, 2])), '')
+        # cells that are not whole numbers dividing the picture are not read: the frame table's guess stands
+        b = block([(7, 8, list(range(8)))], cells=[(3, 1)])
+        self.assertEqual(P.slot_of(b, 0, names, infos)['layout'], 'likely')
 
     def test_the_container_walk_and_names(self):
         # ESET at 0x40 holds one EMTR at 0x60; the emitter's block is the rest of its section
@@ -404,7 +423,7 @@ class TheRealFiles(unittest.TestCase):
         try:
             fire = next(e for e in r['emitters'] if e['name'] == 'fire')
             sl = fire['slots'][0]
-            self.assertEqual((sl['picture'], sl['frames'], sl['across'], sl['down'], sl['layout']), ('fxpt_2_fire005_m', 8, 8, 1, 'likely'))
+            self.assertEqual((sl['picture'], sl['frames'], sl['across'], sl['down'], sl['layout']), ('fxpt_2_fire005_m', 8, 8, 1, 'read'))
             self.assertEqual((r['pictures']['fxpt_2_fire005_m']['w'], r['pictures']['fxpt_2_fire005_m']['h']), (1024, 128))
         finally:
             m.close()

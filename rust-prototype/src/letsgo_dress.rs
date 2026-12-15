@@ -88,6 +88,43 @@ pub struct SlotFx {
     /// The picture's file stem under `pictures/` when Setup made it.
     #[serde(default)]
     pub file: Option<String>,
+    /// The cells the slot divides its picture into, across and down (BUG-740ff713), and how Setup knows them: "read" from the slot
+    /// (tools/letsgo/lg_particle.py); an older import's "likely" was guessed from the frame table and is not used (a round flash
+    /// whose frame table runs to 8 is one picture, not a sheet).
+    #[serde(default)]
+    pub across: Option<u32>,
+    #[serde(default)]
+    pub down: Option<u32>,
+    #[serde(default)]
+    pub layout: Option<String>,
+}
+
+impl SlotFx {
+    /// The name a row wears this slot's picture by (after `PICTURE_PREFIX`), if Setup made it: its file stem, and for a sheet of cells
+    /// (more than one) `@<across>x<down>`, so one cell of it is drawn at a time (`sheet`), never the whole sheet on one square.
+    fn worn(&self, fx: &Effects) -> Option<String> {
+        let file = self.file.as_ref().filter(|f| fx.pictures.contains_key(*f))?;
+        Some(match (self.across, self.down, self.layout.as_deref()) {
+            (Some(a), Some(d), Some("read")) if a >= 1 && d >= 1 && a * d > 1 => format!("{file}{SHEET_MARK}{a}x{d}"),
+            _ => file.clone(),
+        })
+    }
+}
+
+/// What marks a worn name as a sheet of cells: `<stem>@<across>x<down>`.
+pub const SHEET_MARK: char = '@';
+
+/// A worn picture's file stem and its cells across and down (1 x 1: the whole picture), from its name (`SlotFx::worn`).
+pub fn sheet(name: &str) -> (&str, (u32, u32)) {
+    let cells = |s: &str| {
+        let (a, d) = s.split_once('x')?;
+        let (a, d) = (a.parse::<u32>().ok()?, d.parse::<u32>().ok()?);
+        (a >= 1 && d >= 1).then_some((a, d))
+    };
+    match name.rsplit_once(SHEET_MARK).and_then(|(stem, s)| cells(s).map(|c| (stem, c))) {
+        Some((stem, c)) => (stem, c),
+        None => (name, (1, 1)),
+    }
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -175,9 +212,9 @@ impl Effects {
         for r in files {
             for e in self.particles.get(&r.file).map(|p| p.emitters.as_slice()).unwrap_or_default() {
                 for s in &e.slots {
-                    if let Some(stem) = s.file.as_ref().filter(|f| self.pictures.contains_key(*f)) {
-                        if !out.contains(stem) {
-                            out.push(stem.clone());
+                    if let Some(name) = s.worn(self) {
+                        if !out.contains(&name) {
+                            out.push(name);
                         }
                     }
                 }
@@ -194,7 +231,7 @@ impl Effects {
         let mut out = Vec::new();
         for name in &t.pictures {
             let found = files.iter().find_map(|f| {
-                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter()).find(|s| &s.picture == name).and_then(|s| s.file.clone()).filter(|f| self.pictures.contains_key(f))
+                self.particles[*f].emitters.iter().flat_map(|e| e.slots.iter()).find(|s| &s.picture == name).and_then(|s| s.worn(self))
             });
             if let Some(f) = found {
                 if !out.contains(&f) {
@@ -223,8 +260,12 @@ pub fn dress(row: &Row, fx: &Effects) -> Option<Row> {
                 if e.picture.starts_with("arrow_") {
                     continue;
                 }
-                e.picture = format!("{PICTURE_PREFIX}{}", pool[k % pool.len()]);
-                e.frames = 1;
+                let worn = &pool[k % pool.len()];
+                e.picture = format!("{PICTURE_PREFIX}{worn}");
+                // BUG-740ff713: a sheet's cells are its frames (one cell drawn at a time, running through them over the particle's life);
+                // a single picture has one.
+                let (_, (across, down)) = sheet(worn);
+                e.frames = across * down;
                 k += 1;
             }
         }
@@ -288,7 +329,8 @@ pub fn dress_all(looks: &Looks, fx: &Effects) -> HashMap<String, Row> {
     looks.moves.iter().filter_map(|(id, r)| dress(r, fx).map(|d| (id.clone(), d))).collect()
 }
 
-/// The pictures (file stems) and models (paths under the assets folder) the dressed rows ask for: what the game loads at its start.
+/// The pictures (worn names, `SlotFx::worn`: a file stem, with its cells for a sheet) and models (paths under the assets folder) the dressed
+/// rows ask for: what the game loads at its start (a picture from its stem's file, `sheet`).
 pub fn needed(rows: &HashMap<String, Row>) -> (BTreeSet<String>, BTreeSet<String>) {
     let (mut pictures, mut models) = (BTreeSet::new(), BTreeSet::new());
     for r in rows.values() {
@@ -407,6 +449,36 @@ mod tests {
         let (pictures, models) = needed(&rows);
         assert!(pictures.contains("p_flare"));
         assert_eq!(models.into_iter().collect::<Vec<_>>(), ["letsgo_effects/models/club.glb"]);
+    }
+
+    /// BUG-740ff713: a sheet of cells (FLAMETHROWER's fire strip, eight flames side by side) is worn one cell at a time: its worn name
+    /// carries its cells and the emitter's frames are its cells, never the whole sheet on one square; a single picture is worn whole.
+    #[test]
+    fn a_sheet_is_worn_one_cell_at_a_time_and_a_single_picture_whole() {
+        let mut fx = manifest(52, false);
+        // An older import's guess ("likely") is not a sheet: the picture is worn as it was.
+        let travel = &mut fx.particles.get_mut("a/travel.ptcl").unwrap().emitters[0].slots[0];
+        (travel.across, travel.down, travel.layout) = (Some(2), Some(2), Some("likely".into()));
+        let d = dress(&a_row(), &fx).unwrap();
+        assert!(d.parts.iter().any(|p| matches!(p, Piece::Emitter(e) if e.picture == "lg:p_flare" && e.frames == 1)));
+        let travel = &mut fx.particles.get_mut("a/travel.ptcl").unwrap().emitters[0].slots[0];
+        (travel.across, travel.down, travel.layout) = (Some(8), Some(1), Some("read".into()));
+        let charge = &mut fx.particles.get_mut("a/charge.ptcl").unwrap().emitters[0].slots[0];
+        (charge.across, charge.down, charge.layout) = (Some(1), Some(1), Some("read".into()));
+        let d = dress(&a_row(), &fx).unwrap();
+        let worn: Vec<(&str, u32)> = d.parts.iter().filter_map(|p| if let Piece::Emitter(e) = p { Some((e.picture.as_str(), e.frames)) } else { None }).collect();
+        assert_eq!(worn[0], ("lg:p_flare@8x1", 8), "{worn:?}");
+        if worn.len() > 1 {
+            assert_eq!(worn[1], ("lg:p_spark", 1), "{worn:?}");
+        }
+        assert_eq!(sheet("p_flare@8x1"), ("p_flare", (8, 1)));
+        assert_eq!(sheet("p_smoke@8x2"), ("p_smoke", (8, 2)));
+        assert_eq!(sheet("p_spark"), ("p_spark", (1, 1)));
+        assert_eq!(sheet("p_odd@0x2"), ("p_odd@0x2", (1, 1)), "no cell count of 0 is read");
+        // The game loads the sheet from its stem's file.
+        let rows: HashMap<String, Row> = [("MOVE_EMBER".to_string(), d)].into();
+        let (pictures, _) = needed(&rows);
+        assert!(pictures.contains("p_flare@8x1") && pictures.iter().all(|p| !sheet(p).0.contains(SHEET_MARK)), "{pictures:?}");
     }
 
     #[test]
