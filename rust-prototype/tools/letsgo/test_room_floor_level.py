@@ -1,7 +1,9 @@
-"""BUG-0ebaef92: a room with no floor part takes its floor picture from the level faces at Let's Go's floor level (y = 0,
-import_letsgo_rooms.FLOOR_Y), never from the height most of the upward area lies at: a roof's model holds the city below it, and its
-lawn was the roofs' floor. The first test needs no game files; the second reads the three models whose floor comes from their level faces
-(the two roofs' and the Saffron Gym's) from your own Let's Go files (FIRERED_LETSGO_ROMFS), else it is skipped.
+"""BUG-0ebaef92: a room with no floor part takes its floor picture from its level faces at the height most of the upward area lies at,
+except where those faces are the world outside seen below the room (import_letsgo_rooms.outside_below: the field's ground, more than a
+metre under Let's Go's floor level): then it reads them at that floor level (y = 0, FLOOR_Y). A roof's model holds the city below it,
+and its lawn was the roofs' floor; a backdrop under a room that is no field ground (the Saffron Gym's) keeps its floor. The first two
+tests need no game files; the third reads the three models whose floor comes from their level faces (the two roofs' and the Saffron
+Gym's) from your own Let's Go files (FIRERED_LETSGO_ROMFS), else it is skipped.
 usage: python tools/letsgo/test_room_floor_level.py"""
 import os
 import sys
@@ -19,10 +21,13 @@ def flat(mi, x0, x1, z0, z1, y):
         yield mi, f, {0: v, 3: uv}, None
 
 
-class Roof:
-    """A roof's model: no floor or wall part by name, the city below (most of the upward area) and the roof's own deck at y = 0."""
-    m = {"bones": [{"parent": -1}], "materials": [{"shader": "x", "name": "lawn"}, {"shader": "x", "name": "deck"}]}
+class Model:
+    """A room model with no floor or wall part by name: a wide level `below` (most of the upward area) 31 m down, and the room's own
+    deck at y = 0."""
     box = None
+
+    def __init__(self, below):
+        self.m = {"bones": [{"parent": -1}], "materials": [{"shader": "x", "name": below}, {"shader": "x", "name": "rooftop04_t007r05"}]}
 
     def surface(self, word):
         return None
@@ -33,29 +38,41 @@ class Roof:
 
 
 class FloorLevel(unittest.TestCase):
-    def test_a_roofs_floor_is_its_deck_at_lets_go_s_floor_level_not_the_city_below(self):
+    def floor(self, model):
         import import_letsgo_rooms as R
         tex = tempfile.mkdtemp()
-        for n in ("lawn", "deck"):
-            open(os.path.join(tex, n + ".png"), "wb").close()
+        for mat in model.m["materials"]:
+            open(os.path.join(tex, mat["name"] + ".png"), "wb").close()
         saved = R.gf2glb.choose, R.gf2glb.tex_name
         R.gf2glb.choose = lambda shader, mat, m, a, b: (shader, None)
         R.gf2glb.tex_name = lambda m, mat, shader: mat["name"]
         try:
-            self.assertEqual(R.floor_texture(Roof(), tex)[0], "deck", "the roof's floor is its deck at y = 0")
-            self.assertEqual({Roof.m["materials"][mi]["name"] for mi, _, _, _ in R.level_faces(Roof(), R.FLOOR_Y)}, {"deck"})
-            # room_box keeps its rule (the height most of the upward area lies at): only the floor's picture changes.
-            self.assertEqual({Roof.m["materials"][mi]["name"] for mi, _, _, _ in R.level_faces(Roof())}, {"lawn"})
+            return R.floor_texture(model, tex)[0]
         finally:
             R.gf2glb.choose, R.gf2glb.tex_name = saved
 
-    def test_the_roofs_and_the_saffron_gym_take_the_picture_at_their_floor_level(self):
+    def test_a_roofs_floor_is_its_deck_at_lets_go_s_floor_level_not_the_lawn_of_the_city_below(self):
+        import import_letsgo_rooms as R
+        roof = Model("grass01_com")
+        self.assertEqual(self.floor(roof), "rooftop04_t007r05", "the roof's floor is its deck at y = 0")
+        self.assertTrue(R.outside_below(roof, R.level_faces(roof)))
+        self.assertEqual({roof.m["materials"][mi]["name"] for mi, _, _, _ in R.level_faces(roof, R.FLOOR_Y)}, {"rooftop04_t007r05"})
+        # room_box keeps its rule (the height most of the upward area lies at): only the floor's picture changes.
+        self.assertEqual({roof.m["materials"][mi]["name"] for mi, _, _, _ in R.level_faces(roof)}, {"grass01_com"})
+
+    def test_a_backdrop_below_that_is_no_field_ground_keeps_its_floor(self):
+        import import_letsgo_rooms as R
+        room = Model("background01_t011gym")
+        self.assertFalse(R.outside_below(room, R.level_faces(room)))
+        self.assertEqual(self.floor(room), "background01_t011gym")
+
+    def test_the_roofs_take_their_deck_and_the_saffron_gym_keeps_its_floor(self):
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t007r01")):
             self.skipTest("FIRERED_LETSGO_ROMFS is not set: needs your own Let's Go files")
         import gf2glb
         import import_letsgo_rooms as R
-        for key, want in (("t007r01/t007r0104_00", "rooftop03_t007r01"), ("t007r05/t007r0506_00", "rooftop04_t007r05"), ("t011gym/t011gym01_00", "building03_t011gym")):
+        for key, want in (("t007r01/t007r0104_00", "rooftop03_t007r01"), ("t007r05/t007r0506_00", "rooftop04_t007r05"), ("t011gym/t011gym01_00", "background01_t011gym")):
             own = R.Model(romfs, key)
             self.assertIsNone(own.surface("floor"), key)
             tex = tempfile.mkdtemp()
