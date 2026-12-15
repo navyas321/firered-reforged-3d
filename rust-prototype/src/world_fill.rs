@@ -225,29 +225,6 @@ pub fn open_side(m: &Map, c: Cell) -> bool {
     c.0 < 0 || c.1 < 0 || c.0 >= m.width() as i32 || c.1 >= m.height() as i32 || tile(m, c.0, c.1) != b'X'
 }
 
-/// How far the kit's bush (letsgo/kit/tree3.glb, Let's Go's small tree) reaches from its trunk below head height, in its own
-/// units: at BUSH_SCALE it reaches 0.54 to 0.63 of a tile with `piece_jitter`, past its cell's edge.
-pub const KIT_BUSH_RADIUS: f32 = 1.2225;
-
-/// The size jitter every kit piece gets from its seed (presentation.rs `piece_parts`): 0.92 to 1.08.
-pub fn piece_jitter(seed: usize) -> f32 {
-    0.92 + (seed % 5) as f32 * 0.04
-}
-
-/// Where FireRed's round bush (`Filler::RoundBush`, at full size on its own cell) stands: at its cell's centre, held back
-/// from a side one walks on by as much as its crown reaches past the cell, when the other side of it blocks (D-260: a fill
-/// never reaches into the cells one walks on; look|outdoor|gaps-left-after-1153, the Safari Zone's (40, 5)). It still fills
-/// its cell to that side's edge; between two open sides it stays at the centre.
-pub fn round_bush_spot(cell: Cell, seed: usize, open: &dyn Fn(Cell) -> bool) -> (f32, f32) {
-    let over = (KIT_BUSH_RADIUS * BUSH_SCALE * piece_jitter(seed) - 0.5).max(0.);
-    let hold = |before: Cell, after: Cell| match (open(before), open(after)) {
-        (true, false) => over,
-        (false, true) => -over,
-        _ => 0.,
-    };
-    (cell.0 as f32 + hold(Cell(cell.0 - 1, cell.1), Cell(cell.0 + 1, cell.1)), cell.1 as f32 + hold(Cell(cell.0, cell.1 - 1), Cell(cell.0, cell.1 + 1)))
-}
-
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
 pub fn box_gap(x: f32, z: f32, b: &[f32; 4]) -> f32 {
     let dx = (b[0] - x).max(x - b[1]).max(0.);
@@ -1452,26 +1429,6 @@ mod tests {
         // West, toward a blocked cell (Saffron (31, 46) beside its building's west wall at 31.27).
         let (x, _, s) = bush_spot(Cell(31, 46), &[[31.27, 37.73, 45.77, 50.36]], false, &|c| c != Cell(30, 46));
         assert!(x < 31. && s > 0.95 && x + BUSH_REACH * s <= 31.27 + 1e-4, "{x} {s}");
-    }
-
-    /// look|outdoor|gaps-left-after-1153: the Safari Zone's round bush (40, 5) has a path south of it, (40, 6), and the tree edge
-    /// north: it stands held back north by as much as its crown reaches past its cell, so it reaches the cell's south edge and no
-    /// further. Between two open sides, or two blocked ones, it stays at its cell's centre.
-    #[test]
-    fn a_round_bush_is_held_back_from_the_side_one_walks_on() {
-        let cell = Cell(40, 5);
-        let seed = (40 * 29 + 5 * 13) as usize;
-        let reach = KIT_BUSH_RADIUS * BUSH_SCALE * piece_jitter(seed);
-        assert!(reach > 0.5, "the kit bush reaches past its cell: {reach}");
-        let (x, z) = round_bush_spot(cell, seed, &|c| c == Cell(40, 6));
-        assert_eq!(x, 40.);
-        assert!((z + reach - 5.5).abs() < 1e-4, "its crown ends at the path's edge: {z} {reach}");
-        assert!(z - reach <= 4.5 + 1e-4, "it still fills its cell");
-        assert_eq!(round_bush_spot(cell, seed, &|c| c.1 != 5), (40., 5.), "open both sides");
-        assert_eq!(round_bush_spot(cell, seed, &|_| false), (40., 5.), "blocked all round");
-        // West open, east blocked: held back east.
-        let (x, z) = round_bush_spot(cell, seed, &|c| c == Cell(39, 5));
-        assert!(x > 40. && z == 5., "{x} {z}");
     }
 
     #[test]

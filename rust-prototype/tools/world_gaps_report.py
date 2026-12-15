@@ -418,25 +418,6 @@ def open_side(m, c):
     return x < 0 or z < 0 or z >= len(m['tiles']) or x >= len(m['tiles'][0]) or m['tiles'][z][x] != 'X'
 
 
-KIT_BUSH_RADIUS = 1.2225  # world_fill.rs: the kit bush's reach below head height, in its own units
-
-
-def piece_jitter(seed):
-    """world_fill.rs piece_jitter: a kit piece's size jitter from its seed."""
-    return 0.92 + (seed % 5) * 0.04
-
-
-def round_bush_spot(cell, seed, opened=lambda c: True):
-    """world_fill.rs round_bush_spot: FireRed's round bush on its cell, held back from a side one walks on when the other side blocks."""
-    over = max(KIT_BUSH_RADIUS * BUSH_SCALE * piece_jitter(seed) - 0.5, 0.0)
-
-    def hold(before, after):
-        a, b = opened(before), opened(after)
-        return over if a and not b else -over if b and not a else 0.0
-    x, z = cell
-    return x + hold((x - 1, z), (x + 1, z)), z + hold((x, z - 1), (x, z + 1))
-
-
 def bush_spot(cell, boxes, cave=False, opened=lambda c: True):
     """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box; its crown spills past
     its cell at most SPILL into a cell one walks on (`opened`)."""
@@ -810,10 +791,8 @@ def main(argv=None):
         for x, z, kind in fillers(m, lambda x, z: 0.0 if (x, z) in walls else share.get((x, z), 0.0), kit_pass, trees, centred, kindless=kindless):
             if kind in ('bush', 'round_bush'):
                 cave = m['map_type'] == 'MAP_TYPE_UNDERGROUND'
-                # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved off it (lead 12-08),
-                # held back from a side one walks on (round_bush_spot).
-                opened = lambda c, m=m: open_side(m, c)
-                bx, bz, size = bush_spot((x, z), bxs, cave, opened) if kind == 'bush' else (*round_bush_spot((x, z), abs(x * 29 + z * 13), opened), 1.0)
+                # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved (lead 12-08).
+                bx, bz, size = bush_spot((x, z), bxs, cave, lambda c, m=m: open_side(m, c)) if kind == 'bush' else (x, z, 1.0)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
                 low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
