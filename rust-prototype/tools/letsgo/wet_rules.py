@@ -25,6 +25,7 @@ import gf2glb
 import glb_merge
 import harbour_rules
 import scenery_kinds
+import standing_glb
 import world_fit
 
 
@@ -185,7 +186,9 @@ def _copy_material(out, j, b, i):
 def cut_ground(path, level_of):
     """The triangles of the file's ground (the materials `scenery_kinds.is_ground` says) whose middle lies on a cell of `level_of` ({(x, z): water
     level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made shorter in place, nothing else of the file
-    moves). Returns the number of triangles dropped."""
+    moves). Returns the number of triangles dropped. A tree, hedge or boulder is not ground, whatever its material's kind (C39, BUG-85342e11: a
+    boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills' boulders at the shore, 231 of them left
+    standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their foot cut away)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -199,7 +202,8 @@ def cut_ground(path, level_of):
         if 'mesh' in nd:
             for p in j['meshes'][nd['mesh']]['primitives']:
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
-                if not scenery_kinds.is_ground(name.split('|')[0]) or 'indices' not in p:
+                own = name.split('|')[0]
+                if not scenery_kinds.is_ground(own) or scenery_kinds.standing_piece(own) is not None or 'indices' not in p:
                     continue
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
@@ -236,6 +240,98 @@ def cut_ground(path, level_of):
     return dropped
 
 
+class GroundAt:
+    """The heights of the ground the files draw at a place (`at(x, z)`): every triangle of a ground material (scenery_kinds.is_ground) that is
+    no tree, hedge or boulder (scenery_kinds.standing_piece), found by cell."""
+
+    def __init__(self, files):
+        self.cells = {}
+        for f in files:
+            for _, mat, t in world_fit.glb_triangles(f, materials=True):
+                own = (mat or '').split('|')[0]
+                if not scenery_kinds.is_ground(own) or scenery_kinds.standing_piece(own) is not None:
+                    continue
+                for cx in range(int(math.floor(min(v[0] for v in t))), int(math.floor(max(v[0] for v in t))) + 1):
+                    for cz in range(int(math.floor(min(v[2] for v in t))), int(math.floor(max(v[2] for v in t))) + 1):
+                        self.cells.setdefault((cx, cz), []).append(t)
+
+    def at(self, x, z):
+        out = []
+        for (ax, ay, az), (bx, by, bz), (cx, cy, cz) in self.cells.get((int(math.floor(x)), int(math.floor(z))), []):
+            d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+            if d == 0:
+                continue
+            l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+            l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+            if min(l1, l2, 1 - l1 - l2) >= 0:
+                out.append(l1 * ay + l2 * by + (1 - l1 - l2) * cy)
+        return out
+
+
+def take_trees(path, level_of, ground):
+    """Where FireRed has water the cut takes the ground (cut_ground), and a tree that stood on that ground goes with it (BUG-85342e11: on
+    0.20.5's files 1,428 Let's Go trees, most of them fills, stood over W2 sea cells with nothing under them but the sea sheet, half a tile and
+    more above it; the game draws no ground of its own on a water cell): every tree piece (scenery_kinds.standing_piece 'tree', read as the
+    census reads it: standing_glb) whose foot lies on a cell of `level_of` ({(x, z): water level}) above that level, with no ground drawn
+    there above the level after the cut (`ground(x, z)`: the heights of the ground the map's files draw at a place), is dropped from the
+    file, its crown with it (a crown follows its trunk), by taking its triangles out of the index lists in place, as cut_ground does. A tree
+    on such a cell that still has ground at its foot keeps its place. A mesh several nodes draw loses a triangle only where every node's tree
+    there goes. Returns ([(x, z)] of the feet of the trees taken, [(x, z)] of those kept because ground is drawn at their foot)."""
+    g = standing_glb.Glb(path)
+    gone, feet, kept, nodes_of = {}, [], [], {}
+    for path_, _names, m in g.mesh_nodes():
+        node = path_[-1]
+        mesh = g.j['nodes'][node]['mesh']
+        nodes_of[mesh] = nodes_of.get(mesh, 0) + 1
+        if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) == 'tree'
+                   for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
+            continue
+        got, places, _ = g.pieces(node, m)
+        taken = set()
+        for i, p in enumerate(got):
+            if p['kind'] != 'tree' or p['foot'] is None:
+                continue
+            x, y, z = places[p['foot']]
+            cell = area_rules.cell_of(x, z)
+            if cell not in level_of or y <= level_of[cell]:
+                continue
+            if any(h > level_of[cell] for h in ground(x, z)):
+                kept.append((round(x, 3), round(z, 3)))
+                continue
+            taken.add(i)
+            feet.append((round(x, 3), round(z, 3)))
+        keys = {v for i, p in enumerate(got) if i in taken or p['follows'] in taken for v in p['verts']}
+        gone.setdefault(mesh, []).append(keys)
+    dropped = 0
+    for mesh, sets in gone.items():
+        if len(sets) < nodes_of[mesh]:
+            continue        # a node of this mesh holds no tree to take
+        keys = set.intersection(*sets)
+        if not keys:
+            continue
+        for p in g.j['meshes'][mesh]['primitives']:
+            if 'indices' not in p:
+                continue
+            ai = p['attributes']['POSITION']
+            idx = [k[0] for k in g.read(p['indices'])]
+            keep = []
+            for t in range(0, len(idx) - 2, 3):
+                if all((ai, idx[t + q]) in keys for q in range(3)):
+                    dropped += 1
+                else:
+                    keep += idx[t:t + 3]
+            if len(keep) != len(idx):
+                a = g.j['accessors'][p['indices']]
+                v = g.j['bufferViews'][a['bufferView']]
+                fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+                struct.pack_into('<%d%s' % (len(keep), fmt), g.bin, v.get('byteOffset', 0) + a.get('byteOffset', 0), *keep)
+                a['count'] = len(keep)
+                if 'min' in a:
+                    a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
+    if dropped:
+        g.save(path)
+    return (feet if dropped else []), kept
+
 def apply(out, mid, fm, log=print):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
@@ -262,12 +358,22 @@ def apply(out, mid, fm, log=print):
             heights['grid'][j][i] = lv
     covered = {c for c, _, _ in water}
     heights['ponds'] = [q for q in [dict(q, cells=[c for c in q['cells'] if tuple(c) not in covered]) for q in heights.get('ponds', [])] if q['cells']]
-    cut = 0
-    for e, f in zip(entry['scenes'], files):
-        n = cut_ground(f, {c: lv for c, lv, _ in water}) if water else 0
-        if n:
+    trees, stay = [], []
+    level = {c: lv for c, lv, _ in water}
+    counts = [cut_ground(f, level) if water else 0 for f in files]
+    cut = sum(counts)
+    changed = [n > 0 for n in counts]
+    if water:
+        # After the cut: the ground the map's files still draw, for the trees standing on its water cells (take_trees).
+        ground = GroundAt(files).at
+        for k, f in enumerate(files):
+            gone, kept = take_trees(f, level, ground)
+            changed[k] = changed[k] or bool(gone)
+            trees += gone
+            stay += kept
+    for e, f, ch in zip(entry['scenes'], files, changed):
+        if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
-            cut += n
     for name, make in ((names[0], lambda dst: harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)),
                        (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
         dst = os.path.join(out, name)
@@ -283,5 +389,7 @@ def apply(out, mid, fm, log=print):
     with open(mpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1)
     os.replace(mpath + '.part', mpath)
-    log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut' % (mid, len(got['raised']), len(water), cut))
+    log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut, %d tree(s) taken with it (nothing but the '
+        'water under them), %d kept on a water cell with ground at the foot' % (mid, len(got['raised']), len(water), cut, len(trees), len(stay))
+        + (' (first feet taken %s)' % sorted(trees)[:5] if trees else ''))
     return True

@@ -508,6 +508,21 @@ mod tests {
         assert!(by_land.is_none() && !by_sea.is_empty(), "the plant is reached over the water only, so the K15 beat sails");
     }
 
+    /// K16 (story_smoke_volcano.rs) starts where K15 ends, by ZAPDOS in the Power Plant (5, 10): its doors lead out to Route 10's far bank
+    /// (pokefirered data/maps/PowerPlant/map.json, warps to MAP_ROUTE10), so a walk finds no way to Saffron's Center (BUG-07c6b16b stood
+    /// there); a way by sea leads to Route 10's Center, and from its door a walk reaches Saffron's Center.
+    #[test]
+    fn the_power_plant_is_left_by_sea_to_route_10_s_center() {
+        let w = world();
+        let start = At { map: "power_plant".into(), cell: Cell(5, 10), elevation: w.map("power_plant").elevation(Cell(5, 10)) };
+        assert!(route(&w, &start, "saffron_center", None).is_none(), "no walk leaves the plant's bank");
+        let by_sea = route_surfing(&w, &start, "route10_center", None).expect("a way over Route 10's water to its Center");
+        assert!(!by_sea.is_empty());
+        let door = w.map("route10").warps.iter().find(|x| x.map == "route10_center").expect("Route 10's Center door").at;
+        let center = At { map: "route10".into(), cell: door, elevation: w.map("route10").elevation(door) };
+        assert!(route(&w, &center, "saffron_center", None).is_some(), "from Route 10's Center a walk reaches Saffron's Center");
+    }
+
     /// P03 and P04 (story_smoke_rainbow.rs): FireRed's Icefall Cave (FourIsland map.json: its door at (38, 12); the entrance's way out at
     /// (17, 30), FourIsland_IcefallCave_Entrance map.json) is joined to Four Island's harbor by water. From the back room, where LORELEI's
     /// thanks leave the player (FourIsland_IcefallCave_Back scripts.inc 77-86) and P04 begins, a walk finds no way to the harbor:

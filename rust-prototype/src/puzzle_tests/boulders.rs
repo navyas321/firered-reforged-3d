@@ -427,7 +427,7 @@ impl Real {
             self.game.tick(&self.world, Input::default());
             self.actors.tick(&self.scripts, &mut self.game, &crate::actors::Around { world: &self.world, frozen: false, selected: 0 }).unwrap_or_else(|e| panic!("{}: the field's people stopped: {e}", self.id));
         }
-        self.actors.boulders_through_holes(&self.world);
+        self.actors.boulders_through_holes(&self.world, &mut self.state);
         for _ in 0..crate::actors::BOULDER_FALL_FRAMES {
             self.actors.advance_falls();
         }

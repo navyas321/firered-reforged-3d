@@ -104,9 +104,15 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
 /// block (outside a house, lab or sign prop), so no tree row shows air under its crowns.
 pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
     let mut out = Vec::new();
+    let mouths = mouth_cells(m);
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
+                continue;
+            }
+            // look|any|filler-stands-in-exit-openings: the blocked cell an arrow warp is walked out through
+            // is the exit's opening, where the cave mouth stands; no filler stands in it.
+            if mouths.contains(&Cell(x, z)) {
                 continue;
             }
             if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none()) {
@@ -190,8 +196,9 @@ pub fn is_cave(m: &Map) -> bool {
 /// Where a bush filler for `cell` stands and how big (1 is full size), so that it stays clear of every building's
 /// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
 /// up to 0.3 of a tile, and is made smaller when that is not enough or when its crown would reach more than SPILL
-/// past its cell.
-pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) {
+/// past its cell into a cell one walks on (`open`, `open_side`; look|outdoor|gaps-left-after-1153: moved toward a blocked
+/// cell, a tree beside it, it keeps its size, so the tree cell it stands for stays covered).
+pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool, open: &dyn Fn(Cell) -> bool) -> (f32, f32, f32) {
     let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
     // A cave's bush is as it was (no spill cap).
     let (reach, shift, spill) = if cave { (CAVE_BUSH_REACH, CAVE_SHIFT, f32::MAX / 4.) } else { (BUSH_REACH, 0.3, SPILL) };
@@ -211,8 +218,42 @@ pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) 
         }
     }
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
-    let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
-    (x, z, (gap / reach).clamp(0.3, 1.).min((0.5 + spill - off) / reach))
+    // The crown reaches past its cell on the side it moved to: at most SPILL there when that side is walked on.
+    let room = |off: f32, side: Cell| if off == 0. || !open(side) { f32::MAX } else { (0.5 + spill - off.abs()) / reach };
+    let (dx, dz) = (x - cell.0 as f32, z - cell.1 as f32);
+    let spill_room = room(dx, Cell(cell.0 + dx.signum() as i32, cell.1)).min(room(dz, Cell(cell.0, cell.1 + dz.signum() as i32)));
+    (x, z, (gap / reach).clamp(0.3, 1.).min(spill_room))
+}
+
+/// Whether a filler's crown reaching into `c` would reach into a cell one walks on: any cell that does not block walking,
+/// and any cell off the map (the next map's cell, which this one does not know).
+pub fn open_side(m: &Map, c: Cell) -> bool {
+    c.0 < 0 || c.1 < 0 || c.0 >= m.width() as i32 || c.1 >= m.height() as i32 || tile(m, c.0, c.1) != b'X'
+}
+
+/// The cells a map's ways are walked out through, where the kit and Let's Go set a cave mouth (`kit_cave_ways`): the blocked cell an arrow
+/// warp leads into, and a cave door's own cell.
+pub fn mouth_cells(m: &Map) -> Vec<Cell> {
+    kit_cave_ways(m).into_iter().filter(|w| matches!(w.kind, CaveWayKind::Mouth(_))).map(|w| w.cell).collect()
+}
+
+/// The boxes a bush filler keeps clear of (`bush_spot`): every building's drawn box, but in a cave a box that holds a way's mouth cell
+/// (`mouth_cells`) is a cave mouth's, the rock the filler stands in: the filler keeps clear of the mouth's opening (each mouth cell's square)
+/// instead, so the rock beside an exit is undergrowth at full size, never held to 0.3 inside the mouth (Seafoam Islands 1F (5, 22), (31, 22),
+/// (33, 22)). Outdoors such a box is a building's (a gatehouse's arrow warps, Saffron's gates): it holds the filler as every building's does (M1).
+pub fn filler_boxes(m: &Map, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    if !is_cave(m) {
+        return boxes.to_vec();
+    }
+    let mouths = mouth_cells(m);
+    let holds = |b: &[f32; 4], c: &Cell| b[0] <= c.0 as f32 && c.0 as f32 <= b[1] && b[2] <= c.1 as f32 && c.1 as f32 <= b[3];
+    let mut out: Vec<[f32; 4]> = boxes.iter().filter(|b| !mouths.iter().any(|c| holds(b, c))).copied().collect();
+    for c in &mouths {
+        if boxes.iter().any(|b| holds(b, c)) {
+            out.push([c.0 as f32 - 0.5, c.0 as f32 + 0.5, c.1 as f32 - 0.5, c.1 as f32 + 0.5]);
+        }
+    }
+    out
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1225,9 +1266,49 @@ mod tests {
         }
     }
 
+    /// look|any|filler-stands-in-exit-openings: the blocked cell an arrow warp is walked out through is the exit's opening, where the cave mouth
+    /// stands; the game's filler stood in it where the drawn things covered it under half (Seafoam Islands 1F (6, 22) and (32, 22), Mt. Moon 1F
+    /// (18, 38), Vermilion's way to the dock (22, 35) and (24, 35)). No filler stands there now; the rock round it keeps its own.
+    #[test]
+    fn no_filler_stands_in_an_exit_opening() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = |id: &str| world.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id}"));
+        for (id, cell, jamb) in [("seafoam_islands_1f", Cell(6, 22), true), ("seafoam_islands_1f", Cell(32, 22), true), ("mt_moon_1f", Cell(18, 38), true),
+                                 ("vermilion", Cell(22, 35), false), ("vermilion", Cell(24, 35), false)] {
+            let m = map(id);
+            assert_eq!(tile(m, cell.0, cell.1), b'X', "{id} {cell:?} is blocked");
+            let f = fillers(m, &|_, _| 0.0, false, &[], false, 3);
+            assert!(!f.iter().any(|c| c.0 == cell), "{id} {cell:?}: no filler in the exit's opening");
+            if jamb {
+                assert!(f.iter().any(|c| c.0 == Cell(cell.0 - 1, cell.1)), "{id}: the rock beside it keeps its filler");
+            }
+        }
+    }
+
+    /// The rock beside an exit (Seafoam Islands 1F (5, 22)) lies inside the cave mouth's drawn box: its undergrowth was held to 0.3 there, and
+    /// showed 0.38 of the side one walks up to. A mouth's box is the rock the filler stands in (`filler_boxes`): the filler keeps clear of the
+    /// opening instead, at full size; a building's box still holds it (M1).
+    #[test]
+    fn the_rock_beside_an_exit_is_undergrowth_at_full_size() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.maps.iter().find(|m| m.id == "seafoam_islands_1f").expect("Seafoam Islands 1F");
+        let mouth = [3.84, 8.16, 18.62, 22.5];      // the mouth's drawn box (0.20.5's seafoam_islands_1f_height.json)
+        assert!((bush_spot(Cell(5, 22), &[mouth], true, &|c| open_side(m, c)).2 - 0.3).abs() < 1e-6, "held to 0.3 inside the box");
+        let (x, _, s) = bush_spot(Cell(5, 22), &filler_boxes(m, &[mouth]), true, &|c| open_side(m, c));
+        assert!((s - 1.).abs() < 1e-6 && x + CAVE_BUSH_REACH <= 5.5 + 1e-6, "full size, clear of the opening (6, 22): x {x} size {s}");
+        let house = [2.5, 4.5, 20.5, 23.5];         // a box that holds no way: a building's, kept
+        assert_eq!(filler_boxes(m, &[house]), vec![house]);
+        // Outdoors a box over a way's mouth cell is a building's: Route 16's gatehouse, over its arrow warps' way out (21, 6), keeps holding it.
+        let route16 = world.maps.iter().find(|m| m.id == "route16").expect("Route 16");
+        assert!(mouth_cells(route16).contains(&Cell(21, 6)), "the gatehouse's way out");
+        let gate = [19.68, 25.2, 3.0, 8.99];
+        assert_eq!(filler_boxes(route16, &[gate]), vec![gate]);
+    }
+
     /// BUG-fba48c15 (12-15, the outdoor census on 0.20.5's files): 294 blocked cells outdoors drew nothing, their metatiles of no kind. Each is
     /// one now (tools/import_world.py KIND_ANCHORS): Route 17's lamp posts on its railing a fence, the Safari Zone's gate roof the block, a
-    /// Fuchsia hedge pen and the edge of a Safari Zone big tree a round bush, a Mart's roof the block.
+    /// Fuchsia hedge pen and the edge of a Safari Zone big tree a round bush, a Mart's roof the block. And the rest the census found drawn over
+    /// half with a side nothing shows (look|outdoor|gaps-left-after-1153): Viridian's, Lavender's and Saffron's walls, a Mart's sign, Celadon's hedge.
     #[test]
     fn the_outdoor_census_blocked_cells_have_a_kind() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -1240,6 +1321,13 @@ mod tests {
             ("safari_zone_center", Cell(2, 2), "round bush"),
             ("fuchsia", Cell(5, 7), "round bush"),
             ("fuchsia", Cell(11, 13), "stone"),
+            // look|outdoor|gaps-left-after-1153: drawn over half with a side nothing shows (D-260's walls, where the game stands its filler).
+            ("viridian", Cell(34, 7), "stone"),
+            ("lavender", Cell(15, 6), "stone"),
+            ("celadon", Cell(27, 4), "round bush"),
+            ("fuchsia", Cell(9, 15), "stone"),
+            ("safari_zone_west", Cell(18, 8), "round bush"),
+            ("saffron_connection", Cell(28, 4), "stone"),
         ] {
             let m = map(id);
             assert_eq!(tile(m, cell.0, cell.1), b'X', "{id} {cell:?} blocks walking");
@@ -1384,14 +1472,33 @@ mod tests {
         // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north a little and is smaller;
         // one far from it stands in its cell at full size.
         let house = [[4.5, 9.7, 4.35, 7.9]];
-        let (x, z, s) = bush_spot(Cell(7, 4), &house, false);
+        let (x, z, s) = bush_spot(Cell(7, 4), &house, false, &|_| true);
         assert_eq!(x, 7.);
         assert!((z - 3.79).abs() < 1e-4, "{z}");
         assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
-        assert_eq!(bush_spot(Cell(1, 1), &house, false), (1., 1., 1.));
+        assert_eq!(bush_spot(Cell(1, 1), &house, false, &|_| true), (1., 1., 1.));
         // Beside the box's east side.
-        let (x, _, s) = bush_spot(Cell(10, 6), &house, false);
+        let (x, _, s) = bush_spot(Cell(10, 6), &house, false, &|_| true);
         assert!(x - BUSH_REACH * s >= 9.7 - 1e-4, "{x} {s}");
+    }
+
+    /// look|outdoor|gaps-left-after-1153: Saffron's tree cell (12, 15) under a building's box (z to 14.77) has its undergrowth
+    /// moved south, onto the tree cell (12, 16) below it. The crown's spill cap is for a cell one walks on: toward a blocked
+    /// cell the bush keeps its size, clear of the building, so the tree cell stays covered (the old rule made it 0.75).
+    #[test]
+    fn undergrowth_moved_toward_a_blocked_cell_keeps_its_size() {
+        let building = [[11.25, 27.25, 9.25, 14.77]];
+        let (x, z, s) = bush_spot(Cell(12, 15), &building, false, &|c| c != Cell(12, 16));
+        assert_eq!(x, 12.);
+        assert!((z - 15.3).abs() < 1e-4, "{z}");
+        assert!(s > 0.9, "a tree below: no spill cap, {s}");
+        assert!(z - BUSH_REACH * s >= 14.77 - 1e-4, "M1: clear of the building: {z} {s}");
+        // Toward a cell one walks on it is held to SPILL past its cell, as before.
+        let (_, z, s) = bush_spot(Cell(12, 15), &building, false, &|_| true);
+        assert!(z + BUSH_REACH * s <= 15.5 + SPILL + 1e-4 && s < 0.8, "{z} {s}");
+        // West, toward a blocked cell (Saffron (31, 46) beside its building's west wall at 31.27).
+        let (x, _, s) = bush_spot(Cell(31, 46), &[[31.27, 37.73, 45.77, 50.36]], false, &|c| c != Cell(30, 46));
+        assert!(x < 31. && s > 0.95 && x + BUSH_REACH * s <= 31.27 + 1e-4, "{x} {s}");
     }
 
     #[test]
