@@ -12,6 +12,12 @@ W2  A FireRed water cell whose Let's Go ground is dry (Let's Go's water is not t
     map's ponds (`ponds` of the height file, the flat sheet the game draws on FireRed's water cells, S-17), at the level of its own ground
     (the ground there is Let's Go's drawn mesh, which a frozen map cannot cut away, so the sheet lies on it by `LIFT`), unless a pond holds it
     already or the map's height file names a sea level (`water`: the game draws that sea itself). One kind of water per cell: where Let's Go draws water (the cells of W1's test) the sheet is not laid.
+W3  BUG-3a792f3a: past the map's edge, on a cell a connected map holds as FireRed water (its 'W' cell by the connection's offset,
+    `past_water`), this map's files draw nothing above its own water: everything but water is cut there (`cut_ground` with `PAST`:
+    ground, rock, paving, flowers, fences, props), and a tree, hedge or boulder left with no ground at its foot goes whole (`take_trees`).
+    Let's Go's Cinnabar Island is wider than FireRed's: 0.20.5 stood its trees, boulders, cliff and ground on Route 20's open sea, past
+    Cinnabar's edge, where the W2 cut (the map's own cells) never reached. The level is the map's own: its harbour's sea (`water`), else
+    the nearest sample of its water as for W2, else none (all of it is cut). The connected map draws its own water there.
 
 Standard library and the importer's own readers (harbour_rules.classes / write_walk)."""
 import hashlib
@@ -94,7 +100,56 @@ def plan(fm, files, grid, res):
             near = min(sorted(sea), key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))
             y, name = min(sorted(sea[near]), key=lambda t: t[1])
             water.append(((x, z), y, name))
-    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers)
+    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea)
+
+
+def past_water(fm, maps):
+    """W3: the cells past fm's edge, in its frame, that a connected map holds as FireRed water (a 'W' of its tiles, by the connection's
+    offset: neighbour_ground_squares' placing)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = set()
+    for c in fm.get('connections', []):
+        nb = maps.get(c['map'])
+        if nb is None or c['direction'] not in ('down', 'up', 'left', 'right'):
+            continue
+        tiles = nb['tiles']
+        wb, hb, off = len(tiles[0]), len(tiles), c['offset']
+        for zb in range(hb):
+            for xb in range(wb):
+                if tiles[zb][xb] == 'W':
+                    out.add({'down': (xb + off, h + zb), 'up': (xb + off, zb - hb), 'left': (xb - wb, zb + off), 'right': (w + xb, zb + off)}[c['direction']])
+    return out
+
+
+def drawn_past(files, w, h):
+    """The cells past the edge of a w x h map on which its files draw anything but water (a triangle's middle)."""
+    out = set()
+    for f in files:
+        for _, mat, t in world_fit.glb_triangles(f, materials=True):
+            if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
+                continue
+            x, z = area_rules.cell_of(sum(v[0] for v in t) / 3, sum(v[2] for v in t) / 3)
+            if not (0 <= x < w and 0 <= z < h):
+                out.add((x, z))
+    return out
+
+
+def past_levels(fm, maps, files, heights, sea):
+    """W3: {(x, z): level} for the cells past fm's edge that a connected map holds as FireRed water and this map's files draw on: the map's
+    harbour sea (`water` of its height file), else the level of the nearest sample of its water (`sea` of `plan`, as for W2), else none
+    (-inf: all of it is cut)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    cells = drawn_past(files, w, h) & past_water(fm, maps)
+    out = {}
+    for (x, z) in sorted(cells):
+        if heights.get('water') is not None:
+            out[(x, z)] = heights['water']
+        elif sea:
+            near = min(sorted(sea), key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))
+            out[(x, z)] = min(sorted(sea[near]), key=lambda t: t[1])[0]
+        else:
+            out[(x, z)] = float('-inf')
+    return out
 
 
 def _kind(path, name):
@@ -183,12 +238,39 @@ def _copy_material(out, j, b, i):
     return len(out.j['materials']) - 1
 
 
-def cut_ground(path, level_of):
-    """The triangles of the file's ground (the materials `scenery_kinds.is_ground` says) whose middle lies on a cell of `level_of` ({(x, z): water
-    level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made shorter in place, nothing else of the file
-    moves). Returns the number of triangles dropped. A tree, hedge or boulder is not ground, whatever its material's kind (C39, BUG-85342e11: a
-    boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills' boulders at the shore, 231 of them left
-    standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their foot cut away)."""
+def lowest_water(files, heights):
+    """BUG-1a1549b5: the lowest water a map draws: the lowest corner of a water triangle of its files, a pond's level, its harbour's sea
+    (`water` of its height file); None for none. The field import writes it in the height file (`water_floor`) where it lies under the grid's
+    lowest ground, and the game's WR-9 floor goes under it (presentation.rs spawn_floor, models.rs Heights::floor_level): Cerulean's and
+    Routes 4, 24 and 25's sea, a sea_00 donor at -0.5 under ground at 6.7 to 8.6, lay under the floor, which showed as a brown pit."""
+    lows = [heights['water']] if heights.get('water') is not None else []
+    lows += [q['level'] for q in heights.get('ponds', []) if q.get('level') is not None]
+    for path in files:
+        if not os.path.exists(path):
+            continue
+        for _, mat, t in world_fit.glb_triangles(path, materials=True):
+            if scenery_kinds.kind((mat or '').split('|')[0]) == 'water':
+                lows.append(min(v[1] for v in t))
+    return min(lows) if lows else None
+
+
+def GROUND(own):
+    """W2's cut: the ground (`scenery_kinds.is_ground`), never a tree, hedge or boulder standing on it."""
+    return scenery_kinds.is_ground(own) and scenery_kinds.standing_piece(own) is None
+
+
+def PAST(own):
+    """W3's cut, past the edge: everything but water, never a tree, hedge or boulder (`take_trees` takes those whole)."""
+    return scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None
+
+
+def cut_ground(path, level_of, which=GROUND):
+    """The triangles of the file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) whose middle lies on
+    a cell of `level_of` ({(x, z): water level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made
+    shorter in place, nothing else of the file moves). Returns the number of triangles dropped. A tree, hedge or boulder is not ground, whatever
+    its material's kind (C39, BUG-85342e11: a boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills'
+    boulders at the shore, 231 of them left standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their
+    foot cut away)."""
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -203,7 +285,7 @@ def cut_ground(path, level_of):
             for p in j['meshes'][nd['mesh']]['primitives']:
                 name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
                 own = name.split('|')[0]
-                if not scenery_kinds.is_ground(own) or scenery_kinds.standing_piece(own) is not None or 'indices' not in p:
+                if not which(own) or 'indices' not in p:
                     continue
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
@@ -268,7 +350,7 @@ class GroundAt:
         return out
 
 
-def take_trees(path, level_of, ground):
+def take_trees(path, level_of, ground, kinds=('tree',)):
     """Where FireRed has water the cut takes the ground (cut_ground), and a tree that stood on that ground goes with it (BUG-85342e11: on
     0.20.5's files 1,428 Let's Go trees, most of them fills, stood over W2 sea cells with nothing under them but the sea sheet, half a tile and
     more above it; the game draws no ground of its own on a water cell): every tree piece (scenery_kinds.standing_piece 'tree', read as the
@@ -276,20 +358,21 @@ def take_trees(path, level_of, ground):
     there above the level after the cut (`ground(x, z)`: the heights of the ground the map's files draw at a place), is dropped from the
     file, its crown with it (a crown follows its trunk), by taking its triangles out of the index lists in place, as cut_ground does. A tree
     on such a cell that still has ground at its foot keeps its place. A mesh several nodes draw loses a triangle only where every node's tree
-    there goes. Returns ([(x, z)] of the feet of the trees taken, [(x, z)] of those kept because ground is drawn at their foot)."""
+    there goes. Returns ([(x, z)] of the feet of the trees taken, [(x, z)] of those kept because ground is drawn at their foot). `kinds`: the
+    standing pieces taken (scenery_kinds.standing_piece's), W2 trees alone; W3, past the edge, every one."""
     g = standing_glb.Glb(path)
     gone, feet, kept, nodes_of = {}, [], [], {}
     for path_, _names, m in g.mesh_nodes():
         node = path_[-1]
         mesh = g.j['nodes'][node]['mesh']
         nodes_of[mesh] = nodes_of.get(mesh, 0) + 1
-        if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) == 'tree'
+        if not any(scenery_kinds.standing_piece(g.j['materials'][p['material']].get('name', '').split('|')[0]) in kinds
                    for p in g.j['meshes'][mesh]['primitives'] if 'material' in p):
             continue
         got, places, _ = g.pieces(node, m)
         taken = set()
         for i, p in enumerate(got):
-            if p['kind'] != 'tree' or p['foot'] is None:
+            if p['kind'] not in kinds or p['foot'] is None:
                 continue
             x, y, z = places[p['foot']]
             cell = area_rules.cell_of(x, z)
@@ -332,11 +415,12 @@ def take_trees(path, level_of, ground):
         g.save(path)
     return (feet if dropped else []), kept
 
-def apply(out, mid, fm, log=print):
+def apply(out, mid, fm, log=print, maps=None):
     """The step on one map of `out`: the raised cells' samples set in its height file and their ground written as `<map>_wet.glb`; the water cells
     drawn as `<map>_water.glb` in the map's own water material, with the pond sheet and the ground above the water level taken off them; both
-    files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). A map whose entry already names
-    `<map>_wet.glb` or `<map>_water.glb` is left (the step ran). True when it changed anything."""
+    files named in scenery.json (their hashes, and the hashes of the files whose ground was cut, set). With `maps` (world.json's maps by id),
+    W3 past the map's edge. A map whose entry already names `<map>_wet.glb` or `<map>_water.glb` is left (the step ran). True when it changed
+    anything."""
     mpath = os.path.join(out, 'scenery.json')
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
@@ -350,27 +434,38 @@ def apply(out, mid, fm, log=print):
     got = plan(dict(fm, id=mid), files, heights['grid'], res)
     # A harbour's height file names the sea level (`water`): its water is the harbour rules' (R1b, R3), the game draws that sea itself.
     water = [] if heights.get('water') is not None else got['water']
-    if not got['raised'] and not water:
-        log('%s: no walkable cell under water, no water cell to draw (wet rules)' % mid)
+    past = past_levels(fm, maps, files, heights, got['sea']) if maps is not None else {}
+    if not got['raised'] and not water and not past:
+        log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         return False
     for (x, z), lv, _ in got['raised']:
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
     covered = {c for c, _, _ in water}
     heights['ponds'] = [q for q in [dict(q, cells=[c for c in q['cells'] if tuple(c) not in covered]) for q in heights.get('ponds', [])] if q['cells']]
-    trees, stay = [], []
+    trees, stay, past_gone = [], [], []
     level = {c: lv for c, lv, _ in water}
     counts = [cut_ground(f, level) if water else 0 for f in files]
     cut = sum(counts)
-    changed = [n > 0 for n in counts]
-    if water:
-        # After the cut: the ground the map's files still draw, for the trees standing on its water cells (take_trees).
+    # W3: past the edge, on a connected map's water, everything but water above this map's level.
+    past_counts = [cut_ground(f, past, PAST) if past else 0 for f in files]
+    changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
+    if water or past:
+        # After the cuts: the ground the map's files still draw, for the pieces standing on its water cells and past the edge (take_trees).
         ground = GroundAt(files).at
         for k, f in enumerate(files):
-            gone, kept = take_trees(f, level, ground)
-            changed[k] = changed[k] or bool(gone)
-            trees += gone
-            stay += kept
+            if water:
+                gone, kept = take_trees(f, level, ground)
+                changed[k] = changed[k] or bool(gone)
+                trees += gone
+                stay += kept
+            if past:
+                gone, _ = take_trees(f, past, ground, kinds=('tree', 'hedge', 'boulder'))
+                changed[k] = changed[k] or bool(gone)
+                past_gone += gone
+    if not got['raised'] and not water and not any(changed):
+        log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
+        return False
     for e, f, ch in zip(entry['scenes'], files, changed):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
@@ -383,13 +478,17 @@ def apply(out, mid, fm, log=print):
                                         source=("the wet rules (W1): ground on the walkable cells Let's Go's water covers" if name == names[0]
                                                 else "the wet rules (W2): the FireRed water cells Let's Go's water does not cover, in the map's own water material"),
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
-    with open(hpath + '.part', 'w', encoding='utf-8') as f:
-        json.dump(heights, f)
-    os.replace(hpath + '.part', hpath)
+    if got['raised'] or water:
+        with open(hpath + '.part', 'w', encoding='utf-8') as f:
+            json.dump(heights, f)
+        os.replace(hpath + '.part', hpath)
     with open(mpath + '.part', 'w', encoding='utf-8') as f:
         json.dump(manifest, f, indent=1)
     os.replace(mpath + '.part', mpath)
     log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut, %d tree(s) taken with it (nothing but the '
         'water under them), %d kept on a water cell with ground at the foot' % (mid, len(got['raised']), len(water), cut, len(trees), len(stay))
         + (' (first feet taken %s)' % sorted(trees)[:5] if trees else ''))
-    return True
+    if past:
+        log('%s: wet rules W3: %d cell(s) past the edge on a connected map\'s water, %d triangle(s) cut, %d standing piece(s) taken'
+            % (mid, len(past), sum(past_counts), len(past_gone)))
+    return any(changed) or bool(got['raised']) or bool(water)

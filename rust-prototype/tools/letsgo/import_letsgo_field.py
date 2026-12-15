@@ -3860,6 +3860,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f"left to the game's own filler {len(filler)}, nothing drawn on them {len(bare)}")
     heights['bare'] = len(bare)
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
+    if not firered:
+        # BUG-1a1549b5: the lowest water the map's files draw, where it lies under its lowest ground: the game's WR-9 floor goes under it.
+        low = wet_rules.lowest_water([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], heights)
+        if low is not None and low < min(min(row) for row in heights['grid']):
+            heights['water_floor'] = round(low, 3)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:
@@ -4682,7 +4687,7 @@ def water_pass(out, log=print):
     maps_ = world()
     for mid in manifest:
         if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
-            wet_rules.apply(out, mid, maps_[mid], log=log)
+            wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
 
 
 def in_whole_order(out, order):
