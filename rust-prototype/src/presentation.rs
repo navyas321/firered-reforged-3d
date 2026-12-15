@@ -1718,6 +1718,9 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// into its inside, and through it the clear colour showed as sky. Under every map drawn from a Let's Go area lies an
 /// earth floor below its lowest ground (and below any pond's bed), reaching as far past the map as the border fill
 /// (S2) and a few tiles more, so a slit, or a crack where two grounds of different resolution meet, shows earth.
+/// BUG-d0128367: past the map's edge it reaches only where no other drawn map is (`floor_rects`), as the border fill does: each
+/// map lies over its own floor. A sheet flat at one map's level lay over its neighbour's sea, and through that see-through sea it
+/// showed as a boardwalk: Route 21 South's, at its grid's lowest less 2.5, lay over Cinnabar Island's sea and Route 20's.
 ///
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
@@ -2011,16 +2014,54 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         return;
     }
     let y = g.lowest() - DEPTH;
-    /// Tiles past the map's edge: the border fill's 8, and 4 more for a slit's line of sight under it.
-    const WIDER: f32 = 12.;
-    let (x0, z0, x1, z1) = (-0.5 - WIDER, -0.5 - WIDER, m.width() as f32 - 0.5 + WIDER, m.height() as f32 - 0.5 + WIDER);
-    let points = [[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]];
+    let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
+    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), &|x, z| beyond(x, z).is_some()) {
+        let first = points.len() as u32;
+        points.extend([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]]);
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.to_vec())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; points.len()])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
-        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+        .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
+/// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
+const FLOOR_WIDER: i32 = 12;
+/// BUG-d0128367: where a map's WR-9 floor lies, as rectangles [x0, x1, z0, z1] in the map's frame: the map's own cells, and the tiles up to
+/// `FLOOR_WIDER` past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
+/// map its own floor is under it, and this one, flat at this map's level, would lie over that map's ground or sea. Touching tiles are joined
+/// into rows and rows of the same span into rectangles.
+fn floor_rects(width: usize, height: usize, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
+    let (w, h) = (width as i32, height as i32);
+    let mut out: Vec<[i32; 4]> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for z in -FLOOR_WIDER..h + FLOOR_WIDER {
+        let mut runs: Vec<[i32; 2]> = Vec::new();
+        for x in -FLOOR_WIDER..w + FLOOR_WIDER {
+            let own = (0..w).contains(&x) && (0..h).contains(&z);
+            if !own && other(x as f32, z as f32) {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(r) if r[1] == x - 1 => r[1] = x,
+                _ => runs.push([x, x]),
+            }
+        }
+        let mut next = Vec::new();
+        for [x0, x1] in runs {
+            if let Some(&k) = open.iter().find(|&&k| out[k][0] == x0 && out[k][1] == x1) {
+                out[k][3] = z;
+                next.push(k);
+            } else {
+                out.push([x0, x1, z, z]);
+                next.push(out.len() - 1);
+            }
+        }
+        open = next;
+    }
+    out.into_iter().map(|[x0, x1, z0, z1]| [x0 as f32 - 0.5, x1 as f32 + 0.5, z0 as f32 - 0.5, z1 as f32 + 0.5]).collect()
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
@@ -5557,6 +5598,45 @@ mod tests {
         assert_eq!(floor_height(14.0, Some(12.07)), 12.07, "a higher map's sheet drops to the lower neighbour's ground");
         assert_eq!(floor_height(12.0, Some(12.5)), 12.0, "never raised by a higher neighbour");
         assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
+    }
+
+    /// BUG-d0128367: a map's WR-9 floor reaches past its edge only where no other drawn map is. Route 21 South (24 x 50) over Cinnabar
+    /// Island (24 x 20, below it) and Route 20 (east of Cinnabar): its sheet, flat 2.5 under its own lowest ground, reached 12 tiles over
+    /// both, above their sea, and showed through it as a boardwalk at Cinnabar (23, 10).
+    #[test]
+    fn a_floor_sheet_never_reaches_over_another_drawn_map() {
+        let (w, h) = (24usize, 50usize);
+        // Cinnabar below Route 21 South (x 0 to 23, z 50 to 69 here), Route 20 east of Cinnabar (x 24 on, z 50 to 69).
+        let other = |x: f32, z: f32| (0. ..=143.).contains(&x) && (50. ..=69.).contains(&z);
+        let rects = floor_rects(w, h, &other);
+        let covers = |x: f32, z: f32| rects.iter().any(|r| r[0] <= x && x <= r[1] && r[2] <= z && z <= r[3]);
+        assert!(!covers(23., 60.), "Cinnabar (23, 10): no sheet of Route 21 South's");
+        assert!(!covers(26., 58.), "Route 20 by Cinnabar");
+        for z in 50..62 {
+            for x in -12..36 {
+                assert!(!covers(x as f32, z as f32) || !other(x as f32, z as f32), "({x}, {z}) is another map's");
+            }
+        }
+        // Its own cells, whole, and the tiles past its edge no map holds, as far as before.
+        for z in 0..50 {
+            for x in 0..24 {
+                assert!(covers(x as f32, z as f32), "own ({x}, {z})");
+            }
+        }
+        for (x, z) in [(-12., -12.), (35., -12.), (-12., 49.), (35., 49.), (-12., 61.), (-1., 55.)] {
+            assert!(covers(x, z), "past the edge with no map: ({x}, {z})");
+        }
+        let area: f32 = rects.iter().map(|r| (r[1] - r[0]) * (r[3] - r[2])).sum();
+        let none = floor_rects(w, h, &|_, _| false);
+        assert_eq!(none.len(), 1, "with no other map: one sheet, as today");
+        assert_eq!(none[0], [-12.5, 35.5, -12.5, 61.5]);
+        assert_eq!(area, 48. * 74. - 36. * 12., "less only the 36 x 12 tiles the two maps hold");
+        // No two rectangles overlap (one sheet, no doubled faces).
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                assert!(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], "{a:?} {b:?}");
+            }
+        }
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.
