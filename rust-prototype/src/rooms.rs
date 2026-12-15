@@ -798,6 +798,39 @@ pub fn warps_without_marker(m: &Map) -> Option<Vec<Cell>> {
     Some(ways_out(m).into_iter().filter(|c| !p.dead_warps.contains(c) && !shows_marker(m, &p, &steps, *c)).collect())
 }
 
+/// BUG-cf3f1557: a run matches a fitted file's run within this, in cells (tools/letsgo/room_cover.py FIT_MATCH).
+pub const FIT_MATCH: f32 = 0.05;
+/// BUG-cf3f1557: one file the room import made for one of a kind's runs (rooms.json `fitted`): the kind's own building's part on a base, its
+/// base cut to the run (tools/letsgo/room_cover.py fitted_piece). `want`: the run's width and depth in cells in its side's frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FittedRun {
+    pub want: [f32; 2],
+    pub path: String,
+    pub size: [f32; 3],
+}
+/// BUG-cf3f1557: the fitted files of a kind's entry in rooms.json (`fitted`). Empty when the entry has none (every entry before, and every kind
+/// the import did not fit): the game then lays the kind's own file on every run, as before. An entry of the list that is not whole is skipped.
+pub fn fitted_runs(piece: &serde_json::Value) -> Vec<FittedRun> {
+    let num = |v: &serde_json::Value, i: usize| v.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+    piece["fitted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            Some(FittedRun {
+                want: [num(&f["want"], 0)?, num(&f["want"], 1)?],
+                path: f["path"].as_str()?.to_owned(),
+                size: [num(&f["size"], 0)?.max(0.01), num(&f["size"], 1)?.max(0.01), num(&f["size"], 2)?.max(0.01)],
+            })
+        })
+        .collect()
+}
+/// BUG-cf3f1557: which fitted file a run of `want_w` x `want_d` cells (its side's frame) lays: the one made for that run, within FIT_MATCH;
+/// None when there is none (no `fitted`, or no file for this run), and the kind's own file is laid.
+pub fn fitted_index(runs: &[[f32; 2]], want_w: f32, want_d: f32) -> Option<usize> {
+    runs.iter().position(|r| (r[0] - want_w).abs() < FIT_MATCH && (r[1] - want_d).abs() < FIT_MATCH)
+}
+
 /// The height of a solid cell's top in a room drawn as FireRed's blocks (a low cutaway block of `BLOCK_HIGH` and its 0.08 thick cap at
 /// 0.03 above it, presentation.rs): what a thing lying on a counter or a machine of such a room rests on.
 pub const BLOCK_HIGH: f32 = 0.55;
@@ -3416,6 +3449,27 @@ mod tests {
         }
         assert!(built(m), "the warehouse is a built room");
         assert!(rooms().rooms.iter().any(|r| r.map == m.source && r.status.is_empty()), "rooms.json gives it no status");
+    }
+
+    /// BUG-cf3f1557: a kind's entry with `fitted` gives each run the file made for it, and only that run; an entry without it (every entry
+    /// before) gives none, so the game lays the kind's own file on every run, exactly as before.
+    #[test]
+    fn a_kind_with_fitted_runs_lays_each_runs_own_file_and_one_without_lays_its_own() {
+        let with = serde_json::json!({"path": "letsgo/rooms/silphco_2f_telephone_fit_192x92.glb", "size": [1.92, 0.823, 0.92], "fitted": [
+            {"want": [1.92, 0.92], "path": "letsgo/rooms/silphco_2f_telephone_fit_192x92.glb", "size": [1.92, 0.823, 0.92]},
+            {"want": [0.92, 1.92], "path": "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb", "size": [0.92, 0.823, 1.92]},
+            {"want": [0.92], "path": "letsgo/rooms/broken.glb", "size": [1.0, 1.0, 1.0]}
+        ]});
+        let runs = fitted_runs(&with);
+        assert_eq!(runs.len(), 2, "the entry that is not whole is skipped");
+        assert_eq!(runs[1], FittedRun { want: [0.92, 1.92], path: "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb".into(), size: [0.92, 0.823, 1.92] });
+        let wants: Vec<[f32; 2]> = runs.iter().map(|r| r.want).collect();
+        assert_eq!(fitted_index(&wants, 0.92, 1.92), Some(1), "the run into the room lays its own file");
+        assert_eq!(fitted_index(&wants, 1.92, 0.92), Some(0), "the run along the wall lays its own file");
+        assert_eq!(fitted_index(&wants, 2.92, 0.92), None, "a run with no file of its own lays the kind's own");
+        let without = serde_json::json!({"path": "letsgo/rooms/silphco_9f_telephone.glb", "size": [2.946, 0.823, 0.92]});
+        assert!(fitted_runs(&without).is_empty());
+        assert_eq!(fitted_index(&[], 0.92, 1.92), None, "no fitted files: the kind's own file on every run");
     }
 
     /// D-1122 (BUG-a75f8d23, the other half): LORELEI's house on Four Island is built. Her dolls (FireRed's doll script, Npc::is_doll) rest on
