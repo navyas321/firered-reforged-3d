@@ -2957,6 +2957,18 @@ def search_places(room, own_folder, folders, kit, models_of):
             ("own building", [k for k in models_of(own_folder) if k != room["letsgo"]])]
 
 
+def fitted_run_fits(e, quarter, run):
+    """BUG-cf3f1557: whether a part on a base (extent `e`, made facing south after `quarter` quarter turns) fitted to `run` (width, depth in
+    cells, room_cover.fitted_piece) fits it by RC-11j's bound: the base cut to the run's length (along x for a run along the wall, turned
+    a quarter to lie along z for a run into the room), its other side kept, squeezed by no more than a half and covering half the run."""
+    w, d = (e[0][1] - e[0][0]) / UNIT, (e[2][1] - e[2][0]) / UNIT
+    if (quarter or 0) % 2:
+        w, d = d, w
+    size = (min(w, run[0]), d) if run[0] >= run[1] else (d, min(w, run[1]))
+    sx, sz = min(1.0, run[0] / max(size[0], 0.01)), min(1.0, run[1] / max(size[1], 0.01))
+    return min(sx, sz) >= 0.5 and size[0] * sx * size[1] * sz >= 0.5 * run[0] * run[1]
+
+
 def make_rooms(run, rooms, log=print, announce=None):
     """The rooms of `rooms` (rows of rooms.json), made one after another by this process. Returns what they add to the manifest and its
     report: dict(rooms={name: entry}, scaled, walls, left, unbound, copies=[(source, destination) of the pictures to copy])."""
@@ -3110,6 +3122,7 @@ def make_rooms(run, rooms, log=print, announce=None):
         stem = re.sub(r"[^a-z0-9]+", "_", name.lower())
         chosen = {}
         cuts = {}   # D-1104: kind -> the record of its own flight cut to the plan's cells (cut_to_cells), written with its piece
+        fitted = {}   # BUG-cf3f1557: kind -> the runs (width, depth) its own building's part on a base is fitted to (fitted_piece), one file each
         kept = {}   # #1104: kind -> the record of a listed stairs kind the rule found no flight for, whose line's own pick is kept (`line_kept`)
         made_here = {}
         left_why = None
@@ -3293,6 +3306,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                         if found:
                             break
                 fallback = None   # 0.17.2: a way up that is no whole way up, kept only when no place has one
+                own_base = None   # BUG-cf3f1557: the own building's nearest part on a base of the kind, for fitted_runs
 
                 def left_out_next():
                     """RC-3b: whether the room would draw no piece of this kind now: no place has one at all (a wall piece too: the Rocket
@@ -3400,6 +3414,9 @@ def make_rooms(run, rooms, log=print, announce=None):
                             # (RC-3b: the own building's rooms are a place for a piece that fits only, never the nearest one left out)
                             if place != "own building" and (nearest is None or (nearest[1] == place and takes_over(name, cost, drawn, nearest[0][0], nearest_drawn))):
                                 nearest, nearest_drawn = (item, place), drawn
+                            if (place == "own building" and under is not None and not joins and not stairs and info["class"] == "piece"
+                                    and (own_base is None or cost < own_base[0][0])):
+                                own_base = (item, ext_m, q)
                             # RC-11h: it fits when, scaled down by at most a quarter (never up), it does not reach
                             # beyond its cells and covers at least half of them; it need not fill them.
                             flat = info["class"] in ("wall", "cover", "cushion")
@@ -3415,6 +3432,13 @@ def make_rooms(run, rooms, log=print, announce=None):
                         break
                 if not found and fallback is not None:
                     found = fallback[1:] + ("anywhere: no way up of its kind reaches the height a way up leads to and stands whole on its cells; the nearest in size",)
+                runs = list(dict.fromkeys([tuple(want[:2])] + [tuple(w) for w in wants_of.get(kind, [])]))
+                if not found and own_base is not None and left_out_next() and not frozen(name) and all(fitted_run_fits(own_base[1], own_base[2], r) for r in runs):
+                    # BUG-cf3f1557, BUG-66a5e4aa (the owner's ruling, 12-14): a piece the room would leave out, whose own building holds the
+                    # kind's part on a base, is made from that piece fitted to each of its runs (fitted_piece), one file each.
+                    fitted[kind] = runs
+                    found = own_base[0][1:] + ("own building, fitted to each of its runs (" + ", ".join(f"{r[0]:.2f} x {r[1]:.2f}" for r in runs) + "): its base cut to the run, "
+                                               "turned a quarter along a run into the room, the part kept whole (fitted_piece)",)
                 if not found and nearest and info.get("near") and nearest[0][6] < LEFT_OUT_BELOW:
                     # A kind with no Let's Go piece of its own is never squeezed past a half: the room is left.
                     left_why = f"{kind}: no Let's Go part of a near kind fits ({nearest[0][1].key}:{nearest[0][1].name(nearest[0][2])} would be squeezed to {nearest[0][6]:.2f})"
@@ -3620,6 +3644,25 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("lamp_material"):
                     ltris = turned(mdl.half(pod_bone, extras["half"], cut, only=(extras["lamp_material"],)), q, centre)
                     item["lamp"] = {"material": extras["lamp_material"], **framed(ltris)}
+            if kind in fitted:
+                # BUG-cf3f1557: one file a run, made from the piece as written; the largest run's is the kind's own (path, size), the source file goes.
+                src_file = os.path.join(dest, file)
+                runs_made = []
+                for r in fitted[kind]:
+                    vfile = f"{file[:-4]}_fit_{round(r[0] * 100)}x{round(r[1] * 100)}.glb"
+                    size = room_cover.fitted_piece(src_file, os.path.join(dest, vfile), r, info["letsgo"])
+                    if size is None:
+                        raise SystemExit(f"rooms: {name}: {kind}: {item['source']} has no part on a base to fit to its runs")
+                    runs_made.append({"want": [round(r[0], 3), round(r[1], 3)], "path": "letsgo/rooms/" + vfile, "size": size})
+                os.remove(src_file)
+                item["path"], item["size"] = runs_made[0]["path"], runs_made[0]["size"]
+                item["fitted"] = runs_made
+                for k in ("tops", "base_back"):
+                    item.pop(k, None)
+                worst = [min(min(1.0, v["want"][0] / v["size"][0]), min(1.0, v["want"][1] / v["size"][2])) for v in runs_made]
+                item["counted"] = [round(min(1.0, runs_made[0]["want"][0] / runs_made[0]["size"][0]), 3), round(min(1.0, runs_made[0]["want"][1] / runs_made[0]["size"][2]), 3)]
+                item["worst"] = round(min(worst), 3)
+                log(f"rooms: {name}: {kind} fitted to its runs: " + ", ".join(f"{v['want']} -> {v['size']}" for v in runs_made))
             entry["pieces"][kind] = item
             pin_size = pinned.get(name, {}).get("pieces", {}).get(kind, {}).get("size")
             if pin_size and (name, kind) not in thawed and any(abs(a - b) > 0.0015 for a, b in zip(pin_size, item["size"])):
