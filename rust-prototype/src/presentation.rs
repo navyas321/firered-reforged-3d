@@ -1716,7 +1716,7 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// WR-9 (build session's review, M2): no view goes through the world. An area model is a shell: where its
 /// pieces meet the ground the game draws (a planter's open end over the ground drawn for its holes) a slit can open
 /// into its inside, and through it the clear colour showed as sky. Under every map drawn from a Let's Go area lies an
-/// earth floor below its lowest ground (and below any pond's bed), reaching as far past the map as the border fill
+/// earth floor below its lowest ground and its lowest water (`Heights::floor_level`), reaching as far past the map as the border fill
 /// (S2) and a few tiles more, so a slit, or a crack where two grounds of different resolution meet, shows earth.
 /// BUG-d0128367: past the map's edge it reaches only where no other drawn map is (`floor_rects`), as the border fill does: each
 /// map lies over its own floor. A sheet flat at one map's level lay over its neighbour's sea, and through that see-through sea it
@@ -2013,7 +2013,8 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         spawn_outer_ground(c, a, meshes, m, g, beyond, scenery_sea);
         return;
     }
-    let y = g.lowest() - DEPTH;
+    // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
+    let y = g.floor_level() - DEPTH;
     let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
     for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), &|x, z| beyond(x, z).is_some()) {
         let first = points.len() as u32;
