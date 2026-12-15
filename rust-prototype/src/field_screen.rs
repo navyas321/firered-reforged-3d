@@ -2843,7 +2843,7 @@ fn first_seeing(actors: &Actors, data: &Data, world: &firered_native_prototype::
                 return Some((i, d));
             }
             let step = firered_native_prototype::Cell(actor.at.0 + actor.facing.0 * (d - 1), actor.at.1 + actor.facing.1 * (d - 1));
-            if firered_native_prototype::collision(world, map, step, actor.object.elevation, actor.facing) != firered_native_prototype::Collision::None {
+            if firered_native_prototype::collision(world, map, step, actor.current_elevation(world.map(map)), actor.facing) != firered_native_prototype::Collision::None {
                 break;
             }
         }
