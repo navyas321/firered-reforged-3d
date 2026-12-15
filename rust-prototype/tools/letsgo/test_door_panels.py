@@ -557,7 +557,7 @@ def test_a_part_of_an_area_model_reads_its_models_door_instances():
 
 def test_a_building_fitted_along_one_axis_has_its_door_fitted_the_same_way():
     """BUG-b7ca2646: a building fitted along one axis (D-595, place_building's `axis`) was listed `not_drawn` and got no panel (Celadon's Dept.
-    Store, house and hotel, Saffron's Gym and fan club, the Safari Zone's north rest house). Its door is now moved and scaled with it: its
+    Store, two houses and hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Center). Its door is now moved and scaled with it: its
     origin as scene_convert's pin moves the building's own vertex there (gf2glb.apply_shift), its width and depth scaled by the same kx, kz."""
     import tempfile
     rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])

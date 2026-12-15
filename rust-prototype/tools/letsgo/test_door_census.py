@@ -1,8 +1,8 @@
 """BUG-b7ca2646: the door census. Every door FireRed animates (door_panels.door_sound: a warp cell that is MB_WARP_DOOR with a metatile of its
 door table) at an entry whose building is drawn has its Let's Go door: a record in its map's fit.door_panels.doors with that cell, which the
-game opens as the player walks through. #1118 left 12 of the 116 without one (Celadon's Dept. Store's two doors, a house and the hotel,
-Cinnabar's Gym, the Safari Zone office, the Pewter Museum, Route 12's fishing house, Route 22's north gate, the Safari Zone's north rest house,
-Saffron's Gym and fan club): their buildings are drawn, they stayed open doorways.
+game opens as the player walks through. 0.20.5's import left 15 of the 116 without one (Celadon's Dept. Store's two doors, two houses and the
+hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Center, Cinnabar's Gym, a Three Island house, the Safari Zone office, the
+Pewter Museum, Route 12's fishing house, Route 22's north gate): their buildings are drawn, they stayed open doorways.
 
 The first tests run anywhere, on made-up maps. test_every_drawn_door_firered_animates_has_its_door reads your own import (FIRERED_LETSGO_ASSETS:
 the folder that holds letsgo/scenery.json, and the game data's world.json) and is skipped without it.

@@ -2333,7 +2333,7 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     (kx, kz, ux, uz), place_building's D-595 `axis` about its door face (ux, uz) in model units, as scene_convert's pin draws the building; None
     for a building at one scale), and the entry's tiles the door opens (its `cells`, every warp cell of the entry, whole cells, none averaged or
     rounded). `fm` is the map's world data. A door of a building fitted along one axis is fitted with it (BUG-b7ca2646: Celadon's Dept. Store,
-    house and hotel, Saffron's Gym and fan club, the Safari Zone's north rest house had no panel): its point and its own scale are the building's.
+    two houses and hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Center had no panel): its point and its own scale are the building's.
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
     `not_drawn` (kept empty, so a map's report keeps its shape: since BUG-b7ca2646 no drawn door is left without its panel for its building's fit),
     `no_firered_door`: the entries whose Let's Go door pairs but where FireRed draws no door (no cell of
