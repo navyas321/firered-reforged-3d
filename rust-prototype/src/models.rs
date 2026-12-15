@@ -5709,7 +5709,7 @@ mod foe_hiding_tests {
         let mut at = girl.at;
         for (d, steps) in [(Cell(1, 0), 4), (Cell(0, 1), 4), (Cell(-1, 0), 4), (Cell(0, -1), 3)] {
             for _ in 0..steps {
-                assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, at, d, &|_| false), Meets::Nothing, "{at:?} {d:?}");
+                assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.elevation, girl.at, at, d, &|_| false), Meets::Nothing, "{at:?} {d:?}");
                 at = at.offset(d);
             }
         }
@@ -5720,7 +5720,7 @@ mod foe_hiding_tests {
         assert!(walkable(&world, girl.at) && !basin.contains(&girl.at), "her home cell is walkable and not a blocked cell");
         assert_eq!(collision(&world, "celadon", at, girl.elevation, Cell(0, -1)), Collision::Npc, "only her own claim stands in the step into her home cell");
         assert_eq!(world.map("celadon").npcs.iter().filter(|n| n.claims(girl.at)).map(|n| n.local_id).collect::<Vec<_>>(), vec![girl.local_id], "nobody but her claims her home cell");
-        assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
+        assert_eq!(firered_native_prototype::actors::meets(&world, "celadon", girl, girl.elevation, girl.at, Cell(13, 22), Cell(0, -1), &|_| false), Meets::Blocked);
         // With the scenery off again the cells are FireRed's own.
         for (i, c, blocked) in blocks_to_set(&world, &sc, false) {
             world.maps[i].set_prop_block(c, blocked);
