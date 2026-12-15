@@ -54,6 +54,22 @@ def test_no_filler_stands_in_an_exit_opening_and_the_rock_beside_it_is_held_by_t
     assert r.filler_boxes(outdoors, [mouth]) == [mouth] and (1, 2) not in {(x, z) for x, z, _ in r.fillers(outdoors, lambda x, z: 0.0, False, ())}
 
 
+
+def test_the_rock_beside_an_exit_keeps_its_crown_out_of_the_cell_in_front_of_it():
+    # BUG-17b513b8 (world_fill.rs filler_boxes, jamb_fronts): a cave, 5 x 3: a south arrow warp at (2, 1) into the opening (2, 2); the rock
+    # either side of it, (1, 2) and (3, 2), has the cells (1, 1) and (3, 1) one walks on in front of it.
+    m = dict(cave_exit_map(), tiles=['XXXXX', 'X...X', 'XXXXX'], cells=[0x50 | 1 << 10] * 15, behaviors=[0] * 15, warps=[dict(at=[2, 1], map='x', to=[0, 0])])
+    m['behaviors'][1 * 5 + 2] = 0x65
+    assert r.mouth_ways(m) == [((2, 2), (0, 1))] and r.jamb_fronts(m, (2, 2), (0, 1)) == [(3, 1), (1, 1)]
+    mouth = [-0.5, 4.5, -0.5, 2.5]
+    assert r.filler_boxes(m, [mouth]) == [[1.5, 2.5, 1.5, 2.5], [0.5, 1.5, 0.5, 1.5], [2.5, 3.5, 0.5, 1.5]]
+    for jamb, front in (((1, 2), (1, 1)), ((3, 2), (3, 1))):
+        x, z, size = r.bush_spot(jamb, r.filler_boxes(m, [mouth]), cave=True)
+        assert size == 1.0 and r.box_gap(x, z, [front[0] - 0.5, front[0] + 0.5, front[1] - 0.5, front[1] + 0.5]) >= r.CAVE_BUSH_REACH - 1e-9
+        assert r.box_gap(x, z, [1.5, 2.5, 1.5, 2.5]) >= r.CAVE_BUSH_REACH - 1e-9, 'clear of the opening'
+    x, z, size = r.bush_spot((1, 2), [[1.5, 2.5, 1.5, 2.5]], cave=True)
+    assert z - r.CAVE_BUSH_REACH * size < 1.5 - 0.1, 'the opening alone leaves the crown 0.2 into (1, 1)'
+
 def test_a_lets_go_tree_nearby_means_no_kit_tree():
     m = made_up_map()
     blocked, _ = r.blocked_lists(m, r.kit_cover(m, lg_trees=[(0.5, 0.5)]))

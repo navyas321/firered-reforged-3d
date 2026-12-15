@@ -7,7 +7,9 @@ Writes into <out dir> (Setup's group `letsgo_effects`, assets/letsgo_effects):
                        start frame and place records, each effect model with its animation and frames, the hit part, the
                        counts of records skipped), per particle file its emitters' picture slots with their sheet layout,
                        per type the pictures its material uses, the pictures and models with their files
-  pictures/<name>.png  the pictures (BNTX inside the .ptcl) the shipped moves' emitters name, each once
+  pictures/<name>.png  the pictures (BNTX inside the .ptcl) the shipped moves' emitters name, each once, as the emitters show them:
+                       a one-cell slot that draws its picture twice across or down (its repeat, by its wrap: lg_particle.py)
+                       has the picture as drawn, <name>-<form>.png (`form_of`, `shown`)
   models/<name>.glb    the effect models those moves' timelines name, with their animation, by the existing model path
 Only what the shipped moves' rows name is made (tools/letsgo/effects-moves.json lists the moves the game ships): nothing of the
 997 MB of particle files is copied whole, and a file of the game is only read, never copied. Without Let's Go this stage is not
@@ -78,34 +80,85 @@ def read_particle(romfs, rel):
     return lg_particle.read(m), m
 
 
+def form_of(slot):
+    """How a slot shows its picture (lg_particle.slot_of's `repeat` and `wrap`): '' as the picture is, else a letter across then a
+    letter down, '1' for an axis drawn once and the wrap's first letter (m mirror, r repeat, c clamp) for one drawn twice. A sheet
+    (more than one cell) keeps the picture as it is: how Let's Go repeats one cell of a sheet is not read; nor is an unknown wrap."""
+    repeat, wrap = slot.get('repeat') or [1, 1], slot.get('wrap') or [None, None]
+    if slot.get('cells', 1) != 1 or list(repeat) == [1, 1]:
+        return ''
+    letters = ''
+    for n, w in zip(repeat, wrap):
+        if n == 1:
+            letters += '1'
+        elif w is None:
+            return ''
+        else:
+            letters += w[0]
+    return letters
+
+
+def shown(img, form):
+    """The picture as a slot of `form` draws it, at the picture's own size. An axis drawn twice is the picture and then, by the
+    wrap, its mirror image (m: a quarter of a round flash, light at its right and bottom edges, becomes the whole flash with its
+    light in the middle), the picture again (r) or its last column or row drawn out (c); the result is brought back to the
+    picture's width and height (each two pixels of a doubled axis averaged), so a slot's picture costs what it did."""
+    from PIL import Image
+    w, h = img.size
+    if img.mode not in ('L', 'LA', 'RGB', 'RGBA'):
+        img = img.convert('RGBA')
+    for axis, letter in enumerate(form):
+        if letter == '1':
+            continue
+        across = axis == 0
+        if letter == 'm':
+            more = img.transpose(Image.Transpose.FLIP_LEFT_RIGHT if across else Image.Transpose.FLIP_TOP_BOTTOM)
+        elif letter == 'r':
+            more = img
+        else:
+            edge = img.crop((img.width - 1, 0, img.width, img.height) if across else (0, img.height - 1, img.width, img.height))
+            more = edge.resize(img.size, Image.Resampling.NEAREST)
+        both = Image.new(img.mode, (img.width * 2, img.height) if across else (img.width, img.height * 2))
+        both.paste(img, (0, 0))
+        both.paste(more, (img.width, 0) if across else (0, img.height))
+        img = both
+    return img.resize((w, h), Image.Resampling.BOX) if img.size != (w, h) else img
+
+
 def export_pictures(m, r, wanted, out_dir, seen, saved):
-    """Saves the pictures `wanted` (names) of the BNTX of the particle file read as `r` (m its mmap) that were not saved before;
-    returns {name: file stem}. A picture is identified by its name and its header (size, format, byte count): one of the same
-    name and header is saved once (the game's own files never differ for a name: 312 names, one content each); a different
-    header under a name saved already gets the first eight hex digits of its content in its file name. Only the pictures
-    to be saved are copied out of the file."""
+    """Saves the pictures `wanted` ((name, form) pairs: `form_of`) of the BNTX of the particle file read as `r` (m its mmap) that
+    were not saved before; returns {(name, form): file stem}. A picture is identified by its name and its header (size, format,
+    byte count): one of the same name and header is saved once (the game's own files never differ for a name: 312 names, one
+    content each); a different header under a name saved already gets the first eight hex digits of its content in its file name.
+    A form other than '' is the picture as that form shows it (`shown`), saved once under the stem with '-<form>' added. Only the
+    pictures to be saved are copied out of the file."""
     import bntx  # the decoder needs texture2ddecoder and Pillow: only when pictures are made
     span = r['bntx']
     files = {}
-    for name in sorted(wanted):
+    for name, form in sorted(wanted):
         info = r['pictures'].get(name)
         if info is None:
             continue
         key = (info['w'], info['h'], info['fmt'], info['size'])
         have = seen.setdefault(name, {})
-        if key in have:
-            files[name] = have[key]
+        data = None
+        if key not in have:
+            data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
+            have[key] = name if not have else f'{name}-{hashlib.sha1(data).hexdigest()[:8]}'
+        stem = have[key] + (f'-{form}' if form else '')
+        files[(name, form)] = stem
+        if stem in saved:
             continue
-        data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
-        stem = name if not have else f'{name}-{hashlib.sha1(data).hexdigest()[:8]}'
-        have[key] = stem
-        files[name] = stem
+        if data is None:
+            data = bytes(m[span[0] + info['mip0']:span[0] + info['mip0'] + info['size']])
         try:
             img = bntx.to_image(dict(name=name, fmt=info['fmt'], w=info['w'], h=info['h'], block_h=info['block_h'], data=data))
         except Exception as e:  # a format the decoder lacks: the picture is listed as not made, never guessed
             saved[stem] = None
             print('  picture not made:', name, hex(info['fmt']), e)
             continue
+        if form:
+            img = shown(img, form)
         img.save(os.path.join(out_dir, stem + '.png'), compress_level=3)
         saved[stem] = dict(w=info['w'], h=info['h'])
     return files
@@ -190,11 +243,11 @@ def build(romfs, out_dir):
                 if p['file'] not in particles:
                     r, m = read_particle(romfs, p['file'])
                     try:
-                        wanted = {sl['picture'] for e in r['emitters'] for sl in e['slots']}
+                        wanted = {(sl['picture'], form_of(sl)) for e in r['emitters'] for sl in e['slots']}
                         files = export_pictures(m, r, wanted, os.path.join(out_dir, 'pictures'), seen, saved) if wanted and r['bntx'] else {}
                     finally:
                         m.close()
-                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get(sl['picture'])) for sl in e['slots']]) for e in r['emitters']])
+                    particles[p['file']] = dict(emitters=[dict(set=e['set'], name=e['name'], slots=[dict(sl, file=files.get((sl['picture'], form_of(sl)))) for sl in e['slots']]) for e in r['emitters']])
                 for e in particles[p['file']]['emitters']:
                     pics.update(sl['picture'] for sl in e['slots'])
             for md in s['models']:

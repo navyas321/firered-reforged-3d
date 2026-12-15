@@ -4,6 +4,7 @@
 //! and so are the holes and the water for the player (a step on a hole is a fall, a step into the water needs SURF's jump).
 //! The plan is asked for again on every frame, from the room as it stands, so a push that is still under way or a boulder that is
 //! sinking changes nothing.
+use firered_native_prototype::route::{At, route};
 use firered_native_prototype::{Cell, EAST, MB_FALL_WARP, MB_STRENGTH_BUTTON, Map, NORTH, SOUTH, WEST, World, surfable_behavior};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -17,14 +18,119 @@ pub fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> {
     let m = world.map(map);
     let boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at).collect();
     let mut best: Option<Vec<Cell>> = None;
-    for b in boulders {
-        if let Some(p) = push_one(m, player, b) {
+    for b in &boulders {
+        if let Some(p) = push_one(m, player, *b) {
             if best.as_ref().is_none_or(|x| p.len() < x.len()) {
                 best = Some(p);
             }
         }
     }
-    best
+    best.or_else(|| push_many(m, player, &boulders))
+}
+
+/// How many (boulders, player) places `push_many` looks at before it gives up.
+const PUSH_MANY_NODES: usize = 20_000;
+
+/// The plan when no boulder goes into a hole while the others stand still: a search over where all the room's boulders stand, so one is
+/// pushed aside first (K16.6, the Seafoam Islands' B3F: the boulder at (12, 16) reaches the hole at (9, 18) only from (9, 17), pushed from
+/// (9, 16), where another boulder stands, and the way to it is behind a third at (13, 16)). A boulder that goes down a hole is gone from
+/// the room (HandleBoulderFallThroughHole); the plan ends with the first that does.
+fn push_many(m: &Map, player: Cell, start: &[Cell]) -> Option<Vec<Cell>> {
+    type Node = (Vec<Cell>, Cell);
+    let mut first = start.to_vec();
+    first.sort_by_key(|c| (c.1, c.0));
+    let first: Node = (first, player);
+    // The room's other objects stand where they are (a boulder on a switch, one being pushed, anyone else).
+    let still = |c: Cell| m.npcs.iter().any(|n| !n.invisible && !fallen(m, n) && !(n.leaving.is_none() && start.contains(&n.at) && n.pushable()) && n.claims(c));
+    let open = |c: Cell| m.in_bounds(c) && m.terrain_walkable(c) && !surfable_behavior(m.behavior(c)) && !still(c);
+    let mut parent: HashMap<Node, (Node, Vec<Cell>)> = HashMap::new();
+    let mut seen: HashSet<Node> = HashSet::from([first.clone()]);
+    let mut queue: VecDeque<Node> = VecDeque::from([first]);
+    while let Some((bs, p)) = queue.pop_front() {
+        if seen.len() > PUSH_MANY_NODES {
+            return None;
+        }
+        let mut way: HashMap<Cell, (Cell, Cell)> = HashMap::new();
+        let mut flood = VecDeque::from([p]);
+        let mut reached: HashSet<Cell> = HashSet::from([p]);
+        while let Some(c) = flood.pop_front() {
+            for d in DIRECTIONS {
+                let n = c.offset(d);
+                if reached.contains(&n) || !open(n) || m.behavior(n) == MB_FALL_WARP || bs.contains(&n) || !heights_meet(m, c, n) {
+                    continue;
+                }
+                reached.insert(n);
+                way.insert(n, (c, d));
+                flood.push_back(n);
+            }
+        }
+        for behind in reached.iter().copied() {
+            for d in DIRECTIONS {
+                let b = behind.offset(d);
+                let t = b.offset(d);
+                if !bs.contains(&b) || !open(t) || m.behavior(t) == MB_CAVE_DOOR || bs.contains(&t) || !heights_meet(m, behind, b) || !heights_meet(m, b, t) {
+                    continue;
+                }
+                let mut walk = Vec::new();
+                let mut at = behind;
+                while at != p {
+                    let (from, step) = way[&at];
+                    walk.push(step);
+                    at = from;
+                }
+                walk.reverse();
+                walk.push(d);
+                if is_goal(m, t) {
+                    let mut presses = walk;
+                    let mut node = (bs.clone(), p);
+                    while let Some((before, moves)) = parent.get(&node) {
+                        let mut all = moves.clone();
+                        all.extend(presses);
+                        presses = all;
+                        node = before.clone();
+                    }
+                    return Some(presses);
+                }
+                let mut moved: Vec<Cell> = bs.iter().map(|x| if *x == b { t } else { *x }).collect();
+                moved.sort_by_key(|c| (c.1, c.0));
+                let next = (moved, b);
+                if seen.insert(next.clone()) {
+                    parent.insert(next.clone(), ((bs.clone(), p), walk));
+                    queue.push_back(next);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// A boulder of the world's copy of the room standing on a hole has gone down it (HandleBoulderFallThroughHole): the copy keeps it there
+/// while no script runs (story_smoke_volcano.rs boulders_in), but it is no wall and the hole takes the next one.
+fn fallen(m: &Map, n: &firered_native_prototype::Npc) -> bool {
+    n.pushable() && m.behavior(n.at) == MB_FALL_WARP
+}
+
+/// Where the player can stand on `map` to push one of its boulders into a hole (a `plan` from there), the nearest by the way from `from`,
+/// through other maps if need be: on the Seafoam Islands' B1F the boulder at (22, 8) stands in a part of the floor that the ladder from
+/// the 1F's east room does not reach, so the way to it goes up and down again (FireRed's own floors: SeafoamIslands_B1F's layout). None when
+/// no boulder is left that a hole takes from a cell beside it.
+pub fn spot(world: &World, map: &str, from: &At) -> Option<Cell> {
+    let m = world.map(map);
+    let mut best: Option<(usize, Cell)> = None;
+    for b in m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at) {
+        for d in DIRECTIONS {
+            let c = b.offset(d);
+            if !free_for_player(m, b, c) || plan(world, map, c).is_none() {
+                continue;
+            }
+            if let Some(way) = route(world, from, map, Some(c)) {
+                if best.is_none_or(|(n, _)| way.len() < n) {
+                    best = Some((way.len(), c));
+                }
+            }
+        }
+    }
+    best.map(|(_, c)| c)
 }
 
 /// Where a boulder is meant to go: a hole (the Seafoam Islands) or a floor switch (Victory Road, 0.21.0).
@@ -34,12 +140,21 @@ fn is_goal(m: &Map, c: Cell) -> bool {
 
 /// Whether the player may stand on the cell with the boulder at `b` (a wall for him) and the room's other objects where they are.
 fn free_for_player(m: &Map, b: Cell, c: Cell) -> bool {
-    m.in_bounds(c) && m.terrain_walkable(c) && c != b && m.behavior(c) != MB_FALL_WARP && !surfable_behavior(m.behavior(c)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && n.claims(c))
+    m.in_bounds(c) && m.terrain_walkable(c) && c != b && m.behavior(c) != MB_FALL_WARP && !surfable_behavior(m.behavior(c)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && !fallen(m, n) && n.claims(c))
+}
+
+/// IsElevationMismatchAt (pokefirered src/event_object_movement.c 8346-8362, asked by GetCollisionAtCoords 4839 before any object): one
+/// standing at his cell's height (ObjectEventUpdateElevation) cannot step onto a cell of another; height 0 goes anywhere, and a cell of
+/// 0 or 15 takes anyone. The player's walk, the push (his step into the boulder's cell) and the boulder's step all ask it (K16.5, the
+/// Seafoam Islands' B2F: from (21, 10), height 4, the plan walked north onto the height-3 floor by the boulder and he stood).
+fn heights_meet(m: &Map, from: Cell, to: Cell) -> bool {
+    let (z, e) = (m.elevation(from), m.elevation(to));
+    z == 0 || z == 15 || e == 0 || e == 15 || z == e
 }
 
 /// Whether the boulder at `b` may be pushed onto `t`.
 fn free_for_boulder(m: &Map, b: Cell, t: Cell) -> bool {
-    m.in_bounds(t) && m.terrain_walkable(t) && m.behavior(t) != MB_CAVE_DOOR && !surfable_behavior(m.behavior(t)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && n.claims(t))
+    m.in_bounds(t) && m.terrain_walkable(t) && m.behavior(t) != MB_CAVE_DOOR && !surfable_behavior(m.behavior(t)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && !fallen(m, n) && n.claims(t))
 }
 
 fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
@@ -56,7 +171,7 @@ fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
         while let Some(c) = flood.pop_front() {
             for d in DIRECTIONS {
                 let n = c.offset(d);
-                if reached.contains(&n) || !free_for_player(m, b, n) {
+                if reached.contains(&n) || !free_for_player(m, b, n) || !heights_meet(m, c, n) {
                     continue;
                 }
                 reached.insert(n);
@@ -70,7 +185,7 @@ fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
                     continue;
                 }
                 let t = b.offset(d);
-                if !free_for_boulder(m, b, t) {
+                if !free_for_boulder(m, b, t) || !heights_meet(m, behind, b) || !heights_meet(m, b, t) {
                     continue;
                 }
                 // The walk from `p` to `behind`, then the push.
@@ -132,5 +247,90 @@ mod tests {
             at = next;
         }
         assert!(boulders.iter().any(|b| m.behavior(*b) == MB_FALL_WARP), "a boulder is on a hole: {boulders:?}");
+    }
+
+    /// K16.6 (BUG-895d7219): on the Seafoam Islands' B3F the first boulder (6, 17) went down (6, 18), and from (6, 16) no boulder went into
+    /// a hole while the others stood still, so Act::Push ended. Pushing the one at (13, 16) aside and the one at (9, 16) out of the way, the
+    /// one at (12, 16), whose fall shows the B4F's second boulder (its template's FLAG_HIDE_SEAFOAM_B4F_BOULDER_2), goes down (9, 18). The
+    /// first boulder's place in the world's copy, on its hole, is no wall.
+    #[test]
+    fn the_seafoam_b3f_boulder_that_stops_the_current_is_reached_by_pushing_others_aside() {
+        let mut world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let map = "seafoam_islands_b3f";
+        let b3f = world.maps.iter_mut().find(|m| m.id == map).unwrap();
+        // The first one fell: the copy keeps it on its hole.
+        b3f.npcs.iter_mut().filter(|n| n.pushable() && n.at == Cell(6, 17)).for_each(|n| n.at = Cell(6, 18));
+        let m = world.map(map);
+        let start = Cell(6, 16);
+        let presses = plan(&world, map, start).expect("a plan that pushes others aside");
+        let mut boulders: Vec<(Cell, Cell)> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible && !fallen(m, n)).map(|n| (n.at, n.at)).collect();
+        let mut at = start;
+        let mut sunk = None;
+        for d in &presses {
+            let next = at.offset(*d);
+            assert!(heights_meet(m, at, next));
+            if let Some(i) = boulders.iter().position(|(_, now)| *now == next) {
+                let t = next.offset(*d);
+                if m.behavior(t) == MB_FALL_WARP {
+                    sunk = Some(boulders.remove(i).0);
+                } else {
+                    boulders[i].1 = t;
+                }
+            }
+            at = next;
+        }
+        assert_eq!(sunk, Some(Cell(12, 16)), "the boulder that went down is the one from (12, 16)");
+    }
+
+    /// K16.5 (BUG-c406a3ce): on the Seafoam Islands' B2F the player came down at (17, 9) and the plan sent him from (21, 10), height 4,
+    /// north onto the height-3 floor where the boulders stand: FireRed refuses that step (IsElevationMismatchAt), and he stood. Every step
+    /// and push of the plan now keeps to the floor's heights, from where he stood or from the cell `spot` names.
+    #[test]
+    fn the_seafoam_b2f_plan_keeps_to_the_floor_s_heights() {
+        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let map = "seafoam_islands_b2f";
+        let m = world.map(map);
+        let start = Cell(21, 10);
+        let from = At { map: map.into(), cell: start, elevation: m.elevation(start) };
+        let cell = if plan(&world, map, start).is_some() { start } else { spot(&world, map, &from).expect("a cell from which a push is found") };
+        let presses = plan(&world, map, cell).expect("a push from there");
+        let mut boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible).map(|n| n.at).collect();
+        let mut at = cell;
+        for d in &presses {
+            let next = at.offset(*d);
+            assert!(heights_meet(m, at, next), "the step {at:?} to {next:?} crosses heights {} and {}", m.elevation(at), m.elevation(next));
+            if let Some(i) = boulders.iter().position(|b| *b == next) {
+                assert!(heights_meet(m, next, next.offset(*d)), "the boulder's step from {next:?}");
+                boulders[i] = next.offset(*d);
+            }
+            at = next;
+        }
+        assert!(boulders.iter().any(|b| m.behavior(*b) == MB_FALL_WARP), "a boulder is on a hole: {boulders:?}");
+    }
+
+    /// K16.4 (BUG-5f01bcef): on the Seafoam Islands' B1F the boulder at (30, 8) went down the hole at (28, 8), and the player stood at
+    /// (30, 8) in the east part of the floor, which joins the rest only by the ladder to the 1F: no push of the other boulder (22, 8) is
+    /// found from there. `spot` names a cell beside it from which one is, and the way to it goes through the 1F.
+    #[test]
+    fn the_seafoam_b1f_boulder_beyond_the_east_part_is_reached_through_the_floor_above() {
+        let mut world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let b1f = world.maps.iter_mut().find(|m| m.id == "seafoam_islands_b1f").unwrap();
+        b1f.npcs.retain(|n| !(n.pushable() && n.at == Cell(30, 8)));
+        assert!(b1f.npcs.iter().any(|n| n.pushable() && n.at == Cell(22, 8)), "the other boulder stands at (22, 8)");
+        let from = At { map: "seafoam_islands_b1f".into(), cell: Cell(30, 8), elevation: world.map("seafoam_islands_b1f").elevation(Cell(30, 8)) };
+        assert!(plan(&world, "seafoam_islands_b1f", from.cell).is_none(), "no push from the east part");
+        let c = spot(&world, "seafoam_islands_b1f", &from).expect("a cell beside the boulder from which a push is found");
+        assert!(plan(&world, "seafoam_islands_b1f", c).is_some());
+        let way = route(&world, &from, "seafoam_islands_b1f", Some(c)).expect("a way to it");
+        let mut at = from.clone();
+        let mut maps = vec![at.map.clone()];
+        for d in &way {
+            at = firered_native_prototype::route::step(&world, &at, *d).expect("each step can be taken");
+            if maps.last() != Some(&at.map) {
+                maps.push(at.map.clone());
+            }
+        }
+        assert_eq!((at.map.as_str(), at.cell), ("seafoam_islands_b1f", c));
+        assert!(maps.iter().any(|m| m == "seafoam_islands_1f"), "the way goes up to the 1F and down again: {maps:?}");
     }
 }

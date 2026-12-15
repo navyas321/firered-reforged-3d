@@ -47,6 +47,36 @@ pub fn picture_for<'a>(picture: Option<&'a str>, additive: bool) -> Option<&'a s
     if additive { picture } else { core_picture(picture) }
 }
 
+/// A picture's sheet: its cells across and down. The kit's own pictures are strips of their frames; a Let's Go picture worn by a slot that
+/// divides it into cells names them (`letsgo_dress::sheet`, BUG-740ff713: FLAMETHROWER's fire strip is eight flames, one drawn at a time);
+/// any other picture is one cell.
+pub fn sheet_of(picture: &str) -> (u32, u32) {
+    if let Some((_, frames)) = PICTURES.iter().find(|(p, _)| *p == picture) {
+        return ((*frames).max(1), 1);
+    }
+    match picture.strip_prefix(firered_native_prototype::letsgo_dress::PICTURE_PREFIX) {
+        Some(worn) => firered_native_prototype::letsgo_dress::sheet(worn).1,
+        None => (1, 1),
+    }
+}
+
+/// How many frames (cells) a picture's sheet holds (`sheet_of`).
+pub fn frames_of(picture: &str) -> u32 {
+    let (across, down) = sheet_of(picture);
+    across * down
+}
+
+/// Where cell `frame` of a sheet of `across` x `down` cells lies on the picture: read across, then down (a frame past the last is the last).
+pub fn cell_uv(across: u32, down: u32, frame: u32) -> bevy::math::Affine2 {
+    let (across, down) = (across.max(1), down.max(1));
+    let f = frame.min(across * down - 1);
+    bevy::math::Affine2::from_scale_angle_translation(
+        Vec2::new(1. / across as f32, 1. / down as f32),
+        0.,
+        Vec2::new((f % across) as f32 / across as f32, (f / across) as f32 / down as f32),
+    )
+}
+
 pub fn core_picture(picture: Option<&str>) -> Option<&str> {
     match picture {
         Some(name) if !PICTURES.iter().any(|(p, _)| *p == name) => Some("soft"),
@@ -123,12 +153,12 @@ impl Materials {
         let (which, frame, add, a, c) = key;
         let external = external_names();
         let picture = PICTURES.get(usize::from(which)).map(|(n, _)| *n).or_else(|| usize::from(which).checked_sub(PICTURES.len()).and_then(|i| external.get(i)).map(String::as_str));
-        let frames = picture.and_then(|n| PICTURES.iter().find(|(p, _)| *p == n)).map_or(1, |(_, f)| *f).max(1);
+        let (across, down) = picture.map_or((1, 1), sheet_of);
         let frame = u32::from(frame);
         let handle = assets.add(StandardMaterial {
             base_color: Color::srgba(f32::from(c[0]) / COLOUR_STEPS, f32::from(c[1]) / COLOUR_STEPS, f32::from(c[2]) / COLOUR_STEPS, f32::from(a) / ALPHA_STEPS),
             base_color_texture: picture.map(|p| kit.picture(p)),
-            uv_transform: bevy::math::Affine2::from_scale_angle_translation(Vec2::new(1. / frames as f32, 1.), 0., Vec2::new((frame.min(frames - 1)) as f32 / frames as f32, 0.)),
+            uv_transform: cell_uv(across, down, frame),
             unlit: true,
             // Effects are things in the world: depth-tested, never written to depth, never lit (see move_look.rs).
             alpha_mode: if add { AlphaMode::Add } else { AlphaMode::Blend },
@@ -172,6 +202,8 @@ pub fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
     let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
+    // The frame is held to the sheet of the picture worn (a Let's Go sheet's core wears the one-cell "soft": one material, not one a cell).
+    let frame = frame.min(picture.map_or(1, frames_of).saturating_sub(1));
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
@@ -556,6 +588,27 @@ mod tests {
         let end = ramp_colour(&ramp, 1., 0.);
         assert!(end.iter().zip(ramp[2]).all(|(a, b)| (a - b).abs() < 1e-5));
         assert_eq!(ramp_colour(&ramp, 0.5, 1.), [1., 1., 1.]);
+    }
+
+    /// A sheet's material shows one of its cells (`sheet_of`, `cell_uv`), read across then down.
+    #[test]
+    fn a_sheet_draws_one_cell_at_a_time() {
+        // BUG-740ff713: FLAMETHROWER's fire strip (eight flames across) wore the whole strip on one square; it is one flame at a time.
+        assert_eq!(sheet_of("lg:fxpt_2_fire005_m@8x1"), (8, 1));
+        assert_eq!(frames_of("lg:fxpt_2_smoke002_m@8x2"), 16);
+        assert_eq!(sheet_of("lg:fxpt_1_circle004_m-mm"), (1, 1), "a single picture is one cell");
+        assert_eq!(sheet_of("puff"), (4, 1), "the kit's own strips keep their frames");
+        let at = |a, d, f| {
+            let t = cell_uv(a, d, f);
+            (t.transform_point2(Vec2::ZERO), t.transform_point2(Vec2::ONE))
+        };
+        assert_eq!(at(8, 1, 3), (Vec2::new(3. / 8., 0.), Vec2::new(4. / 8., 1.)), "the fourth flame of the strip");
+        assert_eq!(at(8, 2, 9), (Vec2::new(1. / 8., 0.5), Vec2::new(2. / 8., 1.)), "the second cell of the second row");
+        assert_eq!(at(1, 1, 0), (Vec2::ZERO, Vec2::ONE), "a single picture whole");
+        assert_eq!(at(4, 1, 9), at(4, 1, 3), "a frame past the last is the last");
+        // A key holds the frame to the sheet of the picture worn: a Let's Go sheet's core wears the kit's one-cell "soft".
+        assert_eq!(key_of(Some("puff"), 9, true, [1.; 3], 1.).unwrap().1, 3);
+        assert_eq!(key_of(core_picture(Some("lg:fxpt_2_fire005_m@8x1")), 5, false, [1.; 3], 1.).unwrap().1, 0);
     }
 
     /// The kit's pictures are not blank and not solid: each has opacity somewhere and clear somewhere.

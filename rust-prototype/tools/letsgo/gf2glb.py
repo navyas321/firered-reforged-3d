@@ -1151,7 +1151,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, seat_moves_only=False):
+            under=None, bridge_band=None, seat_moves_only=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1169,6 +1169,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     (the ground is never moved by it: its triangles there are `drop`ped and drawn by the game from the height map).
     bridge, bridge_dy: with both, an object one material of which is a bridge's (`bridge(name)`) moves by `bridge_dy` (model units)
     whatever `lift` and `thing_lift` say there: a bridge keeps its own heights and moves with its map as a whole (CE-3).
+    bridge_band(x, z): with `lift`, `bridge` and `bridge_dy`, every vertex of such an object moves further by it (model units: x, z the vertex's own):
+    the walk's change there that the map's seams made (CE-3c, import_letsgo_field.seam_fields), so the deck stays the walk one walks on.
     band, band_ground: with both (D-1016, SW-15), a vertex used only by faces of materials `band_ground(name)` accepts (ground, paving, grass, soil
     pieces) moves further up by band(x, z) (model units: x, z the vertex's own, model units): the blend the height map gets over the last tiles of
     a map's edge (import_letsgo_field.blend_at), so a piece meets the neighbour at the edge by the same offset as the ground the game draws.
@@ -1308,8 +1310,8 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 dy.update(seats)
                 scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
                 seated = set(seats)
+            bridged = set()
             if bridge is not None and bridge_dy is not None:
-                bridged = set()
                 for poly in mesh['polys']:
                     if bridge(m['materials'][poly['material']]['name'] or ''):
                         for r in {owner[v] for v in poly['faces']}:
@@ -1333,6 +1335,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 pos = [pos[v] if owner[v] in seated else pos_in[v] for v in range(len(pos))]      # C39b: only a seated part from the 32-bit places
             pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
                                                                                     for v, (x, y, z) in enumerate(pos)]
+            if bridge_band is not None and bridged:
+                # CE-3c: a bridge moves further by the walk's change under each of its vertices (the seams' blend and easing): its deck stays the walk
+                pos = [(x, y + bridge_band(x, z), z) if owner[v] in bridged else (x, y, z) for v, (x, y, z) in enumerate(pos)]
         elif seat_moves_only:
             pos = pos_in      # C39b: nothing seated without a lift
         if band is not None and band_ground is not None:
