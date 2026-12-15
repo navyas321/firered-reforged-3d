@@ -172,7 +172,7 @@ def test_a_seat_that_applies_nowhere_writes_the_file_byte_for_byte_and_one_that_
                 kept += 1
             if x < 8.0:
                 ai, vi = p['foot']
-                assert abs(b.read(ai)[vi][1] - 30.0 * s) < 1e-4 or p['card'], 'a seated foot stands on the ground the seat gives'
+                assert abs(b.read(ai)[vi][1] - 30.0) < 1e-4 or p['card'], 'a seated foot stands on the ground the seat gives (model units, as the file holds it)'
                 moved += 1
     assert moved and kept
 
