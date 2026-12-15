@@ -2016,7 +2016,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
     let y = g.floor_level() - DEPTH;
     let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
-    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), &|x, z| beyond(x, z).is_some()) {
+    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), floor_reach(m), &|x, z| beyond(x, z).is_some()) {
         let first = points.len() as u32;
         points.extend([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]]);
         idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -2030,17 +2030,25 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
+/// BUG-9880a27e: how far past its edge a map's WR-9 floor reaches (`floor_rects`). A cave has no border fill (world_fill::has_border_fill)
+/// and no ground past its edge (`spawn_outer_ground`): what is outside it is black (SF-10), so its floor lies under its own cells only.
+/// Reaching past the edge, nothing covered the floor there and it showed in plain view: the cliff picture laid flat, an orange and
+/// brown striped band 2.5 under the cave's lowest floor (Mt. Ember's Summit Path 1F and 3F past the walls' tops, Icefall Cave's
+/// entrance past its south edge). The floor of a map drawn on its own ground (`floor_rows`) is not this sheet and keeps its reach.
+fn floor_reach(m: &firered_native_prototype::Map) -> i32 {
+    if super::world_fill::is_cave(m) { 0 } else { FLOOR_WIDER }
+}
 /// BUG-d0128367: where a map's WR-9 floor lies, as rectangles [x0, x1, z0, z1] in the map's frame: the map's own cells, and the tiles up to
-/// `FLOOR_WIDER` past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
+/// `reach` (`floor_reach`) past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
 /// map its own floor is under it, and this one, flat at this map's level, would lie over that map's ground or sea. Touching tiles are joined
 /// into rows and rows of the same span into rectangles.
-fn floor_rects(width: usize, height: usize, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
+fn floor_rects(width: usize, height: usize, reach: i32, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
     let (w, h) = (width as i32, height as i32);
     let mut out: Vec<[i32; 4]> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    for z in -FLOOR_WIDER..h + FLOOR_WIDER {
+    for z in -reach..h + reach {
         let mut runs: Vec<[i32; 2]> = Vec::new();
-        for x in -FLOOR_WIDER..w + FLOOR_WIDER {
+        for x in -reach..w + reach {
             let own = (0..w).contains(&x) && (0..h).contains(&z);
             if !own && other(x as f32, z as f32) {
                 continue;
@@ -5614,7 +5622,7 @@ mod tests {
         let (w, h) = (24usize, 50usize);
         // Cinnabar below Route 21 South (x 0 to 23, z 50 to 69 here), Route 20 east of Cinnabar (x 24 on, z 50 to 69).
         let other = |x: f32, z: f32| (0. ..=143.).contains(&x) && (50. ..=69.).contains(&z);
-        let rects = floor_rects(w, h, &other);
+        let rects = floor_rects(w, h, FLOOR_WIDER, &other);
         let covers = |x: f32, z: f32| rects.iter().any(|r| r[0] <= x && x <= r[1] && r[2] <= z && z <= r[3]);
         assert!(!covers(23., 60.), "Cinnabar (23, 10): no sheet of Route 21 South's");
         assert!(!covers(26., 58.), "Route 20 by Cinnabar");
@@ -5633,7 +5641,7 @@ mod tests {
             assert!(covers(x, z), "past the edge with no map: ({x}, {z})");
         }
         let area: f32 = rects.iter().map(|r| (r[1] - r[0]) * (r[3] - r[2])).sum();
-        let none = floor_rects(w, h, &|_, _| false);
+        let none = floor_rects(w, h, FLOOR_WIDER, &|_, _| false);
         assert_eq!(none.len(), 1, "with no other map: one sheet, as today");
         assert_eq!(none[0], [-12.5, 35.5, -12.5, 61.5]);
         assert_eq!(area, 48. * 74. - 36. * 12., "less only the 36 x 12 tiles the two maps hold");
@@ -5642,6 +5650,31 @@ mod tests {
             for b in &rects[i + 1..] {
                 assert!(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], "{a:?} {b:?}");
             }
+        }
+    }
+
+    /// BUG-9880a27e: a cave's WR-9 floor lies under its own cells only. Mt. Ember's Summit Path 1F (15 x 18, a cave: no border fill, black
+    /// past its edge) had the sheet 12 tiles past every edge, and past its walls' tops it showed as the cliff picture's striped band. A map
+    /// that is no cave keeps the reach it had.
+    #[test]
+    fn a_caves_floor_lies_under_its_own_cells_only() {
+        let made = |map_type: &str| -> firered_native_prototype::Map {
+            let (tiles, n) = (vec!["X".repeat(15); 18], 15 * 18);
+            serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
+                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
+                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": 15,
+                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": map_type, "border": [657, 657, 657, 657],
+            }))
+            .expect("a made-up map")
+        };
+        let cave = made("MAP_TYPE_UNDERGROUND");
+        assert_eq!(floor_reach(&cave), 0);
+        assert_eq!(floor_rects(15, 18, floor_reach(&cave), &|_, _| false), vec![[-0.5, 14.5, -0.5, 17.5]], "the cave's own cells, nothing past its edge");
+        for map_type in ["MAP_TYPE_ROUTE", "MAP_TYPE_TOWN", "MAP_TYPE_INDOOR", ""] {
+            let m = made(map_type);
+            assert_eq!(floor_reach(&m), FLOOR_WIDER, "{map_type}");
+            assert_eq!(floor_rects(15, 18, floor_reach(&m), &|_, _| false), vec![[-12.5, 26.5, -12.5, 29.5]], "{map_type}: as far as before");
         }
     }
 
