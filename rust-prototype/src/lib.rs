@@ -1463,7 +1463,11 @@ pub struct Game {
     pending_potion: bool,
 }
 /// The cell a warp puts the player on, and the way he then faces: a door puts him on the room-side cell to the south, a south arrow warp's
-/// or a regular warp's tile on the cell to the north; a directional stairs leaves him ON the stairs facing away from its way (BUG-d65a974e:
+/// tile on the cell to the north (this game takes an arrow warp by any step onto it, FireRed only by its arrow's key held on it); a warp
+/// pad (MB_REGULAR_WARP 0x67) leaves him ON the pad (BUG-9fc1d89e: SetUpWarpExitTask, field_fadetransition.c 242-279, runs Task_ExitNonDoor
+/// 441-459 for it, which moves him nowhere; a pad is taken only by a step onto it, field_control_avatar.c 856-860 and 901-921 on tookStep, so
+/// landing on one takes nothing until he steps off and back on; set north of Silph Co. 5F's pad from 9F, he stood on the corridor side, and
+/// the CARD KEY's room, entered only from the pad's south, was a step onto the pad away); a directional stairs leaves him ON the stairs facing away from its way (BUG-d65a974e:
 /// field_fadetransition.c ExitStairsMovement 922-946 walks him in place onto it, facing east from the left stairs, west from the right, and
 /// he walks off it; the down-left stairs once moved him south, into a pocket at Pokemon Tower 5F whose only way out was the stairs back);
 /// the rest leave him on the warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`), the way-finder (route.rs) and
@@ -1475,7 +1479,7 @@ pub fn arrival_cell(world: &World, map: &str, to: Cell) -> (Cell, Option<Cell>) 
     }
     let d = if m.behavior(to) == 0x69 {
         Some(SOUTH)
-    } else if [0x65, 0x67].contains(&m.behavior(to)) {
+    } else if m.behavior(to) == 0x65 {
         Some(NORTH)
     } else {
         None
@@ -2623,6 +2627,48 @@ mod tests {
             }
         }
         assert!(stairs >= 120, "{stairs} directional stairs");
+    }
+
+    /// BUG-9fc1d89e (play test K14, v0.20.5 + #1144): Silph Co. 5F's CARD KEY room (row 21) is entered only from the cell 9F's pad lands on,
+    /// (10, 20), by a step south. The game set the player one cell north of the pad, (10, 19), on the corridor side, where a step south is the
+    /// pad back to 9F. FireRed leaves him ON a pad: SetUpWarpExitTask (field_fadetransition.c 242-279) runs Task_ExitNonDoor (441-459) for
+    /// MB_REGULAR_WARP, which moves him nowhere; and a pad is taken by a step onto it (TryStartWarpEventScript on tookStep,
+    /// field_control_avatar.c 856-860, IsWarpMetatileBehavior 901-921), so landing on one takes nothing. The rule, over every pad another
+    /// map's warp lands on: he lands on the pad, landing takes nothing, and a step off it and back onto it takes the pad.
+    #[test]
+    fn a_warp_pad_lands_him_on_it_and_landing_takes_nothing() {
+        let w = world();
+        let nine = w.map("silph_co_9f");
+        let to_five = nine.warps.iter().find(|x| x.map == "silph_co_5f" && x.to == Cell(10, 20)).expect("9F's pad to 5F's (10, 20)");
+        let mut g = Game::new(&w, "silph_co_9f");
+        g.position = to_five.at;
+        g.arrive(&w);
+        assert_eq!((&*g.map, g.position), ("silph_co_5f", Cell(10, 20)), "he lands on 5F's pad");
+        let landing = g.clone();
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((&*g.map, g.position), ("silph_co_5f", Cell(10, 21)), "south off the pad is the CARD KEY's room");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!(&*g.map, "silph_co_9f", "back onto the pad takes it");
+        let mut north = landing.clone();
+        complete(&mut north, &w, NORTH, false);
+        assert_eq!((&*north.map, north.position), ("silph_co_5f", Cell(10, 19)), "north off the pad is the corridor");
+
+        let mut pads = 0;
+        for m in &w.maps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE && x.map != m.id && m.fires(x)) {
+                if !w.maps.iter().any(|d| d.id == warp.map) || w.map(&warp.map).behavior(warp.to) != 0x67 {
+                    continue;
+                }
+                pads += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                assert_eq!(arrival_cell(&w, &warp.map, warp.to), (warp.to, None), "{here}: the landing is the pad");
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.arrive(&w);
+                assert_eq!((&*g.map, g.position), (warp.map.as_str(), warp.to), "{here}: he stands on the pad, and landing took nothing");
+            }
+        }
+        assert_eq!(pads, 30, "the pads another map's warp lands on (Silph Co.'s)");
     }
 
     /// 0.18.1 (BUG-e603951b, BUG-bb1e2fee): wherever a door, a stair, a lift, FLY or a heal puts the player, he can walk on from there: the cell is
