@@ -517,6 +517,8 @@ pub(super) struct StorySmoke {
     statue: Option<(String, Cell)>,
     /// How many lines of the battle's own log are in `said` already (the foe's Mega Evolution is known from its line, 0.19.0).
     battle_said: usize,
+    /// The battle's count of new logs (`log_starts`) when `battle_said` was counted: a new log is read from its first line.
+    battle_starts: u32,
     last_statue: Option<(String, Cell)>,
     /// Act::Unlock: the signs whose read changed no cell of the act's maps, not read again in the act (CinnabarIsland_Gym_EventScript_
     /// DoorAlreadyOpen: the second machine of a quiz answered says "Go on through!" and opens nothing), and the maps' cells (`cells_hash`)
@@ -865,6 +867,20 @@ fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) ->
 
 /// The cells of the maps (metatile, collision and height), hashed: what a switch or a machine changes when it opens or shuts a door
 /// (setmetatile), so Act::Unlock can tell a read that opened nothing.
+/// The battle's own log lines not yet in `said`. The rules clear the log at the start of every turn (Battle::play; `log_starts` counts
+/// each new log, as ma0.rs reads it), so a new log is read from its first line: counted by length alone, a turn's log no longer than the
+/// turn's before was never said (K17.3 on 589de01, BUG-b06c852e: BLAINE's CHARIZARD Mega Evolved, the line was not said, and the beat stood).
+fn said_battle_lines(said: &mut Vec<String>, read: &mut usize, starts: &mut u32, log: &[String], log_starts: u32) {
+    if log_starts != *starts || log.len() < *read {
+        *starts = log_starts;
+        *read = 0;
+    }
+    for line in log.iter().skip(*read) {
+        said.push(line.replace('\n', " ").to_lowercase());
+    }
+    *read = log.len();
+}
+
 fn cells_hash(world: &firered_native_prototype::World, maps: &[&str]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1239,10 +1255,8 @@ pub(super) fn drive(
     }
     sm.last_text = text.clone();
     if battle.active {
-        for line in battle.battle.log.iter().skip(sm.battle_said) {
-            sm.said.push(line.replace('\n', " ").to_lowercase());
-        }
-        sm.battle_said = battle.battle.log.len();
+        let StorySmoke { said, battle_said, battle_starts, .. } = &mut *sm;
+        said_battle_lines(said, battle_said, battle_starts, &battle.battle.log, battle.battle.log_starts);
     } else {
         sm.battle_said = 0;
     }
@@ -3438,6 +3452,23 @@ mod tests {
         assert_eq!(retrain_level(100), 100);
         assert!(goal_met(100, retrain_level(100)));
     }
+    /// K17.3 (BUG-b06c852e): BLAINE's CHARIZARD Mega Evolved in a turn whose log was shorter than the turn's before. The rules clear the
+    /// log at every turn and count it (`log_starts`), so each new log is read from its first line: the Mega line is said once, and a log
+    /// read again adds nothing.
+    #[test]
+    fn a_battle_line_in_a_turn_shorter_than_the_turn_before_is_said() {
+        let (mut said, mut read, mut starts) = (Vec::new(), 0, 0);
+        let turn3: Vec<String> = (0..6).map(|i| format!("Foe RAPIDASH used STOMP! {i}")).collect();
+        said_battle_lines(&mut said, &mut read, &mut starts, &turn3, 3);
+        said_battle_lines(&mut said, &mut read, &mut starts, &turn3, 3);
+        assert_eq!(said.len(), 6, "a log read again adds nothing");
+        let turn4 = vec!["Foe CHARIZARD's CHARIZARDITE Y is reacting to BLAINE's KEY STONE!".to_string(), "Foe CHARIZARD has Mega Evolved into MEGA CHARIZARD Y!".to_string()];
+        said_battle_lines(&mut said, &mut read, &mut starts, &turn4, 4);
+        said_battle_lines(&mut said, &mut read, &mut starts, &turn4, 4);
+        assert_eq!(said.len(), 8, "{said:?}");
+        assert!(said.iter().any(|l| l.contains("mega evolved into")), "{said:?}");
+    }
+
     /// K17 (BUG-283ac703): in BLAINE's Gym the first quiz answered opens its door (CinnabarIsland_Gym_EventScript_OpenDoor1, setmetatile
     /// 26-28,8-10), and its second machine opens nothing (CinnabarIsland_Gym_EventScript_DoorAlreadyOpen). Leaving out only the machine
     /// read last, the walk went back and forth between the two machines of quiz 1; with both left out as spent, the next sign is quiz 2's,
