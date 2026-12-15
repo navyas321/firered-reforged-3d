@@ -143,6 +143,40 @@ def test_the_real_route2_cards_keep_their_authored_height_over_the_ground_exactl
     assert seen > 0, 'the model has trunkless card meshes (road002_1_00 meshes 57 and 58, road002_2_00 meshes 32 and 33)'
 
 
+
+@needs_romfs
+def test_a_seat_that_applies_nowhere_writes_the_file_byte_for_byte_and_one_that_applies_moves_only_its_own_parts():
+    # C39b (BUG-85342e11): on a map that keeps its own ground, only a part a seat moves is written from the 32-bit places; every other vertex keeps
+    # the place it has without the seat, so the confirming import changes only the maps whose pieces move.
+    imp, rec, root, work, res, grid, holes = route2('area02', 'road002_1_00')
+    tx, tz, s = root
+    lift = lambda x, z: 0.0137 * x - 0.021 * z + 0.3      # every part moves by the change under its middle
+    plain, none, some = (os.path.join(work, n) for n in ('plain.glb', 'none.glb', 'some.glb'))
+    gf2glb.convert(rec['tmp'], rec['texdir'], plain, root=root, lift=lift)
+    gf2glb.convert(rec['tmp'], rec['texdir'], none, root=root, lift=lift, stand=lambda x, z: None, seat_moves_only=True)
+    assert open(plain, 'rb').read() == open(none, 'rb').read(), 'a seat that applies nowhere changes no byte'
+    west = lambda x, z: 30.0 if x * s + tx < 8.0 else None      # the feet west of x 8 stand on a ground of 30 (model units)
+    gf2glb.convert(rec['tmp'], rec['texdir'], some, root=root, lift=lift, stand=west, seat_moves_only=True)
+    a, b = standing_glb.Glb(plain), standing_glb.Glb(some)
+    moved = kept = 0
+    for (nodes, _, m), (_, _, mb) in zip(a.mesh_nodes(), b.mesh_nodes()):
+        got, places, _ = b.pieces(nodes[-1], mb)
+        for p in got:
+            if p['foot'] is None:
+                continue
+            x = places[p['foot']][0]
+            for ai, vi in p['verts']:
+                if x < 8.0:
+                    continue
+                assert b.read(ai)[vi] == a.read(ai)[vi], 'a piece no seat moves keeps its place exactly'
+                kept += 1
+            if x < 8.0:
+                ai, vi = p['foot']
+                assert abs(b.read(ai)[vi][1] - 30.0) < 1e-4 or p['card'], 'a seated foot stands on the ground the seat gives (model units, as the file holds it)'
+                moved += 1
+    assert moved and kept
+
+
 # --- The census of made files ---
 
 @needs_assets
