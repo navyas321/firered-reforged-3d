@@ -1,0 +1,12 @@
+{
+  "id": "room-floor-at-lets-go-floor-level",
+  "areas": [
+    "CeladonCity_Condominiums_Roof",
+    "CeladonCity_DepartmentStore_Roof",
+    "TrainerTower_Roof",
+    "SaffronCity_Gym"
+  ],
+  "changes": "A room with no floor part takes its floor picture from the level faces at Let's Go's floor level, not from the height most of the upward area lies at: the three roofs took the lawn of the city below for their floor, and the Saffron Gym the backdrop under its rooms",
+  "gains": "the Celadon roofs and the Trainer Tower roof get their rooftop deck for a floor instead of grass; the Saffron Gym its own panels instead of the dark backdrop",
+  "at": "1.0.0"
+}
