@@ -3263,8 +3263,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
         let [w, d] = rect.size();
-        // RC-11n: the side the plan gives; a piece is never turned to fit.
-        let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+        // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
+        // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
+        let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
         let mut s = if p.class == Class::Wall { (want_w / art.size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art.size.x, art.size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {

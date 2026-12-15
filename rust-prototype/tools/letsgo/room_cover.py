@@ -221,6 +221,46 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
 
 
+def turned_groups(plan_pieces, first):
+    """RC-11k, BUG-a9d0ae7c (rooms.rs `whole_side`): the other groups of `first`'s kind (a group: the cells of the kind joined side by side
+    round a piece the plan cuts from a group, `group`) that are `first`'s group turned a quarter, a half or three quarters, each with the
+    side the kind's one piece faces over it, turned the same: [(cells, side)]; a group of the first's own shape keeps its own side. The
+    Underground Path entrances' two C-shaped counters are each the other turned a half."""
+    kind = first["kind"]
+    left = {tuple(c) for q in plan_pieces if q["kind"] == kind for c in q["cells"]}
+    heads = {tuple(c) for q in plan_pieces if q["kind"] == kind and q.get("group") for c in q["cells"]}
+    groups = []
+    while left:
+        group, todo = set(), [left.pop()]
+        while todo:
+            c = todo.pop()
+            group.add(c)
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                o = (c[0] + d[0], c[1] + d[1])
+                if o in left:
+                    left.discard(o)
+                    todo.append(o)
+        if group & heads:
+            groups.append(group)
+
+    def shape(cells):
+        x0, z0 = min(c[0] for c in cells), min(c[1] for c in cells)
+        return frozenset((c[0] - x0, c[1] - z0) for c in cells)
+    g0 = next(g for g in groups if tuple(first["cells"][0]) in g)
+    out = []
+    for g in groups:
+        if g is g0 or shape(g) == shape(g0):
+            continue
+        turned, step = shape(g0), STEP[first["side"]]
+        for _ in range(3):
+            # a quarter turn as the piece's yaw turns it (from facing south to facing west): (x, z) -> (-z, x)
+            turned, step = shape({(-c[1], c[0]) for c in turned}), (-step[1], step[0])
+            if turned == shape(g):
+                out.append((g, next(s for s, v in STEP.items() if v == step)))
+                break
+    return out
+
+
 def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
     """The bare blocking cells of one built room: {cell: (kind, share)} for each blocking cell of a drawn piece (a piece or a way
     up) that the piece stands over by less than BARE_BELOW; and the kinds with no art at all (their cells are bare too).
@@ -260,6 +300,14 @@ def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
             for c, v in cover.items():
                 if v < BARE_BELOW:
                     bare[c] = (p["kind"], round(v, 3))
+            # BUG-a9d0ae7c: a later group that is the first turned has the piece laid over it turned the same (rooms.rs whole_side).
+            for g, side in turned_groups(plan_pieces, p):
+                cx, cz = (min(c[0] for c in g) + max(c[0] for c in g)) / 2, (min(c[1] for c in g) + max(c[1] for c in g)) / 2
+                for c in g:
+                    bare.pop(c, None)
+                for c, v in footprint(tris, cx, cz, YAW[side], sx, sz, [c for c in g if c in blocked]).items():
+                    if v < BARE_BELOW:
+                        bare[c] = (p["kind"], round(v, 3))
             continue
         if "joined_into" in entry["pieces"].get(p["kind"], {}):
             continue    # drawn as one piece with its partner (RC-13): the partner's footprint covers both

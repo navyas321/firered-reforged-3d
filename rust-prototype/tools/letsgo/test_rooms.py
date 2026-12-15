@@ -1365,6 +1365,28 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
 
+class TurnedGroups(unittest.TestCase):
+    """BUG-a9d0ae7c, RC-11k: the importer measures the kind's one piece over every later group that is the first group turned, turned the
+    same, as the game lays it (room_cover.turned_groups, rooms.rs whole_side). Read from the plans the game lays (room-plans.json)."""
+
+    def test_the_second_c_shaped_counter_is_the_first_turned_a_half(self):
+        import room_cover
+        plans = load("room-plans.json")["rooms"]
+        for name in ("UndergroundPath_EastEntrance", "UndergroundPath_NorthEntrance", "UndergroundPath_SouthEntrance", "UndergroundPath_WestEntrance"):
+            plan = plans[name]
+            first = next(p for p in plan if p["kind"] == "counter" and p.get("group"))
+            self.assertEqual(first["side"], "south", name)
+            self.assertEqual([(sorted(g), side) for g, side in room_cover.turned_groups(plan, first)],
+                             [([(9, 3), (9, 6), (10, 3), (10, 4), (10, 5), (10, 6)], "north")], name)
+        # Silph Co. 3F's two machines are one shape: the second is no turned group, it keeps its own side.
+        plan = plans["SilphCo_3F"]
+        self.assertEqual(room_cover.turned_groups(plan, next(p for p in plan if p["kind"] == "machine" and p.get("group"))), [])
+        # A quarter turn: an L facing south, and the same L turned a quarter (as the piece's yaw turns it, south to west).
+        laid = [dict(kind="desk", cells=[[0, 0], [0, 1], [1, 1]], group=[1.92, 1.92], side="south"),
+                dict(kind="desk", cells=[[6, 0], [5, 0], [5, 1]], group=[1.92, 1.92], side="south")]
+        self.assertEqual([(sorted(g), side) for g, side in room_cover.turned_groups(laid, laid[0])], [([(5, 0), (5, 1), (6, 0)], "west")])
+
+
 class DrawnFirst(unittest.TestCase):
     def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
         """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is

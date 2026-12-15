@@ -535,6 +535,46 @@ pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f3
     Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
 }
 
+/// RC-11k, BUG-a9d0ae7c: the side the kind's one piece (`whole` in the room's manifest) faces over the group whose first rectangle is
+/// `plan.pieces[i]`. The import fits the one piece to the kind's first group, facing that group's side, and measures it there
+/// (room_cover.bare_cells); a later group that is that group turned a quarter, a half or three quarters takes the piece turned the same, so
+/// it stands over it as it does over the first: the Underground Path entrances' two C-shaped counters round the stairwell are each the
+/// other turned a half, and the piece laid the first's way round over the second stood over the cells one walks on inside it. A group of
+/// the first's own shape, any other group and any other piece keep their own side.
+pub fn whole_side(plan: &Plan, i: usize) -> Side {
+    let p = &plan.pieces[i];
+    let Some((own, true)) = p.group else { return p.front };
+    let Some(first) = plan.pieces.iter().find(|q| q.kind == p.kind && q.group.is_some_and(|(_, f)| f)) else { return p.front };
+    let Some((box0, _)) = first.group else { return p.front };
+    if box0 == own {
+        return p.front;
+    }
+    let cells_of = |g: Rect| -> Vec<Cell> {
+        plan.pieces.iter().filter(|q| q.kind == p.kind && q.group.is_some_and(|(h, _)| h == g)).flat_map(|q| q.cells.iter().copied()).collect()
+    };
+    let shape = |cells: Vec<Cell>| -> Vec<Cell> {
+        let (x0, z0) = (cells.iter().map(|c| c.0).min().unwrap_or(0), cells.iter().map(|c| c.1).min().unwrap_or(0));
+        let mut out: Vec<Cell> = cells.iter().map(|c| Cell(c.0 - x0, c.1 - z0)).collect();
+        out.sort_by_key(|c| (c.1, c.0));
+        out
+    };
+    // A quarter turn as the piece's yaw turns it (from facing south to facing west): (x, z) -> (-z, x).
+    let quarter = |c: Cell| Cell(-c.1, c.0);
+    let (mut turned, want) = (shape(cells_of(box0)), shape(cells_of(own)));
+    if turned == want {
+        return p.front;
+    }
+    let mut side = first.front.step();
+    for _ in 1..4 {
+        turned = shape(turned.into_iter().map(quarter).collect());
+        side = quarter(side);
+        if turned == want {
+            return [Side::South, Side::East, Side::North, Side::West].into_iter().find(|s| s.step() == side).unwrap_or(p.front);
+        }
+    }
+    p.front
+}
+
 /// The row a counter's piece is laid as (spawn_room, every room, released or not): with `repeat` = Some((nw, nd)), nw x nd whole pieces
 /// side by side over its rectangle `want_w` wide (`row_outline`); else the one piece (`drawn_outline`). `size` is the piece's own width and
 /// depth, `scale` its scale on them. The row runs along the longer side of its outline.
@@ -3779,6 +3819,29 @@ mod tests {
         let gate = w.maps.iter().find(|m| m.source == "Route7_EastEntrance").unwrap();
         let runs: Vec<Vec<Cell>> = plan(gate).pieces.iter().filter(|q| q.kind == "counter").map(|q| q.cells.clone()).collect();
         assert_eq!(runs, [3, 7].map(|z| (2..=10).map(|x| Cell(x, z)).collect::<Vec<_>>()).to_vec(), "Route 7's counters");
+    }
+
+    /// BUG-a9d0ae7c, RC-11k: the kind's one piece stands over a later group that is the first group turned, turned the same (`whole_side`).
+    /// The Underground Path entrances' two C-shaped counters are each the other turned a half: the right one's piece faces north where the
+    /// left one's faces south, so it stands over the right C as over the left, clear of the cells inside it. A group of the first's own shape
+    /// (Silph Co. 3F's two machines) and every other piece keep their own side.
+    #[test]
+    fn a_whole_piece_stands_turned_over_a_group_that_is_the_first_turned() {
+        let w = world();
+        for name in ["UndergroundPath_EastEntrance", "UndergroundPath_NorthEntrance", "UndergroundPath_SouthEntrance", "UndergroundPath_WestEntrance"] {
+            let m = w.maps.iter().find(|m| m.source == name).unwrap();
+            let p = plan(m);
+            let firsts: Vec<(Cell, Side)> = p.pieces.iter().enumerate().filter(|(_, q)| q.kind == "counter" && q.group.is_some_and(|(_, f)| f)).map(|(i, q)| (q.cells[0], whole_side(&p, i))).collect();
+            assert_eq!(firsts, [(Cell(2, 3), Side::South), (Cell(9, 3), Side::North)], "{name}: the left C's piece faces south, the right one's north");
+            for (i, q) in p.pieces.iter().enumerate().filter(|(_, q)| !q.group.is_some_and(|(_, f)| f)) {
+                assert_eq!(whole_side(&p, i), q.front, "{name} {:?}: no group's first rectangle keeps its side", q.cells);
+            }
+        }
+        let silph = w.maps.iter().find(|m| m.source == "SilphCo_3F").unwrap();
+        let p = plan(silph);
+        for (i, q) in p.pieces.iter().enumerate() {
+            assert_eq!(whole_side(&p, i), q.front, "Silph Co. 3F {} {:?}: one shape, its own side", q.kind, q.cells);
+        }
     }
 
     #[test]
