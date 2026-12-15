@@ -5,7 +5,7 @@
     {"match": "^look\\|tour\\|tour-001\\|game-failed$", "not_a_fault": "a tour batch whose own check failed on an old build (play-test tooling)"},
     {"match": "^look\\|tour\\|pewter_museum\\|stuck$|^look\\|tour\\|fuchsia\\|(no-sheet|failed)$", "not_a_fault": "a tour leg that made no sheet (play-test tooling)"},
     {"match": "^look\\|P09\\|story-picture-wrong-beat$", "not_a_fault": "a story picture taken at the wrong beat (play-test tooling)"},
-    {"match": "^look\\|(elite_four_rooms\\|way-in-shuts|indigo_plateau_center\\|)", "entry": "league-rooms-lose-look"},
+    {"match": "^look\\|(elite_four_rooms\\|way-in-shuts|indigo_plateau_center\\|)", "entry": "dark-or-block-looks"},
     {"match": "^check\\|C(06|13|15)\\|game-died$", "entry": "game-stops-in-test-runs"},
     {"match": "^check\\|C18\\|", "entry": "flight-landing-unwalkable"}
   ],
@@ -13,27 +13,31 @@
     "look": {"entry": "dark-or-block-looks"},
     "spike": {"entry": "frame-stutter"},
     "stuck": {"entry": "story-runs-stop-at-places"},
-    "missing-asset": {"entry": "pictures-without-models"},
     "check-failed": {"not_a_fault": "an old-build play-test check that failed without the game dying (scenery not loaded, a result that did not pass, a timing check); the row rerun-stale-checks-pass-2 runs them again"},
-    "world-look": {"not_a_fault": "two warps drawn as holes by design (the robbed house1 broken wall, rooms.rs 802-810; the burgled house2 bare hole, rooms.rs 3522); the tour's warps_without_marker check (rooms.rs 737-762) files them again each run, the warp census (empty since #757) does not count them"},
-    "warp-unwalkable": {"entry": "dropped-warps"}
+    "world-look": {"not_a_fault": "two warps drawn as holes by design (the robbed house1 broken wall, rooms.rs 802-810; the burgled house2 bare hole, rooms.rs 3522); the tour's warps_without_marker check (rooms.rs 737-762) files them again each run, the warp census (empty since #757) does not count them"}
   },
   "rows": [
-    {"match": "^(stable-bar-|setup-clean-install-proof$|readme-pictures-1-0$|playtest-|rerun-stale-checks-|story-k03|pc-class-|job-class-|ci-exe-hash|ways-sheets-only|story-still-moment-|full-solving-|fix-stairs-way-one-extent$|cave-slivers-thinner)", "not_a_fault": "tooling, process or a build-time stop (a PR or a play-test row), not something a player meets"},
+    {"match": "^(stable-bar-|setup-clean-install-proof$|readme-pictures-1-0$|playtest-|rerun-stale-checks-|story-k03|story-k15-power-plant-by-sea$|story-k20-credits-beat-|sevii-look-read-on-candidate$|importers-print-time-per-map|twin-joint-by-shared-vertex$|pc-class-|job-class-|ci-exe-hash|ways-sheets-only|story-still-moment-|full-solving-|fix-stairs-way-one-extent$|cave-slivers-thinner)", "not_a_fault": "tooling, process or a build-time stop (a PR or a play-test row), not something a player meets"},
     {"match": "(pictures-owed$)", "not_a_fault": "pictures owed for a merged change"},
     {"match": "^(gpu-device-lost|game-memory-climb)", "entry": "graphics-device-lost"},
     {"match": "^setup-battle-art-stall", "entry": "setup-stalls-under-load"},
     {"match": "^letsgo-animations-fades-and-glows$", "entry": "screens-and-lights-not-animated"},
     {"match": "^startup-first-frames", "entry": "slow-first-start"},
     {"match": "^(c17-route3-trainer|stills14-bike-water|stills15-flicker-bike|ssanne-deck-people)", "entry": "people-and-bike-faults"},
-    {"match": "^(saffron-silph|silph-odd-floors|stills7-center-2f|rooms-safari-office|safari-office-table)", "entry": "stand-in-rooms"},
+    {"match": "^saffron-silph", "entry": "borrowed-buildings"},
+    {"match": "^(silph-odd-floors|stills7-center-2f|rooms-safari-office|safari-office-table)", "entry": "dark-or-block-looks"},
+    {"match": "^(setup-says-too-little-memory|field-map-needs-11gb|gf2glb-crown-owners-cache)", "entry": "setup-memory"},
+    {"match": "^setup-replace-dir-deletes-assets", "entry": "setup-failed-copy"},
+    {"match": "^(setup-copy-errors-all-say|setup-preflight-checks-every-archive)", "entry": "setup-messages"},
+    {"match": "^setup-bdsp-hactool-non-english-path", "entry": "setup-brilliant-diamond-path"},
+    {"match": "^setup-second-run-wipes-brilliant-diamond", "not_a_fault": "fixed on the line: Setup keeps the Brilliant Diamond models when Let's Go's are made again; the row waits for its close"},
     {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|route2-leafy|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
   ],
   "stops": {
-    "game-stops-in-test-runs": "crash: a panic and a stack overflow, and a hang, in three old play-test checks",
+    "game-stops-in-test-runs": "stop: two long play-test checks did not finish in time (every move's look; the controller check through the boxes)",
     "graphics-device-lost": "crash: the graphics device is lost and the game closes (test runs)",
     "crash-at-start-stack": "crash: the game closed once right after it started",
-    "slow-first-start": "stop: the window can show not responding for a long time at start",
+    "slow-first-start": "stop: the game can take a long time to start before its window shows",
     "story-runs-stop-at-places": "stop: the play test's story runs made no progress at named places",
     "no-softlock-watch": "stop: a stuck story script does not release you; I'm stuck (U) is the way out"
   },

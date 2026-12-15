@@ -20,8 +20,10 @@ use firered_native_prototype::{Cell, Game, Input, World, battle, core, encounter
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-/// The areas in story order, and which maps belong to each (the last one takes every other map).
-const AREAS: [(&str, &[&str]); 15] = [
+/// The areas in story order, and which maps belong to each ("The rest of Kanto" takes every map no other area names). The
+/// Sevii Islands and the way to the League have rows of their own, so the table shows each part of the story the play test has
+/// reached and each it has not.
+const AREAS: [(&str, &[&str]); 18] = [
     ("Pallet Town", &["pallet", "home", "bedroom", "rival_home", "lab"]),
     ("Route 1", &["route1"]),
     ("Viridian City", &["viridian", "viridian_*"]),
@@ -37,6 +39,13 @@ const AREAS: [(&str, &[&str]); 15] = [
     ("Route 5 and Route 6", &["route5", "route5_*", "route6", "route6_*", "underground_path_north_entrance", "underground_path_tunnel", "underground_path_south_entrance"]),
     ("Vermilion City", &["vermilion", "vermilion_*", "ssanne_*"]),
     ("The rest of Kanto", &[]),
+    ("One, Two and Three Island", &["one_island*", "two_island*", "three_island*", "three_isle_port", "kindle_road*", "mt_ember_*", "treasure_beach",
+        "cape_brink*", "bond_bridge", "berry_forest"]),
+    ("Route 23, Victory Road and the Indigo Plateau", &["route23", "victory_road_*", "indigo_*", "league_*", "hall_of_fame"]),
+    ("The rest of the Sevii Islands", &["four_island*", "icefall_cave_*", "five_island*", "five_isle_meadow", "memorial_pillar", "water_labyrinth",
+        "resort_gorgeous*", "lost_cave_*", "rocket_warehouse", "water_path*", "ruin_valley", "green_path", "outcast_island", "altering_cave",
+        "pattern_bush", "dotted_hole_*", "six_island*", "seven_island*", "trainer_tower_*", "sevault_canyon*", "tanoby_*", "navel_rock_*",
+        "birth_island_*"]),
 ];
 
 /// The story written for each area: NEW GAME plays FireRed's story from Oak's welcome on, and a line says where it
@@ -54,7 +63,10 @@ fn story_written(area: &str) -> &'static str {
         "Route 5 and Route 6" => "The Rocket behind the robbed house and the Underground Path",
         "Vermilion City" => "The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE",
         "Route 24 and Route 25" => "NUGGET BRIDGE and BILL",
-        "The rest of Kanto" => "The POKéMON TOWER, the POKé FLUTE, Celadon City and the RAINBOWBADGE",
+        "The rest of Kanto" => "The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's",
+        "One, Two and Three Island" => "The METEORITE, LOSTELLE and Mt. Ember's MOLTRES",
+        "Route 23, Victory Road and the Indigo Plateau" => "Victory Road, the Elite Four and the Hall of Fame",
+        "The rest of the Sevii Islands" => "The RUBY and the SAPPHIRE",
         "Route 1" | "Route 2" | "Route 3" | "Route 4" => "Yes",
         _ => "Not yet",
     }
@@ -73,7 +85,11 @@ fn legs(area: &str) -> &'static [&'static str] {
         "Cerulean City" => &["K04", "K05"],
         "Route 24 and Route 25" | "Route 5 and Route 6" => &["K05"],
         "Vermilion City" => &["K05", "K06"],
-        "The rest of Kanto" => &["K07", "K08", "K09", "K10"],
+        "The rest of Kanto" => &["K07", "K08", "K09", "K10", "K11", "K12", "K13", "K14", "K15", "K16", "K17", "K18"],
+        "One, Two and Three Island" => &["S01", "S02", "S03"],
+        "Route 23, Victory Road and the Indigo Plateau" => &["K19", "K20"],
+        // After the credits: the RUBY and the SAPPHIRE (P02 to P08), the Trainer Tower (P11), Navel Rock and Birth Island (P13).
+        "The rest of the Sevii Islands" => &["P02", "P03", "P04", "P05", "P06", "P07", "P08", "P11", "P13"],
         _ => &[],
     }
 }
@@ -173,14 +189,39 @@ fn reached(world: &World) -> BTreeSet<String> {
     maps
 }
 
-/// The maps the Let's Go field importer fits scenery to (the keys of its MAPS table).
+/// The maps the Let's Go field importer fits scenery to (the keys of its MAPS table), but the cave floors it has no Let's Go row for
+/// (its NO_LETSGO_ROW table: Seafoam Islands B4F and Cerulean Cave B1F draw from the kit as a cave floor without a model).
 fn fitted() -> BTreeSet<String> {
     let text = std::fs::read_to_string(root().join("tools/letsgo/import_letsgo_field.py")).expect("the field importer").replace('\r', "");
-    let table = &text[text.find("MAPS = {").expect("its MAPS table")..];
-    let table = &table[..table.find("\n}\n").expect("the table's end")];
-    table
-        .lines()
-        .filter_map(|l| l.strip_prefix("    '").and_then(|r| r.split_once("': dict(")).map(|(k, _)| k.to_string()))
+    let keys = |start: &str, value: &str| -> BTreeSet<String> {
+        let table = &text[text.find(start).unwrap_or_else(|| panic!("the importer's {start}"))..];
+        let table = &table[..table.find("\n}\n").expect("the table's end")];
+        table.lines().filter_map(|l| l.strip_prefix("    '").and_then(|r| r.split_once(value)).map(|(k, _)| k.to_string())).collect()
+    };
+    let rowless = keys("NO_LETSGO_ROW = {", "': ");
+    assert!(!rowless.is_empty(), "the importer's NO_LETSGO_ROW is read");
+    keys("MAPS = {", "': dict(").into_iter().filter(|m| !rowless.contains(m)).collect()
+}
+
+/// The Sevii maps the Let's Go field importer makes by rule from a donor's Let's Go pieces, having no Let's Go model of their own
+/// (import_letsgo_field.py sevii_made: SV-A's caves and SV-B's islands): a Sevii map section's outdoor map with no row of the MAPS table,
+/// either with no sky (a cave) or on an island tileset. The sets are read from tools/letsgo/stand_in.py, as `fitted` reads the table.
+fn made_by_rule(world: &World, fitted: &BTreeSet<String>) -> BTreeSet<String> {
+    let text = std::fs::read_to_string(root().join("tools/letsgo/stand_in.py")).expect("tools/letsgo/stand_in.py").replace('\r', "");
+    let set = |name: &str| -> BTreeSet<String> {
+        let at = text.find(&format!("\n{name} = ")).unwrap_or_else(|| panic!("stand_in.py has no {name}"));
+        let body = &text[at..];
+        let body = &body[..body.find(')').expect("the set's closing bracket")];
+        body.split('\'').skip(1).step_by(2).map(str::to_string).collect()
+    };
+    let (sections, sky, islands) = (set("SEVII_MAPSECS"), set("SKY_TILESETS"), set("ISLAND_TILESETS"));
+    assert!(!sections.is_empty() && !sky.is_empty() && !islands.is_empty(), "stand_in.py's Sevii sets are read");
+    world
+        .maps
+        .iter()
+        .filter(|m| !m.indoor && sections.contains(&m.region_section) && !fitted.contains(&m.id))
+        .filter(|m| m.tilesets.get(1).is_some_and(|t| !sky.contains(t) || islands.contains(t)))
+        .map(|m| m.id.clone())
         .collect()
 }
 
@@ -214,6 +255,28 @@ fn an_area_is_done_only_with_its_story_its_scenery_and_every_room() {
     assert_eq!(state(false, 1, 1, 0, 0), "Partly done", "the scenery alone");
 }
 
+/// The Sevii rows read the islands as the game draws and plays them: a Sevii cave or island the importer makes by rule from Let's Go's
+/// pieces wears Let's Go's look (a forest it leaves to the kit does not), a cave floor with no Let's Go row is not fitted, and a Sevii
+/// map's wild tables are found by its FireRed name, as the game's own step encounters find them.
+#[test]
+fn the_sevii_rows_read_the_look_by_rule_and_the_wild_tables_by_their_firered_name() {
+    let world = World::load(&firered_native_prototype::game_data("world.json")).expect("data/world.json (run the importers)");
+    let fitted = fitted();
+    assert!(!fitted.contains("seafoam_islands_b4f") && !fitted.contains("cerulean_cave_b1f"), "the cave floors with no Let's Go row are fitted");
+    assert!(fitted.contains("seafoam_islands_b3f"), "a cave floor with its row is not fitted");
+    let by_rule = made_by_rule(&world, &fitted);
+    for id in ["kindle_road", "icefall_cave_1f", "five_island", "lost_cave_room1"] {
+        assert!(by_rule.contains(id), "{id} is made by rule and its look is not counted");
+    }
+    for id in ["berry_forest", "pattern_bush", "route1", "one_island_center"] {
+        assert!(!by_rule.contains(id), "{id} is counted as made by rule");
+    }
+    let wild = encounter::Data::source();
+    let land = |id: &str| wild.encounters.get(&firered_native_prototype::fishing::table_key(&world, id)).and_then(|e| e.land.as_ref()).is_some();
+    assert!(wild.encounters.get("kindle_road").is_none(), "the wild tables are named by the world's ids, so the name rule is not needed");
+    assert!(land("kindle_road") && land("icefall_cave_1f"), "a Sevii map's land table is not found by its FireRed name");
+}
+
 /// One area's facts, in the README's words.
 struct Row {
     area: String,
@@ -232,6 +295,7 @@ fn facts() -> Vec<Row> {
     let (core, battle, wild) = (core::Data::source(), battle::Data::source(), encounter::Data::source());
     let reached = reached(&world);
     let fitted = fitted();
+    let by_rule = made_by_rule(&world, &fitted);
     let results = play_test();
     AREAS
         .iter()
@@ -241,7 +305,8 @@ fn facts() -> Vec<Row> {
             let buildings: Vec<_> = maps.iter().filter(|m| m.indoor).collect();
             let walked = outdoors.iter().filter(|m| reached.contains(&m.id)).count();
             let walk = all_some_none(walked, outdoors.len(), "Yes", "Most of it", "Not yet");
-            let with_scenery = outdoors.iter().filter(|m| fitted.contains(&m.id)).count();
+            // A Sevii map made by rule from Let's Go's pieces wears Let's Go's look too (it has no Let's Go model of its own).
+            let with_scenery = outdoors.iter().filter(|m| fitted.contains(&m.id) || by_rule.contains(&m.id)).count();
             let scenery = all_some_none(with_scenery, outdoors.len(), "Yes", "In part", "Not yet");
             let built = buildings.iter().filter(|m| rooms::built(m)).count();
             let rooms_built = match (built, buildings.len()) {
@@ -251,7 +316,12 @@ fn facts() -> Vec<Row> {
                 (b, n) => format!("{b} of {n}"),
             };
             let state = state(played(area, &results), with_scenery, outdoors.len(), built, buildings.len()).to_string();
-            let tables: Vec<_> = outdoors.iter().filter_map(|m| wild.encounters.get(&m.id).and_then(|e| e.land.as_ref()).map(|t| (m.id.as_str(), t))).collect();
+            // A map's wild tables are found by its FireRed name (fishing::table_key), as the game's step encounters find them: a Sevii map's
+            // id is not its table's name ("kindle_road", "one_island_kindle_road").
+            let tables: Vec<_> = outdoors
+                .iter()
+                .filter_map(|m| wild.encounters.get(&firered_native_prototype::fishing::table_key(&world, &m.id)).and_then(|e| e.land.as_ref()).map(|t| (m.id.as_str(), t)))
+                .collect();
             let ready = tables.iter().filter(|(id, t)| roam::roamable(id, Some(t), |k, lo, hi| roam::battle_ready(&core, &battle, k, lo, hi))).count();
             let battles = if tables.is_empty() { "No wild Pokémon".to_string() } else { all_some_none(ready, tables.len(), "Yes", "In part", "Not yet") };
             let entered = buildings.iter().filter(|m| reached.contains(&m.id)).count();
@@ -279,9 +349,10 @@ fn table(rows: &[Row]) -> String {
 #[test]
 fn the_readme_says_how_far_you_can_go_as_the_game_does() {
     let rows = facts();
-    // The README's sentence under the table ("every place in the table is reached on foot from your bedroom") holds
-    // while this does; the walking facts themselves stay in the facts file.
-    for r in rows.iter().filter(|r| r.area != "The rest of Kanto") {
+    // The README's sentence under the table ("every place from Pallet Town to Vermilion City is reached on foot from your bedroom") holds
+    // while this does; the walking facts themselves stay in the facts file. The areas before "The rest of Kanto" only: the places across
+    // the sea take SURF, the Sevii Islands are reached by ferry, and the League lies past the badge guards.
+    for r in rows.iter().take_while(|r| r.area != "The rest of Kanto") {
         assert_eq!(r.walk, "Yes", "{} cannot be walked whole, and the README's sentence under the table says it can", r.area);
     }
     let want = table(&rows);

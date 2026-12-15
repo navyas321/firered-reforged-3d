@@ -62,22 +62,25 @@ An area is **Done** when the automatic play test has played FireRed's story thro
 | Route 2 | Done | Yes | Yes | All 4 | Yes |
 | Viridian Forest | Done | Its trainers | Yes | No buildings | Yes |
 | Pewter City | Done | Brock and the BOULDERBADGE | Yes | All 8 | No wild Pokémon |
-| Route 3 | Partly done | Not played through yet | Yes | No buildings | Yes |
-| Mt. Moon | Partly done | Not played through yet | Yes | No buildings | Yes |
-| Route 4 | Partly done | Not played through yet | Yes | All 2 | Yes |
-| Cerulean City | Partly done | Not played through yet | Yes | All 10 | No wild Pokémon |
-| Route 24 and Route 25 | Partly done | Not played through yet | Yes | All 1 | Yes |
-| Route 5 and Route 6 | Partly done | Not played through yet | Yes | All 6 | Yes |
-| Vermilion City | Partly done | Not played through yet | Yes | 32 of 34 | No wild Pokémon |
-| The rest of Kanto | Partly done | Not played through yet | In part | 175 of 177 | In part |
+| Route 3 | Done | Yes | Yes | No buildings | Yes |
+| Mt. Moon | Done | TEAM ROCKET and the fossils | Yes | No buildings | Yes |
+| Route 4 | Done | Yes | Yes | All 2 | Yes |
+| Cerulean City | Done | Your rival, Misty and the CASCADEBADGE | Yes | All 10 | No wild Pokémon |
+| Route 24 and Route 25 | Done | NUGGET BRIDGE and BILL | Yes | All 1 | Yes |
+| Route 5 and Route 6 | Done | The Rocket behind the robbed house and the Underground Path | Yes | All 6 | Yes |
+| Vermilion City | Partly done | The S.S. ANNE, CUT, LT. SURGE and the THUNDERBADGE | Yes | 32 of 34 | No wild Pokémon |
+| The rest of Kanto | Partly done | The POKéMON TOWER, Silph Co. and the badges from ERIKA's to GIOVANNI's | In part | All 107 | In part |
+| One, Two and Three Island | Partly done | The METEORITE, LOSTELLE and Mt. Ember's MOLTRES | In part | All 20 | Yes |
+| Route 23, Victory Road and the Indigo Plateau | Partly done | Not played through yet | Yes | All 8 | Yes |
+| The rest of the Sevii Islands | Partly done | Not played through yet | In part | All 42 | Yes |
 
-Let's Go's scenery is also fitted to Saffron City and Routes 19 and 20, and Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Where Let's Go scenery hasn't been fitted, you walk FireRed's own map as simple 3D blocks. Every building opens: the rooms built so far are the ones the table counts; the others have simple stand-in furniture for now, with their doors, stairs and exits marked on the floor. Pokémon Centers heal your team and their PCs hold your boxes.
+Let's Go's scenery is fitted to every place outdoors and every cave in Kanto but two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, which you walk as FireRed's own map in simple 3D blocks; Vermilion City's harbour and S.S. ANNE dock are laid out as in FireRed. Let's Go has no Sevii Islands, so their islands and caves are made from Let's Go's own pieces by rule, all but Berry Forest and Pattern Bush, which are simple ground with trees. Every building opens, and every room but the S.S. ANNE's dock and deck is built from Let's Go's furniture; the deck is Let's Go's own. Pokémon Centers heal your team and their PCs hold your boxes.
 
-The areas that are not done can still be walked: every place in the table is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto (not the Power Plant or the north and west of the Safari Zone). Saffron City's four gates are guarded as in FireRed: the guard says the road is closed until you hand over a TEA, which the woman in Celadon City's Condominiums gives you. Every Kanto Pokémon can battle, so wild battles happen wherever wild Pokémon live, except in the Pokémon Tower and the Safari Zone, whose own kinds of battle come later.
+The areas that are not done can still be walked: every place from Pallet Town to Vermilion City is reached on foot from your bedroom, through FireRed's own doors, caves and routes, and so is most of the rest of Kanto. The places across the sea (the Power Plant, Routes 20 and 21, the Seafoam Islands, Cinnabar Island and Cerulean Cave) take SURF, Victory Road and the Indigo Plateau lie past Route 23's badge guards, and the Sevii Islands are reached by ferry from Vermilion City. Saffron City's four gates are guarded as in FireRed: the guard says the road is closed until you hand over a TEA, which the woman in Celadon City's Condominiums gives you. Every Pokémon FireRed puts in the wild can battle, so wild battles happen wherever wild Pokémon live; in the Pokémon Tower and the Safari Zone they are met unseen, as in FireRed, each in that place's own kind of battle.
 
 ## What's coming
 
-- **A real world:** more rooms built with Let's Go's furniture, and the rest of Kanto fitted with its scenery.
+- **A real world:** Let's Go's scenery on the last places drawn in plain blocks or made by rule, and Let's Go's own buildings where another place's stand in.
 - **The story played through** by the automatic play test in every area [the table](#how-far-you-can-go-today) still marks *Not played through yet*.
 - **Battles worth watching:** the Key Stone and Mega Evolution in the story, trainers with Megas.
 
@@ -172,11 +175,11 @@ Battle music and the fixed Let's Go models are made from your own files during s
 **What doesn't work yet?**
 
 - Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
+- On Victory Road's third floor, after the boulder is pushed onto its floor switch, the automatic play test's run went no further toward the Indigo Plateau, so the story past that point is untested.
 - Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
 - FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
-- Buildings whose rooms are not yet built (see the table) use simple stand-in furniture.
-- In battle, each move's own sound is still missing.
+- The S.S. ANNE's deck is Let's Go's own and does not quite fit FireRed's: in places its rails, stairs and cabin walls are a cell off FireRed's, the east walkway and the tip of the bow go past the deck it draws, and the way in to the ship's third floor has no door. The hull, the gangway and the ways in and out line up.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
