@@ -731,10 +731,14 @@ SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of 
 SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
 
 
-def sill_dy(parts, src_face, dst_face, k, ground, low):
+def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     """R-15 (receipts 12-06 #15, Route 2's buildings sunk into their ground): the height added after scaling so the building's foundation stands on
     the ground under all of it, not only at its door: the door's ground, raised to the highest ground under the foundation vertices (never more
-    than SILL_LIFT_MAX above the door's). A building's door sill is then never below its fitted ground."""
+    than SILL_LIFT_MAX above the door's). A building's door sill is then never below its fitted ground.
+    R-15a (BUG-85342e11, the owner's ruling on the float census): only the ground under foundation vertices on cells one walks on raises it
+    (`walk(x, z)`: whether the cell under a world place is one, `walkable`; None counts every vertex). Ground that rises under a building's back,
+    over cells one cannot reach, lifted the whole building and its door off the street: on 0.20.5's files 70 buildings stood up to 0.6 above
+    their doorstep (Saffron's east gate stand-in, the cave mouths of Mt. Moon, Rock Tunnel, Diglett's Cave and Victory Road)."""
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
     for p in parts:
@@ -743,8 +747,15 @@ def sill_dy(parts, src_face, dst_face, k, ground, low):
                 continue
             for v in tri:
                 if v[1] - low <= SILL_BAND:
-                    top = max(top, ground(dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])) - k * low)
+                    x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
+                    if walk is None or walk(x, z):
+                        top = max(top, ground(x, z) - k * low)
     return min(top, at_door + SILL_LIFT_MAX)
+
+
+def walked(fm):
+    """R-15a: `sill_dy`'s `walk` for a map: whether the cell under a world place is one one walks on (`walkable`)."""
+    return lambda x, z: walkable(fm, *cell_of(x, z))
 
 
 
@@ -880,9 +891,9 @@ def placed_cells(parts, src_face, dst_face, k, ground, fm, free=(), low=None, kx
     `taken` (another building placed on the map stands there) count as cells one walks on. Returns (cells, dy: the height to add after
     scaling)."""
     if tall:
-        samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True)
+        samples, over, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, both=True, walk=walked(fm))
     else:
-        samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz)
+        samples, dy = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, walk=walked(fm))
         over = samples
     free, taken, apron = set(free), set(taken), set(apron)
     half = world_fit.SUB ** 2 / 2
@@ -927,15 +938,15 @@ def walled_in(samples, cells=None):
     return out
 
 
-def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0, tall=False):
+def covered_cells(parts, src_face, dst_face, k, ground, low=None, kx=1.0, kz=1.0, tall=False, fm=None):
     """Every cell, one walks on or not, that a building placed as `placed_cells` places it covers half or more of with its standing
     triangles: its footprint on FireRed's grid, by the same measure (field-footprints.json). `tall`: by every triangle standing above
-    a quarter tile, at any height (`_placed_samples`)."""
-    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall)
+    a quarter tile, at any height (`_placed_samples`). `fm`: the map, for R-15a's lift (`sill_dy`) as `placed_cells` gives it."""
+    samples, _ = _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall, walk=walked(fm) if fm else None)
     return sorted(c for c, ss in samples.items() if len(ss) >= world_fit.SUB ** 2 / 2)
 
 
-def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False):
+def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=False, both=False, walk=None):
     """The standing samples of a placed building by cell, and its dy (`placed_cells`). `tall` (SF-4e, a stand-in's measure): every
     triangle with any part more than a quarter tile above the ground counts, its walls at any height and the whole of every roof, deck
     and eave over the cells it spans (the Safari Zone's gatehouse stand-in had only roof and deck, 1.5 to 4.7 up, over six rows one
@@ -944,7 +955,7 @@ def _placed_samples(parts, src_face, dst_face, k, ground, low, kx, kz, tall=Fals
     the two measures in one pass, (walking height, tall, dy)."""
     if low is None:
         low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
-    dy = sill_dy(parts, src_face, dst_face, k, ground, low)
+    dy = sill_dy(parts, src_face, dst_face, k, ground, low, walk)
     samples, over = {}, {}
     for p in parts:
         for n, tri in p['tris']:

@@ -1944,7 +1944,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
     def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
         parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
-        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
+        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1], fm=fm)), item)
 
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
@@ -2988,7 +2988,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if pl['rec'] is not (own or (None,))[0] and exit_cells(fm, e):
                     parts_s = [p_ for p_ in building_parts(models, pl['rec'], pl['door']) if p_['key'] in pl['keep']]
                     kx_s, kz_s = pl.get('axis') or (1.0, 1.0)
-                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s)
+                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s, walk=area_rules.walked(fm))
                     shut = sorted(area_rules.walled_in(samples_s, exit_cells(fm, e)))      # (SF-4d's measure: walls round or on the way out)
                 if shut:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building fits by SF-4e, and next/0.17.0\'s {pl["rec"]["name"]} {pl["door"]["node"]} '
@@ -3034,8 +3034,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
-            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
-        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True))
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm)]))
+        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm))
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
