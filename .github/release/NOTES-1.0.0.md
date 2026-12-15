@@ -15,7 +15,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Story: On Victory Road's third floor, after the boulder is pushed onto its floor switch, the automatic play test's run went no further toward the Indigo Plateau, so the story past that point is untested.
+- Story: The automatic play test's story run stops on Victory Road's third floor, in its boulder puzzle, so the story from there to the Indigo Plateau is untested.
 - Caves: Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
 - Field moves: FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
@@ -35,7 +35,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Setup: If Setup fails while it copies the new game files (a full drive or a file in use), the old ones are already gone: run Setup again to finish.
 - Setup: Setup checks only some of Let's Go's folders before it starts, so a missing file can stop it partway, and when it cannot copy or unpack a file it always asks whether the drive is still connected or the keys file is right, whatever the cause.
 - Setup: Setup cannot read Pokémon Brilliant Diamond's files from a folder whose path has a letter outside the English alphabet.
-- Story: Three puzzles have not been solved through by a test run: Victory Road's last boulder switch, the Dotted Hole and the Tanoby Key.
+- Story: Two puzzles have not been solved through by a test run: the Dotted Hole and the Tanoby Key.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
 - Battle: The Elite Four, the Champion and the trainers of islands 4 to 7 have not been fought in a test run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.

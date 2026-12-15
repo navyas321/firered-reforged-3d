@@ -175,7 +175,6 @@ Battle music and the fixed Let's Go models are made from your own files during s
 **What doesn't work yet?**
 
 - Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- On Victory Road's third floor, after the boulder is pushed onto its floor switch, the automatic play test's run went no further toward the Indigo Plateau, so the story past that point is untested.
 - Dark caves are dark until you hold the BOULDERBADGE and have been given FLASH: then a Pokémon lights the cave as you enter.
 - FLY is chosen from a Pokémon's card, once you hold the THUNDERBADGE and have its HM.
 - In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
