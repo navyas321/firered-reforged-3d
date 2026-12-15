@@ -4,6 +4,7 @@
 //! and so are the holes and the water for the player (a step on a hole is a fall, a step into the water needs SURF's jump).
 //! The plan is asked for again on every frame, from the room as it stands, so a push that is still under way or a boulder that is
 //! sinking changes nothing.
+use firered_native_prototype::route::{At, route};
 use firered_native_prototype::{Cell, EAST, MB_FALL_WARP, MB_STRENGTH_BUTTON, Map, NORTH, SOUTH, WEST, World, surfable_behavior};
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -25,6 +26,29 @@ pub fn plan(world: &World, map: &str, player: Cell) -> Option<Vec<Cell>> {
         }
     }
     best
+}
+
+/// Where the player can stand on `map` to push one of its boulders into a hole (a `plan` from there), the nearest by the way from `from`,
+/// through other maps if need be: on the Seafoam Islands' B1F the boulder at (22, 8) stands in a part of the floor that the ladder from
+/// the 1F's east room does not reach, so the way to it goes up and down again (FireRed's own floors: SeafoamIslands_B1F's layout). None when
+/// no boulder is left that a hole takes from a cell beside it.
+pub fn spot(world: &World, map: &str, from: &At) -> Option<Cell> {
+    let m = world.map(map);
+    let mut best: Option<(usize, Cell)> = None;
+    for b in m.npcs.iter().filter(|n| n.pushable() && !n.invisible && n.leaving.is_none() && !is_goal(m, n.at)).map(|n| n.at) {
+        for d in DIRECTIONS {
+            let c = b.offset(d);
+            if !free_for_player(m, b, c) || plan(world, map, c).is_none() {
+                continue;
+            }
+            if let Some(way) = route(world, from, map, Some(c)) {
+                if best.is_none_or(|(n, _)| way.len() < n) {
+                    best = Some((way.len(), c));
+                }
+            }
+        }
+    }
+    best.map(|(_, c)| c)
 }
 
 /// Where a boulder is meant to go: a hole (the Seafoam Islands) or a floor switch (Victory Road, 0.21.0).
@@ -132,5 +156,31 @@ mod tests {
             at = next;
         }
         assert!(boulders.iter().any(|b| m.behavior(*b) == MB_FALL_WARP), "a boulder is on a hole: {boulders:?}");
+    }
+
+    /// K16.4 (BUG-5f01bcef): on the Seafoam Islands' B1F the boulder at (30, 8) went down the hole at (28, 8), and the player stood at
+    /// (30, 8) in the east part of the floor, which joins the rest only by the ladder to the 1F: no push of the other boulder (22, 8) is
+    /// found from there. `spot` names a cell beside it from which one is, and the way to it goes through the 1F.
+    #[test]
+    fn the_seafoam_b1f_boulder_beyond_the_east_part_is_reached_through_the_floor_above() {
+        let mut world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let b1f = world.maps.iter_mut().find(|m| m.id == "seafoam_islands_b1f").unwrap();
+        b1f.npcs.retain(|n| !(n.pushable() && n.at == Cell(30, 8)));
+        assert!(b1f.npcs.iter().any(|n| n.pushable() && n.at == Cell(22, 8)), "the other boulder stands at (22, 8)");
+        let from = At { map: "seafoam_islands_b1f".into(), cell: Cell(30, 8), elevation: world.map("seafoam_islands_b1f").elevation(Cell(30, 8)) };
+        assert!(plan(&world, "seafoam_islands_b1f", from.cell).is_none(), "no push from the east part");
+        let c = spot(&world, "seafoam_islands_b1f", &from).expect("a cell beside the boulder from which a push is found");
+        assert!(plan(&world, "seafoam_islands_b1f", c).is_some());
+        let way = route(&world, &from, "seafoam_islands_b1f", Some(c)).expect("a way to it");
+        let mut at = from.clone();
+        let mut maps = vec![at.map.clone()];
+        for d in &way {
+            at = firered_native_prototype::route::step(&world, &at, *d).expect("each step can be taken");
+            if maps.last() != Some(&at.map) {
+                maps.push(at.map.clone());
+            }
+        }
+        assert_eq!((at.map.as_str(), at.cell), ("seafoam_islands_b1f", c));
+        assert!(maps.iter().any(|m| m == "seafoam_islands_1f"), "the way goes up to the 1F and down again: {maps:?}");
     }
 }
