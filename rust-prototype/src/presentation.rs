@@ -2058,7 +2058,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &filler_boxes, cave);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &filler_boxes, cave, &|c| super::world_fill::open_side(m, c));
                 let at = Vec3::new(bx, ground(bx, bz), bz);
                 // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
                 // across, so neighbours meet and none leaves its cell.
