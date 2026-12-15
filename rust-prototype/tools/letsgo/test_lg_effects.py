@@ -132,11 +132,14 @@ class Records(unittest.TestCase):
         self.assertIsNone(T.move_of('ee006'))
 
 
-def block(slots):
-    """An emitter block with texture slots [(picture id, count, table)]."""
+def block(slots, shows=()):
+    """An emitter block with texture slots [(picture id, count, table)]; `shows`: per slot (wrap across, wrap down, repeat) bytes."""
     b = bytearray(0xa80)
     for k, (pid, count, table) in enumerate(slots):
         struct.pack_into('<Q', b, P.SLOT_ID + P.SLOT_ID_STEP * k, pid)
+        if k < len(shows):
+            b[P.SLOT_ID + P.SLOT_ID_STEP * k + P.SLOT_WRAP:P.SLOT_ID + P.SLOT_ID_STEP * k + P.SLOT_WRAP + 2] = bytes(shows[k][:2])
+            b[P.SLOT_REPEAT + P.SLOT_REPEAT_STEP * k] = shows[k][2]
         o = P.SLOT_PATTERN + P.SLOT_PATTERN_STEP * k
         struct.pack_into('<ffIf', b, o, float(count), 2.0, 0, 1.0)
         struct.pack_into('<%dI' % len(table), b, o + 0x10, *table)
@@ -165,6 +168,22 @@ class Particles(unittest.TestCase):
         b = block([(5, 8, list(range(8)))])
         s = P.slot_of(b, 0, {5: 'p'}, {'p': dict(w=512, h=512)})
         self.assertEqual((s['layout'], s['across'], s['down']), ('unknown', None, None))
+
+    def test_a_slot_says_how_it_shows_its_picture_its_wraps_and_how_many_times_across_and_down(self):
+        # FLAMETHROWER's muzzle: the 'flash' (a quarter of a round flash, mirror both ways, repeat 3), the 'fire' strip (clamp, once),
+        # and a half drawn twice across (mirror across, clamp down, repeat 1)
+        names = {4: 'fxpt_1_circle004_m', 7: 'fxpt_2_fire005_m', 9: 'fxpt_0_blur001_m'}
+        infos = {'fxpt_1_circle004_m': dict(w=512, h=512), 'fxpt_2_fire005_m': dict(w=1024, h=128), 'fxpt_0_blur001_m': dict(w=256, h=512)}
+        b = block([(4, 0, []), (7, 8, list(range(8))), (9, 0, [])], shows=[(0, 0, 3), (2, 2, 0), (0, 2, 1)])
+        s0, s1, s2 = (P.slot_of(b, k, names, infos) for k in range(3))
+        self.assertEqual((s0['wrap'], s0['repeat']), (['mirror', 'mirror'], [2, 2]))
+        self.assertEqual((s1['wrap'], s1['repeat']), (['clamp', 'clamp'], [1, 1]))
+        self.assertEqual((s2['wrap'], s2['repeat']), (['mirror', 'clamp'], [2, 1]))
+        # the form each is saved in: the flash whole, the strip as it is (a sheet keeps its cells), the half with its mirror image
+        self.assertEqual([E.form_of(s) for s in (s0, s1, s2)], ['mm', '', 'm1'])
+        self.assertEqual(E.form_of(dict(s0, wrap=[None, 'mirror'])), '')      # an unknown wrap is never guessed
+        b = block([(4, 0, [])], shows=[(5, 0, 0)])
+        self.assertEqual(P.slot_of(b, 0, names, infos)['wrap'], [None, 'mirror'])
 
     def test_the_container_walk_and_names(self):
         # ESET at 0x40 holds one EMTR at 0x60; the emitter's block is the rest of its section
@@ -221,6 +240,44 @@ class Importer(unittest.TestCase):
             self.assertEqual([x['file'] for x in manifest['timelines_not_read']], ['ew002.bseq'])   # ee610 is not opened
             self.assertEqual(list(manifest['moves']), ['1'])
             self.assertEqual(manifest['moves']['1']['parts']['main']['hit'], dict(frame=5, file='ew001/ew001_hit.ptcl'))
+
+
+class Shown(unittest.TestCase):
+    """A picture is saved as its slot shows it (FLAMETHROWER's hard-edged patch: the quarter of a flash, drawn as it is, put its
+    light on two edges of the particle's square)."""
+
+    @staticmethod
+    def quarter():
+        """A made-up quarter of a round flash: its light grows to the bottom-right corner (the flash's middle) and is gone well
+        before the left and top edges."""
+        from PIL import Image
+        q = Image.new('L', (8, 8))
+        for y in range(8):
+            for x in range(8):
+                q.putpixel((x, y), max(0, 255 - 50 * ((7 - x) + (7 - y))))
+        return q
+
+    def test_a_quarter_drawn_mirrored_twice_both_ways_is_saved_as_the_whole_flash_with_no_light_at_its_edges(self):
+        from PIL import Image
+        q = self.quarter()
+        edges = lambda im: [im.getpixel((x, y)) for x in range(im.width) for y in range(im.height) if x in (0, im.width - 1) or y in (0, im.height - 1)]
+        self.assertGreater(max(edges(q)), 200)              # as it is, its light is on its right and bottom edges: a hard edge
+        whole = E.shown(q, 'mm')
+        self.assertEqual(whole.size, q.size)                 # the picture's own size: it costs what it did
+        self.assertEqual(max(edges(whole)), 0)
+        self.assertEqual(whole.tobytes(), whole.transpose(Image.Transpose.FLIP_LEFT_RIGHT).tobytes())
+        self.assertEqual(whole.tobytes(), whole.transpose(Image.Transpose.FLIP_TOP_BOTTOM).tobytes())
+        self.assertEqual(max(whole.tobytes()), whole.getpixel((3, 3)))   # the light in the middle
+
+    def test_an_axis_drawn_twice_is_the_picture_and_by_its_wrap_its_mirror_itself_or_its_edge(self):
+        from PIL import Image
+        strip = Image.new('L', (4, 1))
+        strip.putdata([10, 20, 30, 40])
+        twice = lambda form: list(E.shown(strip, form).tobytes())
+        self.assertEqual(twice('m1'), [15, 35, 35, 15])     # 10 20 30 40 40 30 20 10, each two averaged
+        self.assertEqual(twice('r1'), [15, 35, 15, 35])     # 10 20 30 40 10 20 30 40
+        self.assertEqual(twice('c1'), [15, 35, 40, 40])     # 10 20 30 40 40 40 40 40
+        self.assertEqual(list(E.shown(strip, "1m").tobytes()), [10, 20, 30, 40])   # down: one row and its mirror, averaged
 
 
 class Rules(unittest.TestCase):
@@ -317,6 +374,29 @@ class TheRealFiles(unittest.TestCase):
             except T.TimelineError:
                 bad.append(name)
         self.assertEqual(bad, ['ee301.bseq', 'ee610.bseq', 'ee620.bseq'])
+
+    def test_flamethrowers_flash_is_a_quarter_drawn_mirrored_twice_both_ways_and_is_saved_whole(self):
+        import tempfile
+        r, m = E.read_particle(ROMFS, 'ew053/ew053_fire_muzzle.ptcl')
+        try:
+            flash = next(e for e in r['emitters'] if e['name'] == 'flash')['slots'][0]
+            fire = next(e for e in r['emitters'] if e['name'] == 'fire')['slots'][0]
+            self.assertEqual((flash['picture'], flash['wrap'], flash['repeat'], E.form_of(flash)), ('fxpt_1_circle004_m', ['mirror', 'mirror'], [2, 2], 'mm'))
+            self.assertEqual((fire['picture'], fire['wrap'], fire['repeat'], E.form_of(fire)), ('fxpt_2_fire005_m', ['clamp', 'clamp'], [1, 1], ''))
+            with tempfile.TemporaryDirectory() as tmp:
+                saved = {}
+                files = E.export_pictures(m, r, {('fxpt_1_circle004_m', 'mm')}, tmp, {}, saved)
+                self.assertEqual(files, {('fxpt_1_circle004_m', 'mm'): 'fxpt_1_circle004_m-mm'})
+                self.assertEqual(saved, {'fxpt_1_circle004_m-mm': dict(w=512, h=512)})
+                from PIL import Image
+                with Image.open(os.path.join(tmp, 'fxpt_1_circle004_m-mm.png')) as im:
+                    light = im.convert('RGBA').split()[0]
+                w, h = light.size
+                edges = [light.getpixel((x, y)) for x in range(w) for y in (0, h - 1)] + [light.getpixel((x, y)) for x in (0, w - 1) for y in range(h)]
+                self.assertLessEqual(max(edges), 8)             # no light at any edge of the particle's square
+                self.assertGreater(light.getpixel((w // 2, h // 2)), 200)   # the flash's middle in the middle
+        finally:
+            m.close()
 
     def test_ember_particle_pictures_and_their_sheets(self):
         # fxpt_2_fire005_m is a 1024 x 128 strip of eight flames (the extracted picture shows eight): its emitter's slot says 8 frames
