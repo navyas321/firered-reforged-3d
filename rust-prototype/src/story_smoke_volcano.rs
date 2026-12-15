@@ -20,6 +20,10 @@ use super::story_smoke::{Act, Beat, Goal, Seen, has_item, healthy};
 /// BLAINE's highest Pokemon is 47 (CHARIZARD Y in place of ARCANINE, D-289); ARTICUNO is 50: the lead trains to 50 once, before the sea.
 const ARTICUNO_LEVEL: u8 = 50;
 
+/// The B4F's two boulders' hiding flags (include/constants/flags.h): a B3F boulder's fall clears one (its template's trainer-type field).
+const FLAG_HIDE_SEAFOAM_B4F_BOULDER_1: u16 = 0x4C;
+const FLAG_HIDE_SEAFOAM_B4F_BOULDER_2: u16 = 0x4D;
+
 /// The Mansion's four floors, and the Gym: the maps whose switches and machines `Act::Unlock` reads.
 const MANSION: &[&str] = &["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"];
 const GYM: &[&str] = &["cinnabar_gym"];
@@ -87,7 +91,13 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Down to the Seafoam Islands' B2F", reached: |w| w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Go("seafoam_islands_b2f", None)] },
     Beat { name: "The B2F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b2f") && w.s.game.map == "seafoam_islands_b2f", acts: &[Act::Push("seafoam_islands_b2f")] },
     Beat { name: "Down to the Seafoam Islands' B3F", reached: |w| w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Go("seafoam_islands_b3f", None)] },
-    Beat { name: "The B3F's boulders pushed into its holes", reached: |w| !boulders_left(w, "seafoam_islands_b3f") && w.s.game.map == "seafoam_islands_b3f", acts: &[Act::Push("seafoam_islands_b3f")] },
+    // B3F has four boulders and two holes, and only the two whose falls show the B4F's boulders count: B4F's current stops when both of
+    // those are shown (SeafoamIslands_B4F_EventScript_CheckStoppedCurrent: FLAG_HIDE_SEAFOAM_B4F_BOULDER_1 and _2 clear, K16.6).
+    Beat {
+        name: "The B3F's boulders pushed into its holes",
+        reached: |w| w.s.game.map == "seafoam_islands_b3f" && !w.session.state.events.flag_get(FLAG_HIDE_SEAFOAM_B4F_BOULDER_1) && !w.session.state.events.flag_get(FLAG_HIDE_SEAFOAM_B4F_BOULDER_2),
+        acts: &[Act::Push("seafoam_islands_b3f")],
+    },
     sail!("Down to the Seafoam Islands' B4F, its current plugged", "seafoam_islands_b4f"),
     // ARTICUNO (level 50, a fixed battle): its battle leaves no line and no trainer; its own flag (FLAG_FOUGHT_ARTICUNO, 0x2BE) is the witness.
     Beat {
