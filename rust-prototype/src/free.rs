@@ -158,30 +158,38 @@ mod tests {
         advance(&mut c, &mut g, &w, [0., 1.], 10);
         assert_eq!(g.map, "pallet");
         assert!((c.position[1]).abs() < 0.001);
+        // The stairs up (1F's up-right stairs, (10, 2)) are a directional stairs (BUG-d65a974e): north onto them he stands on them, east
+        // takes them up, and the bedroom keeps him.
         let w = world();
         let mut g = Game::new(&w, "home");
         g.position = Cell(10, 3);
         let mut c = Controller::new(&g);
         c.warp_ready = true;
         advance(&mut c, &mut g, &w, [0., -1.], 16);
-        assert_eq!(g.map, "bedroom");
+        assert_eq!((g.map.as_str(), g.position), ("home", Cell(10, 2)), "north onto the stairs is no warp");
+        advance(&mut c, &mut g, &w, [1., 0.], 4);
+        assert_eq!((g.map.as_str(), g.position), ("bedroom", Cell(10, 2)), "east on them goes up, onto the bedroom's stairs");
         advance(&mut c, &mut g, &w, [0., 0.], 120);
         assert_eq!(g.map, "bedroom");
     }
-    /// The bedroom's stair landing is itself a warp tile (BL-3256): after climbing the stairs, walking on north takes them
-    /// down again (free-smoke: the controller stayed disarmed beside the landing and stopped at the wall).
+    /// The bedroom's stairs down are a directional stairs (BUG-d65a974e, FireRed's TryArrowWarp): he lands on them coming up, walks off
+    /// them east onto the floor, and back west onto them takes them down (free-smoke: the controller stayed disarmed beside the landing and
+    /// stopped at the wall).
     #[test]
-    fn walking_north_from_the_bedroom_floor_takes_the_stairs_down() {
+    fn west_on_the_bedroom_stairs_takes_them_down() {
         let w = world();
         let mut g = Game::new(&w, "home");
         g.position = Cell(10, 3);
         let mut c = Controller::new(&g);
         c.warp_ready = true;
         advance(&mut c, &mut g, &w, [0., -1.], 16);
-        assert_eq!(g.map, "bedroom");
+        advance(&mut c, &mut g, &w, [1., 0.], 4);
+        assert_eq!((g.map.as_str(), g.position), ("bedroom", Cell(10, 2)));
         advance(&mut c, &mut g, &w, [0., 0.], 10);
-        advance(&mut c, &mut g, &w, [0., -1.], 40);
-        assert_eq!((g.map.as_str(), g.position), ("home", Cell(10, 2)));
+        advance(&mut c, &mut g, &w, [1., 0.], 16);
+        assert_eq!((g.map.as_str(), g.position), ("bedroom", Cell(11, 2)), "east off the stairs onto the floor");
+        advance(&mut c, &mut g, &w, [-1., 0.], 20);
+        assert_eq!((g.map.as_str(), g.position), ("home", Cell(10, 2)), "west onto them goes down");
     }
     /// BL-3223: while the game is locked (a script; a trainer who has seen the player) the stick moves nobody in free
     /// movement, as the keys move nobody on the grid; unlocked, the same push walks.
@@ -976,7 +984,9 @@ impl Controller {
             // a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::fires`): where a hole drops him is floor.
             let doors = m.warps.iter().filter(|w| m.fires(w)).map(|w| w.at).chain(m.dynamic_warps.iter().copied());
             if self.warp_ready {
-                if let Some(at) = m.warps.iter().filter(|w| m.fires(w)).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
+                // A directional stairs only going its own way (BUG-d65a974e, `Map::warp_way`): any other way it is a tile he walks over.
+                let taken = |w: &&crate::Warp| m.fires(w) && m.warp_way(w).is_none_or(|way| way == game.facing);
+                if let Some(at) = m.warps.iter().filter(taken).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
                     distance(self.position, [at.0 as f32, at.1 as f32]) < 0.30
                 }) {
                     self.warp(game, world, at);
