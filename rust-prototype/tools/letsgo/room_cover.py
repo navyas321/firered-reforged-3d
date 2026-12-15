@@ -590,6 +590,25 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     if not xs:
         return None
     cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
+    if not box and cross > max_cross:
+        # The gatehouse counters: the slab across a counter that is a frame (the Route 12 gate's, the Celadon Department Store 1F's) is
+        # wider than one bar: it crosses the frame's front bar and its back. The parts of the slab are its runs along the cross axis that
+        # touch; the front one (+z, the side the piece is made facing; +x for a slab across z) is the counter's bar. A slab within one
+        # bar's width is kept whole, as before.
+        c_ax = 2 if axis == 0 else 0
+        spans = sorted((min(v[c_ax] for v in t), max(v[c_ax] for v in t)) for _, _, _, out in cut for t in out)
+        parts = []
+        for a, b in spans:
+            if parts and a <= parts[-1][1] + 0.02:
+                parts[-1][1] = max(parts[-1][1], b)
+            else:
+                parts.append([a, b])
+        if len(parts) > 1:
+            keep_lo, keep_hi = parts[-1]
+            cut = [(pr, names, comps, [t for t in out if min(v[c_ax] for v in t) >= keep_lo - 1e-6]) for pr, names, comps, out in cut]
+            kept = [v for _, _, _, out in cut for t in out for v in t]
+            xs, zs, ys = [v[0] for v in kept], [v[2] for v in kept], [v[1] for v in kept]
+    cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
     if cross > max_cross or max(ys) < 0.2:
         return None
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
