@@ -430,6 +430,14 @@ def kit_model(romfs, name):
     raise KeyError("no kit model " + name)
 
 
+def write_piece(mdl, texdir, tris, out, centre):
+    """A piece cut from `mdl` written as a GLB (piece_from_tris). A model of the field kit (KIT: the Strength boulder the Power Plant's rock is
+    drawn with) counts V from the bottom of its pictures, as every model of that pack does (import_letsgo_kit.whole_model, BUG-ba92c067), so its
+    V is written as glTF counts it, from the top; a room's own model, or another room's, already counts V from the top and is written as read.
+    Read as the pack counts it, the Power Plant's boulder stood on the plain stone at the top of its picture: a plain grey block (BUG-94a3fac0)."""
+    piece_from_tris(mdl.m, texdir, tris, out, centre, v_from_bottom=mdl.folder == KIT)
+
+
 def kit_model_names(romfs):
     """The first bone of every model of the kit pack: the names of the models whose files sit in model/anm."""
     return {gfbmdl.load(d)["bones"][0]["name"] for _, d in gfpak.read(os.path.join(romfs, "bin", "archive", "field", KIT + ".gfpak")) if d[:4] == b"\x20\x00\x00\x00"}
@@ -3437,7 +3445,7 @@ def make_rooms(run, rooms, log=print, announce=None):
             file = f"{stem}_{re.sub(r'[^a-z0-9]+', '_', kind.lower())}.glb"
             ptex = texdir if mdl.folder == own.folder else lent_textures(romfs, own.folder, mdl.folder, work)
             floor = ch["floor"]
-            piece_from_tris(mdl.m, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
+            write_piece(mdl, ptex, tris, os.path.join(dest, file), (centre[0], floor, centre[1]))
             # LOOK-scenery-animations, built rooms: the piece's own sidecar with the tracks of the materials that came from its source model
             # (the source decides, never the name alone); the mirror uses the same one (same materials).
             sidecar_path = material_anim.write_piece_sidecar(os.path.join(dest, file), [(model_anim_file(romfs, mdl), {m["name"] for m in mdl.m["materials"]})], log, f"{name}: {kind}")
@@ -3503,7 +3511,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 item["joins"] = joins[kind]
                 item["react"] = 1 if (min(ox) + max(ox)) / 2 > centre[0] else -1
                 mfile = file[:-4] + "_mirror.glb"
-                piece_from_tris(mdl.m, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
+                write_piece(mdl, ptex, mirrored(tris, centre[0]), os.path.join(dest, mfile), (centre[0], 0.0, centre[1]))
                 item["mirror"] = "letsgo/rooms/" + mfile
             extras = ch["hand"] or {}
             if extras.get("half") and (extras.get("door_part") or extras.get("lamp_material")):
@@ -3521,7 +3529,7 @@ def make_rooms(run, rooms, log=print, announce=None):
                 if extras.get("door_part"):
                     dtris = turned(mdl.half(by_name[extras["door_part"]], extras["half"], cut), q, centre)
                     dfile = file[:-4] + "_door.glb"
-                    piece_from_tris(mdl.m, ptex, dtris, os.path.join(dest, dfile), (centre[0], floor, centre[1]))
+                    write_piece(mdl, ptex, dtris, os.path.join(dest, dfile), (centre[0], floor, centre[1]))
                     item["door"] = {"path": "letsgo/rooms/" + dfile, "source": mdl.key + ":" + extras["door_part"] + "#" + extras["half"], **framed(dtris)}
                     log(f"rooms: {name}: {kind}: its own door {extras['door_part']}#{extras['half']} is a piece of its own, box {item['door']['lo']}..{item['door']['hi']}")
                 if extras.get("lamp_material"):
