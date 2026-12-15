@@ -75,10 +75,11 @@ def test_each_room_starts_with_no_model_an_earlier_room_read():
     """A room is made from models read for it alone: make_rooms empties the process's model cache as each room begins, so no model,
     and nothing an earlier room worked out on it, reaches the next room (the Safari Zone Office took one table made alone and another
     after other rooms in one process). Through make_rooms itself, over the rows of the repository's rooms.json it passes over (rows
-    with a status); each room leaves a model in the cache as a room that reads one does."""
+    with a status); each room leaves a model in the cache as a room that reads one does. The rows are the test's own: the repository's
+    rooms.json keeps ever fewer rooms with a status as rooms are built (one since the Rocket Warehouse, BUG-a75f8d23)."""
     proto = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
-    rows = [r for r in json.load(open(os.path.join(proto, 'rooms.json'), encoding='utf-8'))['rooms'] if r.get('status') and not r.get('scene')]
-    assert len(rows) >= 2, 'rooms.json has rows with a status'
+    rows = [{'map': 'RoomA', 'letsgo': 't001r01/t001r0101_00', 'status': 'not built'},
+            {'map': 'RoomB', 'letsgo': 't001r02/t001r0201_00', 'status': 'not built'}]
     assert not rooms.ONLY, 'FR3D_ONLY_ROOMS is not set for the tests'
     run = types.SimpleNamespace(romfs=None, proto=proto, rooms_data=None, plans={}, pinned={}, table={}, world={}, work=None, dest=None,
                                 folders=[], cache={'before': 'a model read before the first room'}, lent=set())

@@ -3075,6 +3075,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # R3: then the parts of a building still below the final ground are counted (`sunk_parts`).
     report['sunk_parts'] = []
     changed_by_buildings = set()
+    r2_met = set()      # BUG-10a0a278: the blocked cells whose ground R2 set down; its quads lay them as the walkable ones (harbour_rules.plan_walk)
     for pl, rec_m, e_m, d_m in meet_jobs:
         if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
             continue
@@ -3096,6 +3097,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     near_b[jj_b][ii_b] = True
         reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
         log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
+        r2_met = harbour_rules.met_cells(fm, near_b, res)
     for pl, rec_m, e_m, d_m in meet_jobs:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
@@ -3494,7 +3496,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # D-890: on a cave floor the cells a ladder left (its opening in the model's ground, once the ladder stands on its warp cell) are floor like any
         # other hole; the opening round a ladder that stands on its warp cell, and its rim, stay the game's own fill on purpose.
         keep = ({(c[0] + a, c[1] + b) for c in ladder_cells for a in (-1, 0, 1) for b in (-1, 0, 1)} | open_cells) if cave else ()
-        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep)
+        quads, grass, rates = harbour_rules.plan_walk(fm, files, grid, holes, res, cave=cave, keep=keep, met=r2_met)
         walk_dst = os.path.join(out, '%s_walk.glb' % mid)
         info = harbour_rules.write_walk(walk_dst, quads, rates, files, grid, res)
         if info:
@@ -3505,6 +3507,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     for di in range(res):
                         holes[cz * res + dj][cx * res + di] = False
         log(f'{mid}: R2 ground quads on {len(quads)} walkable cell(s); {len(grass)} left to the kit grass (the nearest surface is grass)')
+        log(f'{mid}: R2 blocked cells it set down, laid as the walkable ones (BUG-10a0a278): {sorted(c for c, _ in quads if c in r2_met)}')
     elif holes is not None:
         # BUG-7fe14cbb: a dry sample nothing of this map draws is the game's ground (bare_samples), so the map draws every dry cell of its own.
         layers, _ = harbour_rules.classes([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], w, h, res)

@@ -1,0 +1,9 @@
+{
+  "id": "vermilion-fan-club-back-wall-no-grass-line",
+  "areas": [
+    "vermilion"
+  ],
+  "changes": "A blocked cell whose ground the import set down to meet a placed building is laid in the nearest walk surface, as the cells one walks on beside it are, instead of being left to the game's own grass. Behind Vermilion City's Fan Club the strip one walks was set down to the building's floor, and the samples round it reached into the blocked row at the foot of its back wall: Let's Go's ground there was taken away and the game drew its grass in it",
+  "gains": "Vermilion City's Fan Club meets the paving behind it without a thin line of grass at the foot of its back wall",
+  "at": "1.0.0"
+}
