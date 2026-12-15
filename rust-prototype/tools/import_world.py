@@ -560,22 +560,26 @@ def tree_metatiles(primary,secondary):
 # Safari Zone's log posts and its gate's roof (fence, stone), a Mart's roof, Lavender's, Saffron's and Indigo Plateau's building walls (stone),
 # Fuchsia's hedge pens and their low walls (bush, fence), Cerulean's bollards on its wall (fence: the same layer as its wall's bush), and the edges of the Safari Zone's big trees, which the
 # tree rule (the general tileset's trees) does not know: a round bush on each (bush).
+# look|outdoor|gaps-left-after-1153 (12-15): the rest the census found drawn over half with a side nothing shows (D-260's walls, where the game
+# stands its filler): Viridian's, Lavender's, Saffron's, Vermilion's and Kindle Road's building walls and a Mart's sign (stone), Celadon's hedges on
+# its walls, the Bond Bridge and Green Path hedge tops and a Safari Zone big tree's edge (bush). FireRed's own invisible blocks on sand
+# (the general tileset's 212, 219, 221, 228, 486) are no kind: nothing stands there.
 KIND_ANCHORS={
     'stone':{'primary/general':[6,7,52,54,55,60,63,66,67,68,69,70,76,77,78,86,92,100,101,102,104,105,106,107,108,109,111,112,113,114,115,117,
                                 120,121,122,123,124,125,128,129,130,136,138,141,142,144,146,152,153,154,158,159,160,161,162,168,170,178,179,183,
                                 186,187,271,279,287,315,368,369,387,388,389,392,393,394,400,402,437,439,497,498,499,500,527,535,542,543,
-                                50,56,94,438],
+                                50,56,94,438,64,321,322,323,137,145],
              'secondary/celadon_city':[8,9,10,13,14,15,16,17,18,21,22,23,25,26,27,28,29,30,31,80,81,82,83,84,85,96,97,98,99,100,104,105,106,107,
                                        108,111,112,113,114,115,116,119,120,121,122,123,124,128,129,130,131,136,137,138,139,144],
              'secondary/cerulean_city':[17,18,19,20,40,41,42,48,49,50,54,55,56,62,69,77,87,95,110,111,120,133],
              'secondary/indigo_plateau':[12,13,14,20,21,23,24,25,28,29,31,32,33,45,53,56,71,73,74,111,60,88],
              'secondary/lavender_town':[40,48,49,50,53,54,55,56,57,62,63,64,65,70,71,72,73,74,77,78,79,81,82,83,86,89,135,157,180,205,216,217,
-                                        29,87,95,98,106],
-             'secondary/vermilion_city':[17,18,19,36,40,41,42,63,84,86,92,94,124],
+                                        29,87,95,98,106,175],
+             'secondary/vermilion_city':[17,18,19,36,40,41,42,63,84,86,92,94,124,85],
              'secondary/fuchsia_city':[5,6,32,33,60,61,62],
              'secondary/viridian_city':[53,54,55],
              'secondary/pewter_city':[9,14],
-             'secondary/saffron_city':[8,9,14,16,20,24,28,29,36,162,165,39,156,157],
+             'secondary/saffron_city':[8,9,14,16,20,24,28,29,36,162,165,39,156,157,182],
              'secondary/pallet_town':[51,52,59,60,68,69,76,77]},
     'fence':{'primary/general':[223,230,233,234,238,239,240,241,242,243,244,245,246,247,252,253,309,310,249],
              'secondary/cerulean_city':[5,6,85,103,43,45],
@@ -587,8 +591,10 @@ KIND_ANCHORS={
     'bush':{'primary/general':[5,317,318,319,326,333,343],
             'secondary/pewter_city':[6],
             'secondary/fuchsia_city':[116,117,126,19,20,21,27,28,
-                                      118,119,125,127,133,134,135,141,142,143,147,149,150,151,152,154,159,160,161,162,163,166,167],
-            'secondary/celadon_city':[153],
+                                      118,119,125,127,133,134,135,141,142,143,147,149,150,151,152,154,159,160,161,162,163,166,167,140],
+            'secondary/celadon_city':[153,152,157,158],
+            'secondary/sevii_islands_123':[185,186],
+            'secondary/sevii_islands_67':[137,138],
             'secondary/indigo_plateau':[65]},
 }
 _kinds={}

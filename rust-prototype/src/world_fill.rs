@@ -1227,7 +1227,8 @@ mod tests {
 
     /// BUG-fba48c15 (12-15, the outdoor census on 0.20.5's files): 294 blocked cells outdoors drew nothing, their metatiles of no kind. Each is
     /// one now (tools/import_world.py KIND_ANCHORS): Route 17's lamp posts on its railing a fence, the Safari Zone's gate roof the block, a
-    /// Fuchsia hedge pen and the edge of a Safari Zone big tree a round bush, a Mart's roof the block.
+    /// Fuchsia hedge pen and the edge of a Safari Zone big tree a round bush, a Mart's roof the block. And the rest the census found drawn over
+    /// half with a side nothing shows (look|outdoor|gaps-left-after-1153): Viridian's, Lavender's and Saffron's walls, a Mart's sign, Celadon's hedge.
     #[test]
     fn the_outdoor_census_blocked_cells_have_a_kind() {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
@@ -1240,6 +1241,13 @@ mod tests {
             ("safari_zone_center", Cell(2, 2), "round bush"),
             ("fuchsia", Cell(5, 7), "round bush"),
             ("fuchsia", Cell(11, 13), "stone"),
+            // look|outdoor|gaps-left-after-1153: drawn over half with a side nothing shows (D-260's walls, where the game stands its filler).
+            ("viridian", Cell(34, 7), "stone"),
+            ("lavender", Cell(15, 6), "stone"),
+            ("celadon", Cell(27, 4), "round bush"),
+            ("fuchsia", Cell(9, 15), "stone"),
+            ("safari_zone_west", Cell(18, 8), "round bush"),
+            ("saffron_connection", Cell(28, 4), "stone"),
         ] {
             let m = map(id);
             assert_eq!(tile(m, cell.0, cell.1), b'X', "{id} {cell:?} blocks walking");
