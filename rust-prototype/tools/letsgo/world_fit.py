@@ -329,6 +329,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     # #11 (G25): the Underground Path's hut is no gatehouse: a drawn gate's door is never paired with a hut's entry (Route 5's gate was drawn on the
     # hut and again, as a stand-in, on the Saffron gate: one building twice).
     pairs = _match([d['centre'] for d in found], tiles, limit, ok=lambda i, j: not (kinds[j] == 'hut' and found[i].get('kind') == 'gate'))
+    drawn_n = len(found)      # found[drawn_n:]: the spare doors paired below
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
@@ -377,9 +378,13 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
         x0, x1, z0, z1 = _bbox(groups[gi])
         r = rects.get(k)
         rects[k] = (x0, x1, z0, z1) if r is None else (min(r[0], x0), max(r[1], x1), min(r[2], z0), max(r[3], z1))
+    # BUG-268a6413: a spare door's groups move with it, but their box keeps no other group of the model (its building is building_of's, by
+    # node). Saffron's Silph Co. door (5.3 cells from its entry) held a box whose middle is that of the group of every house of the town
+    # (x 9..57): it stayed, and its houses at the town's edges stood cut by SF-5 where one walks.
+    keeping = [r for k, r in rects.items() if moves[k][0] < drawn_n]
     for gi, vs in groups.items():
         if gi not in owner and not any(r[0] - 0.3 <= c[0] <= r[1] + 0.3 and r[2] - 0.3 <= c[1] <= r[3] + 0.3
-                                       for r in rects.values() for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
+                                       for r in keeping for c in [((_bbox(vs)[0] + _bbox(vs)[1]) / 2, (_bbox(vs)[2] + _bbox(vs)[3]) / 2)]):
             b = _bbox(vs)
             report['buildings_without_door'].append(dict(group=gi, bbox=[round(c, 2) for c in b]))
             report['gone_parts'].extend((p['group'], p['first']) for p in all_parts if p['group'] == gi)

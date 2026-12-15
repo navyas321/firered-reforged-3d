@@ -66,6 +66,25 @@ def test_a_spare_door_takes_no_entry_beside_or_away_from_its_building():
     assert rep['unmatched_tiles'] == [[27.0, 21.0]] and not rep['paired']
 
 
+def test_a_spare_doors_box_keeps_no_other_group_of_the_model():
+    # Saffron: Silph Co.'s door (town011_door02, 5.3 cells south of its entry (33, 30)) and its groups (x 28.3..37.3), and the group of every
+    # house of the town (x 9..57, z 13..50, two drawn doors in it) whose middle lies in Silph Co.'s box. That group has no door of its own:
+    # it is not drawn (gone), as when Silph Co. had no door, and not kept by the spare door's box.
+    silph = part(15, 'town011_00_obj/yamabuki_buil/yamabuki_body', (28.3, 37.3, 24.6, 35.9))
+    houses = part(87, 'town011_00_obj/area07_minka/minka_wall', (9.1, 57.4, 13.2, 50.5))
+    drawn = part(40, 'town011_00_obj/com_doorway03/doorway_01', (19.6, 20.4, 19.8, 20.0))
+    other = part(41, 'town011_00_obj/com_doorway04/doorway_01', (49.6, 50.4, 39.8, 40.0))
+    door02 = dict(DOOR03, node='town011_door02', centre=(32.74, 35.30), bbox=(32.24, 33.24, 35.2, 35.4), instance=1,
+                  building_box=(28.3, 37.3, 24.6, 35.9))
+    ents = [dict(ENTRY, at=(33.0, 30.0), cells=[(33, 30)], map='silph_co_1f'), dict(ENTRY, at=(20.0, 20.0), cells=[(20, 20)], map='house_a'),
+            dict(ENTRY, at=(50.0, 40.0), cells=[(50, 40)], map='house_b')]
+    _, rep = world_fit.fit_moves([silph, houses, drawn, other], {'tiles': ['.' * 70] * 60}, {}, 'saffron', log=lambda *a: None, entry_list=ents,
+                                 limit=imp.PAIR_REACH, spare=[door02])
+    assert sorted(t for _, t in rep['paired']) == [(20.0, 20.0), (33.0, 30.0), (50.0, 40.0)], rep['paired']
+    gone_groups = {g for g, _ in rep['gone_parts']}
+    assert 87 in gone_groups and 15 not in gone_groups, gone_groups
+
+
 class Models:
     """A model whose zone sets two doors: one in its doorway frame (paired, never spare), one with no frame (the Dojo's)."""
 
