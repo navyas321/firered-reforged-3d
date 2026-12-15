@@ -295,23 +295,9 @@
   },
   {
     "beat": "The rival on 7F",
-    "map": "silph_co_7f",
-    "result": "no gated branch",
-    "who": "Door1",
-    "why": "no branch of the script that does something stands behind a gate"
-  },
-  {
-    "beat": "The rival on 7F",
-    "map": "silph_co_7f",
+    "map": "silph_co_3f",
     "result": "no gated branch",
     "who": "Door2",
-    "why": "no branch of the script that does something stands behind a gate"
-  },
-  {
-    "beat": "The rival on 7F",
-    "map": "silph_co_7f",
-    "result": "no gated branch",
-    "who": "Door3",
     "why": "no branch of the script that does something stands behind a gate"
   },
   {

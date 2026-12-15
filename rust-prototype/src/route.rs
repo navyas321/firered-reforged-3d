@@ -603,8 +603,9 @@ mod tests {
         for (map, (x, y), elevation, from) in &landings {
             let (m, cell) = (w.map(map), Cell(*x, *y));
             let at = At { map: map.clone(), cell, elevation: *elevation };
-            // A way off is a step that does not go straight back (a directional stairs' own way from its landing is the warp back, BUG-d65a974e).
-            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some_and(|a| a.map != *from || map == from) && !m.warp_taken_at(cell.offset(*d)).is_some_and(|back| back.map == *from));
+            // A way off is a step that does not go straight back (a directional stairs' own way from its landing is the warp back, BUG-d65a974e;
+            // a step onto an exit mat any other way than its arrow's is a step onto floor, BUG-04b7f29b).
+            let off = dirs.iter().any(|d| step(&w, &at, *d).is_some_and(|a| a.map != *from || map == from) && !m.warp_taken_by(cell.offset(*d), *d).is_some_and(|back| back.map == *from));
             if off {
                 continue;
             }

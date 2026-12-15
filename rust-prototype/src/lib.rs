@@ -803,8 +803,8 @@ pub const MB_FALL_WARP: u16 = 0x66;
 /// event takes the player only from one of them: the step onto it needs IsWarpMetatileBehavior (field_control_avatar.c 856-860, 901-922: a
 /// cave door, a ladder, a hole, a warp pad, a Lavaridge warp, a door, an escalator, the union room's), and TryArrowWarp (825-854) needs an
 /// arrow warp 0x62..0x65 (IsArrowWarpMetatileBehavior 944-958) or a directional stairs 0x6C..0x6F (IsDirectionalStairWarpMetatileBehavior
-/// 924-942) under the key he holds, which the game takes on the step onto it, a directional stairs only that way (`stair_way`).
-/// `Map::warp_taken_by` is the rule (D-1106, BUG-d65a974e).
+/// 924-942) under the key he holds, which the game takes on the step onto it its way and from on it by the key its way, and no other way
+/// (`stair_way`, `arrow_way`). `Map::warp_taken_by` is the rule (D-1106, BUG-d65a974e, BUG-04b7f29b).
 pub fn warp_tile(behavior: u16) -> bool {
     matches!(behavior, 0x60..=0x6F | 0x71)
 }
@@ -816,6 +816,20 @@ pub fn stair_way(behavior: u16) -> Option<Cell> {
     match behavior {
         0x6C | 0x6E => Some(EAST),
         0x6D | 0x6F => Some(WEST),
+        _ => None,
+    }
+}
+/// The way an arrow warp (an exit mat) is taken (BUG-04b7f29b): TryArrowWarp (field_control_avatar.c 825-838) takes it only while the
+/// player stands on it with the key of its arrow held, facing that way (IsArrowWarpMetatileBehavior 944-958: MB_EAST_ARROW_WARP 0x62 east,
+/// MB_WEST_ARROW_WARP 0x63 west, MB_NORTH_ARROW_WARP 0x64 north, MB_SOUTH_ARROW_WARP 0x65 south). An arrow warp is not in
+/// IsWarpMetatileBehavior (901-922): a step onto it any other way is a step onto floor, and he lands on it (`arrival_cell`). None for any
+/// other tile.
+pub fn arrow_way(behavior: u16) -> Option<Cell> {
+    match behavior {
+        0x62 => Some(EAST),
+        0x63 => Some(WEST),
+        0x64 => Some(NORTH),
+        0x65 => Some(SOUTH),
         _ => None,
     }
 }
@@ -1106,23 +1120,33 @@ impl Map {
         self.warps.iter().find(|w| w.at == c && self.fires(w))
     }
     /// BUG-d65a974e: the warp a step onto `c` going `d` takes (`Game::arrive`, route.rs): `warp_taken_at`'s, except that a directional
-    /// stairs is taken only going its own way (`warp_way`); any other way it is floor (FireRed's TryArrowWarp, field_control_avatar.c
-    /// 825-850: only the held key that way warps from it).
+    /// stairs and an arrow warp (BUG-04b7f29b) are taken only going their own way (`warp_way`); any other way they are floor (FireRed's
+    /// TryArrowWarp, field_control_avatar.c 825-850: only the held key that way warps from them).
     pub fn warp_taken_by(&self, c: Cell, d: Cell) -> Option<&Warp> {
         self.warps.iter().find(|w| w.at == c && self.fires(w) && self.warp_way(w).is_none_or(|way| way == d))
     }
-    /// The directional stairs' warp taken by the key `d` from where he stands on `c` (TryArrowWarp: standing on it, the key held its way;
-    /// what lies beyond it does not matter). None for any other cell or way, and for a warp that is no directional stairs.
+    /// The directional stairs' or arrow warp's warp taken by the key `d` from where he stands on `c` (TryArrowWarp: standing on it, the key
+    /// held its way; what lies beyond it does not matter). None for any other cell or way, and for a warp taken by any step.
     pub fn stair_warp(&self, c: Cell, d: Cell) -> Option<&Warp> {
         self.warps.iter().find(|w| w.at == c && self.fires(w) && self.warp_way(w) == Some(d))
     }
-    /// The one way the warp `w` is taken, or None where any step onto it takes it: a directional stairs' (`stair_way`); a lane the game adds
-    /// beside one (BL-3256, `LANE`) is the same way through, taken the same way as the FireRed warp it copies (the same place, the same cell).
+    /// The one way the warp `w` is taken, or None where any step onto it takes it: a directional stairs' (`stair_way`) and an arrow warp's
+    /// (`arrow_way`, BUG-04b7f29b); a lane the game adds beside one (BL-3256, `LANE`) is the same way through, taken the same way as the
+    /// FireRed warp it copies (the same place, the same cell); an exit mat's side cell (BL-3282, `fires`: the other half of a wide mat) the
+    /// way of the arrow beside it.
     pub fn warp_way(&self, w: &Warp) -> Option<Cell> {
+        let way = |c: Cell| stair_way(self.behavior(c)).or_else(|| arrow_way(self.behavior(c)));
         if w.source_index == LANE {
-            return self.warps.iter().find(|v| v.source_index != LANE && v.map == w.map && v.to == w.to).and_then(|v| stair_way(self.behavior(v.at)));
+            return self.warps.iter().find(|v| v.source_index != LANE && v.map == w.map && v.to == w.to).and_then(|v| way(v.at));
         }
-        stair_way(self.behavior(w.at))
+        if !warp_tile(self.behavior(w.at)) {
+            return self
+                .warps
+                .iter()
+                .find(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1)
+                .and_then(|v| arrow_way(self.behavior(v.at)));
+        }
+        way(w.at)
     }
     /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
     pub fn fires(&self, w: &Warp) -> bool {
@@ -1462,8 +1486,14 @@ pub struct Game {
     continuous: bool,
     pending_potion: bool,
 }
-/// The cell a warp puts the player on, and the way he then faces: a door puts him on the room-side cell to the south, a south arrow warp's
-/// or a regular warp's tile on the cell to the north; a directional stairs leaves him ON the stairs facing away from its way (BUG-d65a974e:
+/// The cell a warp puts the player on, and the way he then faces: a door puts him on the room-side cell to the south; an arrow warp (an
+/// exit mat) leaves him ON it, facing as he came (BUG-04b7f29b: Task_ExitNonDoor, field_fadetransition.c 441-459, moves him nowhere; an
+/// arrow warp is taken only by its arrow's key held on it, TryArrowWarp 825-838, `arrow_way`, so he walks off it any other way; set north of
+/// the south arrow, he lost the cells beside the mat that only a step across it reaches, as Victory Road 2F's (49, 12)); a warp
+/// pad (MB_REGULAR_WARP 0x67) leaves him ON the pad (BUG-9fc1d89e: SetUpWarpExitTask, field_fadetransition.c 242-279, runs Task_ExitNonDoor
+/// 441-459 for it, which moves him nowhere; a pad is taken only by a step onto it, field_control_avatar.c 856-860 and 901-921 on tookStep, so
+/// landing on one takes nothing until he steps off and back on; set north of Silph Co. 5F's pad from 9F, he stood on the corridor side, and
+/// the CARD KEY's room, entered only from the pad's south, was a step onto the pad away); a directional stairs leaves him ON the stairs facing away from its way (BUG-d65a974e:
 /// field_fadetransition.c ExitStairsMovement 922-946 walks him in place onto it, facing east from the left stairs, west from the right, and
 /// he walks off it; the down-left stairs once moved him south, into a pocket at Pokemon Tower 5F whose only way out was the stairs back);
 /// the rest leave him on the warp's own cell. Where a warp ends is one rule, for the step (`Game::arrive`), the way-finder (route.rs) and
@@ -1473,13 +1503,7 @@ pub fn arrival_cell(world: &World, map: &str, to: Cell) -> (Cell, Option<Cell>) 
     if let Some(way) = stair_way(m.behavior(to)) {
         return (to, Some(Cell(-way.0, -way.1)));
     }
-    let d = if m.behavior(to) == 0x69 {
-        Some(SOUTH)
-    } else if [0x65, 0x67].contains(&m.behavior(to)) {
-        Some(NORTH)
-    } else {
-        None
-    };
+    let d = if m.behavior(to) == 0x69 { Some(SOUTH) } else { None };
     match d {
         Some(d) if m.terrain_walkable(to.offset(d)) => (to.offset(d), Some(d)),
         _ => (to, None),
@@ -1756,10 +1780,11 @@ impl Game {
             }
             return;
         }
-        // TryArrowWarp (field_control_avatar.c 825-850, BUG-d65a974e): standing on a directional stairs, the key held its way (west for the
-        // left stairs, east for the right) takes its warp, whatever lies beyond it.
+        // TryArrowWarp (field_control_avatar.c 825-850, BUG-d65a974e, BUG-04b7f29b): standing on a directional stairs or an arrow warp, the
+        // key held its way (west for the left stairs, east for the right, an exit mat's arrow) takes its warp, whatever lies beyond it. It
+        // is the grid's key, as a step onto it is (`arrive_at` by_door): out through a door that has a record, Task_ExitDoor walks him out.
         if !diagonal && world.map(&self.map).stair_warp(self.position, d).is_some() {
-            self.arrive(world);
+            self.arrive_at(world, true);
             return;
         }
         self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
@@ -2625,6 +2650,187 @@ mod tests {
         assert!(stairs >= 120, "{stairs} directional stairs");
     }
 
+    /// BUG-9fc1d89e (play test K14, v0.20.5 + #1144): Silph Co. 5F's CARD KEY room (row 21) is entered only from the cell 9F's pad lands on,
+    /// (10, 20), by a step south. The game set the player one cell north of the pad, (10, 19), on the corridor side, where a step south is the
+    /// pad back to 9F. FireRed leaves him ON a pad: SetUpWarpExitTask (field_fadetransition.c 242-279) runs Task_ExitNonDoor (441-459) for
+    /// MB_REGULAR_WARP, which moves him nowhere; and a pad is taken by a step onto it (TryStartWarpEventScript on tookStep,
+    /// field_control_avatar.c 856-860, IsWarpMetatileBehavior 901-921), so landing on one takes nothing. The rule, over every pad another
+    /// map's warp lands on: he lands on the pad, landing takes nothing, and a step off it and back onto it takes the pad.
+    #[test]
+    fn a_warp_pad_lands_him_on_it_and_landing_takes_nothing() {
+        let w = world();
+        let nine = w.map("silph_co_9f");
+        let to_five = nine.warps.iter().find(|x| x.map == "silph_co_5f" && x.to == Cell(10, 20)).expect("9F's pad to 5F's (10, 20)");
+        let mut g = Game::new(&w, "silph_co_9f");
+        g.position = to_five.at;
+        g.arrive(&w);
+        assert_eq!((&*g.map, g.position), ("silph_co_5f", Cell(10, 20)), "he lands on 5F's pad");
+        let landing = g.clone();
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((&*g.map, g.position), ("silph_co_5f", Cell(10, 21)), "south off the pad is the CARD KEY's room");
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!(&*g.map, "silph_co_9f", "back onto the pad takes it");
+        let mut north = landing.clone();
+        complete(&mut north, &w, NORTH, false);
+        assert_eq!((&*north.map, north.position), ("silph_co_5f", Cell(10, 19)), "north off the pad is the corridor");
+
+        let mut pads = 0;
+        for m in &w.maps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE && x.map != m.id && m.fires(x)) {
+                if !w.maps.iter().any(|d| d.id == warp.map) || w.map(&warp.map).behavior(warp.to) != 0x67 {
+                    continue;
+                }
+                pads += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                assert_eq!(arrival_cell(&w, &warp.map, warp.to), (warp.to, None), "{here}: the landing is the pad");
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.arrive(&w);
+                assert_eq!((&*g.map, g.position), (warp.map.as_str(), warp.to), "{here}: he stands on the pad, and landing took nothing");
+            }
+        }
+        assert_eq!(pads, 30, "the pads another map's warp lands on (Silph Co.'s)");
+    }
+
+    /// BUG-04b7f29b: an arrow warp (an exit mat) is taken as FireRed takes it (TryArrowWarp, field_control_avatar.c 825-838): from on it with
+    /// its arrow's key, or by the step onto it that way. A step onto it any other way is a step onto floor (it is not in
+    /// IsWarpMetatileBehavior, 901-922), and a warp lands him ON it (SetUpWarpExitTask runs Task_ExitNonDoor, field_fadetransition.c
+    /// 441-459, which moves him nowhere). In by the player's house's door and out by both halves of its mat; every exit mat of each of the
+    /// four arrows, and every mat's other half (BL-3282), taken only the arrow's way; every landing on one; and the cells beside a mat that
+    /// only a step across it reaches, which the old rule (any step onto it took it, and the south arrow set him north of it) lost.
+    #[test]
+    fn an_exit_mat_is_taken_only_its_arrows_way_and_lands_him_on_it() {
+        use crate::route::{step, At};
+        let w = world();
+        // FireRed's arrows (IsArrowWarpMetatileBehavior 944-958): MB_EAST_ARROW_WARP 0x62 to MB_SOUTH_ARROW_WARP 0x65.
+        let arrow = |b: u16| [(0x62, EAST), (0x63, WEST), (0x64, NORTH), (0x65, SOUTH)].into_iter().find(|a| a.0 == b).map(|a| a.1);
+        // A door: in from Pallet Town, he stands on the mat facing north, as he walked in.
+        let door = w.map("pallet").warps.iter().find(|x| x.map == "home").expect("Pallet Town's door to the house").at;
+        let outside = door.offset(SOUTH);
+        let mut g = Game::new(&w, "pallet");
+        g.position = door;
+        g.facing = NORTH;
+        g.arrive(&w);
+        assert_eq!((&*g.map, g.position, g.facing), ("home", Cell(4, 8), NORTH), "the door lands him on the mat");
+        let mat = g.clone();
+        complete(&mut g, &w, EAST, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(5, 8)), "east along the mat is floor");
+        complete(&mut g, &w, WEST, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(4, 8)), "and back west onto the arrow");
+        let mut half = mat.clone();
+        half.position = Cell(5, 8);
+        complete(&mut half, &w, SOUTH, false);
+        assert_eq!((&*half.map, half.position), ("pallet", outside), "south from the mat's other half takes him out, a step off the door");
+        let mut g = mat.clone();
+        complete(&mut g, &w, NORTH, false);
+        assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)), "north off the mat is the room");
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((&*g.map, g.position), ("pallet", outside), "south onto the mat takes it");
+        let mut g = mat;
+        complete(&mut g, &w, SOUTH, false);
+        assert_eq!((&*g.map, g.position), ("pallet", outside), "south from on the mat takes it");
+
+        // Every exit mat, and every mat's other half: taken by the step onto it its arrow's way and by that key from on it; any other step
+        // onto it is floor.
+        let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+        for m in &w.maps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE && x.map != m.id && m.fires(x) && w.maps.iter().any(|d| d.id == x.map)) {
+                let b = m.behavior(warp.at);
+                let Some(way) = arrow(b).or_else(|| if warp_tile(b) { None } else { m.warp_way(warp) }) else { continue };
+                *seen.entry(if warp_tile(b) { format!("{b:#x}") } else { "other half".into() }).or_default() += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                assert_eq!(m.warp_way(warp), Some(way), "{here}");
+                for d in [NORTH, SOUTH, WEST, EAST] {
+                    let mut g = Game::new(&w, &m.id);
+                    g.position = warp.at;
+                    g.facing = d;
+                    g.arrive(&w);
+                    if d == way {
+                        assert_eq!(&*g.map, warp.map.as_str(), "{here}: the step onto it its arrow's way takes it");
+                    } else {
+                        assert_eq!((&*g.map, g.position), (m.id.as_str(), warp.at), "{here}: a step onto it going {d:?} is floor");
+                    }
+                }
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                complete(&mut g, &w, way, false);
+                assert_eq!(&*g.map, warp.map.as_str(), "{here}: its arrow's key from on it takes it");
+            }
+        }
+        let want: std::collections::BTreeMap<String, usize> = [("0x62", 34), ("0x63", 31), ("0x64", 16), ("0x65", 246), ("other half", 175)].into_iter().map(|(k, n)| (k.to_string(), n)).collect();
+        assert_eq!(seen, want, "the exit mats by arrow (east, west, north, south) and their other halves");
+
+        // Every landing on an exit mat is the mat, and landing takes nothing.
+        let mut landings = 0;
+        for m in &w.maps {
+            for warp in m.warps.iter().filter(|x| x.source_index != LANE && x.map != m.id && m.fires(x) && w.maps.iter().any(|d| d.id == x.map)) {
+                if arrow(w.map(&warp.map).behavior(warp.to)).is_none() {
+                    continue;
+                }
+                landings += 1;
+                let here = format!("{} {:?} -> {} {:?}", m.id, warp.at, warp.map, warp.to);
+                assert_eq!(arrival_cell(&w, &warp.map, warp.to), (warp.to, None), "{here}: the landing is the mat");
+                let mut g = Game::new(&w, &m.id);
+                g.position = warp.at;
+                g.facing = m.warp_way(warp).unwrap_or(g.facing);
+                g.arrive(&w);
+                assert_eq!((&*g.map, g.position), (warp.map.as_str(), warp.to), "{here}: he stands on the mat, and landing took nothing");
+            }
+        }
+        assert_eq!(landings, 371, "the warps that land on an exit mat");
+
+        // The cells that only a walk across a mat reaches, which the old rule lost (he was set north of the south arrow, and any step onto
+        // a mat or its other half took it): reached on foot from the landing without leaving the map.
+        let on_foot = |map: &str, from: Cell, to: Cell| -> bool {
+            let m = w.map(map);
+            let mut seen = std::collections::HashSet::from([from]);
+            let mut todo = vec![At { map: map.to_string(), cell: from, elevation: m.elevation(from) }];
+            while let Some(at) = todo.pop() {
+                if at.cell == to {
+                    return true;
+                }
+                for d in [NORTH, SOUTH, WEST, EAST] {
+                    if let Some(next) = step(&w, &at, d).filter(|n| n.map == map) {
+                        if seen.insert(next.cell) {
+                            todo.push(next);
+                        }
+                    }
+                }
+            }
+            false
+        };
+        for (map, mat, cells) in [
+            // Victory Road 2F: the cell east of Route 23's mat.
+            ("victory_road_2f", Cell(48, 12), &[Cell(49, 12)][..]),
+            // Cerulean Gym: the walk round the pool, entered along the door's row from the mat's halves (68 cells).
+            ("cerulean_gym", Cell(8, 18), &[Cell(5, 18), Cell(11, 18), Cell(1, 3), Cell(15, 3)][..]),
+            // The Cerulean and Saffron Marts' corner west of the mat.
+            ("cerulean_mart", Cell(4, 7), &[Cell(2, 7)][..]),
+            ("saffron_mart", Cell(4, 7), &[Cell(2, 7)][..]),
+            // The Route 7 and Route 8 gates: the corner past the far mat.
+            ("route7_gate_east", Cell(1, 5), &[Cell(11, 7)][..]),
+            ("route7_gate_east", Cell(11, 5), &[Cell(1, 7)][..]),
+            ("route8_gate_west", Cell(11, 5), &[Cell(1, 3)][..]),
+            ("route8_gate_west", Cell(1, 5), &[Cell(11, 7)][..]),
+        ] {
+            assert!(w.maps.iter().any(|m| m.warps.iter().any(|x| x.map == map && x.to == mat)), "{map} {mat:?}: a warp lands there");
+            for cell in cells {
+                assert!(on_foot(map, mat, *cell), "{map} {cell:?}: no walk from the mat {mat:?}");
+            }
+        }
+        // Mt. Ember: the mats in the middle of a cave path are walked across, east and west; the old rule took each step onto one.
+        for (map, mat) in [("mt_ember_ruby_path_1f", Cell(22, 17)), ("mt_ember_summit_path_2f", Cell(8, 39)), ("mt_ember_summit_path_3f", Cell(11, 8))] {
+            for d in [EAST, WEST] {
+                let mut g = Game::new(&w, map);
+                g.position = mat.offset(Cell(-d.0, -d.1));
+                complete(&mut g, &w, d, false);
+                assert_eq!((&*g.map, g.position), (map, mat), "{map}: {d:?} onto the mat {mat:?} is floor");
+                complete(&mut g, &w, d, false);
+                assert_eq!((&*g.map, g.position), (map, mat.offset(d)), "{map}: and {d:?} off it");
+            }
+        }
+    }
+
     /// 0.18.1 (BUG-e603951b, BUG-bb1e2fee): wherever a door, a stair, a lift, FLY or a heal puts the player, he can walk on from there: the cell is
     /// inside the map, one the game's own collision lets him stand on, and he has a first step off it in some way (or it is itself a warp that
     /// leads on). Every one of the world's warps, each lift's way out to the floor it was taken from, every heal and every FLY spot.
@@ -3341,7 +3547,8 @@ mod tests {
         let mut g = Game::new(&w, "pallet");
         g.position = Cell(6, 8);
         complete(&mut g, &w, NORTH, false);
-        assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)));
+        // On the mat (BUG-04b7f29b), and south from on it is the way out.
+        assert_eq!((&*g.map, g.position), ("home", Cell(4, 8)));
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
     }
@@ -3574,7 +3781,8 @@ mod tests {
     #[test]
     fn the_doors_of_saffron_city_are_walked_in_and_out() {
         let w = world();
-        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 7)), (Cell(33, 31), "silph_co_1f", Cell(8, 19))] {
+        // He stands on the room's mat (BUG-04b7f29b).
+        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 8)), (Cell(33, 31), "silph_co_1f", Cell(8, 20))] {
             let mut g = Game::new(&w, "saffron");
             g.position = at;
             g.elevation = w.map("saffron").elevation(at);
@@ -3587,7 +3795,7 @@ mod tests {
     /// The two kinds of door Saffron City has, from the game's own data and nothing typed: the Pokemon Center's door and a house's, each with the
     /// sound FireRed's door table gives the metatile at its cell (the world data's `door_metatiles`, tools/import_world.py from field_door.c
     /// sDoorGraphics; the rule of tools/letsgo/door_panels.py `door_sound`, which is what the importer's record says), the room its warp leads to
-    /// and the cell he stands on there after the walk in (the warp's own cell, one north).
+    /// and the cell he stands on there after the walk in (the warp's own cell, the room's mat: BUG-04b7f29b).
     fn saffron_doors(w: &World) -> Vec<(Cell, door_anim::DoorSound, String, Cell)> {
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
         let data = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "saffron").expect("world.json has Saffron City");
@@ -3602,12 +3810,12 @@ mod tests {
                     (false, true) => door_anim::DoorSound::Normal,
                     (sliding, normal) => panic!("Saffron City {door:?}: metatile {metatile} is in the sliding list {sliding}, the normal list {normal}: not one door of the table"),
                 };
-                (door, sound, warp.map.clone(), Cell(warp.to.0, warp.to.1 - 1))
+                (door, sound, warp.map.clone(), warp.to)
             })
             .collect();
         assert_eq!(doors.iter().map(|d| (d.0, d.1, d.2.as_str(), d.3)).collect::<Vec<_>>(), [
-            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 7)),
-            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 6)),
+            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 8)),
+            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 7)),
         ], "the world data's two doors");
         doors
     }
