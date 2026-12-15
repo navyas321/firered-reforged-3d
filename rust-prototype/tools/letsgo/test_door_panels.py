@@ -177,10 +177,54 @@ def test_a_door_left_over_on_either_side_is_returned_not_guessed_at():
     assert len(pairs) == 2 and no_instance == [] and no_frame == [2]      # the lab's door is in no frame held: no frame is near enough to take it
     turned = [dict(frame(0.0, 100.0, 0.0, 10.0), opening='left')]
     assert dp.pair(turned, [inst('town001_door01', 50.0, 5.0)], CENTRE_X) == ([], [0], [0])
-    # a door in two frames' boxes, a frame holding two doors: none of them is paired
-    both = [frame(0.0, 100.0, 0.0, 10.0), frame(40.0, 140.0, 0.0, 10.0)]
-    assert dp.pair(both, [inst('combldg_pc_door01', 60.0, 5.0)], CENTRE_X) == ([], [0, 1], [0])
-    assert dp.pair(both[:1], [inst('combldg_pc_door01', 30.0, 5.0), inst('combldg_pc_door01', 60.0, 5.0)], CENTRE_X) == ([], [0], [0, 1])
+    # a door in two doorways (its depth reaches both; their boxes do not meet), a doorway holding two doors: none of them is paired
+    apart = [frame(0.0, 100.0, 0.0, 10.0), frame(0.0, 100.0, 12.0, 20.0)]
+    assert dp.pair(apart, [inst('combldg_pc_door01', 50.0, 8.0)], CENTRE_X, {'combldg_pc_door01': (0.0, 5.0)}) == ([], [0, 1], [0])
+    assert dp.pair(apart[:1], [inst('combldg_pc_door01', 30.0, 5.0), inst('combldg_pc_door01', 60.0, 5.0)], CENTRE_X) == ([], [0], [0, 1])
+    # two frames whose boxes meet are one doorway: a door in each of them is two doors in one doorway, none paired
+    meet = [frame(0.0, 100.0, 0.0, 10.0), frame(0.0, 100.0, 10.0, 20.0)]
+    assert dp.pair(meet, [inst('combldg_pc_door01', 50.0, 5.0), inst('combldg_pc_door01', 50.0, 15.0)], CENTRE_X) == ([], [0, 1], [0, 1])
+
+
+def test_a_doorway_drawn_as_frames_whose_boxes_meet_is_one_doorway_and_its_door_is_the_door_of_each_frame():
+    # the Pewter Museum's doorway (town003_00, the game's numbers): doorway_01_museum, the frame its building is drawn by for FireRed's (25, 4),
+    # ends at z 466.002 where its surround nibi_m_entrance begins; Let's Go's door (town003_door02, its hinge at x 2500) stands at z 470, in the
+    # surround and 4 units in front of the doorway
+    museum, surround = frame(2399.999755859375, 2499.999755859375, 372.8185729980469, 466.00201416015625), frame(2395.00244140625, 2505.0, 466.00201416015625, 484.9999694824219)
+    door = inst('town003_door02', 2500.0, 470.0)
+    centre, depth = {'town003_door02': -50.0}, {'town003_door02': (0.0, 19.9)}
+    assert dp.doorways([museum, surround]) == {0: [0, 1]}
+    assert dp.pair([museum, surround], [door], centre, depth) == ([(0, 0), (1, 0)], [], [])
+    assert dp.pair([museum], [door], centre, depth) == ([], [0], [0]), 'the doorway alone does not hold the door'
+    # a frame facing another way is in no doorway; frames apart are doorways of their own; a chain of frames that meet is one
+    assert dp.doorways([museum, dict(surround, opening='left')]) == {0: [0]}
+    assert dp.doorways([frame(0.0, 10.0, 0.0, 10.0), frame(0.0, 10.0, 20.0, 30.0), frame(0.0, 10.0, 10.0, 20.0)]) == {0: [0, 1, 2]}
+    assert dp.doorways([frame(0.0, 10.0, 0.0, 10.0), frame(20.0, 30.0, 0.0, 10.0)]) == {0: [0], 1: [1]}
+
+
+# The doorways the rule before BUG-b7ca2646 left without their door, the game's own numbers (the area models' frames and the placement file's
+# doors, model units; a door model's depth is its z bounds from its origin): (model, frame box, door, its middle's offset, its depth).
+LEFT_OUT = {
+    # Cinnabar's Gym (FireRed (20, 4)): the box ends at z 12779.76, the Gym's glass doors' face at 12785, their back at 12760.8
+    'cinnabar gym': ('town009_00', (2584.041259765625, 2715.958740234375, 12667.06640625, 12779.759765625), inst('combldg_gym_door01', 2650.0, 12785.0), 0.0, (-24.2, 10.0)),
+    # a Cinnabar house: the box ends at 13848.95, the door's face at 13859, its back at 13840
+    'cinnabar house': ('town009_00', (1137.56884765625, 1262.43115234375, 13731.921875, 13848.9453125), inst('town009_door01', 1200.0, 13859.0), 0.0, (-19.0, 0.0)),
+    # the Safari Zone office (Fuchsia (28, 16)): the box ends at 6219.9985, the door's origin at 6220
+    'safari zone office': ('town008_00', (16200.0, 16300.0, 6126.81494140625, 6219.99853515625), inst('combldg_shop_door01', 16250.0, 6220.0), 0.0, (-3.3, 8.0)),
+    # Route 22's north gate ((8, 5)): its door stands between the gate's doorway (ends at -6540) and its frame (begins at -6530), at -6531
+    'route 22 north gate': ('road022_00', (-4440.0, -4060.0, -6530.0, -6400.0), inst('road022_door01', -4250.0, -6531.0), 0.0, (0.0, 15.8)),
+}
+
+
+def test_the_doorways_the_rule_before_left_without_their_door_hold_it_by_its_own_depth():
+    for name, (model, box, door, cx, depth) in LEFT_OUT.items():
+        pairs = dp.pair([frame(*box)], [door], {door['model']: cx}, {door['model']: depth})
+        assert pairs == ([(0, 0)], [], []), name
+        assert dp.pair([frame(*box)], [door], {door['model']: cx}) == ([], [0], [0]), name + ': by its origin alone the box misses it'
+    # Route 22's gate is drawn as two frames that do not meet (its doorway ends 10 units before its frame begins): the door is in the frame the
+    # entry's building is drawn by (area02_road022_build01_door_frame) and in no other
+    gate = [frame(-4347.77490234375, -4152.1416015625, -6633.187011718751, -6540.0), frame(-4440.0, -4060.0, -6530.0, -6400.0)]
+    assert dp.pair(gate, [inst('road022_door01', -4250.0, -6531.0)], {'road022_door01': 0.0}, {'road022_door01': (0.0, 15.8)}) == ([(1, 0)], [0], [])
     # the nearest door elsewhere is never taken for a frame that holds none
     assert dp.pair(PALLET_FRAMES[:1], [PALLET_DOORS[1]], CENTRE_X) == ([], [0], [0])
 
@@ -210,9 +254,22 @@ def test_an_area_model_is_tied_to_the_zone_whose_row_names_its_collision_file():
     dp.gfpak.read = lambda path: [(0, data)]
     dp.zone_names = lambda romfs: {11: 'town001', 22: 'gogo_park01', 33: 'outdoor', 44: 'road012'}
     try:
-        assert dp.zone_models('romfs') == {'town001_00': 'town001', 'gogo_park_00': 'gogo_park01'}     # road012's row names no area model: road012_3_00 has no zone
+        assert dp.zone_models('romfs') == {'town001_00': 'town001', 'gogo_park_00': 'gogo_park01'}     # road012's row names no area model here
     finally:
         dp.gfpak.read, dp.zone_names = real_read, real_names
+
+
+def test_a_part_of_an_area_model_is_in_its_models_zone():
+    """BUG-b7ca2646: Route 12 is drawn by road012_00, road012_2_00 and road012_3_00 at one root; the placement file places it as one zone,
+    road012, whose row names road012_00's collision file alone (the game's own files). The fishing house, road012_3_00's doorway005_03, holds
+    the zone's door town008_door01 (its hinge at 8704, scaled 1.05: its middle at 8655.2) in the game's own numbers."""
+    zones = {'road012_00': 'road012', 'road016_2_00': 'road016_2', 'town001_00': 'town001'}
+    assert dp.zone_of(zones, 'road012_3_00') == dp.zone_of(zones, 'road012_2_00') == 'road012'
+    assert dp.zone_of(zones, 'road016_2_00') == 'road016_2', 'a part named by its own row keeps its own zone'
+    assert dp.zone_of(zones, 'town001_00') == 'town001' and dp.zone_of(zones, 'town002_00') is None and dp.zone_of(zones, 'road013_2_00') is None
+    fishing_house = frame(8596.091796875, 8706.091796875, 11085.4697265625, 11176.91015625)
+    door = dict(inst('town008_door01', 8704.0, 11170.0), scale=(1.0499999523162842, 1.0, 1.0))
+    assert dp.pair([fishing_house], [door], {'town008_door01': -46.5}, {'town008_door01': (0.0, 19.2)}) == ([(0, 0)], [], [])
 
 
 def test_a_zone_row_that_names_a_collision_file_but_has_no_name_hash_stops_the_import_by_name():
@@ -486,14 +543,64 @@ def test_a_zone_that_is_in_no_row_of_the_placement_file_stops_the_import():
         field.door_panels.instances = real
 
 
-def test_a_building_scaled_along_one_axis_is_listed_not_drawn():
-    log = []
-    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
-    jobs = [(rec, rec['doors'][0], (0.0, 0.0, 0.01), 0.0, 'its building is scaled along one axis', (3, 4))]
+def test_a_part_of_an_area_model_reads_its_models_door_instances():
+    models = field.Models('no-romfs', 'no-work')
+    real_zones, real_insts = field.door_panels.zone_models, field.door_panels.instances
+    field.door_panels.zone_models = lambda romfs: {'road012_00': 'road012'}
+    field.door_panels.instances = lambda romfs: {'road012': PALLET_DOORS[:1]}
+    try:
+        assert models.door_instances_of_model('road012_3_00') == models.door_instances_of_model('road012_00') == PALLET_DOORS[:1]
+        assert models.door_instances_of_model('road013_00') == []
+    finally:
+        field.door_panels.zone_models, field.door_panels.instances = real_zones, real_insts
+
+
+def test_a_building_fitted_along_one_axis_has_its_door_fitted_the_same_way():
+    """BUG-b7ca2646: a building fitted along one axis (D-595, place_building's `axis`) was listed `not_drawn` and got no panel (Celadon's Dept.
+    Store, house and hotel, Saffron's Gym and fan club, the Safari Zone's north rest house). Its door is now moved and scaled with it: its
+    origin as scene_convert's pin moves the building's own vertex there (gf2glb.apply_shift), its width and depth scaled by the same kx, kz."""
     import tempfile
-    with tempfile.TemporaryDirectory() as out:
-        scene, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS), out, log.append, door_fm(normal=[(3, 4)]))
-    assert scene is None and rep['not_drawn'][0][0] == 'town001_00'
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(PALLET_FRAMES)])
+    pl = dict(scale=0.85, src=(15.368, 5.973), dst=(11.0, 14.5), dy=0.25, axis=(0.9, 1.0), keep={(1, 0)})
+    (job,) = field.panel_jobs([(pl, rec, dict(at=(11, 14), cells=[(11, 14)], kind='house'), rec['doors'][0])])
+    ux, uz = 15.368 / 0.01, 5.973 / 0.01
+    assert job[4] == (0.9, 1.0, ux, uz)
+    seen = {}
+    with merging(seen), tempfile.TemporaryDirectory() as out:
+        scene, rep = field.door_panel_entry('town', [job], FakeModels(PALLET_DOORS), out, [].append, door_fm(normal=[(11, 14)]))
+    assert scene is not None and rep['paired'] == 1 and rep['not_drawn'] == [] and [r['cells'] for r in rep['doors']] == [[[11, 14]]]
+    (path, (point,)), = seen['sources']
+    door = PALLET_DOORS[0]
+    (moved,) = field.gf2glb.apply_shift([(door['x'], door['y'], door['z'])], [[0]], 0, {(0, 0): (0.0, 0.0, 0.9, 1.0, ux, uz)})
+    sk = job[2][2]
+    assert path == 'town001_door01.glb'
+    assert [round(v, 9) for v in point[:3]] == [round(job[2][0] + sk * moved[0], 9), round(0.25, 3), round(job[2][1] + sk * moved[2], 9)], 'where the building has it'
+    assert [round(v, 9) for v in point[3]] == [round(0.85 * 0.9, 9), 0.85, 0.85], 'scaled as the building is'
+    # the record's box is the fitted panel's: 100 units wide about its middle, 0.9 of that wide on the map
+    box = rep['doors'][0]['box']
+    assert round(box['hi'][0] - box['lo'][0], 3) == round(sk * 0.9 * 100.0, 3) and round(box['hi'][2] - box['lo'][2], 3) == round(sk * 10.0, 3)
+    # a building at one scale: the door as before, untouched by any fit
+    (job1,) = field.panel_jobs([(dict(pl, axis=(1.0, 1.0)), rec, dict(at=(11, 14), cells=[(11, 14)], kind='house'), rec['doors'][0])])
+    assert job1[4] is None and job1[:4] == job[:4]
+
+
+def test_two_entries_drawn_at_two_frames_of_one_doorway_share_its_one_panel():
+    import tempfile
+    halves = [frame(1487.8, 1585.8, 504.1, 550.0), frame(1487.8, 1585.8, 550.0, 597.3)]      # one doorway drawn as two frames that meet
+    rec = dict(name='town001_00', root=(0.0, 0.0, 0.01), doors=[importer_door(i, fr) for i, fr in enumerate(halves)])
+    jobs = [(rec, rec['doors'][i], (10.0, 20.0, 0.01), 0.5, None, (cell,)) for i, cell in enumerate([(3, 4), (4, 4)])]
+    seen = {}
+    with merging(seen), tempfile.TemporaryDirectory() as out:
+        _, rep = field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS[:1]), out, [].append, door_fm(normal=[(3, 4), (4, 4)]))
+        assert rep['paired'] == 1 and [(path, len(points)) for path, points in seen['sources']] == [('town001_door01.glb', 1)]
+        assert [r['cells'] for r in rep['doors']] == [[[3, 4], [4, 4]]], 'one record, opened from either entry'
+        # at two places (two copies of the building) each is a panel of its own
+        apart = [jobs[0], (rec, rec['doors'][1], (30.0, 20.0, 0.01), 0.5, None, ((4, 4),))]
+        _, rep = field.door_panel_entry('town', apart, FakeModels(PALLET_DOORS[:1]), out, [].append, door_fm(normal=[(3, 4), (4, 4)]))
+        assert rep['paired'] == 2 and [r['cells'] for r in rep['doors']] == [[[3, 4]], [[4, 4]]]
+        # a sliding and a hinged door of FireRed on one Let's Go door: the import says so
+        with pytest.raises(dp.DoorPanelError, match='one door of town001_00 is opened by entries'):
+            field.door_panel_entry('town', jobs, FakeModels(PALLET_DOORS[:1]), out, [].append, door_fm(normal=[(3, 4)], sliding=[(4, 4)]))
 
 
 def test_a_door_the_fit_gave_a_building_that_is_on_no_frame_stops_the_import():
