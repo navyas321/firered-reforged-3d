@@ -1315,7 +1315,8 @@ def instance_doors(models, mid, rec, log=print):
     with (world_fit.fit_moves `spare`): the zone's door instances (placement.gfpak, door_panels.instances) that no doorway frame of the model
     holds (door_panels.pair), each with its middle and box in cells as the model is read (`rec['root']`, SCALE), opening south (a door model
     is set unturned: door_panels.pair), no parts of its own (its building is the one whose parts its box touches: building_of), and
-    `instance`, its place in the zone's list (door_panel_entry sets that instance as its panel). A turned instance is never placed and is left
+    `instance`, its place in the zone's list (door_panel_entry sets that instance as its panel), and `building_box`, the box of the building
+    round it (world_fit.spare_takes: an entry it may take lies in that box and ahead of the door). A turned instance is never placed and is left
     out. Saffron's Fighting Dojo (town011_door03) and Vermilion's houses (town006_door01, 02) have such doors. On an error (the door pictures
     were not exported) a door step's one line, and none."""
     def read():
@@ -1335,8 +1336,15 @@ def instance_doors(models, mid, rec, log=print):
             x = rec['root'][0] + SCALE * i['x']
             z = rec['root'][1] + SCALE * i['z']
             box = (x + i['scale'][0] * dm['unit'] * lx, x + i['scale'][0] * dm['unit'] * hx, z + i['scale'][2] * dm['unit'] * lz, z + i['scale'][2] * dm['unit'] * hz)
-            out.append(dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening='down', found=False, node=i['model'],
-                            kind=scenery_kinds.door_kind(i['model']), parts=[], instance=k))
+            door = dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening='down', found=False, node=i['model'],
+                        kind=scenery_kinds.door_kind(i['model']), parts=[], instance=k)
+            # the box of the building round it (building_of, read here before any entry is paired: not kept in its cache), which
+            # world_fit.spare_takes judges an entry by
+            keep = building_of(models, rec, door)
+            _BUILDINGS.pop(door_key(rec, door), None)
+            boxes = [p['bbox'] for p in models.boxes(rec) if p['key'] in keep]
+            door['building_box'] = (min(b[0] for b in boxes), max(b[1] for b in boxes), min(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
+            out.append(door)
         return out
     got, _ = door_step(mid, f"the doors Let's Go sets with no doorway of {rec['name']}", read, log)
     return got or []

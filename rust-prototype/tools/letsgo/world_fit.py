@@ -291,6 +291,23 @@ def sign_cells(fm, cave=False):
     return cells
 
 
+def spare_takes(door, tile):
+    """Whether a door that is no drawn doorway (fit_moves `spare`) may take an entry tile: the box of the building round it
+    (`building_box`, import_letsgo_field.instance_doors) holds or touches the entry's cell, and the entry lies ahead of the door, across
+    its opening, at most a cell to its side. A frameless door is a weaker sign than a drawn doorway (the model's house nodes hold several
+    houses: Saffron's area07_minka is one row of houses 24 cells long), so it never pairs an entry beside or away from its building: on
+    0.20.5's files this keeps Saffron's Dojo, Fan Club and Silph Co. and Vermilion's four houses, and leaves out a row of houses 4.3 cells
+    beside Saffron's (27, 21), two houses whose box ends two and seven cells short of (22, 14) and (43, 38), and Route 10's Power Plant door
+    3.5 cells beside (2, 37), whose building is already drawn for (7, 40) and shared with it (SF-4c)."""
+    b = door.get('building_box')
+    if b is None:
+        return False
+    x, z = tile
+    holds = b[0] - 0.5 <= x <= b[1] + 0.5 and b[2] - 0.5 <= z <= b[3] + 0.5
+    side = abs(x - door['centre'][0]) if door['opening'] in ('down', 'up') else abs(z - door['centre'][1])
+    return holds and side <= 1.0
+
+
 def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=3.0, cave=False, spare=()):
     """The rule (WR-10): each drawn door is paired with FireRed's nearest entry tile, and its building (every building
     part whose group's box holds that door and no other) moves so the door's opening lies on the entry tile's face.
@@ -315,7 +332,7 @@ def fit_moves(all_parts, fm, maps, map_id='', log=print, entry_list=None, limit=
     if spare:
         free = [j for j in range(len(tiles)) if j not in pairs.values()]
         taken = _match([d['centre'] for d in spare], [tiles[j] for j in free], limit,
-                       ok=lambda i, j: not (kinds[free[j]] == 'hut' and spare[i].get('kind') == 'gate'))
+                       ok=lambda i, j: not (kinds[free[j]] == 'hut' and spare[i].get('kind') == 'gate') and spare_takes(spare[i], tiles[free[j]]))
         found = list(found)
         for i, j in sorted(taken.items()):
             pairs[len(found)] = free[j]

@@ -25,7 +25,8 @@ def part(group, path, box, y=2.0):
 DOJO = [part(30, 'town011_00_obj/bldg_kakutou/kakutou_body', (37.0, 42.6, 9.0, 12.0)),
         part(31, 'town011_00_obj/bldg_kakutou/kakutou_wall', (37.0, 42.6, 9.0, 12.0))]
 ENTRY = dict(at=(40.0, 12.0), cells=[(40, 12)], kind='house', map='saffron_city_dojo')
-DOOR03 = dict(centre=(40.25, 11.95), bbox=(39.75, 40.75, 11.9, 12.0), opening='down', found=False, node='town011_door03', kind=None, parts=[], instance=5)
+DOOR03 = dict(centre=(40.25, 11.95), bbox=(39.75, 40.75, 11.9, 12.0), opening='down', found=False, node='town011_door03', kind=None, parts=[], instance=5,
+              building_box=(37.0, 42.6, 9.0, 12.0))
 
 
 def fit(spare):
@@ -52,8 +53,24 @@ def test_a_spare_door_never_takes_an_entry_a_drawn_door_pairs():
     assert len(nodes) == 1 and nodes[0] != 'town011_door03', nodes
 
 
+def test_a_spare_door_takes_no_entry_beside_or_away_from_its_building():
+    # Saffron's (27, 21): the door of a row of houses (area07_minka, x 17.2..41.3) 4.3 cells beside the entry; (22, 14): a house whose box ends
+    # two cells short of the entry. Neither is the entry's building: the entry keeps today's outcome.
+    row = dict(DOOR03, centre=(22.66, 23.04), building_box=(17.2, 41.3, 20.2, 23.3))
+    short = dict(DOOR03, centre=(21.66, 12.04), building_box=(12.2, 28.2, 9.2, 12.3))
+    assert not world_fit.spare_takes(row, (27.0, 21.0)) and not world_fit.spare_takes(short, (22.0, 14.0))
+    assert world_fit.spare_takes(DOOR03, (40.0, 12.0)) and not world_fit.spare_takes(dict(DOOR03, building_box=None), (40.0, 12.0))
+    _, rep = world_fit.fit_moves(DOJO, {'tiles': ['.' * 60] * 30}, {}, 'saffron', log=lambda *a: None,
+                                 entry_list=[dict(ENTRY, at=(27.0, 21.0), cells=[(27, 21)])], limit=imp.PAIR_REACH, spare=[row])
+    assert rep['unmatched_tiles'] == [[27.0, 21.0]] and not rep['paired']
+
+
 class Models:
     """A model whose zone sets two doors: one in its doorway frame (paired, never spare), one with no frame (the Dojo's)."""
+
+    def boxes(self, rec):
+        return [dict(key=(30, 0), kind='building', path='town011_00_obj/bldg_kakutou/kakutou_body', bbox=(37.0, 42.6, 9.0, 12.4))]
+
     def door_instances_of_model(self, name):
         return [dict(model='town011_door01', x=10.0, y=0.0, z=5.0, rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)),
                 dict(model='town011_door03', x=4100.0, y=0.0, z=2699.0, rot=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)),
@@ -70,3 +87,31 @@ def test_instance_doors_are_the_frameless_unturned_instances_in_cells():
     assert [(d['node'], d['instance'], d['opening'], d['parts']) for d in got] == [('town011_door03', 1, 'down', [])], got
     (cx, cz), box = got[0]['centre'], got[0]['bbox']
     assert abs(cx - 40.25) < 1e-6 and abs(box[3] - 12.24) < 1e-6 and abs(box[2] - 12.14) < 1e-6, got[0]
+    assert got[0]['building_box'] == (37.0, 42.6, 9.0, 12.4), 'the box of the building round it: the Dojo'
+
+
+def test_saffrons_dojo_is_lets_gos_own_with_no_stand_in_over_it():
+    # The census of an import (FIRERED_LETSGO_ASSETS: the folder that holds letsgo\scenery.json), skipped without one: at the Dojo's entry
+    # (40, 12) the building is Let's Go's own Dojo, placed by its door town011_door03, drawn (bldg_kakutou's triangles stand round the entry's
+    # face), and no stand-in stands there or draws over it. 0.20.5's import fails it (a town004_00 house stood in over the Dojo).
+    import json
+    import pytest
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    if not assets or not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')):
+        pytest.skip('no import named (FIRERED_LETSGO_ASSETS)')
+    root = os.path.join(assets, 'letsgo')
+    entry = json.load(open(os.path.join(root, 'scenery.json'), encoding='utf-8'))['saffron']
+    at = [b for b in entry['fit']['buildings'] if [float(c) for c in b['tile']] == [40.0, 12.0]]
+    assert [(b['model'], b['door'], b['own']) for b in at] == [('town011_00', 'town011_door03', True)], at
+    assert [40.0, 12.0] not in [[float(c) for c in s['tile']] for s in entry['fit'].get('standins', [])], entry['fit'].get('standins')
+    dojo, others = [], []
+    for scene in entry['scenes']:
+        for path, _, tri in world_fit.glb_triangles(os.path.join(root, os.path.basename(scene['path'])), materials=True):
+            (dojo if 'bldg_kakutou' in path else others).append((path, tri))
+    assert dojo, "Let's Go's Dojo is drawn"
+    xs = [v[0] for _, t in dojo for v in t]
+    zs = [v[2] for _, t in dojo for v in t]
+    box = (min(xs), max(xs), min(zs), max(zs))
+    assert box[0] < 40.0 < box[1] and box[2] < 12.0 < box[3] + 0.5, box
+    over = [p for p, t in others if 'town004_00_obj' in p and box[0] < sum(v[0] for v in t) / 3 < box[1] and box[2] < sum(v[2] for v in t) / 3 < box[3]]
+    assert not over, 'a stand-in house draws over the Dojo: %s' % sorted(set(over))[:5]
