@@ -21,7 +21,8 @@ every such node as "card grove, judged as one piece" and gives the gap of one wh
 LISTED with its gap, never counted as off the ground (it cannot fail the census; the gap's cause is not read here): its height over the ground is the importer's rule, kept by standing_seats and
 checked by test_card_groves.py against the model, not here.
 
-usage: python float_census.py <assets dir> [world.json]     (the folder that holds letsgo/scenery.json; world.json defaults to $FR3D_GAME_DATA's)
+usage: python float_census.py <assets dir> [world.json] [map,map,...]     (the folder that holds letsgo/scenery.json; world.json defaults to
+$FR3D_GAME_DATA's; the maps, to read only those)
 Prints one line per piece off the ground: map, cell, kind, node, gap (tiles). Exit 1 when any piece is off the ground. `on_the_grid`,
 `above_ground` and `inside` take plain pieces and run anywhere (test_float_census.py).
 """
@@ -115,13 +116,15 @@ def read_scene(path):
     return pieces, ground, groves
 
 
-def main(assets, listing=True, world=None):
+def main(assets, listing=True, world=None, only=None):
     import terrain
     manifest = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
     world = world or os.path.join(os.environ.get('FR3D_GAME_DATA', ''), 'world.json')
     maps = {m['id']: m for m in json.load(open(world, encoding='utf-8'))['maps']} if os.path.exists(world) else {}
     total, bad, grove_nodes, authored = 0, 0, 0, 0
     for mid in sorted(manifest):
+        if only and mid not in only:
+            continue
         hp = os.path.join(assets, 'letsgo', mid + '_height.json')
         if not os.path.exists(hp):
             continue
@@ -170,4 +173,5 @@ def main(assets, listing=True, world=None):
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1], listing=True, world=sys.argv[2] if len(sys.argv) > 2 else None))
+    sys.exit(main(sys.argv[1], listing=True, world=sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else None,
+                  only=set(sys.argv[3].split(',')) if len(sys.argv) > 3 else None))
