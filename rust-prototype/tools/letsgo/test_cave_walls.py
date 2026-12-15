@@ -44,3 +44,23 @@ def test_a_caves_bare_rock_side_is_listed_for_the_games_filler():
 
 def test_a_cave_with_no_bare_side_lists_none():
     assert written(cave(['XXX', 'XXX']), {'cave': True}) == []
+
+
+def test_a_warps_way_out_is_no_wall():
+    import wall_faces
+    # A cave's exit: the player walks down onto a south arrow warp (MB_SOUTH_ARROW_WARP, 0x65) and leaves by the rock cell under it
+    # (Rock Tunnel 1F (18, 37) and (18, 38)). That side is the exit's opening; the rock beside it is still rock.
+    m = {'tiles': ['...', 'XXX'], 'behaviors': [0, 0x65, 0, 0, 0, 0]}
+    assert wall_faces.bare_cells(m, set()) == [(0, 1), (2, 1)]
+    assert wall_faces.exit_cell(m, 1, 1) and not wall_faces.exit_cell(m, 0, 1)
+    assert wall_faces.bare_cells(dict(m, behaviors=[0, 0x64, 0, 0, 0, 0]), set()) == [(0, 1), (1, 1), (2, 1)], 'an arrow pointing away'
+    assert wall_faces.bare_cells(dict(m, behaviors=[0] * 6), set()) == [(0, 1), (1, 1), (2, 1)]
+    # A cave door (MB_CAVE_DOOR, 0x60) is cut into the rock beside it (the Lost Cave's rooms).
+    assert wall_faces.bare_cells({'tiles': ['X', '.'], 'behaviors': [0, 0x60]}, set()) == []
+    assert wall_faces.bare_cells({'tiles': ['X', '.']}, set()) == [(0, 0)], 'a map without behaviours: every side as before'
+
+
+def test_a_caves_exit_is_not_listed_with_its_walls():
+    fm = cave(['XXX', '...'])
+    fm['behaviors'][4] = 0x64     # (1, 1) is a north arrow warp into (1, 0)
+    assert written(fm, {'cave': True}) == [[0, 0], [2, 0]]
