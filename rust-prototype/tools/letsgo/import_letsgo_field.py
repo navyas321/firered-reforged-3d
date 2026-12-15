@@ -3426,8 +3426,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return False                                                 # CE-3: under a bridge; CE-5: a fountain's own water
             if kind == 'water' and (firered or not water_on(c, tx, tz, wet)):
                 return True                                                  # SF-9; on FireRed's own ground the game draws its water cells
-            if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(x, z):
-                return True                                                  # S-1, S-2: the height map draws it
+            if reshaped is not None and terrain.is_ground(name, cave) and in_reshaped(sx, sz):
+                return True                                                  # S-1, S-2: the height map draws it (Q1: a boulder of a ground
+                                                                             # material, rock01_com_grass01_com, goes or stays whole by its foot)
             if firered and terrain.is_ground(name, cave):
                 return True                                                  # FireRed's ground (D-184)
             if harbour_drop is not None and harbour_drop(name, cell):
@@ -4214,6 +4215,26 @@ def make_exterior(mid, models, out):
             if harbour_rules.drops_town_water(name, area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1]), rocks, dry):
                 return True
             census['rocks'] += 1
+            return False
+        # Q1 (BUG-85342e11): a tree, hedge or boulder goes or stays whole, by its foot (gf2glb.tri_info's last): judged by each triangle's
+        # middle, a trunk on a cell one walks went and its crown stayed (ssanne_exterior_town.glb: a crown no drawn trunk holds). A triangle
+        # of one it keeps marks the cells it covers as any triangle the town draws does.
+        if c[4] is not None:
+            fx, fz = area_rules.cell_of(c[4][0] * s + root[0], c[4][1] * s + root[1])
+            if harbour_rules.stands_on_walk(name, (fx, fz), walking):
+                census['off_walk'] += 1
+                return True
+            if backdrop(fx, fz):
+                census['kept'] += 1
+            elif not dry_cell(fx, fz) or not heights_holes_at(*sample_of(fx, fz)):
+                return True
+            mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
+            if backdrop(mx, mz):
+                drawn_cells.add((mx, mz))
+            else:
+                drawn_cells.update(cell for cell in (area_rules.cell_of(px * s + root[0], pz * s + root[1]) for px, pz in
+                                                     [(c[0], c[1])] + [(k[0] + (c[0] - k[0]) * 0.1, k[1] + (c[1] - k[1]) * 0.1) for k in c[3]])
+                                   if dry_cell(*cell))
             return False
         mx, mz = area_rules.cell_of(c[0] * s + root[0], c[1] * s + root[1])
         if harbour_rules.stands_on_walk(name, (mx, mz), walking):

@@ -1265,7 +1265,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             for _, _, tri, key in tris0:
                 fv = feet0[tri[0]]
                 whole_at[key] = (cols[0][fv][0], cols[0][fv][2])
-            if stand is not None:
+            if stand is not None or lift is not None:
                 # The feet are of the triangles drawn (a part taken away, or a triangle dropped, is not what a piece stands on).
                 drawn = [x for x in tris0 if drop is None or not drop(x[0], tri_info(cols, x[2], whole_at.get(x[3])))]
                 drawn_pieces = scenery_kinds.standing_pieces([x[:3] for x in drawn], lambda v: pos[v], owner)
@@ -1310,6 +1310,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 dy.update(seats)
                 scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
                 seated = set(seats)
+            if drawn_pieces is not None:
+                # Q1 (BUG-85342e11): a piece the seat leaves moves whole, as the part that holds its foot (its crown with it).
+                whole, clash = scenery_kinds.whole_moves(drawn_pieces, comps, dy, seated)
+                scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi} (moved whole)')
+                dy.update(whole)
             bridged = set()
             if bridge is not None and bridge_dy is not None:
                 for poly in mesh['polys']:

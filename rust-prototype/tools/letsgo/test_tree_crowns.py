@@ -272,6 +272,37 @@ def test_a_tree_the_seat_does_not_apply_to_keeps_its_part_where_the_other_moves_
     assert exact and set(exact) <= trunk and not clash, "the only foot set exactly is the first tree's"
 
 
+def test_a_tree_the_seat_leaves_moves_whole_as_the_part_that_holds_its_foot():
+    # Q1 (BUG-85342e11): the change under each part's middle differs part by part (a slope), and each crown card is a part of its own: moved
+    # part by part, every tree was sheared. A piece the seat leaves moves as the part that holds its foot, its crown with it; the one the seat
+    # sets down moves by its seat.
+    trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST]
+    tris, cols, truth = batch(trees)
+    owner = tree_crowns.owners(tris, cols)
+    pos = [tuple(c[:3]) for c in cols[0]]
+    comps = gf2glb.components(len(pos), [t[2] for t in tris])
+    pieces = scenery_kinds.standing_pieces(tris, lambda v: pos[v], owner)
+    part_of = {v: ci for ci, comp in enumerate(comps) for v in comp}
+    dy = {ci: 0.01 * sum(pos[v][0] for v in comp) / len(comp) - 0.02 * sum(pos[v][2] for v in comp) / len(comp) for ci, comp in enumerate(comps)}
+    first = {(pos[p['foot']][0], pos[p['foot']][2]) for p in pieces if p['foot'] is not None and 0 in p['verts']}
+    seats, _, _ = scenery_kinds.standing_seats(pieces, pos, comps, lambda x, z: 7.0 if (x, z) in first else None)
+    whole, clash = scenery_kinds.whole_moves(pieces, comps, dy, set(seats))
+    moved = dict(dy)
+    moved.update(seats)
+    moved.update(whole)
+    assert not clash
+    sheared = 0
+    for i, p in enumerate(pieces):
+        if p['foot'] is None:
+            continue
+        verts = set(p['verts']) | {v for q in pieces if q['follows'] == i for v in q['verts']}
+        sheared += len({dy[part_of[v]] for v in verts}) > 1
+        foot_part = part_of[p['foot']]
+        want = seats[foot_part] if 0 in p['verts'] else dy[foot_part]
+        assert {moved[part_of[v]] for v in verts} == {want}, 'every part of the tree, its crown too, moves as its foot does'
+    assert sheared == len(FOREST), "part by part the slope moves each tree's parts differently"
+
+
 def test_standing_pieces_stop_when_a_crown_has_no_owner():
     trees = [place_tree(tree_shape(), yaw, at) for yaw, at in FOREST[:2]]
     tris, cols, truth = batch(trees)
@@ -481,3 +512,25 @@ def test_the_parts_without_trees_are_the_parts_with_trees_but_for_the_tree_of_ea
     assert any('tree' in p for p in with_trees) and not any('tree' in p for p in without)
     for a, b in zip(with_trees, without):
         assert {k: v for k, v in a.items() if k != 'tree'} == b
+
+
+@needs_romfs
+def test_a_tree_over_ground_that_changes_under_its_parts_is_drawn_whole():
+    # Q1 (BUG-85342e11): road015_1 converted with a lift that changes across each tree (no seat) reads back with as many standing pieces as with
+    # no lift: a trunk drawn as several parts (split at its picture's seams) stays one piece, so no sliver of it stands on its own.
+    import import_letsgo_field as imp
+    work = tempfile.mkdtemp()
+    rec = imp.Models(ROMFS, work).get('area08', 'road015_1_00', (0.0, 0.0, 0.01))
+
+    def footed(lift):
+        out = os.path.join(work, 'lift.glb')
+        gf2glb.convert(rec['tmp'], rec['texdir'], out, drop=lambda name, info: False, lift=lift)
+        g = standing_glb.Glb(out)
+        n = Counter()
+        for path, names, mtx in g.mesh_nodes():
+            pieces, _, _ = g.pieces(path[-1], mtx)
+            n[names] += sum(p['foot'] is not None for p in pieces)
+        return n
+    flat = footed(lambda x, z: 0.0)
+    assert sum(flat.values()) > 0
+    assert footed(lambda x, z: 0.01 * x - 0.02 * z) == flat
