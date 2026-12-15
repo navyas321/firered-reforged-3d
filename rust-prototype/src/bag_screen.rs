@@ -56,8 +56,11 @@ impl Action {
     }
 }
 
-/// REGISTER with SELECT full (D-565's four slots; FireRed has one, so the line is the game's own).
-pub(super) const SELECT_FULL: &str = "SELECT already holds four items.\nDESELECT one first.";
+/// REGISTER with SELECT full (D-565's four slots; FireRed has one, so the line is the game's own). It names SELECT as the device in use
+/// names it (`ride_field::select_name`, BUG-5cc668d8): View or Create on a controller, N on the keyboard.
+pub(super) fn select_full(select: &str) -> String {
+    format!("{select} already holds four items.\nDESELECT one first.")
+}
 
 /// The actions for an item in a pocket: Key Items cannot be tossed (D-61); they are used, registered and left (item_menu.c, the key
 /// items' context menu: USE, REGISTER, CANCEL).
@@ -538,6 +541,7 @@ pub(super) fn controls(
     mut fame: ResMut<super::fame_screen::FameScreen>,
     mut field: ResMut<super::field_screen::Field>,
     mut boxes: Option<ResMut<super::boxes_screen::BoxesScreen>>,
+    pad: Option<Res<super::gamepad::Pad>>,
 ) {
     bag.just_closed = false;
     // GIVE in the boxes' ITEM menu: the boxes step aside and the BAG opens to pick the item.
@@ -830,7 +834,8 @@ pub(super) fn controls(
         if let (Effect::Register, Some((id, _))) = (effect.clone(), current) {
             // The item is on SELECT or off it (D-565: up to four); with four on it already, the BAG says so and nothing changes.
             if !session.state.toggle_registered(id) {
-                bag.mode = Mode::Message(SELECT_FULL.to_string());
+                let no_pad = super::gamepad::Pad::default();
+                bag.mode = Mode::Message(select_full(super::ride_field::select_name(pad.as_deref().unwrap_or(&no_pad))));
             }
         }
         if let (Effect::Toss(n), Some((id, _))) = (effect.clone(), current) {
@@ -952,6 +957,26 @@ mod tests {
         b.press(Press::Right, 1, Some(("BICYCLE", 1)), "");
         assert_eq!(actions_for(1, true)[1].label(), "DESELECT");
         assert_eq!(b.press(Press::Confirm, 1, Some(("BICYCLE", 1)), ""), Effect::Register);
+    }
+
+    /// BUG-5cc668d8: REGISTER with SELECT full says the button as the device in use names it (`ride_field::select_name`): N on the keyboard,
+    /// View on a controller, Create on a PlayStation one; never the word SELECT. DESELECT, FireRed's menu word, stays.
+    #[test]
+    fn the_select_full_line_names_the_button_of_the_device_in_use() {
+        use super::super::gamepad::{Pad, Style};
+        let keyboard = Pad::default();
+        let mut xbox = Pad::default();
+        xbox.active = true;
+        xbox.connected = true;
+        let mut playstation = Pad::default();
+        playstation.active = true;
+        playstation.connected = true;
+        playstation.style = Style::PlayStation;
+        for (pad, name) in [(&keyboard, "N"), (&xbox, "View"), (&playstation, "Create")] {
+            let line = select_full(super::super::ride_field::select_name(pad));
+            assert_eq!(line, format!("{name} already holds four items.\nDESELECT one first."));
+            assert!(!line.replace("DESELECT", "").contains("SELECT"), "{line}");
+        }
     }
 
     /// FieldUseFunc_Mail: USE on any of the twelve mails shows that mail's card, its own picture file (tools/import_battle_art.py), until
