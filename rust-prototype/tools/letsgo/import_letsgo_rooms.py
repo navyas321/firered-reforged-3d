@@ -1723,6 +1723,26 @@ def flights_apart(tris):
     return out
 
 
+def pictured_stairs(own, words, held):
+    """BUG-491ee0d8: the room's stairs parts that Let's Go names only by their pictures. A part whose name is a hash (HASH: no name of its own,
+    so the candidate search never reads it) and that no named part holds (it hangs from one of the model's top nodes, as the Underground Path
+    tunnels' flights hang from underground0N_00_model) is a stairs part when a material of its triangles names stairs (`words`: the tunnels'
+    stair01_com_chika, their two flights up at the tunnel's two ends). A hashed part under a named part is that part's, read by its name or
+    not at all (the Celadon Condominiums' flights under t007r010N_step01, the Pokemon Tower's under stair0N_00, Silph Co.'s under stairsup_N);
+    and a part a stairs part already counted holds (`held`: the bones under those parts) is never read twice. [bone], in the model's order."""
+    bones = own.m["bones"]
+    out = []
+    for i, b in enumerate(bones):
+        if i in held or not HASH.match(b["name"]) or i not in own.meshes:
+            continue
+        if b["parent"] >= 0 and bones[b["parent"]]["parent"] >= 0:
+            continue      # a named part holds it
+        mats = {own.m["materials"][t[0]]["name"] or "" for t in own.triangles([i])}
+        if any(set(words) & tokens(n) for n in mats):
+            out.append(i)
+    return out
+
+
 def own_flights(own, words):
     """D-1023: the room's own flights, each with its way: [(object, way)], and the stairs parts they were read from (for a stop's message).
     Each stairs part of the room's model (`candidates`) is a flight, or holds several: a part holding flights apart on the floor
@@ -1731,7 +1751,8 @@ def own_flights(own, words):
     room's wall when it is the room's flights (the S.S. Anne 1F corridor's one mesh, its way up as tall as the wall); else a part with two
     flights or more under it (Silph Co.'s kaidan_set_N: its stairsup_N and stairsdown_N, beside its frame and wall panel) gives each of them;
     else the part is one flight, or none (a frame, a rail: treads at fewer than FLIGHT_LEVELS heights). A part's way is its whole part's
-    (D-956, `flight_way` of its extent); a flight cut out of a part has its own. Worked out once per model."""
+    (D-956, `flight_way` of its extent); a flight cut out of a part has its own. The parts are the stairs candidates and, after them, the parts
+    Let's Go names only by their pictures (`pictured_stairs`, BUG-491ee0d8). Worked out once per model."""
     if getattr(own, "own_flights_cache", None) is not None:
         return own.own_flights_cache
     flights, parts = [], []
@@ -1742,7 +1763,9 @@ def own_flights(own, words):
             tris, e, _, _ = made(own, [c], True)
             out += [c] if e is not None and is_flight(tris) else under(c)
         return out
-    for _, o, e in own.candidates(words, True):
+    named = [o for _, o, _ in own.candidates(words, True)]
+    held = {j for o in named for j in own.under(own.objects[o][0] if o in own.objects else o)}
+    for o in named + pictured_stairs(own, words, held):
         tris, e_m, _, _ = made(own, [o], True)
         walled = e_m is None   # RC-16 left all of it out as the room's wall: a part as tall as the wall may still be the room's flights
         apart = flights_apart(own.triangles([o]) if walled else tris)
@@ -1764,7 +1787,7 @@ def own_flights(own, words):
             parts.append(f"{own.name(o)} ({why})")
             continue
         else:
-            got = [(o, flight_way(e))]
+            got = [(o, flight_way(own.extent([o])))]      # (a candidate's extent is this one: `find_candidates`)
             parts.append(f"{own.name(o)} (a way {got[0][1]})")
         flights += got
     own.own_flights_cache = (flights, parts)
