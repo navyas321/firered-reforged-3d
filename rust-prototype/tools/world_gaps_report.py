@@ -102,8 +102,10 @@ def mouth_cells(m):
 
 
 def filler_boxes(m, boxes):
-    """world_fill.rs filler_boxes: the boxes a bush filler keeps clear of: every building's, but a box holding a mouth cell is a cave mouth's,
-    and the filler keeps clear of each such mouth cell's square instead."""
+    """world_fill.rs filler_boxes: the boxes a bush filler keeps clear of: every building's, but in a cave a box holding a mouth cell is a cave
+    mouth's, and the filler keeps clear of each such mouth cell's square instead (outdoors it is a building's: a gatehouse's)."""
+    if m.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        return list(boxes)
     mouths = mouth_cells(m)
     holds = lambda b, c: b[0] <= c[0] <= b[1] and b[2] <= c[1] <= b[3]
     out = [b for b in boxes if not any(holds(b, c) for c in mouths)]

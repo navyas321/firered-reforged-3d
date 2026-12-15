@@ -227,10 +227,14 @@ pub fn mouth_cells(m: &Map) -> Vec<Cell> {
     kit_cave_ways(m).into_iter().filter(|w| matches!(w.kind, CaveWayKind::Mouth(_))).map(|w| w.cell).collect()
 }
 
-/// The boxes a bush filler keeps clear of (`bush_spot`): every building's drawn box, but a box that holds a way's mouth cell (`mouth_cells`)
-/// is a cave mouth's, the rock the filler stands in: the filler keeps clear of the mouth's opening (each mouth cell's square) instead, so the
-/// rock beside an exit is undergrowth at full size, never held to 0.3 inside the mouth (Seafoam Islands 1F (5, 22), (31, 22), (33, 22)).
+/// The boxes a bush filler keeps clear of (`bush_spot`): every building's drawn box, but in a cave a box that holds a way's mouth cell
+/// (`mouth_cells`) is a cave mouth's, the rock the filler stands in: the filler keeps clear of the mouth's opening (each mouth cell's square)
+/// instead, so the rock beside an exit is undergrowth at full size, never held to 0.3 inside the mouth (Seafoam Islands 1F (5, 22), (31, 22),
+/// (33, 22)). Outdoors such a box is a building's (a gatehouse's arrow warps, Saffron's gates): it holds the filler as every building's does (M1).
 pub fn filler_boxes(m: &Map, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    if !is_cave(m) {
+        return boxes.to_vec();
+    }
     let mouths = mouth_cells(m);
     let holds = |b: &[f32; 4], c: &Cell| b[0] <= c.0 as f32 && c.0 as f32 <= b[1] && b[2] <= c.1 as f32 && c.1 as f32 <= b[3];
     let mut out: Vec<[f32; 4]> = boxes.iter().filter(|b| !mouths.iter().any(|c| holds(b, c))).copied().collect();
@@ -1284,6 +1288,11 @@ mod tests {
         assert!((s - 1.).abs() < 1e-6 && x + CAVE_BUSH_REACH <= 5.5 + 1e-6, "full size, clear of the opening (6, 22): x {x} size {s}");
         let house = [2.5, 4.5, 20.5, 23.5];         // a box that holds no way: a building's, kept
         assert_eq!(filler_boxes(m, &[house]), vec![house]);
+        // Outdoors a box over a way's mouth cell is a building's: Route 16's gatehouse, over its arrow warps' way out (21, 6), keeps holding it.
+        let route16 = world.maps.iter().find(|m| m.id == "route16").expect("Route 16");
+        assert!(mouth_cells(route16).contains(&Cell(21, 6)), "the gatehouse's way out");
+        let gate = [19.68, 25.2, 3.0, 8.99];
+        assert_eq!(filler_boxes(route16, &[gate]), vec![gate]);
     }
 
     #[test]

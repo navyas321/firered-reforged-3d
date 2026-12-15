@@ -50,6 +50,8 @@ def test_no_filler_stands_in_an_exit_opening_and_the_rock_beside_it_is_held_by_t
     assert r.bush_spot((0, 2), [mouth], cave=True)[2] == 0.3, 'inside the box, as before'
     house = [5.5, 7.5, 0.5, 2.5]
     assert r.filler_boxes(m, [house]) == [house]
+    outdoors = dict(m, map_type='MAP_TYPE_ROUTE')      # a gatehouse's arrow warp: its box is a building's
+    assert r.filler_boxes(outdoors, [mouth]) == [mouth] and (1, 2) not in {(x, z) for x, z, _ in r.fillers(outdoors, lambda x, z: 0.0, False, ())}
 
 
 def test_a_lets_go_tree_nearby_means_no_kit_tree():
