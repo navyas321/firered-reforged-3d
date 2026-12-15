@@ -2127,11 +2127,12 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     }
 }
 /// stills11-caves-no-exits: on a map the kit alone draws, Let's Go's cave ladder on each of FireRed's ladder cells, and Let's Go's cave mouth
-/// set in the rock cell of each cave door and arrow-warp way out (world_fill::kit_cave_ways), its opening on the face one crosses walking in,
+/// set in the rock cell of each cave door and of each arrow-warp way out of a cave (world_fill::kit_pieces), its opening on the face one crosses walking in,
 /// facing the cell one comes from, at Let's Go's own size. An import from before the kit had them draws neither.
 fn spawn_kit_cave_ways(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, ground: Option<&models::Heights>) {
     use super::world_fill::CaveWayKind;
-    for w in super::world_fill::kit_cave_ways(m) {
+    // BUG-c4a18854: a cave mouth is a cave's; a way out of a map that is no cave is its path (world_fill::kit_pieces).
+    for w in super::world_fill::kit_pieces(m) {
         match w.kind {
             CaveWayKind::Ladder => {
                 if let Some(ladder) = &a.kit_ladder {
@@ -2621,6 +2622,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
     let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
+    // BUG-c4a18854: the path a way out to the open is walked out along: FireRed's path, nothing stands on it.
+    let path_out = if kit && !inside { super::world_fill::path_out(m) } else { Vec::new() };
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -2740,6 +2743,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 } else if tile == b'X' && !covered && kit && a.kit_signpost.is_some() && super::world_fill::is_signpost(m, cell) {
                     // The game's signpost stands on the ground here (spawn_fillers, Filler::Sign): the post is what blocks the cell, so
                     // no kit stone is stood under it (stills-8: signs on a raised dirt block).
+                } else if tile == b'X' && !covered && kit && path_out.contains(&cell) {
+                    // BUG-c4a18854: a way out's path (world_fill::path_out): no raised block across it (Berry Forest's way south).
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2. + lift(p.x, p.z)) + origin())

@@ -246,6 +246,21 @@ def test_a_ledge_is_stepped_by_the_ledge_rule_not_a_number_of_the_reports():
         assert stepped_by_report(map_type, row) == rule
 
 
+
+def test_a_way_out_to_the_open_is_its_path_up_to_the_first_thing():
+    # BUG-c4a18854, the same made-up map as world_fill.rs a_way_out_to_the_open_is_its_path_up_to_the_first_thing: warps south on row 0,
+    # (1, 0) and (2, 0) to the open, (3, 0) into a building; (1, 0)'s path stops at the tree at (1, 3), (2, 0)'s runs to the map's edge.
+    cells = [1, 1, 1, 1, 1, 1, 219, 220, 1, 1, 1, 219, 220, 1, 1, 1, TREE, 220, 1, 1, 1, 1, 220, 1, 1]
+    beh = [0] * 25
+    beh[1] = beh[2] = beh[3] = 0x65
+    warps = [dict(at=[x, 0], map='next', to=[0, 0], to_indoor=x == 3) for x in (1, 2, 3)]
+    m = dict(id='p', tiles=['.....', '.XXXX', '.XXXX', '.XXXX', '.XXXX'], cells=cells, behaviors=beh, props=[], warps=warps, connections=[],
+             indoor=False, map_type='MAP_TYPE_ROUTE', stone_metatiles=[], bush_metatiles=[], fence_metatiles=[], tree_metatiles=[TREE], signs=[])
+    assert r.path_out(m) == {(1, 1), (1, 2), (2, 1), (2, 2), (2, 3), (2, 4)}
+    assert not r.kit_covers(m, 2, 1, ()) and r.kit_covers(m, 3, 1, ())
+    assert r.path_out(dict(m, map_type='MAP_TYPE_UNDERGROUND')) == set()
+
+
 if __name__ == '__main__':
     for n, f in list(globals().items()):
         if n.startswith('test_'):

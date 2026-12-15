@@ -396,7 +396,34 @@ def kit_covers(m, x, z, lg_trees, centred=False):
     if is_tree(m, meta(x, z)):
         spot = tree_spot(m, x - x % 2, z - z % 2, centred)
         return spot is not None and not any(math.hypot(a - spot[0][0], b - spot[0][1]) < 1.6 for a, b in lg_trees)
-    return True
+    return (x, z) not in path_out(m)
+
+
+def path_out(m):
+    """world_fill.rs path_out (BUG-c4a18854): the path a way out to the open is walked out along: from each arrow warp that leads to an outdoor
+    map (a warp's `to_indoor`, set by main as World::load sets it), on a map that is no cave, the blocked cells straight on in the arrow's
+    direction up to the map's edge or the first cell of a kind (a tree, fence, stone, round bush or signpost). Nothing stands on it."""
+    if m.get('map_type') == 'MAP_TYPE_UNDERGROUND' or not any(wp.get('to_indoor') is False for wp in m.get('warps', [])):
+        return set()
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    signs = {tuple(sg['at']) for sg in m.get('signs', [])}
+
+    def of_a_kind(x, z):
+        mid_ = m['cells'][z * w + x] & 0x3ff
+        return (is_tree(m, mid_) or is_fence(m, mid_) or mid_ in set(m['stone_metatiles']) or mid_ in set(m['bush_metatiles'])
+                or ((x, z) in signs and m['behaviors'][z * w + x] == 0x84))
+    out = set()
+    for wp in m.get('warps', []):
+        x, z = wp['at']
+        b = m['behaviors'][z * w + x] if m.get('behaviors') else 0
+        if b not in ARROWS or wp.get('to_indoor') is not False:
+            continue
+        dx, dz = ARROWS[b]
+        x, z = x + dx, z + dz
+        while 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and not of_a_kind(x, z):
+            out.add((x, z))
+            x, z = x + dx, z + dz
+    return out
 
 
 FACE_RULE = True    # D-703 (was D-260): every blocked tree cell gets its undergrowth (world_fill.rs fillers); off to measure the game before it
@@ -776,6 +803,9 @@ def main(argv=None):
     world = json.load(open(a.world, encoding='utf-8'))
     scenery = json.load(open(os.path.join(a.assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
     maps = {m['id']: m for m in world['maps']}
+    for m in world['maps']:
+        for wp in m.get('warps', []):
+            wp['to_indoor'] = maps[wp['map']]['indoor'] if wp['map'] in maps else None      # as World::load sets Warp::to_indoor
     outdoor = [m['id'] for m in world['maps'] if not m['indoor']]
     order = [i for i in RELEASED if i in outdoor] + [i for i in outdoor if i not in RELEASED]
     if a.maps:
