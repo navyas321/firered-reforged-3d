@@ -202,6 +202,8 @@ pub fn key_of(picture: Option<&str>, frame: u32, add: bool, rgb: [f32; 3], alpha
     }
     let q = |c: f32| (c.clamp(0., 1.) * COLOUR_STEPS).round() as u8;
     let which = picture.and_then(|n| PICTURES.iter().position(|(p, _)| *p == n).or_else(|| external_names().iter().position(|e| e == n).map(|i| PICTURES.len() + i))).filter(|i| *i < usize::from(u16::MAX)).map_or(u16::MAX, |i| i as u16);
+    // The frame is held to the sheet of the picture worn (a Let's Go sheet's core wears the one-cell "soft": one material, not one a cell).
+    let frame = frame.min(picture.map_or(1, frames_of).saturating_sub(1));
     Some((which, frame.min(255) as u8, add, a, [q(rgb[0]), q(rgb[1]), q(rgb[2])]))
 }
 
@@ -604,6 +606,9 @@ mod tests {
         assert_eq!(at(8, 2, 9), (Vec2::new(1. / 8., 0.5), Vec2::new(2. / 8., 1.)), "the second cell of the second row");
         assert_eq!(at(1, 1, 0), (Vec2::ZERO, Vec2::ONE), "a single picture whole");
         assert_eq!(at(4, 1, 9), at(4, 1, 3), "a frame past the last is the last");
+        // A key holds the frame to the sheet of the picture worn: a Let's Go sheet's core wears the kit's one-cell "soft".
+        assert_eq!(key_of(Some("puff"), 9, true, [1.; 3], 1.).unwrap().1, 3);
+        assert_eq!(key_of(core_picture(Some("lg:fxpt_2_fire005_m@8x1")), 5, false, [1.; 3], 1.).unwrap().1, 0);
     }
 
     /// The kit's pictures are not blank and not solid: each has opacity somewhere and clear somewhere.
