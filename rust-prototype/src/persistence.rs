@@ -299,7 +299,9 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
     }
     for (map_id, templates) in &mut saved.actors {
         let definitions = actor_data.maps.get(map_id).ok_or("Unsupported saved actor map")?;
-        let map = world.maps.iter().find(|m| &m.id == map_id).ok_or("Unsupported saved actor map")?;
+        if !world.maps.iter().any(|m| &m.id == map_id) {
+            return Err("Unsupported saved actor map".into());
+        }
         // A person a later version moved to another map or took out (the two Alolan traders left the Cerulean Center for the badge house
         // in 0.17.5) is a saved template for an object the map no longer has: `Actors::load` gives a template to the object it names and
         // to no other, so it holds nothing the game can use. It is left out; every template that remains is still checked.
@@ -310,15 +312,15 @@ fn read_save(path: &Path, data: &Data, world: &World) -> Result<Save, String> {
             }
             known
         });
+        // BUG-54fe0ad6: a template's cell is any FireRed's scripts can give it, and that is not only a cell of the map. An object template's x and y are
+        // s16 (ObjectEventTemplate), and `setobjectxyperm` writes what its script names (SetObjEventTemplateCoords; Actors::command reads the two
+        // halfwords as i16 the same way); FireRed's own scripts park people off the map on purpose: CinnabarIsland_OnTransition, while BILL's scene
+        // waits (VAR_MAP_SCENE_CINNABAR_ISLAND 1), moves the ferry to (30, 8) or (30, 12) of the 24 x 20 island. So a cell outside the map is kept as
+        // it was saved (moved onto the map, the ferry would stand on the island); only a cell no s16 holds is one no FireRed script made.
+        let fits = |v: i32| i16::try_from(v).is_ok();
         let mut ids = std::collections::HashSet::new();
         for t in templates.iter() {
-            if !ids.insert(t.local_id)
-                || t.at.0 < 0
-                || t.at.1 < 0
-                || t.at.0 >= map.width() as i32
-                || t.at.1 >= map.height() as i32
-                || t.movement >= 0x51
-            {
+            if !ids.insert(t.local_id) || !fits(t.at.0) || !fits(t.at.1) || t.movement >= 0x51 {
                 return Err("Invalid saved actor template".into());
             }
         }
@@ -1299,17 +1301,18 @@ pub(crate) mod tests {
         }
     }
 
-    /// The check stays for a saved person whose object the map has: a wrong cell, a wrong movement, or the same person twice refuses the save.
+    /// The check stays for a saved person whose object the map has: a cell no FireRed script can give a template (past an s16 either way), a wrong
+    /// movement, or the same person twice refuses the save.
     #[test]
     fn a_wrong_template_for_an_object_the_map_has_still_refuses_the_save() {
         let (world, data) = (world(), Data::source());
         let file = &std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/pre-0.18.0-owner-save-3.json");
         let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
         let cases: [(&str, fn(&mut Vec<serde_json::Value>)); 4] = [
-            ("a cell beyond the map", |t| t[0]["at"] = serde_json::json!([-1, 0])),
+            ("a cell below an s16", |t| t[0]["at"] = serde_json::json!([-32769, 0])),
             ("a movement no one has", |t| t[0]["movement"] = serde_json::json!(0x51)),
             ("the same person twice", |t| t.push(t[0].clone())),
-            ("a cell past the map's far edge", |t| t[0]["at"] = serde_json::json!([9999, 9999])),
+            ("a cell past an s16's top, far beyond the map", |t| t[0]["at"] = serde_json::json!([0, 32768])),
         ];
         for (what, change) in cases {
             let mut json = raw.clone();
@@ -1319,6 +1322,55 @@ pub(crate) mod tests {
             let refused = read_summary(&copy, &data, &world);
             let _ = std::fs::remove_file(&copy);
             assert_eq!(refused.err().as_deref(), Some("Invalid saved actor template"), "{what}");
+        }
+    }
+
+    /// BUG-54fe0ad6: a save made on Cinnabar Island while BILL's scene waits holds the ferry where CinnabarIsland_OnTransition parked it
+    /// (`setobjectxyperm LOCALID_CINNABAR_SEAGALLOP, 30, 8`, or 30, 12), off the 24 x 20 map. It loads, with the ferry's template where it was
+    /// saved (not moved onto the island, not left out), and the island's people made from it put the ferry there, off the map, as the scene
+    /// left it. Any cell an s16 holds is kept so: one left of the map and the s16's two ends too.
+    #[test]
+    fn a_person_firered_parks_off_the_map_loads_where_it_was_parked() {
+        const SEAGALLOP: u16 = 4;
+        let (world, data) = (world(), Data::source());
+        let file = &std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/pre-0.18.0-owner-save-3.json");
+        let raw: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let island = world.map("cinnabar_island");
+        assert_eq!((island.width(), island.height()), (24, 20));
+        for (n, parked) in [Cell(30, 8), Cell(30, 12), Cell(-1, 0), Cell(i32::from(i16::MAX), i32::from(i16::MIN))].into_iter().enumerate() {
+            // Where the play test's K17 save stood: on the island, facing down, with the island's people as the scene left them.
+            let mut json = raw.clone();
+            json["exploration_fixture"]["map"] = serde_json::json!("cinnabar_island");
+            json["exploration_fixture"]["cell"] = serde_json::json!([20, 5]);
+            json["exploration_fixture"]["facing"] = serde_json::json!([0, 1]);
+            json["actors"]["cinnabar_island"] = serde_json::json!([
+                {"local_id": 1, "at": [14, 6], "movement": 5},
+                {"local_id": 2, "at": [11, 11], "movement": 1},
+                {"local_id": 3, "at": [20, 7], "movement": 10},
+                {"local_id": SEAGALLOP, "at": [parked.0, parked.1], "movement": 9},
+            ]);
+            let copy = std::env::temp_dir().join(format!("fr3d-parked-{}-{n}.json", std::process::id()));
+            std::fs::write(&copy, serde_json::to_vec(&json).unwrap()).unwrap();
+            let card = read_summary(&copy, &data, &world);
+            assert!(card.is_ok(), "{parked:?}: {:?}", card.err());
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+            let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
+            let _ = std::fs::remove_file(&copy);
+            assert!(session.error.is_empty(), "{parked:?}: {}", session.error);
+            assert_eq!((game.map.as_str(), game.position), ("cinnabar_island", Cell(20, 5)), "{parked:?}");
+            let templates = &session.actors["cinnabar_island"];
+            assert_eq!(templates.len(), 4, "{parked:?}: nobody left out");
+            let ferry = templates.iter().find(|t| t.local_id == SEAGALLOP).unwrap();
+            assert_eq!((ferry.at, ferry.movement), (parked, 9), "the ferry's template as it was saved");
+            // The island's people made from the saved templates: the ferry stands where it was parked, off the map.
+            let mut actors = firered_native_prototype::actors::Actors::default();
+            actors.load(&firered_native_prototype::actors::Data::source(), "cinnabar_island", &session.state, templates).unwrap();
+            let at = actors.object(SEAGALLOP).unwrap().at;
+            assert_eq!(at, parked);
+            assert!(!island.in_bounds(at), "{parked:?} is off the map");
+            let mut drawn = world.clone();
+            actors.sync(&mut drawn, &session.state);
         }
     }
 
