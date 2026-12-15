@@ -240,20 +240,38 @@ pub fn mouth_cells(m: &Map) -> Vec<Cell> {
 /// The boxes a bush filler keeps clear of (`bush_spot`): every building's drawn box, but in a cave a box that holds a way's mouth cell
 /// (`mouth_cells`) is a cave mouth's, the rock the filler stands in: the filler keeps clear of the mouth's opening (each mouth cell's square)
 /// instead, so the rock beside an exit is undergrowth at full size, never held to 0.3 inside the mouth (Seafoam Islands 1F (5, 22), (31, 22),
-/// (33, 22)). Outdoors such a box is a building's (a gatehouse's arrow warps, Saffron's gates): it holds the filler as every building's does (M1).
+/// (33, 22)), and of each cell one walks on in front of that rock (`jamb_fronts`): at full size its crown reached 0.2 into the cell beside
+/// the way up to the exit, which one then walked through (BUG-17b513b8, Seafoam Islands 1F (5, 21)); it moves back into the rock instead.
+/// Outdoors such a box is a building's (a gatehouse's arrow warps, Saffron's gates): it holds the filler as every building's does (M1).
 pub fn filler_boxes(m: &Map, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
     if !is_cave(m) {
         return boxes.to_vec();
     }
-    let mouths = mouth_cells(m);
+    let ways: Vec<(Cell, Cell)> = kit_cave_ways(m).into_iter().filter_map(|w| match w.kind { CaveWayKind::Mouth(step) => Some((w.cell, step)), CaveWayKind::Ladder => None }).collect();
     let holds = |b: &[f32; 4], c: &Cell| b[0] <= c.0 as f32 && c.0 as f32 <= b[1] && b[2] <= c.1 as f32 && c.1 as f32 <= b[3];
-    let mut out: Vec<[f32; 4]> = boxes.iter().filter(|b| !mouths.iter().any(|c| holds(b, c))).copied().collect();
-    for c in &mouths {
-        if boxes.iter().any(|b| holds(b, c)) {
-            out.push([c.0 as f32 - 0.5, c.0 as f32 + 0.5, c.1 as f32 - 0.5, c.1 as f32 + 0.5]);
-        }
-    }
+    let square = |c: Cell| [c.0 as f32 - 0.5, c.0 as f32 + 0.5, c.1 as f32 - 0.5, c.1 as f32 + 0.5];
+    let mut out: Vec<[f32; 4]> = boxes.iter().filter(|b| !ways.iter().any(|(c, _)| holds(b, c))).copied().collect();
+    let held: Vec<(Cell, Cell)> = ways.into_iter().filter(|(c, _)| boxes.iter().any(|b| holds(b, c))).collect();
+    let in_order = |mut cells: Vec<Cell>| {
+        cells.sort_by_key(|c| (c.0, c.1));
+        cells.dedup();
+        cells
+    };
+    out.extend(in_order(held.iter().map(|w| w.0).collect()).into_iter().map(square));
+    out.extend(in_order(held.iter().flat_map(|&(c, step)| jamb_fronts(m, c, step)).collect()).into_iter().map(square));
     out
+}
+
+/// The cells one walks on in front of the rock either side of the mouth `c` walked through `step` (its jambs): the cell before each blocked
+/// jamb on the side one comes from (Seafoam Islands 1F's exit (6, 22), walked into southward: (5, 21) and (7, 21)).
+pub fn jamb_fronts(m: &Map, c: Cell, step: Cell) -> Vec<Cell> {
+    let walked = |p: Cell| m.in_bounds(p) && !matches!(tile(m, p.0, p.1), b'X' | b'W');
+    [1, -1].into_iter()
+        .map(|s| Cell(c.0 + step.1 * s, c.1 + step.0 * s))
+        .filter(|&j| m.in_bounds(j) && tile(m, j.0, j.1) == b'X')
+        .map(|j| Cell(j.0 - step.0, j.1 - step.1))
+        .filter(|&f| walked(f))
+        .collect()
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1303,6 +1321,42 @@ mod tests {
         assert!(mouth_cells(route16).contains(&Cell(21, 6)), "the gatehouse's way out");
         let gate = [19.68, 25.2, 3.0, 8.99];
         assert_eq!(filler_boxes(route16, &[gate]), vec![gate]);
+    }
+
+    /// BUG-17b513b8: since #1156 the rock beside a cave's exit is undergrowth at full size, kept clear of the opening, and its crown reached
+    /// 0.2 into the cell one walks on in front of it (Seafoam Islands 1F (5, 21) and (7, 21), beside the way out (6, 21)): nine cells of the
+    /// caves one walked through. It keeps clear of that cell too (`jamb_fronts`), moving back into the rock at full size; the opening stays empty.
+    #[test]
+    fn the_rock_beside_an_exit_keeps_its_crown_out_of_the_cell_in_front_of_it() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.maps.iter().find(|m| m.id == "seafoam_islands_1f").expect("Seafoam Islands 1F");
+        assert_eq!(jamb_fronts(m, Cell(6, 22), Cell(0, 1)), vec![Cell(7, 21), Cell(5, 21)]);
+        let clear_of = |(x, z, s): (f32, f32, f32), c: Cell| {
+            box_gap(x, z, &[c.0 as f32 - 0.5, c.0 as f32 + 0.5, c.1 as f32 - 0.5, c.1 as f32 + 0.5]) + 1e-5 >= CAVE_BUSH_REACH * s
+        };
+        let mouth = [3.84, 8.16, 18.62, 22.5];      // the mouth's drawn box (0.20.5's seafoam_islands_1f_height.json)
+        for (jamb, front) in [(Cell(5, 22), Cell(5, 21)), (Cell(7, 22), Cell(7, 21))] {
+            let spot = bush_spot(jamb, &filler_boxes(m, &[mouth]), true, &|c| open_side(m, c));
+            assert!((spot.2 - 1.).abs() < 1e-6 && clear_of(spot, front) && clear_of(spot, Cell(6, 22)), "{jamb:?}: {spot:?}");
+        }
+        // The fault, kept as the proof: clear of the opening's square alone, the crown reaches into the cell in front.
+        let spot = bush_spot(Cell(5, 22), &[[5.5, 6.5, 21.5, 22.5]], true, &|c| open_side(m, c));
+        assert!(clear_of(spot, Cell(6, 22)) && !clear_of(spot, Cell(5, 21)), "{spot:?}");
+        // Every exit of every cave, its mouth held by a box: the rock either side keeps its crown out of the opening and of the cell in front.
+        let mut checked = 0;
+        for m in world.maps.iter().filter(|m| is_cave(m)) {
+            for w in kit_cave_ways(m) {
+                let CaveWayKind::Mouth(step) = w.kind else { continue };
+                let held = [w.cell.0 as f32 - 1.5, w.cell.0 as f32 + 1.5, w.cell.1 as f32 - 1.5, w.cell.1 as f32 + 1.5];
+                for front in jamb_fronts(m, w.cell, step) {
+                    let jamb = Cell(front.0 + step.0, front.1 + step.1);
+                    let spot = bush_spot(jamb, &filler_boxes(m, &[held]), true, &|c| open_side(m, c));
+                    assert!(clear_of(spot, front) && clear_of(spot, w.cell), "{} {jamb:?} in front of {front:?}: {spot:?}", m.id);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked >= 9, "{checked} jambs with a cell in front");
     }
 
     /// BUG-fba48c15 (12-15, the outdoor census on 0.20.5's files): 294 blocked cells outdoors drew nothing, their metatiles of no kind. Each is
