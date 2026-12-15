@@ -147,3 +147,34 @@ def test_a_fills_pieces_each_stand_on_the_ground_under_their_own_foot():
     assert len(feet) == 2 and feet[0][2][1] != feet[1][2][1]
     assert float_census.on_the_grid(feet, rising) == [], 'both feet on the grid to the last bit'
     assert json.loads(json.dumps(y)) == y
+
+
+def test_where_the_grid_changes_under_a_placed_fill_only_its_own_pieces_move_and_only_in_that_placement():
+    # BUG-d0c5aab6: standing_glb.seat_again, after the wet rules' W1 raised samples under fills seated before it. One thing placed on three
+    # cells is one mesh the three placements share; the middle one's second tree stands where the ground rose.
+    import glb_merge
+    d = tempfile.mkdtemp()
+    thing = os.path.join(d, 'thing.glb')
+    thing_glb(thing)
+    flat = lambda x, z: 0.4
+    points = []
+    for z in (7.0, 10.0, 13.0):
+        path, y = standing_glb.seat_fill(thing, (5.0, z, 0.8), flat, os.path.join(d, 'c.glb'))
+        assert path == thing
+        points.append((5.0, y, z, 0.8))
+    fills = os.path.join(d, 'fills.glb')
+    glb_merge.merge([(thing, points)], fills)
+    raised = lambda x, z: 0.4 + (0.25 if abs(z - 10.0) < 0.5 and x > 5.0 else 0.0)
+    feet = lambda: float_census.read_scene(fills)[0]
+    assert len(float_census.on_the_grid(feet(), raised)) == 1, 'as placed, the middle placement\'s second tree is off the raised grid'
+    before = standing_glb.Glb(fills)
+    shared = [n['mesh'] for n in before.j['nodes'] if 'mesh' in n]
+    assert len(shared) == 3 and len(set(shared)) == 1
+    assert standing_glb.seat_again(fills, flat, raised) == 1
+    assert float_census.on_the_grid(feet(), raised) == [], 'every foot on the grid as it is now, to the last bit'
+    g = standing_glb.Glb(fills)
+    meshes = [n['mesh'] for n in g.j['nodes'] if 'mesh' in n]
+    assert meshes[0] == meshes[2] == shared[0] and meshes[1] != shared[0], 'the middle placement draws a copy of its own'
+    ai = before.j['meshes'][shared[0]]['primitives'][0]['attributes']['POSITION']
+    assert g.read(ai) == before.read(ai), 'the other placements keep the mesh as it was, bit for bit'
+    assert standing_glb.seat_again(fills, flat, raised) == 0, 'run again: nothing to move'

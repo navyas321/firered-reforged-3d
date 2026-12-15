@@ -69,6 +69,28 @@ class Glb:
             a['min'] = [min(f32(p[c]) for p in pos) for c in range(3)]
             a['max'] = [max(f32(p[c]) for p in pos) for c in range(3)]
 
+    def own_mesh(self, mi):
+        """A copy of mesh `mi` with copies of its POSITION accessors (the rest shared): the index of the new mesh. Its vertices keep their
+        numbers, so the crowns its extras name (`lg_crowns`) still hang from the same trunks."""
+        mesh = json.loads(json.dumps(self.j['meshes'][mi]))
+        made = {}
+        for p in mesh['primitives']:
+            ai = p['attributes']['POSITION']
+            if ai not in made:
+                off, stride, comp, fmt, count = self._at(ai)
+                data = b''.join(bytes(self.bin[off + k * stride:off + k * stride + 12]) for k in range(count))
+                self.bin += b'\0' * (-len(self.bin) % 4)
+                self.j['bufferViews'].append(dict(buffer=0, byteOffset=len(self.bin), byteLength=len(data)))
+                self.bin += data
+                acc = {k: v for k, v in self.j['accessors'][ai].items() if k != 'byteOffset'}
+                acc['bufferView'] = len(self.j['bufferViews']) - 1
+                self.j['accessors'].append(acc)
+                made[ai] = len(self.j['accessors']) - 1
+                self.j['buffers'][0]['byteLength'] = len(self.bin)
+            p['attributes']['POSITION'] = made[ai]
+        self.j['meshes'].append(mesh)
+        return len(self.j['meshes']) - 1
+
     def save(self, path):
         js = json.dumps(self.j, separators=(',', ':')).encode('utf-8')
         js += b' ' * (-len(js) % 4)
@@ -125,6 +147,49 @@ class Glb:
         return scenery_kinds.standing_pieces(tris, places.__getitem__, owner), places, every
 
 
+def _set_down(g, pieces, every, moves):
+    """Moves pieces of one mesh node in place: `moves` {piece index: (d, foot)}, d the change of the piece's file height and `foot` the file
+    height its foot is given exactly (with every vertex of the piece at the foot's own height), or None (a card, moved by d alone). The parts
+    (triangles joined by a vertex) a piece's vertices are in move with it, as gf2glb.standing_seats moves them, and so do the crowns that hang
+    from it (`follows`); a part two pieces hold moves with the first."""
+    parent = {}
+
+    def find(a):
+        while parent.setdefault(a, a) != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for t in every:
+        parent[find(t[1])] = find(t[0])
+        parent[find(t[2])] = find(t[0])
+    files = {}
+    dy, exact = {}, {}
+    for i, p in enumerate(pieces):
+        own = i if p['foot'] is not None else p['follows']
+        if own not in moves:
+            continue
+        d, foot = moves[own]
+        fk = pieces[own]['foot']
+        pos = files.setdefault(fk[0], g.read(fk[0]))
+        for v in p['verts']:
+            dy.setdefault(find(v), d)
+        if p['foot'] is not None and foot is not None:
+            for v in p['verts']:
+                if v[0] == fk[0] and files[v[0]][v[1]][1] == pos[fk[1]][1]:
+                    exact[v] = foot
+    for ai in {t[0][0] for t in every}:
+        pos = files.setdefault(ai, g.read(ai))
+        new = []
+        for vi, (px, py, pz) in enumerate(pos):
+            key = (ai, vi)
+            if key in exact:
+                py = exact[key]
+            elif find(key) in dy:
+                py = f32(py + dy[find(key)])
+            new.append((px, py, pz))
+        g.write_positions(ai, new)
+
+
 def seat_fill(thing, point, ground, out):
     """A fill's thing (a scene file made with every foot at height 0, gf2glb `stand`) placed at `point` (x, z[, scale]): (the file to place,
     the placement's height) so that each piece's foot stands on `ground(x, z)` (the grid's height at the foot's world place) as the census
@@ -173,42 +238,68 @@ def seat_fill(thing, point, ground, out):
         if all(want[i] == (0.0 if p['card'] else g.read(p['foot'][0])[p['foot'][1]][1]) for i, p in enumerate(pieces) if p['foot'] is not None):
             continue
         moved = True
-        # The parts (triangles joined by a vertex) a piece's vertices are in move with it, as gf2glb.standing_seats moves them.
-        parent = {}
-
-        def find(a):
-            while parent.setdefault(a, a) != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-        for t in every:
-            parent[find(t[1])] = find(t[0])
-            parent[find(t[2])] = find(t[0])
-        files = {}
-        dy, exact = {}, {}
+        moves = {}
         for i, p in enumerate(pieces):
-            own = i if p['foot'] is not None else p['follows']
-            fk = pieces[own]['foot']
-            pos = files.setdefault(fk[0], g.read(fk[0]))
-            d = want[own] if pieces[own]['card'] else want[own] - pos[fk[1]][1]
-            for v in p['verts']:
-                dy.setdefault(find(v), d)
-            if p['foot'] is not None and not p['card']:
-                for v in p['verts']:
-                    if v[0] == fk[0] and files[v[0]][v[1]][1] == pos[fk[1]][1]:
-                        exact[v] = want[i]
-        for ai in {t[0][0] for t in every}:
-            pos = files.setdefault(ai, g.read(ai))
-            new = []
-            for vi, (px, py, pz) in enumerate(pos):
-                key = (ai, vi)
-                if key in exact:
-                    py = exact[key]
-                elif find(key) in dy:
-                    py = f32(py + dy[find(key)])
-                new.append((px, py, pz))
-            g.write_positions(ai, new)
+            if p['foot'] is not None:
+                moves[i] = (want[i], None) if p['card'] else (want[i] - g.read(p['foot'][0])[p['foot'][1]][1], want[i])
+        _set_down(g, pieces, every, moves)
     if not moved:
         return thing, first
     g.save(out)
     return out, first
+
+
+def seat_again(path, before, after):
+    """BUG-d0c5aab6: a fills file (glb_merge: one node at the scene's root for each placement) set down again where the height grid changed
+    under it after it was seated: the wet rules' W1 raises the samples of a walkable cell Let's Go's water covers after the import seated the
+    fills (seat_fill) on the grid as it was, and a foot whose bilinear read takes one of those samples stood off the grid as written, up to
+    0.14 tile (0.20.5's Fuchsia City: 4 fill boulders by the raised cells). Each piece whose foot's height `before(x, z)` and `after(x, z)`
+    differ moves as seat_fill moves it: a foot set on `after` (on_ground), a card by the change at its foot; the parts and crowns with it. A
+    placement whose meshes other placements draw too (one thing placed on many cells) gets its own copy of them first, so only it moves.
+    Returns the number of pieces moved; the file is written only when one is."""
+    import collections
+    g = Glb(path)
+    nodes = g.j['nodes']
+    uses = collections.Counter(nd['mesh'] for nd in nodes if 'mesh' in nd)
+    count = 0
+    for top in g.j['scenes'][g.j.get('scene', 0)]['nodes']:
+        under = g.mesh_nodes(tops=[top])
+        plan = []
+        for path_, _, m in under:
+            pieces, places, _ = g.pieces(path_[-1], m)
+            moves = {}
+            for i, p in enumerate(pieces):
+                if p['foot'] is None:
+                    continue
+                x, _, z = places[p['foot']]
+                old, new = before(x, z), after(x, z)
+                if old == new:
+                    continue
+                want = f32((new - m[1][3]) / m[1][1])
+                if p['card']:
+                    moves[i] = (want - f32((old - m[1][3]) / m[1][1]), None)
+                else:
+                    fy = g.read(p['foot'][0])[p['foot'][1]][1]
+                    if want != fy:
+                        moves[i] = (want - fy, want)
+            if moves:
+                plan.append((path_[-1], m, moves))
+        if not plan:
+            continue
+        mine = collections.Counter(nodes[p[-1]]['mesh'] for p, _, _ in under)
+        copies = {}
+        for mi, n in mine.items():
+            if uses[mi] > n:
+                copies[mi] = g.own_mesh(mi)
+                uses[mi] -= n
+                uses[copies[mi]] = n
+        for p, _, _ in under:
+            if nodes[p[-1]]['mesh'] in copies:
+                nodes[p[-1]]['mesh'] = copies[nodes[p[-1]]['mesh']]
+        for node, m, moves in plan:
+            pieces, _, every = g.pieces(node, m)
+            _set_down(g, pieces, every, moves)
+            count += len(moves)
+    if count:
+        g.save(path)
+    return count

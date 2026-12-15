@@ -251,5 +251,32 @@ class Wet(unittest.TestCase):
         self.assertEqual(json.load(open(os.path.join(folder, 't_height.json')))['grid'][0][2], 0.0, "cell 2's sample is its neighbours' level")
 
 
+    def test_a_fill_whose_foot_reads_a_raised_cell_is_set_down_again_on_the_grid_as_raised(self):
+        # BUG-d0c5aab6: the import seats the fills on the grid before W1 raises a walkable cell under Let's Go water, and W1 left them where they
+        # were: 0.20.5's Fuchsia City had 4 fill boulders by its raised cells off the grid as written, -0.05 to +0.14 tile.
+        import float_census
+        import terrain
+        tiles = ['.....']
+        folder, files, grid = self.made(range(5), [2], tiles)
+        grid[0] = [0.0, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0]
+        thing = self.pieces_file(folder, 0.0)          # trees with their feet at x 0 and 1, a boulder at -0.2
+        ground = lambda x, z: terrain.sample(1, grid, x, z)
+        path, y = standing_glb.seat_fill(thing, (2.6, 0.0), ground, os.path.join(folder, 'seated.glb'))
+        fills = os.path.join(folder, 't_fills.glb')
+        glb_merge.merge([(path, [(2.6, y, 0.0)])], fills)
+        json.dump(dict(res=1, width=5, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/water.glb'), dict(path='letsgo/t_fills.glb', fills=True)])},
+                  open(os.path.join(folder, 'scenery.json'), 'w'))
+        feet = lambda: float_census.read_scene(fills)[0]
+        self.assertEqual(float_census.on_the_grid(feet(), ground), [], 'seated on the grid as the import had it')
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        after = json.load(open(os.path.join(folder, 't_height.json')))['grid']
+        self.assertEqual(after[0][2], 0.0, 'cell 2 raised (its sample set to its neighbours level)')
+        self.assertEqual(float_census.on_the_grid(feet(), lambda x, z: terrain.sample(1, after, x, z)), [],
+                         'the tree at x 2.6 and the boulder at 2.4 read the raised sample: set down again on the grid as written')
+        entry = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes'][2]
+        self.assertEqual(entry['sha256'], __import__('hashlib').sha256(open(fills, 'rb').read()).hexdigest(), "the fills file's hash is set")
+
+
 if __name__ == '__main__':
     unittest.main()

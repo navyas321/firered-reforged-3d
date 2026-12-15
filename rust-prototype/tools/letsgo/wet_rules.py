@@ -7,7 +7,9 @@ W1  A walkable FireRed cell whose Let's Go ground lies under Let's Go water (any
     the cell, a hole of the height map, and is not this rule's) gets
     ground of its own place: its samples are set to the level of the cells with Let's Go ground round it (the lowest of them, resolved outward one ring at a time), and a
     quad at that height in the material of the nearest dry cell's ground is written. Bridges need no case of their own: a deck is a land
-    surface of the files, so the cell's top is the deck, never the water under it.
+    surface of the files, so the cell's top is the deck, never the water under it. The import seated the map's fills on the grid before
+    this step (standing_glb.seat_fill): a fill piece whose foot reads a raised sample is set down again on the grid as raised
+    (standing_glb.seat_again, BUG-d0c5aab6).
 W2  A FireRed water cell whose Let's Go ground is dry (Let's Go's water is not the top surface of every sample: any dry sample) shows water: it joins the
     map's ponds (`ponds` of the height file, the flat sheet the game draws on FireRed's water cells, S-17), at the level of its own ground
     (the ground there is Let's Go's drawn mesh, which a frozen map cannot cut away, so the sheet lies on it by `LIFT`), unless a pond holds it
@@ -32,6 +34,7 @@ import glb_merge
 import harbour_rules
 import scenery_kinds
 import standing_glb
+import terrain
 import world_fit
 
 
@@ -438,6 +441,7 @@ def apply(out, mid, fm, log=print, maps=None):
     if not got['raised'] and not water and not past:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         return False
+    before = [row[:] for row in heights['grid']]
     for (x, z), lv, _ in got['raised']:
         for j, i in _cell_samples(x, z, res):
             heights['grid'][j][i] = lv
@@ -463,6 +467,15 @@ def apply(out, mid, fm, log=print, maps=None):
                 gone, _ = take_trees(f, past, ground, kinds=('tree', 'hedge', 'boulder'))
                 changed[k] = changed[k] or bool(gone)
                 past_gone += gone
+    # BUG-d0c5aab6: the fills stand on the grid as the import seated them, before W1 raised its cells: each piece whose foot reads a raised
+    # sample is set down again on the grid as it is now (the bilinear read the game's Heights::at and the float census make).
+    reseated = 0
+    if got['raised']:
+        for k, (e, f) in enumerate(zip(entry['scenes'], files)):
+            if e.get('fills'):
+                n = standing_glb.seat_again(f, lambda x, z: terrain.sample(res, before, x, z), lambda x, z: terrain.sample(res, heights['grid'], x, z))
+                changed[k] = changed[k] or n > 0
+                reseated += n
     if not got['raised'] and not water and not any(changed):
         log("%s: wet rules W3: %d cell(s) past the edge on a connected map's water, nothing drawn above the level" % (mid, len(past)))
         return False
@@ -486,7 +499,8 @@ def apply(out, mid, fm, log=print, maps=None):
         json.dump(manifest, f, indent=1)
     os.replace(mpath + '.part', mpath)
     log('%s: wet rules: %d walkable cell(s) raised, %d water cell(s) drawn, %d ground triangle(s) cut, %d tree(s) taken with it (nothing but the '
-        'water under them), %d kept on a water cell with ground at the foot' % (mid, len(got['raised']), len(water), cut, len(trees), len(stay))
+        'water under them), %d kept on a water cell with ground at the foot, %d fill piece(s) set down again on the raised ground'
+        % (mid, len(got['raised']), len(water), cut, len(trees), len(stay), reseated)
         + (' (first feet taken %s)' % sorted(trees)[:5] if trees else ''))
     if past:
         log('%s: wet rules W3: %d cell(s) past the edge on a connected map\'s water, %d triangle(s) cut, %d standing piece(s) taken'
