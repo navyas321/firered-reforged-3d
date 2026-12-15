@@ -82,6 +82,12 @@ pub(super) struct Mosaic {
     /// The block value shown on the last frame (0 when none is).
     pub level: u8,
 }
+impl Mosaic {
+    /// FireRed's FldEffPoison_IsActive: a pulse is asked for (`Field::poison_fx`, taken on the next frame) or still playing.
+    pub(super) fn active(&self, field: &Field) -> bool {
+        field.poison_fx || self.running.is_some()
+    }
+}
 
 pub(super) fn setup(mut shaders: ResMut<Assets<Shader>>) {
     let _ = shaders.insert(SHADER.id(), Shader::from_wgsl(WGSL, "mosaic.wgsl"));
@@ -93,22 +99,14 @@ pub(super) fn update(
     mut mosaic: ResMut<Mosaic>,
     time: Res<Time<Real>>,
     p: Res<super::Preferences>,
-    battle: Res<super::battle_screen::Screen>,
     scene: Res<SceneTarget>,
     window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut materials: ResMut<Assets<MosaicMaterial>>,
 ) {
-    // A battle's start ends the pulse (FireRed waits for it, battle_setup.c 192; here the battle opens at once): the node
-    // goes and the picture is whole again before the battle's own opening. Every battle, wild or trainer's or a script's,
-    // is a battle on screen, which is what this sees.
-    if battle.active {
-        field.poison_fx = false;
-        if let Some((_, node, _)) = mosaic.running.take() {
-            c.entity(node).despawn();
-        }
-        mosaic.level = 0;
-        return;
-    }
+    // A battle's start does not end the pulse (BUG-e4ce410a): FireRed's Task_BattleStart waits for it (battle_setup.c 192,
+    // `!FldEffPoison_IsActive()`) before the transition begins, so a pulse asked for on the battle's own step plays to its end
+    // over the field's picture, and the battle's opening waits for it (`battle_director::opening_may_begin`). No pulse is asked
+    // for while a battle is on screen (the field takes no steps then).
     let aspect = window.map_or(16. / 9., |w| w.width() / w.height().max(1.));
     // A new pulse starts the task over (FldEffPoison_Start creates another task; one picture shows the latest).
     if std::mem::take(&mut field.poison_fx) {
