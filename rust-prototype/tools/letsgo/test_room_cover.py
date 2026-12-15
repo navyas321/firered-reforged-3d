@@ -20,7 +20,7 @@ KNOWN = {}
 
 # room -> why its way up is not whole / not full height. Named, never skipped silently: the import found no stairs part of that kind that reaches the
 # height and stands whole, so it keeps the nearest one (the import says so in the room's `why`).
-WAYS_KNOWN = {"SSAnne_CaptainsOffice": "no stairs part reaches 2.5 m and stands whole; the 1.2 m flight is kept (a short cabin ladder-stair)"}
+WAYS_KNOWN = {}
 
 # The rooms whose telephone the import leaves out (RC-19: no Let's Go phone it may take fits FireRed's two cells within the bound): their
 # telephone cells show blocks until a corrections row (FA-9) names a phone, as the Rocket Hideout's do. Named, never skipped silently.
