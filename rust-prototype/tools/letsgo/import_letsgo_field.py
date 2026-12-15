@@ -1460,11 +1460,11 @@ class Models:
         self.handed = None      # the door table this run's parent computed once (hand_over_doors) and read by this process: None when none was handed
 
     def door_zone(self, model_name):
-        """The placement zone of an area model (door_panels.zone_models: the zone row that names the model's collision file), read once; None
-        when no zone row names it (road012_2_00, road012_3_00): such a model has no door, and the import log names it."""
+        """The placement zone of an area model (door_panels.zone_of: the zone row that names the model's collision file, or for a part of a
+        model, road012_3_00, its model's), read once; None when neither is named: such a model has no door, and the import log names it."""
         if self._zones is None:
             self._zones = door_panels.zone_models(self.romfs)
-        zone = self._zones.get(model_name)
+        zone = door_panels.zone_of(self._zones, model_name)
         if zone is None:
             print(f"door panels: the area model {model_name} is named by no zone row of placement.gfpak: it has no door", flush=True)
         return zone
@@ -2362,19 +2362,24 @@ def lane_census(mid, fm, table, rail_fenced, holes, res, log=print, filled=()):
 def door_panel_entry(mid, jobs, models, out, log, fm):
     """find-building-doors-black-holes: the door panels of a map's drawn buildings, as ONE scene of the map (a closed door, laid still on its
     doorway: the kit's own doors are still too). Let's Go sets each door from its placement file (door_panels): a door belongs to the doorway
-    frame of the building's model whose box holds it, one to one, and stands at its own point in the model's units. THE ONE rule for every
-    map: the maps made here and the released ones (`add_door_panels`) both come through this function.
-    `jobs`: (rec, door, groot, dy, why, cell): the building's model, its drawn door, the transform the building's vertices got on the map (`groot`
-    = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy) or why it is not drawn (`why`), and the
-    entry's tiles the door opens (its `cells`, every warp cell of the entry, whole cells, none averaged or rounded). `fm` is the map's world data.
+    of the building's model whose frames hold it, one doorway to one door (door_panels.pair), and stands at its own point in the model's units.
+    THE ONE rule for every map: the maps made here and the released ones (`add_door_panels`) both come through this function.
+    `jobs`: (rec, door, groot, dy, fit, cell): the building's model, its drawn door, the transform the building's vertices got on the map (`groot`
+    = (x, z, scale): cell = groot[:2] + scale * model unit; the height is scale * model height + dy), the building's fit along one axis (`fit`:
+    (kx, kz, ux, uz), place_building's D-595 `axis` about its door face (ux, uz) in model units, as scene_convert's pin draws the building; None
+    for a building at one scale), and the entry's tiles the door opens (its `cells`, every warp cell of the entry, whole cells, none averaged or
+    rounded). `fm` is the map's world data. A door of a building fitted along one axis is fitted with it (BUG-b7ca2646: Celadon's Dept. Store,
+    two houses and hotel, Saffron's Gym and fan club, Route 8's hut, the Safari Zone's Center had no panel): its point and its own scale are the building's.
     Returns (the scene's manifest entry or None, a report: the frames of the models read that no instance fits, the instances no frame takes,
-    the buildings left without a panel, `no_firered_door`: the entries whose Let's Go door pairs but where FireRed draws no door (no cell of
+    `not_drawn` (kept empty, so a map's report keeps its shape: since BUG-b7ca2646 no drawn door is left without its panel for its building's fit),
+    `no_firered_door`: the entries whose Let's Go door pairs but where FireRed draws no door (no cell of
     the entry is a door FireRed animates: a cave door, an arrow warp), which get no panel, and `doors`: one record per panel, each at a door
     FireRed animates (door_panels.door_sound: MB_WARP_DOOR and a metatile of the door table of field_door.c): its `cells` (the warp cells of its
     entry at which FireRed animates the door, none averaged or rounded: a gate's two cells are one record, the panel one node; a cell of it that
     is no door is in `not_animated`), the `facing` step out of it, its `box` (`lo`, `hi`: the panel's box on the map, x, height, z in cells),
     `sliding` (DOOR_SOUND_SLIDING) or hinged, its `node` (the glTF node number in the scene's file that holds the panel: glb_merge.merge) and
-    its `root` (its place among the scene's top nodes, the order a loader makes them in).)"""
+    its `root` (its place among the scene's top nodes, the order a loader makes them in).) One door is one panel: two entries drawn at two
+    frames of one doorway at one place (door_panels.doorways) share its panel and its record, which has the cells of both."""
     by_rec = {}
     drawn_at = set()
     for job in jobs:
@@ -2386,22 +2391,22 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
     sources = {}
     records = {}      # the door record of each point of `sources`, in the same order
     rep = dict(paired=0, frames_without=[], instances_without=[], not_drawn=[], doors=[], not_animated=[], no_firered_door=[])
+    panel_of = {}     # one door, one panel: (the building's model, its place, the door instance) -> the panel's record
     for rec, items in by_rec.values():
         insts = models.door_instances_of_model(rec['name'])
-        centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
+        door_models = {n: models.door_model(mid, n) for n in sorted({i['model'] for i in insts})}
+        centre = {n: dm['centre_x'] for n, dm in door_models.items()}
+        depth = {n: (dm['bounds'][0][2], dm['bounds'][1][2]) for n, dm in door_models.items()}      # the door's own depth from its origin (model units)
         frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
-        pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre)
+        pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre, depth)
         rep['frames_without'] += [[rec['name'], [round(c, 2) for c in rec['doors'][i]['centre']]] for i in without_instance]
         rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame]
         by_frame = dict(pairs)
-        for _, d, groot, dy, why, cells in items:
+        for _, d, groot, dy, fit, cells in items:
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
             fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
             if fi is None:
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
-            if why:
-                rep['not_drawn'].append([rec['name'], list(d['centre']), why])
-                continue
             if fi not in by_frame:
                 continue
             inst = insts[by_frame[fi]]
@@ -2415,14 +2420,30 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
                 continue
             rep['not_animated'] += [list(c) for c in still]
             door_panels.check_rotation(inst)
+            facing, sliding = list(door_panels.OUT_STEP[d['opening']]), sound == 'sliding'
+            panel = (id(rec), tuple(groot), dy, fit, by_frame[fi])
+            if panel in panel_of:      # another frame of the same doorway, drawn for another entry at the same place: the one panel opens for both
+                record = panel_of[panel]
+                if (record['facing'], record['sliding']) != (facing, sliding):
+                    raise door_panels.DoorPanelError('%s: one door of %s is opened by entries that face %s and %s, sliding %s and %s'
+                                                     % (mid, rec['name'], record['facing'], facing, record['sliding'], sliding))
+                record['cells'] += [list(c) for c in animated if list(c) not in record['cells']]
+                continue
             sk = groot[2]
             dm = models.door_model(mid, inst['model'])
-            point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale']))
+            if fit is None:
+                point = (groot[0] + sk * inst['x'], round(sk * inst['y'] + dy, 3), groot[1] + sk * inst['z'], tuple(sk / SCALE * c for c in inst['scale']))
+            else:
+                # the building's fit along one axis (scene_convert's pin: model x' = ux + kx * (x - ux), z' = uz + kz * (z - uz)) moves the door's
+                # origin and scales the door along the same axes
+                kx, kz, ux, uz = fit
+                point = (groot[0] + sk * (ux + kx * (inst['x'] - ux)), round(sk * inst['y'] + dy, 3), groot[1] + sk * (uz + kz * (inst['z'] - uz)),
+                         tuple(sk / SCALE * c * k for c, k in zip(inst['scale'], (kx, 1.0, kz))))
             sources.setdefault(dm['file'], []).append(point)
             rep['paired'] += 1
             lo, hi = [[round(p + sc * dm['unit'] * b, 3) for p, sc, b in zip(point[:3], point[3], bound)] for bound in dm['bounds']]
-            records.setdefault(dm['file'], []).append(dict(cells=[list(c) for c in animated], facing=list(door_panels.OUT_STEP[d['opening']]), sliding=sound == 'sliding',
-                                                           box=dict(lo=lo, hi=hi)))
+            panel_of[panel] = dict(cells=[list(c) for c in animated], facing=facing, sliding=sliding, box=dict(lo=lo, hi=hi))
+            records.setdefault(dm['file'], []).append(panel_of[panel])
     path = os.path.join(out, '%s_doors.glb' % mid)
     log(f"{mid}: door panels: {rep['paired']} set, {len(rep['frames_without'])} doorway frame(s) with no door instance, "
         f"{len(rep['instances_without'])} door instance(s) with no frame, {len(rep['not_drawn'])} not drawn, "
@@ -2460,13 +2481,16 @@ def panel_jobs(placed):
         k = pl['scale']
         sk = SCALE * k
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
-        why = 'its building is scaled along one axis' if (pl.get('axis') or (1.0, 1.0)) != (1.0, 1.0) else None
+        # BUG-b7ca2646: a building fitted along one axis (D-595: place_building's `axis`, drawn by scene_convert's pin about its door face
+        # (ux, uz)) has its door fitted the same way (door_panel_entry): (kx, kz, ux, uz); None for a building at one scale
+        axis = pl.get('axis') or (1.0, 1.0)
+        fit = (axis[0], axis[1], ux, uz) if axis != (1.0, 1.0) else None
         # the entry's warp cells (world_fit.entries: `cells`, a gate's two cells side by side) are whole cells (the world data indexes by them): the
         # entry's `at` is their mean (a half cell for a gate) and is not used here; a fraction in a cell is not rounded, the import stops naming it
         for cell in e['cells']:
             if len(cell) != 2 or any(not (isinstance(c, (int, float)) and math.isfinite(c) and c == int(c)) for c in cell):
                 raise door_panels.DoorPanelError('the entry at %s of %s has a warp cell %s that is not a whole cell' % (list(e['at']), rec['name'], list(cell)))
-        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], why, tuple((int(c[0]), int(c[1])) for c in e['cells'])))
+        jobs.append((rec, d, (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk), pl['dy'], fit, tuple((int(c[0]), int(c[1])) for c in e['cells'])))
     return jobs
 
 
