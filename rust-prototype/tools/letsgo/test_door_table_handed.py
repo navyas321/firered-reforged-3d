@@ -168,6 +168,8 @@ def test_a_whole_run_makes_the_table_once_whatever_the_number_of_parts():
         mp.setattr(f.mips, 'rehash_manifest', lambda *a, **k: [])
         mp.setattr(f.field_parts, 'partition', lambda order, v1, size=1: [[m] for m in order])
         mp.setattr(f.par, 'workers', lambda n: 4)
+        # main() exports the door models' pictures first (door_panels.export_textures, from the game's files): this test is of the door table, with no romfs
+        mp.setattr(f.door_panels, 'export_textures', lambda *args, **k: None)
 
         def run_parts(parts, neighbours, out_, work_, launch, **k):
             for j, part in enumerate(parts):

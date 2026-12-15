@@ -1,0 +1,9 @@
+{
+  "id": "ssanne-dock-sea-rocks-and-pier",
+  "areas": [
+    "ssanne_exterior"
+  ],
+  "changes": "The S.S. ANNE dock's sea has Vermilion's sea rocks standing in it, where Let's Go stands them, so the foam rings of the sea ring rocks again instead of lying on the water with nothing inside, and the rings round the posts of Vermilion's jetty, which the dock does not draw, go with the posts; every dry cell of the dock (the pier's edges and the gangway's top rows) is pier, never the game's own grass on the sea",
+  "gains": "a sea round the S.S. ANNE dock with rocks in its rings and no grass squares on it",
+  "at": "0.20.5"
+}

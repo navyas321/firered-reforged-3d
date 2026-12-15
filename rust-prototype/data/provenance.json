@@ -705,6 +705,8 @@
     "data/maps/ThreeIsland_DunsparceTunnel/text.inc": "112191501b7cd2cab601e7c328ea625dbb389d5f8337809633e21b64fccc2d33",
     "data/maps/ThreeIsland_DunsparceTunnel/scripts.inc": "a3c22afc0e8451c0a56f6c6b026996792d0a3f6bab9851e17dcfb506cbe6a728",
     "data/tilesets/primary/general/metatiles.bin": "8d950c1a1f151f5e1bded1ecee165b815c3a4d62b69a4a9cec4f676283f9041e",
+    "include/constants/metatile_labels.h": "a38cbe9de5b9d68ddc43d11e5e05b26f00ae6360998ab095a16a0bfd4fa9a7bc",
+    "src/field_door.c": "04dddc75cebd2c4f864a25dd97ee7baea045b5d4ba471cf6ba8dffee97f553db",
     "data/maps/PalletTown/map.json": "2816338934241bac34f52dae8b101ac3add59e0ebdde3e3fb6575f3b525b01c3",
     "data/layouts/PalletTown/map.bin": "b709c6d47d6006ff6402026496a9d0d9caab19a4515b02517eaf049c5f7bf2e0",
     "data/tilesets/primary/general/metatile_attributes.bin": "1f62a949da41adca90ad36ca3597754bee953a8f21781f32aedf6158922c89cb",

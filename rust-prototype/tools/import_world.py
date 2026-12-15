@@ -528,6 +528,19 @@ def is_tree_layer(layer):
             return True
     return False
 _trees={}
+def door_metatiles():
+    """FireRed's door table (src/field_door.c sDoorGraphics) as the metatile numbers it names, by the sound its door makes: GetDoorGraphics
+    finds a warp door's animation by the metatile at its cell, GetDoorSoundEffect (field_door.c) says SE_SLIDING_DOOR for DOOR_SOUND_SLIDING and
+    SE_DOOR for DOOR_SOUND_NORMAL. A metatile in neither list has no door animation. The labels are include/constants/metatile_labels.h's."""
+    labels_h={m.group(1):int(m.group(2),16) for m in re.finditer(r'^#define\s+(METATILE_\w+)\s+(0x[0-9A-Fa-f]+)',read('include/constants/metatile_labels.h').decode('utf-8'),re.M)}
+    out=dict(normal=[],sliding=[])
+    for label,sound in re.findall(r'^\s*\{(METATILE_\w+),\s*DOOR_SOUND_(NORMAL|SLIDING),',read('src/field_door.c').decode('utf-8'),re.M):
+        out[sound.lower()].append(labels_h[label])
+    rows=re.findall(r'^\s*\{METATILE_\w+,',read('src/field_door.c').decode('utf-8'),re.M)
+    if len(rows)!=len(out['normal'])+len(out['sliding']) or not rows:
+        raise ValueError(f"src/field_door.c: sDoorGraphics has {len(rows)} rows, {len(out['normal'])+len(out['sliding'])} of them read with a sound DOOR_SOUND_NORMAL or DOOR_SOUND_SLIDING")
+    return {k:sorted(set(v)) for k,v in out.items()}
+DOOR_METATILES=door_metatiles()
 def tree_metatiles(primary,secondary):
     """Every metatile number of a map with these two tilesets that draws a tree (secondary numbers from 640)."""
     key=(primary,secondary)
@@ -1070,6 +1083,8 @@ for name,id in NAMES.items():
                      tilesets=[TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']]],
                      # The metatiles that draw FireRed's tree (tree_metatiles above): the game puts a tree or
                      # undergrowth on a blocked cell of these, never on an open one
+                     # FireRed's door table (door_metatiles above): the metatiles a warp door's animation is found by, by the sound it makes (normal door or sliding)
+                     door_metatiles=DOOR_METATILES,
                      tree_metatiles=tree_metatiles(TILESETS[layout['primary_tileset']],TILESETS[layout['secondary_tileset']])
                      if original['map_type']!='MAP_TYPE_INDOOR' else [],
                      # The metatiles of each kind of blocked cell (kind_metatiles above): a round bush or hedge, a post or railing,
@@ -1283,7 +1298,13 @@ town_map=dict(pages=pages,boxes=boxes,kanto=_all_sections[:_sevii_start],sevii=_
 assert town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')==0x890,town_map['visited_flag'].get('MAPSEC_PALLET_TOWN')
 assert town_map['fly'].get('MAPSEC_PALLET_TOWN')==1
 assert all(town_map['fly'].get(k) for k in ('MAPSEC_ONE_ISLAND','MAPSEC_SEVEN_ISLAND')),'the Sevii islands are FLY destinations'
-(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map),ensure_ascii=False,indent=2),encoding='utf-8')
+# BUG-4ad0d9d7: FireRed never keeps a cell's behaviour: every read takes it from the metatile now on the cell (fieldmap.c 385-399,
+# GetAttributeByMetatileIdAndMapLayout 432-450: a number below 640 is the primary tileset's, the rest the secondary's). So a script's
+# setmetatile gives the cell the new metatile's behaviour, terrain and encounter type (the Rocket Warehouse's door opens to 0x2AF, MB_WARP_DOOR).
+# Each tileset a map draws with, by its folder: every word of its metatile_attributes.bin, for the game's Map::set_metatile.
+metatile_attributes={f:list(struct.unpack(f'<{len(d)//4}I',d)) for f in sorted({t for m in maps for t in m['tilesets']})
+                     for d in [read('data/tilesets/'+f+'/metatile_attributes.bin')]}
+(ROOT/'data/world.json').write_text(json.dumps(dict(maps=maps,respawns=respawns,town_map=town_map,metatile_attributes=metatile_attributes),ensure_ascii=False,indent=2),encoding='utf-8')
 report={m['id']:dict(objects=len(m['npcs']),flagged=sum(n['flag']!='0' for n in m['npcs']),
                      flags=len({n['flag'] for n in m['npcs']}-{'0'}),hidden_items=len(m['hidden_items']),coords=len(m['coords']))
         for m in maps}

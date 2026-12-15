@@ -86,6 +86,7 @@ pub mod league;
 pub mod battle;
 pub mod battle_data;
 pub mod choice_list;
+pub mod door_anim;
 pub mod doors;
 pub mod engine;
 pub mod engine_items;
@@ -542,10 +543,16 @@ pub struct Map {
     pub hidden: Vec<HiddenItem>,
     pub warps: Vec<Warp>,
     pub connections: Vec<Connection>,
-    /// A cell's word as the import shipped it, kept the first time a script changes it (`set_metatile`): the Let's Go room is matched on the
-    /// map as shipped, so a gate a script opens or shuts (SURGE's beams, BLAINE's doors) never makes the room fall back to plain blocks.
+    /// A cell's word and behaviour as the import shipped them, kept the first time a script changes it (`set_metatile`): the Let's Go room is
+    /// matched on the map as shipped, so a gate a script opens or shuts (SURGE's beams, BLAINE's doors, the Mansion's switches) never makes the
+    /// room fall back to plain blocks.
     #[serde(skip)]
-    pub shipped: std::collections::HashMap<usize, u16>,
+    pub shipped: std::collections::HashMap<usize, (u16, u16)>,
+    /// The attribute words of this map's two tilesets (FireRed's metatile_attributes.bin of `tilesets`, primary then secondary): `World::load`
+    /// gives each map those of world.json's `metatile_attributes`. `set_metatile` reads the new metatile's behaviour, terrain and encounter
+    /// type from them, as FireRed reads them at every look at the cell. None for an import from before they were kept.
+    #[serde(skip)]
+    pub metatile_attributes: Option<[std::sync::Arc<[u32]>; 2]>,
     /// The cells of this map's warp events that FireRed sends to its DYNAMIC warp (MAP_DYNAMIC: a lift's doors), by cell. The
     /// destination is whatever `setdynamicwarp`, or the way into the lift, last set ([`Game::dynamic_warp`]). An import from
     /// before them has none.
@@ -593,6 +600,11 @@ pub struct World {
     /// The Kanto town map and what FLY needs of it (town_map.rs).
     #[serde(default)]
     pub town_map: Option<town_map::TownMap>,
+    /// Every tileset the maps draw with, by its folder (as `Map::tilesets` names it): the attribute word of each of its metatiles, in order
+    /// (FireRed's metatile_attributes.bin). `World::load` hands each map its two (`Map::metatile_attributes`) and empties this. Empty in an
+    /// import from before it kept them.
+    #[serde(default)]
+    pub metatile_attributes: HashMap<String, Vec<u32>>,
 }
 #[derive(Clone, Debug, Deserialize)]
 pub struct Respawn {
@@ -617,6 +629,19 @@ impl World {
         // same objects by local id, present when their flag is clear.
         for m in &mut w.maps {
             m.npcs.retain(Npc::always_there);
+        }
+        // BUG-4ad0d9d7: each map gets its two tilesets' attribute tables, shared, for `set_metatile` (FireRed reads a cell's behaviour from the
+        // metatile on it). An import that kept the tables keeps one for every tileset a map names: a map without is a broken import.
+        let tables: HashMap<String, std::sync::Arc<[u32]>> =
+            std::mem::take(&mut w.metatile_attributes).into_iter().map(|(k, v)| (k, std::sync::Arc::from(v))).collect();
+        if !tables.is_empty() {
+            for m in &mut w.maps {
+                let [primary, secondary] = m.tilesets.as_slice() else {
+                    return Err(format!("Invalid map {}: {} tilesets named, not a primary and a secondary", m.id, m.tilesets.len()));
+                };
+                let table = |t: &String| tables.get(t).cloned().ok_or_else(|| format!("Invalid map {}: no metatile attributes for its tileset {t}", m.id));
+                m.metatile_attributes = Some([table(primary)?, table(secondary)?]);
+            }
         }
         // D-1024: the cell another map's warp puts the player on is plain floor, never a stairs' lane warp.
         let arrivals = w.arrival_cells();
@@ -837,10 +862,28 @@ impl Map {
     pub fn shipped_cell(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
             let i = self.index(p);
-            self.shipped.get(&i).copied().unwrap_or(self.cells[i])
+            self.shipped.get(&i).map_or(self.cells[i], |s| s.0)
         } else {
             0xffff
         }
+    }
+    /// The cell's behaviour as the import shipped it (before any `setmetatile` gave the cell another metatile's): what the room's match reads.
+    pub fn shipped_behavior(&self, p: Cell) -> u16 {
+        if self.in_bounds(p) {
+            let i = self.index(p);
+            self.shipped.get(&i).map_or(self.behaviors[i], |s| s.1)
+        } else {
+            0
+        }
+    }
+    /// GetAttributeByMetatileIdAndMapLayout (fieldmap.c 432-450): the attribute word of metatile `metatile` (its number, bits 0-9) in this map's
+    /// tilesets, a number below 640 (NUM_METATILES_IN_PRIMARY) from the primary's table, the rest from the secondary's. None when the import kept
+    /// no tables or the number is past the tileset's last metatile.
+    pub fn metatile_attribute(&self, metatile: u16) -> Option<u32> {
+        let [primary, secondary] = self.metatile_attributes.as_ref()?;
+        let id = usize::from(metatile & 0x3ff);
+        let table = if id < 640 { primary.get(id) } else { secondary.get(id - 640) };
+        table.copied()
     }
     pub fn behavior(&self, p: Cell) -> u16 {
         if self.in_bounds(p) {
@@ -904,17 +947,32 @@ impl Map {
     pub fn elevation(&self, p: Cell) -> u8 {
         (self.cell(p) >> 12) as u8
     }
-    /// setmetatile (scrcmd.c ScrCmd_setmetatile, fieldmap.c MapGridSetMetatileIdAt): the cell's metatile and its
-    /// collision bits replaced, its elevation kept. Its behavior stays the imported one (the world carries no tileset
-    /// table); its letter follows tools/import_world.py's rule. A cell outside the map is left as it is.
+    /// setmetatile (scrcmd.c ScrCmd_setmetatile 2103-2117, fieldmap.c MapGridSetMetatileIdAt 401-409): the cell's metatile and its collision
+    /// bits replaced (the script's own `impassable`: a tileset's attributes carry no collision), its elevation kept. FireRed keeps no behaviour
+    /// per cell: MapGridGetMetatileBehaviorAt (385-394) reads the metatile on the cell now from its tileset at every look, so the cell's
+    /// behaviour, terrain and encounter type become the new metatile's own (BUG-4ad0d9d7: the Rocket Warehouse's door, 0x2AF, is a door,
+    /// MB_WARP_DOOR, once the password opens it). An import without the tables keeps the old ones. The letter follows tools/import_world.py's
+    /// rule. A cell outside the map is left as it is.
     pub fn set_metatile(&mut self, p: Cell, metatile: u16, impassable: bool) {
         if !self.in_bounds(p) {
             return;
         }
         let i = self.index(p);
-        self.shipped.entry(i).or_insert(self.cells[i]);
+        self.shipped.entry(i).or_insert((self.cells[i], self.behaviors.get(i).copied().unwrap_or(0)));
         let word = (self.cells[i] & 0xf000) | (metatile & 0x3ff) | if impassable { 0x0c00 } else { 0 };
         self.cells[i] = word;
+        // decode_layout's fields of the attribute word (tools/import_world.py): behaviour bits 0-8, terrain 9-13, encounter type 24-26.
+        if let Some(a) = self.metatile_attribute(metatile) {
+            if let Some(b) = self.behaviors.get_mut(i) {
+                *b = (a & 0x1ff) as u16;
+            }
+            if let Some(t) = self.terrains.get_mut(i) {
+                *t = ((a >> 9) & 31) as u8;
+            }
+            if let Some(e) = self.encounter_types.get_mut(i) {
+                *e = ((a >> 24) & 7) as u8;
+            }
+        }
         let b = self.behaviors.get(i).copied().unwrap_or(0);
         let letter = match b {
             0x10 | 0x11 | 0x12 | 0x15 => 'W',
@@ -1000,17 +1058,25 @@ impl Map {
     /// game's own lanes do (`LANE`: doors.rs, rooms.rs). Any other FireRed warp event on a cell the map ships open is only where warps arrive
     /// (field_control_avatar.c 860: TryStartWarpEventScript takes no warp off a tile IsWarpMetatileBehavior refuses): the cell a hole drops
     /// the player on (Seafoam, the Dotted Hole, the Mansion, Victory Road), the Game Corner's (11, 13), Lance's room's way in and the Hall of
-    /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script opens it with setmetatile (the League's doors),
-    /// which keeps the imported behaviour here, so the tile it becomes is not known.
+    /// Fame's; stepping there takes him nowhere. One the map ships blocked fires: a script may open it with setmetatile (the League's doors,
+    /// which `set_metatile` makes cave doors, MB_CAVE_DOOR, the metatile's own behaviour).
     pub fn warp_taken_at(&self, c: Cell) -> Option<&Warp> {
         self.warps.iter().find(|w| w.at == c && self.fires(w))
     }
     /// Whether the step onto the warp `w` of this map takes it (`warp_taken_at`).
     pub fn fires(&self, w: &Warp) -> bool {
+        self.fires_by(w, |c| self.behavior(c))
+    }
+    /// `fires` on the map as it shipped (the behaviours before any script's `setmetatile`): what the room's plan reads, so the Game Corner's
+    /// hidden stairs are drawn as the room ships them.
+    pub fn fires_as_shipped(&self, w: &Warp) -> bool {
+        self.fires_by(w, |c| self.shipped_behavior(c))
+    }
+    fn fires_by(&self, w: &Warp, behavior: impl Fn(Cell) -> u16) -> bool {
         let mat_side = || {
-            self.warps.iter().any(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1 && warp_tile(self.behavior(v.at)))
+            self.warps.iter().any(|v| v.source_index != LANE && v.map == w.map && (v.at.0 - w.at.0).abs() + (v.at.1 - w.at.1).abs() == 1 && warp_tile(behavior(v.at)))
         };
-        w.source_index == LANE || warp_tile(self.behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
+        w.source_index == LANE || warp_tile(behavior(w.at)) || !self.shipped_walkable(w.at) || mat_side()
     }
     pub fn walkable(&self, p: Cell) -> bool {
         self.terrain_walkable(p) && !self.npcs.iter().any(|n| n.at == p)
@@ -1031,6 +1097,7 @@ impl Map {
             tiles: vec![".".repeat(width); height],
             cells: vec![0; width * height],
             shipped: Default::default(),
+            metatile_attributes: None,
             behaviors: vec![0; width * height],
             terrains: vec![],
             encounter_types,
@@ -1064,6 +1131,24 @@ impl Map {
         }
     }
 }
+/// Task_DoorWarp under way (field_fadetransition.c 743-784): the door's cell, its sequence, and whether his one step into it has begun.
+#[derive(Clone, Debug)]
+pub struct DoorWarp {
+    pub cell: Cell,
+    pub entering: door_anim::Entering,
+    walked: bool,
+}
+
+/// Task_ExitDoor under way (field_fadetransition.c, door_anim::Exiting): the door he came out of, the cell south of it he walks to, and the
+/// sequence. He stands on the door's cell, hidden, until the door has opened.
+#[derive(Clone, Debug)]
+pub struct DoorExit {
+    pub map: String,
+    pub cell: Cell,
+    pub out: Cell,
+    pub exiting: door_anim::Exiting,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Collision {
     None,
@@ -1278,6 +1363,22 @@ pub struct Game {
     pub sky_said: Option<String>,
     /// A boulder is being pushed (strength.rs): the cell it stands on and the way; the field takes it and moves the boulder.
     pub pending_push: Option<(Cell, Cell)>,
+    /// The doors that open before the step into them (FireRed's Task_DoorWarp, door_anim.rs), by map: the cell of each door whose panel the
+    /// install draws (the importer's per-door records, scenery.json fit.door_panels.doors) and how it sounds. A map with no records keeps
+    /// the step-and-warp it always had: no door wait, no sequence. The real game fills this from the install; the tests' games keep it empty.
+    pub door_cells: HashMap<String, Vec<(Cell, door_anim::DoorSound)>>,
+    /// The door sequence under way, and whether the player is hidden by it (Task_DoorWarp case 2 hides him as the door closes).
+    pub door_warp: Option<DoorWarp>,
+    pub door_hidden: bool,
+    /// The door sequence of an arrival under way (a way out through a door that has a record in `door_cells`).
+    pub door_exit: Option<DoorExit>,
+    /// The sounds the door sequences asked for since the field last took them (PlaySE of Task_DoorWarp and Task_ExitDoor).
+    pub door_sounds: Vec<door_anim::DoorSound>,
+    /// The screen is dark while the new place is built: the arrival's door sequence does not count its frames then (FireRed's map is loaded
+    /// before the fade-in begins). The presentation sets it every frame from the darkness; an arrival through a door sets it until then.
+    pub screen_held: bool,
+    /// FieldFadeTransitionBackgroundEffectIsFinished: the screen is fully lit again. The presentation sets it every frame.
+    pub fade_done: bool,
     /// Frames left of the player's walk in place while the boulder he pushes moves (PUSH_FRAMES at the start).
     pub pushing: u8,
     /// Where the free-moving player's body is while that controller drives (None in grid movement: the cell's centre).
@@ -1379,6 +1480,13 @@ impl Game {
             sky_pass: flight::Pass::default(),
             sky_said: None,
             pending_push: None,
+            door_cells: HashMap::new(),
+            door_warp: None,
+            door_hidden: false,
+            door_exit: None,
+            door_sounds: Vec::new(),
+            screen_held: false,
+            fade_done: true,
             pushing: 0,
             turn_ticks: 0,
             continuous: false,
@@ -1422,6 +1530,16 @@ impl Game {
         if self.mount.is_some() && (!world.map(&self.map).allow_cycling || self.surf.is_some()) {
             self.mount = None;
         }
+        // Task_DoorWarp: the door opens, he steps in, it closes and the screen fades before the warp (the task runs before the movement).
+        if self.door_warp.is_some() {
+            self.door_frame(world);
+            return;
+        }
+        // Task_ExitDoor: he comes out of the door he arrived at.
+        if self.door_exit.is_some() {
+            self.exit_frame(world);
+            return;
+        }
         // A step under way takes the whole frame.
         if self.motion.is_some() {
             self.advance_motion(world);
@@ -1450,7 +1568,65 @@ impl Game {
             self.position = m.to;
             self.step_ended_at = self.ticks;
             self.settle_elevation(world);
-            self.arrive(world);
+            // The warp of a door waits for the door (Task_DoorWarp case 4 begins it).
+            if self.door_warp.is_none() {
+                self.arrive_at(world, true);
+            }
+        }
+    }
+    /// One frame of Task_DoorWarp: its events, then the movement of the frame.
+    fn door_frame(&mut self, world: &World) {
+        let Some(mut dw) = self.door_warp.take() else { return };
+        let still = dw.walked && self.motion.is_none();
+        let event = dw.entering.frame(still);
+        if let Some(door_anim::Event::Sound(sound)) = event {
+            self.door_sounds.push(sound);
+        }
+        match event {
+            Some(door_anim::Event::Walk(door_anim::Way::North)) => {
+                // MOVEMENT_ACTION_WALK_NORMAL_UP: one step at the normal pace, whatever he rides.
+                self.motion = Some(Motion { from: self.position, to: dw.cell, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
+                dw.walked = true;
+            }
+            Some(door_anim::Event::Hide) => self.door_hidden = true,
+            Some(door_anim::Event::FadeOutAndWarp) => {
+                self.door_hidden = false;
+                self.arrive_at(world, true);
+                return;
+            }
+            _ => {}
+        }
+        self.door_warp = Some(dw);
+        if self.motion.is_some() {
+            self.advance_motion(world);
+        }
+    }
+    /// One frame of Task_ExitDoor: its events, then the movement of the frame. The frames wait while the screen is dark (`screen_held`).
+    fn exit_frame(&mut self, world: &World) {
+        let Some(mut de) = self.door_exit.take() else { return };
+        if self.screen_held {
+            self.door_exit = Some(de);
+            return;
+        }
+        let mut released = false;
+        for event in de.exiting.frame(self.fade_done, self.motion.is_none()) {
+            match event {
+                door_anim::Event::Sound(sound) => self.door_sounds.push(sound),
+                door_anim::Event::Hide => self.door_hidden = true,
+                door_anim::Event::Show => self.door_hidden = false,
+                // MOVEMENT_ACTION_WALK_NORMAL_DOWN: one step at the normal pace, whatever he rides.
+                door_anim::Event::Walk(_) => {
+                    self.motion = Some(Motion { from: de.cell, to: de.out, target_map: self.map.clone(), ticks: 0, duration: 16, jump: false });
+                }
+                door_anim::Event::Release => released = true,
+                door_anim::Event::FadeOutAndWarp => {}
+            }
+        }
+        if !released {
+            self.door_exit = Some(de);
+        }
+        if self.motion.is_some() {
+            self.advance_motion(world);
         }
     }
     /// The frame's input when no step is under way: a turn, a push, the spinner, A, or a step begun.
@@ -1539,6 +1715,21 @@ impl Game {
                 self.last_collision = Collision::None;
             }
         }
+        // TryDoorWarp (field_control_avatar.c 987-1004): north into an animated warp door that has a warp opens the door first; the step
+        // is the sequence's own, once it has opened. The warp is one the step would take (D-1106, `Map::warp_taken_at`: 996's
+        // IsWarpMetatileBehavior, which MB_WARP_DOOR is).
+        if d == NORTH && self.last_collision == Collision::None {
+            let ahead = self.position.offset(NORTH);
+            let m = world.map(&self.map);
+            let record = self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == ahead));
+            if let Some((_, sound)) = record.filter(|_| door_anim::animates(m.behavior(ahead)) && m.warp_taken_at(ahead).is_some()) {
+                // DoDoorWarp makes Task_DoorWarp in CB1 (the key's frame) and OverworldBasic's RunTasks runs it in that same frame
+                // (overworld.c 1460-1463): case 0, the sound and the door opening, is the key's frame.
+                self.door_warp = Some(DoorWarp { cell: ahead, entering: door_anim::Entering::new(*sound), walked: false });
+                self.door_frame(world);
+                return;
+            }
+        }
         let distance = if self.last_collision == Collision::Ledge {
             2
         } else {
@@ -1622,6 +1813,11 @@ impl Game {
         step_elevation(world, &self.map, self.position, self.elevation)
     }
     fn arrive(&mut self, world: &World) {
+        self.arrive_at(world, false);
+    }
+    /// A warp taken: `by_door` is a step of the grid that ended on the warp (or a door's sequence that ended): arriving on a door that has a
+    /// record keeps him on the door's cell for Task_ExitDoor; the free body and every other caller put him on the cell south of it as before.
+    fn arrive_at(&mut self, world: &World, by_door: bool) {
         // FL-14: doors, stairs and warps are tiles; the air has none.
         if self.sky.is_some() {
             self.continuous = false;
@@ -1649,7 +1845,21 @@ impl Game {
             self.warps = self.warps.wrapping_add(1);
             // Clear door thresholds; stair destinations stay on the original warp coordinate.
             let (cell, facing) = if pad { (self.position, None) } else { arrival_cell(world, &self.map, self.position) };
-            self.position = cell;
+            // SetUpWarpExitTask (field_fadetransition.c 248-251): Task_ExitDoor only where he lands on MB_WARP_DOOR
+            // (MetatileBehavior_IsWarpDoor_2); its door opens only where the table has the cell's metatile (the record).
+            let record = if by_door && cell != self.position && door_anim::animates(world.map(&self.map).behavior(self.position)) {
+                self.door_cells.get(&self.map).and_then(|cells| cells.iter().find(|(c, _)| *c == self.position)).map(|(_, sound)| *sound)
+            } else {
+                None
+            };
+            if let Some(sound) = record {
+                // He stays on the door's cell, hidden, until the door opens (Task_ExitDoor case 5 hides him as the task begins).
+                self.door_exit = Some(DoorExit { map: self.map.clone(), cell: self.position, out: cell, exiting: door_anim::Exiting::new(sound) });
+                self.door_hidden = true;
+                self.screen_held = true;
+            } else {
+                self.position = cell;
+            }
             if let Some(d) = facing {
                 self.facing = d;
             }
@@ -1963,6 +2173,156 @@ mod tests {
         m.set_metatile(p, 0x2a5, false);
         assert!(m.terrain_walkable(p));
         m.set_metatile(Cell(-1, 99), 1, true);
+    }
+    /// The script whose metatile `label` sets, run as the field runs it from its first command: the cells it sets (x, y, metatile, impassable).
+    fn script_sets(label: &str, state: &mut crate::core::State) -> Vec<(Cell, u16, bool)> {
+        use crate::field::{Data as FieldData, Host, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let mut vm = Vm::start(&field, label).unwrap_or_else(|e| panic!("{label}: {e}"));
+        let mut sets = Vec::new();
+        for _ in 0..64 {
+            match vm.run(&field, &core, state, 64).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                Step::End => return sets,
+                Step::Budget => {}
+                Step::Host(Host::SetMetatile { x, y, metatile, impassable }) => sets.push((Cell(i32::from(x), i32::from(y)), metatile, impassable)),
+                Step::Host(h) => panic!("{label}: {h:?}"),
+            }
+        }
+        panic!("{label}: the script did not reach its end")
+    }
+    /// BUG-4ad0d9d7 (play test P05): the Rocket Warehouse's door opened but was no door. Reading its sign with the password learned runs
+    /// FiveIsland_Meadow_EventScript_SetWarehouseDoorUnlocked (data/maps/FiveIsland_Meadow/scripts.inc 34-36: `setmetatile 12, 21,
+    /// METATILE_SeviiIslands45_RocketWarehouseDoor_Unlocked, 1`). FireRed reads a cell's behaviour from the metatile on it at every look
+    /// (fieldmap.c 385-394, 432-450), so the open door 0x2AF is MB_WARP_DOOR (0x69, sevii_islands_45's metatile_attributes.bin) and the step north
+    /// into it is TryDoorWarp's: in through the door, though the cell keeps the collision the script gives it. The locked door 0x30B (MB_NORMAL)
+    /// stops him. The room's match still reads the shipped behaviour.
+    #[test]
+    fn the_rocket_warehouse_door_a_script_opens_is_a_door_and_takes_the_player_in() {
+        let mut world = world();
+        let (door, front) = (Cell(12, 21), Cell(12, 22));
+        let walk_in = |world: &World| {
+            let mut g = Game::new(world, "five_isle_meadow");
+            (g.position, g.facing, g.elevation, g.continuous) = (front, NORTH, world.map("five_isle_meadow").elevation(front), true);
+            g.tick(world, Input { direction: Some(NORTH), run: false, interact: false });
+            for _ in 0..4000 {
+                if g.motion.is_none() {
+                    break;
+                }
+                g.tick(world, Input::default());
+            }
+            g.map
+        };
+        let m = world.map("five_isle_meadow");
+        assert_eq!((m.cell(door) & 0x3ff, m.behavior(door)), (0x30b, 0), "the locked door as the map ships: METATILE_SeviiIslands45_RocketWarehouseDoor_Locked, MB_NORMAL");
+        assert_eq!(m.warps.iter().find(|w| w.at == door).map(|w| w.map.as_str()), Some("rocket_warehouse"), "the door's warp event");
+        assert_eq!(walk_in(&world), "five_isle_meadow", "the locked door lets nobody in");
+
+        let core = crate::core::Data::source();
+        let sets = script_sets("FiveIsland_Meadow_EventScript_SetWarehouseDoorUnlocked", &mut crate::core::State::new(&core, 1, 2));
+        assert_eq!(sets, vec![(door, 0x2af, true)], "scripts.inc 35, METATILE_SeviiIslands45_RocketWarehouseDoor_Unlocked (metatile_labels.h 202)");
+        let m = world.maps.iter_mut().find(|m| m.id == "five_isle_meadow").unwrap();
+        for (c, metatile, impassable) in sets {
+            m.set_metatile(c, metatile, impassable);
+        }
+        assert_eq!((m.cell(door) & 0x3ff, m.behavior(door)), (0x2af, doors::MB_WARP_DOOR), "the open door is FireRed's door, MB_WARP_DOOR");
+        assert!(!m.terrain_walkable(door), "the script sets it impassable: only the door rule goes in");
+        assert_eq!(m.shipped_behavior(door), 0, "the room's match reads the door as shipped");
+        assert_eq!(m.warp_taken_at(door).map(|w| w.map.as_str()), Some("rocket_warehouse"), "a door's warp fires");
+        assert_eq!(collision(&world, "five_isle_meadow", front, 3, NORTH), Collision::None, "TryDoorWarp: north into the door");
+        assert_eq!(walk_in(&world), "rocket_warehouse", "the step north into the open door warps into the warehouse");
+    }
+    /// The census of the join `set_metatile` reads (BUG-4ad0d9d7): every map carries its two tilesets' attribute tables, and every cell of every
+    /// map, first layouts and second ones, has the behaviour, terrain and encounter type the tables give its metatile (a number below 640 the
+    /// primary's), as the import read them: the table is the one FireRed reads, joined the way it joins it, counted over all the data.
+    #[test]
+    fn every_cell_s_behaviour_is_its_metatile_s_own_in_the_tables() {
+        let w = world();
+        let (mut cells, mut all) = (0usize, 0usize);
+        for m in &w.maps {
+            assert!(m.metatile_attributes.is_some(), "{}: no attribute tables for {:?} (make the data again: tools/import_world.py)", m.id, m.tilesets);
+            let layouts = std::iter::once((m.cells.as_slice(), m.behaviors.as_slice(), m.terrains.as_slice(), m.encounter_types.as_slice()))
+                .chain(m.alt_layouts.iter().map(|a| (a.cells.as_slice(), a.behaviors.as_slice(), a.terrains.as_slice(), a.encounter_types.as_slice())));
+            for (words, behaviors, terrains, encounters) in layouts {
+                all += words.len();
+                for (i, word) in words.iter().enumerate() {
+                    let a = m.metatile_attribute(*word).unwrap_or_else(|| panic!("{}: metatile {:#x} is past its tileset's table", m.id, word & 0x3ff));
+                    let at = Cell((i % m.width()) as i32, (i / m.width()) as i32);
+                    assert_eq!(behaviors[i], (a & 0x1ff) as u16, "{} {at:?}: behaviour of metatile {:#x}", m.id, word & 0x3ff);
+                    assert_eq!(terrains[i], ((a >> 9) & 31) as u8, "{} {at:?}: terrain of metatile {:#x}", m.id, word & 0x3ff);
+                    assert_eq!(encounters[i], ((a >> 24) & 7) as u8, "{} {at:?}: encounter type of metatile {:#x}", m.id, word & 0x3ff);
+                    cells += 1;
+                }
+            }
+        }
+        assert_eq!(cells, all, "every cell was checked");
+        assert!(cells > 200_000, "the whole world: {cells} cells");
+        eprintln!("{cells} cells of {} maps match their metatiles' attributes", w.maps.len());
+    }
+    /// Every script of the game's maps that gives a cell a warp tile with `setmetatile` (each map's own labels, run from their first command with the
+    /// story's flags clear and with them set): the cell then has the metatile's own warp behaviour and its warp event fires there, counted over all the
+    /// scripts. FireRed's list: the Rocket Warehouse's door (BUG-4ad0d9d7, MB_WARP_DOOR), Mt. Ember's cave (MtEmber_Exterior_EventScript_OpenCave),
+    /// the Dotted Hole's door (SixIsland_RuinValley_EventScript_OpenDottedHoleDoor, as CUT's field_move.rs) and the League's doors
+    /// (PokemonLeague_EventScript_SetDoorOpen and SetDoorOpenLance, the rooms' OnLoad), each MB_CAVE_DOOR. The Celadon Game Corner's hidden stairs
+    /// lose their stairs warp (MB_DOWN_RIGHT_STAIR_WARP to MB_NORMAL) while the Hideout is hidden.
+    #[test]
+    fn every_script_that_sets_a_warp_tile_makes_a_warp_that_fires() {
+        let core = crate::core::Data::source();
+        let field = crate::field::Data::source();
+        let world = world();
+        let mut labels: Vec<&String> = field.labels.keys().collect();
+        labels.sort();
+        // A label is its map's by the longest map name it starts with (CeladonCity_GameCorner_..., not CeladonCity_...).
+        let prefixes: Vec<(String, &Map)> = world.maps.iter().map(|m| (format!("{}_", m.source), m)).collect();
+        let (mut opened, mut closed, mut ran) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new(), 0);
+        for label in labels {
+            let Some(m) = prefixes.iter().filter(|(p, _)| label.starts_with(p.as_str())).max_by_key(|(p, _)| p.len()).map(|(_, m)| *m) else { continue };
+            for flags in [false, true] {
+                let mut state = crate::core::State::new(&core, 1, 2);
+                if flags {
+                    for f in 0x21..0x300u16 {
+                        state.events.flag_set(f);
+                    }
+                }
+                let mut vm = match crate::field::Vm::start(&field, label) {
+                    Ok(vm) => vm,
+                    Err(_) => continue,
+                };
+                let mut map = m.clone();
+                for _ in 0..4096 {
+                    match vm.run(&field, &core, &mut state, 64) {
+                        Ok(crate::field::Step::End) | Err(_) => break,
+                        Ok(crate::field::Step::Host(crate::field::Host::SetMetatile { x, y, metatile, impassable })) => {
+                            let c = Cell(i32::from(x), i32::from(y));
+                            map.set_metatile(c, metatile, impassable);
+                            let (now, then) = (map.behavior(c), m.behavior(c));
+                            if warp_tile(now) && now != then {
+                                assert!(map.warp_taken_at(c).is_some(), "{label}: {} {c:?} is a warp tile ({now:#x}) with no warp that fires", m.id);
+                                opened.insert((m.id.clone(), c.0, c.1, now));
+                            } else if warp_tile(then) && now != then {
+                                closed.insert((m.id.clone(), c.0, c.1, now));
+                            }
+                        }
+                        Ok(_) => {}
+                    }
+                }
+                ran += 1;
+            }
+        }
+        let want: std::collections::BTreeSet<(String, i32, i32, u16)> = [
+            ("five_isle_meadow", 12, 21, doors::MB_WARP_DOOR),
+            ("league_agatha", 6, 2, 0x60),
+            ("league_bruno", 6, 2, 0x60),
+            ("league_lance", 6, 5, 0x60),
+            ("league_lorelei", 6, 2, 0x60),
+            ("mt_ember_exterior", 42, 39, 0x60),
+            ("ruin_valley", 24, 24, 0x60),
+        ]
+        .into_iter()
+        .map(|(m, x, y, b)| (m.to_string(), x, y, b))
+        .collect();
+        assert!(ran > 1000, "the maps' scripts were run ({ran})");
+        assert_eq!(opened, want, "the cells a script opens as warp tiles");
+        assert_eq!(closed, [("celadon_game_corner".to_string(), 15, 2, 0)].into_iter().collect(), "the cells a script makes no warp tile");
     }
     /// 0.19.0 (Seafoam): every second layout carries FireRed's own LAYOUT_ number (the importer's `id`), `set_layout` swaps the cells by
     /// it and refuses a number the map has no layout for; the Seafoam 1F's two holes are fall warps (MB_FALL_WARP).
@@ -3053,6 +3413,164 @@ mod tests {
             assert_eq!((g.map.as_str(), g.position), (inside, room), "in at {at:?}");
             complete(&mut g, &w, SOUTH, false);
             assert_eq!((g.map.as_str(), g.position), ("saffron", at), "out of {inside}");
+        }
+    }
+    /// The two kinds of door Saffron City has, from the game's own data and nothing typed: the Pokemon Center's door and a house's, each with the
+    /// sound FireRed's door table gives the metatile at its cell (the world data's `door_metatiles`, tools/import_world.py from field_door.c
+    /// sDoorGraphics; the rule of tools/letsgo/door_panels.py `door_sound`, which is what the importer's record says), the room its warp leads to
+    /// and the cell he stands on there after the walk in (the warp's own cell, one north).
+    fn saffron_doors(w: &World) -> Vec<(Cell, door_anim::DoorSound, String, Cell)> {
+        let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
+        let data = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "saffron").expect("world.json has Saffron City");
+        let doors: Vec<_> = [Cell(24, 38), Cell(27, 21)]
+            .into_iter()
+            .map(|door| {
+                let warp = w.map("saffron").warps.iter().find(|x| x.at == door).unwrap_or_else(|| panic!("Saffron City has no warp at {door:?}"));
+                let metatile = u64::from(w.map("saffron").cell(door) & 0x3ff);
+                let listed = |kind: &str| data["door_metatiles"][kind].as_array().unwrap_or_else(|| panic!("world.json: Saffron City has no door table ({kind})")).iter().any(|v| v.as_u64() == Some(metatile));
+                let sound = match (listed("sliding"), listed("normal")) {
+                    (true, false) => door_anim::DoorSound::Sliding,
+                    (false, true) => door_anim::DoorSound::Normal,
+                    (sliding, normal) => panic!("Saffron City {door:?}: metatile {metatile} is in the sliding list {sliding}, the normal list {normal}: not one door of the table"),
+                };
+                (door, sound, warp.map.clone(), Cell(warp.to.0, warp.to.1 - 1))
+            })
+            .collect();
+        assert_eq!(doors.iter().map(|d| (d.0, d.1, d.2.as_str(), d.3)).collect::<Vec<_>>(), [
+            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 7)),
+            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 6)),
+        ], "the world data's two doors");
+        doors
+    }
+    /// Row door-opening-animation: a door opens before the step into it only where the map has a record for its cell (the importer's per-door
+    /// records); a game with no records at all, or records for other maps only, takes the step-and-warp it always took (no door wait, no sequence).
+    #[test]
+    fn a_door_with_a_record_opens_before_the_step_and_a_map_without_records_does_not() {
+        let w = world();
+        for (door, sound, inside, room) in saffron_doors(&w) {
+            let from = Cell(door.0, door.1 + 1);
+            for (records, opens) in [(vec![("saffron", door)], true), (vec![("pallet", door)], false), (vec![("saffron", Cell(door.0 + 1, door.1))], false), (vec![], false)] {
+                let mut g = Game::new(&w, "saffron");
+                g.position = from;
+                g.elevation = w.map("saffron").elevation(g.position);
+                for (map, cell) in records {
+                    g.door_cells.entry(map.to_string()).or_default().push((cell, sound));
+                }
+                g.facing = NORTH;
+                g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+                assert_eq!(g.door_warp.is_some(), opens, "{inside}");
+                assert_eq!(g.motion.is_some(), !opens, "{inside}: without a record the step begins at once");
+                let mut ticks = 1;
+                while g.map == "saffron" && ticks < 600 {
+                    g.tick(&w, Input::default());
+                    ticks += 1;
+                }
+                assert_eq!((g.map.as_str(), g.position, g.door_warp.is_none(), g.door_hidden), (inside.as_str(), room, true, false));
+                // The plain step takes its 16 frames. A door's key frame is Task_DoorWarp's frame 0: frames 0 to 19 the door opens, 20 to 35 he walks,
+                // 36 to 55 it closes, 56 sees it shut, 57 fades and warps (door_anim.rs's Entering): 58 frames in all, the key's included.
+                assert_eq!(ticks, if opens { 58 } else { 16 }, "{inside}: the frames from the key to the arrival");
+            }
+        }
+    }
+    /// Row door-arrive-sounds-and-hidden-player, walking in: the door's sound plays as it opens (Task_DoorWarp case 0, PlaySE), the step into it
+    /// is not begun before that frame, and each sound is given to the field once.
+    #[test]
+    fn walking_into_a_door_plays_its_sound_as_it_opens() {
+        let w = world();
+        for (door, kind, inside, _) in saffron_doors(&w) {
+            let mut g = Game::new(&w, "saffron");
+            g.position = Cell(door.0, door.1 + 1);
+            g.elevation = w.map("saffron").elevation(g.position);
+            g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
+            g.facing = NORTH;
+            g.tick(&w, Input { direction: Some(NORTH), run: false, interact: false });
+            assert!(g.door_warp.is_some(), "{inside}: the sequence begins");
+            assert_eq!(g.door_sounds, vec![kind], "{inside}: the door's sound on the key's frame (case 0 runs in the frame the task is made)");
+            assert_eq!(g.position, Cell(door.0, door.1 + 1), "{inside}: he has not begun to walk: the door opens first");
+            assert!(g.motion.is_none(), "{inside}");
+            g.door_sounds.clear();
+            let mut ticks = 0;
+            while g.map == "saffron" && ticks < 600 {
+                g.tick(&w, Input::default());
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), ticks), (inside.as_str(), 57), "{inside}: the walk in ends in the room, 57 frames after the key's");
+            assert_eq!(g.door_sounds, Vec::<door_anim::DoorSound>::new(), "{inside}: the sound is made once");
+        }
+    }
+    /// Row door-arrive-sounds-and-hidden-player, walking out: arriving on a door that has a record keeps him, hidden, on the door's cell; the
+    /// frames of Task_ExitDoor (door_anim::Exiting) then run one by one: hidden at the first (case 5), the door's sound and the door opening
+    /// at the 25th count (case 6), shown and walking one step south when it has opened (frame 45), on the cell south of the door when the
+    /// step ends (16 frames), the door shut at frame 79 (case 9) and the field his again at frame 80 (case 4). No frame counts while the screen is dark.
+    #[test]
+    fn arriving_through_a_door_hides_him_until_the_door_has_opened_and_walks_him_out() {
+        let w = world();
+        for (door, kind, inside, room) in saffron_doors(&w) {
+            let south = Cell(door.0, door.1 + 1);
+            let mut g = Game::new(&w, &inside);
+            g.position = room;
+            g.elevation = w.map(&inside).elevation(g.position);
+            g.door_cells.entry("saffron".to_string()).or_default().push((door, kind));
+            g.facing = SOUTH;
+            let mut ticks = 0;
+            while g.map == inside && ticks < 100 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                ticks += 1;
+            }
+            assert_eq!((g.map.as_str(), g.position, g.facing), ("saffron", door, SOUTH), "{inside}: he stands on the door's cell, facing out");
+            assert!(g.door_hidden && g.door_exit.is_some() && g.screen_held, "{inside}: hidden, the sequence begun, the screen dark");
+            // The screen is dark: nothing counts.
+            for _ in 0..40 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+            }
+            assert_eq!((g.position, g.door_hidden, g.door_sounds.clone(), g.motion.is_none()), (door, true, Vec::new(), true), "{inside}: frames wait for the light");
+            g.screen_held = false;
+            for f in 0..=80u32 {
+                g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                let amount = g.door_exit.as_ref().map(|x| x.exiting.door.open_amount());
+                // He is shown at 45 and the 14th count after it, frame 59, makes the closing door task, which runs in that frame: after frame f it has run
+                // f - 58 frames (five to a step, Door::step), twenty in all, so it is shut after frame 78.
+                let open_until_59 = |f: u32| if f < 59 { 1.0 } else { (3 - ((f - 58) / 5).min(3)) as f32 / 3.0 };
+                match f {
+                    0..=24 => assert_eq!((g.door_hidden, g.position, amount, g.door_sounds.clone()), (true, door, Some(0.0), Vec::new()), "{inside}: frame {f}"),
+                    25 => assert_eq!((g.door_hidden, g.door_sounds.clone()), (true, vec![kind]), "{inside}: frame {f}: the door's sound"),
+                    26..=44 => {
+                        // The door task is made on frame 25 and runs in it: after frame f it has run f - 24 frames, five to a step (Door::step).
+                        let step = ((f - 24) / 5).min(3);
+                        assert_eq!((g.door_hidden, g.position, amount), (true, door, Some(step as f32 / 3.0)), "{inside}: frame {f}: the door is opening, he is not shown");
+                    }
+                    45 => assert_eq!((g.door_hidden, g.motion.is_some(), amount), (false, true, Some(1.0)), "{inside}: frame {f}: open, he is shown and walks"),
+                    46..=59 => assert_eq!((g.motion.is_some(), g.position, amount), (true, door, Some(open_until_59(f))), "{inside}: frame {f}: the step south is under way"),
+                    60..=79 => assert_eq!((g.position, g.motion.is_none(), g.door_exit.is_some(), amount), (south, true, true, Some(open_until_59(f))), "{inside}: frame {f}: out, the door closing, then shut"),
+                    _ => assert_eq!((g.position, g.door_hidden, g.door_exit.is_none()), (south, false, true), "{inside}: frame {f}: the field is his"),
+                }
+                if f != 25 {
+                    assert_eq!(g.door_sounds, if f > 25 { vec![kind] } else { Vec::new() }, "{inside}: frame {f}: one sound, at the 25th");
+                }
+            }
+        }
+    }
+    /// A door that has no record for the cell he arrives on puts him on the cell south of it at once, as it always did (no hidden player, no
+    /// sequence): the arrival of the test above on a game with no records, and on a game whose records are for other cells.
+    #[test]
+    fn arriving_on_a_door_with_no_record_puts_him_outside_at_once() {
+        let w = world();
+        for (door, sound, inside, room) in saffron_doors(&w) {
+            for records in [vec![], vec![("saffron", Cell(door.0 + 1, door.1))], vec![("pallet", door)]] {
+                let mut g = Game::new(&w, &inside);
+                g.position = room;
+                g.elevation = w.map(&inside).elevation(g.position);
+                for (map, cell) in records {
+                    g.door_cells.entry(map.to_string()).or_default().push((cell, sound));
+                }
+                g.facing = SOUTH;
+                let mut ticks = 0;
+                while g.map == inside && ticks < 100 {
+                    g.tick(&w, Input { direction: Some(SOUTH), run: false, interact: false });
+                    ticks += 1;
+                }
+                assert_eq!((g.map.as_str(), g.position, g.door_hidden, g.door_exit.is_none(), g.door_sounds.clone()), ("saffron", Cell(door.0, door.1 + 1), false, true, Vec::new()), "{inside}");
+            }
         }
     }
     /// Every warp of the new maps has its way back: the cell it lands on warps to the map it came from. FireRed's two ways that do not:
