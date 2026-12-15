@@ -15,8 +15,15 @@ section. Read from the block:
   * the slot's pattern at 0x110 + 0x90 k: float count (the number of frames the slot's animation steps through, 0 = none),
     float 2.0 (always), u32 flag, float 1.0, then the frame table, u32 cell numbers. LIKELY (read from the numbers): the cell
     numbers index the picture's cells, so the picture holds max(table) + 1 cells.
-  * the sheet layout: cells are square, so a picture of w x h holds across = w / s, down = h / s cells for the one cell size s
-    that makes across x down equal the cell count. Marked "likely"; where no size does, "unknown".
+  * the sheet layout, READ: the two floats at 0x308 + 0x50 k are how many cells the slot divides its picture into across and down
+    (FLAMETHROWER's fire strip fxpt_2_fire005_m 8 x 1, the smoke sheet fxpt_2_smoke002_m 8 x 2, the four sparks of fxpt_2_hit014_m
+    2 x 2, the tall strip fxpt_2_under004_m 1 x 8; a round flash, fxpt_1_circle001_m, 1 x 1 though its frame table runs to 8). SHOWN
+    on the 0.20.5 import's particle files: on 654 of the 711 slots whose picture is a strip of square cells the frame table gives,
+    they are that strip; the 57 others are strips of cells that are not square (8 x 1 on a 1024 x 512 picture), which the frame table
+    cannot give. Marked "read"; cells is across x down. Where they are not whole numbers that divide the picture (6 slots of the
+    import), the cells are guessed from the frame table instead: cells are square, so a picture of w x h holds across = w / s,
+    down = h / s cells for the one cell size s that makes across x down equal the cell count. Marked "likely"; where no size does,
+    "unknown".
   * how the slot shows its picture: the two bytes after the id in the slot's 0x20-byte record are its wrap across and its wrap down
     (0 mirror, 1 repeat, 2 clamp), and the emitter's byte at 0xa54 + 0x10 k is the slot's repeat (0 once, 1 twice across, 2 twice
     down, 3 twice both ways): Let's Go draws the picture over that many copies, each further copy by the axis's wrap (the picture's
@@ -40,6 +47,8 @@ SLOT_WRAP = 8          # in the slot's record at SLOT_ID + SLOT_ID_STEP k: u8 wr
 WRAPS = ('mirror', 'repeat', 'clamp')
 SLOT_REPEAT = 0xa54
 SLOT_REPEAT_STEP = 0x10
+SLOT_CELLS = 0x308     # floats: cells across, cells down
+SLOT_CELLS_STEP = 0x50
 
 
 class ParticleError(ValueError):
@@ -146,15 +155,30 @@ def slot_of(block, k, names, infos):
     cells = max(used) + 1
     info = infos.get(name)
     w, h = (info['w'], info['h']) if info else (0, 0)
-    lay = cell_layout(w, h, cells) if w else None
+    read_cells = sheet_of(block, k, w, h)
+    lay = read_cells or (cell_layout(w, h, cells) if w else None)
+    if read_cells:
+        cells = read_cells[0] * read_cells[1]
     w_at = SLOT_ID + SLOT_ID_STEP * k + SLOT_WRAP
     wrap = [WRAPS[b] if b < len(WRAPS) else None for b in block[w_at:w_at + 2]] if len(block) >= w_at + 2 else [None, None]
     r_at = SLOT_REPEAT + SLOT_REPEAT_STEP * k
     rep = block[r_at] if len(block) > r_at else 0
     repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
     return dict(slot=k, picture=name, frames=max(count, 1), cells=cells,
-                across=lay[0] if lay else None, down=lay[1] if lay else None, layout='likely' if lay else 'unknown',
+                across=lay[0] if lay else None, down=lay[1] if lay else None, layout='read' if read_cells else 'likely' if lay else 'unknown',
                 wrap=wrap, repeat=repeat)
+
+
+def sheet_of(block, k, w, h):
+    """(across, down): the cells slot k divides its picture into (the floats at SLOT_CELLS + SLOT_CELLS_STEP k), or None when they are not
+    whole numbers of at least 1 that divide the picture's w x h."""
+    at = SLOT_CELLS + SLOT_CELLS_STEP * k
+    if not w or len(block) < at + 8:
+        return None
+    a, d = struct.unpack_from('<2f', block, at)
+    if not (1 <= a <= w and 1 <= d <= h and a == int(a) and d == int(d)) or w % int(a) or h % int(d):
+        return None
+    return int(a), int(d)
 
 
 def read(d):
