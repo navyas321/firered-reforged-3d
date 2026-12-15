@@ -36,6 +36,7 @@ import harbour_rules
 import scenery_kinds
 import standing_glb
 import terrain
+import tile_clip
 import world_fit
 
 
@@ -268,10 +269,63 @@ def PAST(own):
     return scenery_kinds.kind(own) != 'water' and scenery_kinds.standing_piece(own) is None
 
 
-def cut_ground(path, level_of, which=GROUND):
-    """The triangles of the file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) whose middle lies on
-    a cell of `level_of` ({(x, z): water level}) and above that level are dropped from the file (a frozen map's mesh: its index list is made
-    shorter in place, nothing else of the file moves). Returns the number of triangles dropped. A tree, hedge or boulder is not ground, whatever
+def _rows(j, b, start, i):
+    """The rows of accessor i (any of glTF's component types and widths, the view's stride read)."""
+    a = j['accessors'][i]
+    v = j['bufferViews'][a['bufferView']]
+    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B', 5122: 'h', 5120: 'b'}[a['componentType']]
+    size = struct.calcsize(fmt)
+    stride = v.get('byteStride', size * comp)
+    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+    return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+
+
+def _append(j, b, start, rows, like, indices=False):
+    """A new accessor of `rows` at the end of the file's binary chunk (b, a bytearray of the whole file), of the type of accessor `like` (or
+    unsigned ints for `indices`); its index."""
+    a = j['accessors'][like] if like is not None else dict(type='SCALAR', componentType=5125)
+    comp = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[a['type']]
+    ct = 5125 if indices else a['componentType']
+    fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B', 5122: 'h', 5120: 'b'}[ct]
+    b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+    data = b''.join(struct.pack('<%d%s' % (comp, fmt), *r) for r in rows)
+    j['bufferViews'].append(dict(buffer=0, byteOffset=len(b) - start, byteLength=len(data), **({'target': 34963} if indices else
+                                                                                          ({'target': 34962} if 'bufferView' in a else {}))))
+    b.extend(data)
+    new = dict(bufferView=len(j['bufferViews']) - 1, componentType=ct, count=len(rows), type=a['type'])
+    if a.get('normalized'):
+        new['normalized'] = True
+    if 'min' in a or indices:
+        new['min'] = [min(r[k] for r in rows) for k in range(comp)] if rows else [0] * comp
+        new['max'] = [max(r[k] for r in rows) for k in range(comp)] if rows else [0] * comp
+    j['accessors'].append(new)
+    return len(j['accessors']) - 1
+
+
+def _mix(rows, corners, ws, normal=False, floats=True):
+    """A new row between the rows of the three `corners` by the weights `ws` (a normal made unit again; a row of integers that are no
+    normalized colour, a joint's say, the heaviest corner's)."""
+    if not floats:
+        return rows[corners[max(range(3), key=lambda q: ws[q])]]
+    out = tuple(sum(ws[q] * rows[corners[q]][r] for q in range(3)) for r in range(len(rows[corners[0]])))
+    if normal:
+        ln = math.sqrt(sum(x * x for x in out))
+        out = tuple(x / ln for x in out) if ln > 0 else rows[corners[max(range(3), key=lambda q: ws[q])]]
+    return out
+
+
+def cut_ground(path, level_of, which=GROUND, edges=None):
+    """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
+    ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
+    (a frozen map's mesh: its index list is made shorter in place, nothing else of the file moves). BUG-28b42c09: a triangle that lies on
+    such a cell and on a cell that is not one is cut at the cells' edges (tile_clip.clip_to_cells): its pieces on the other cells stay, and
+    a piece on a water cell stays only at or under the water's level; the pieces' new corners are mixed from the triangle's own (place,
+    normal, pictures, colour), written at the end of the file. By its middle alone a triangle whose middle lay on the land kept its part
+    over the water, and one whose middle lay on the water took its part over the land with it: 0.20.5's Pallet kept Let's Go's grass and
+    path over a quarter of FireRed's pond's east column (x 10), and 652 FireRed water cells of 27 maps drawn on Let's Go's ground kept
+    some of their land. Returns the number of triangles dropped or cut; `edges` (a list), when given, has the number of them cut at a
+    cell's edge added to it. A tree, hedge or boulder is not ground, whatever
     its material's kind (C39, BUG-85342e11: a boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills'
     boulders at the shore, 231 of them left standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their
     foot cut away)."""
@@ -280,7 +334,12 @@ def cut_ground(path, level_of, which=GROUND):
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
     roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
     stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
-    dropped = 0
+    uses = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            uses[nd['mesh']] = uses.get(nd['mesh'], 0) + 1
+    dropped = split = 0
+    grew = False
     while stack:
         i, parent = stack.pop()
         nd = j['nodes'][i]
@@ -293,18 +352,66 @@ def cut_ground(path, level_of, which=GROUND):
                     continue
                 pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
                 idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
-                keep = []
+                keep, made = [], []        # made: (corners, weights) of each new vertex, numbered on from the mesh's own
+                n_old = len(pos)
+
+                def vertex(ks, ws):
+                    for q in range(3):
+                        if ws[q] == 1.0:
+                            return ks[q]
+                    made.append((ks, ws))
+                    return n_old + len(made) - 1
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
-                    cx = sum(pos[k][0] for k in ks) / 3
-                    cy = sum(pos[k][1] for k in ks) / 3
-                    cz = sum(pos[k][2] for k in ks) / 3
-                    cell = area_rules.cell_of(cx, cz)
-                    if cell in level_of and cy > level_of[cell]:
-                        dropped += 1
-                    else:
-                        keep += ks
-                if len(keep) != len(idx):
+                    corners = [(pos[k][0], pos[k][2]) for k in ks]
+                    xs, zs = [c[0] for c in corners], [c[1] for c in corners]
+                    near = {(cx, cz) for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
+                            for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1)}
+                    wet = near & set(level_of)
+                    land = None if not wet or uses.get(nd['mesh'], 0) > 1 else tile_clip.clip_to_cells(corners, near - wet)
+                    over = None if land is None else tile_clip.clip_to_cells(corners, wet)
+                    if over is None:
+                        # on no water cell, on water cells alone, or one mesh several nodes draw: by its middle, as it always was
+                        cx = sum(pos[k][0] for k in ks) / 3
+                        cy = sum(pos[k][1] for k in ks) / 3
+                        cz = sum(pos[k][2] for k in ks) / 3
+                        cell = area_rules.cell_of(cx, cz)
+                        if cell in level_of and cy > level_of[cell]:
+                            dropped += 1
+                        else:
+                            keep += ks
+                        continue
+                    pieces, gone = list(land), 0
+                    for poly in over:
+                        x = sum(sum(w[q] * pos[ks[q]][0] for q in range(3)) for w in poly) / len(poly)
+                        y = sum(sum(w[q] * pos[ks[q]][1] for q in range(3)) for w in poly) / len(poly)
+                        z = sum(sum(w[q] * pos[ks[q]][2] for q in range(3)) for w in poly) / len(poly)
+                        cell = area_rules.cell_of(x, z)
+                        if cell in level_of and y > level_of[cell]:
+                            gone += 1
+                        else:
+                            pieces.append(poly)
+                    if not gone:
+                        keep += ks     # every piece over the water lies under its level: the triangle stays whole
+                        continue
+                    dropped += 1
+                    split += 1
+                    for poly in pieces:
+                        ids = [vertex(ks, w) for w in poly]
+                        for k in range(1, len(ids) - 1):
+                            keep += [ids[0], ids[k], ids[k + 1]]
+                if made:
+                    for key, ai in sorted(p['attributes'].items()):
+                        rows = _rows(j, b, start, ai)
+                        a = j['accessors'][ai]
+                        floats = a['componentType'] == 5126 or a.get('normalized', False)
+                        rows += [_mix(rows, ks, ws, normal=key == 'NORMAL', floats=floats) for ks, ws in made]
+                        if floats and a['componentType'] != 5126:
+                            rows = [tuple(int(round(v)) for v in r) for r in rows]
+                        p['attributes'][key] = _append(j, b, start, rows, ai)
+                    p['indices'] = _append(j, b, start, [(k,) for k in keep], None, indices=True)
+                    grew = True
+                elif len(keep) != len(idx):
                     a = j['accessors'][p['indices']]
                     v = j['bufferViews'][a['bufferView']]
                     fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
@@ -316,13 +423,18 @@ def cut_ground(path, level_of, which=GROUND):
                         a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
         for c in nd.get('children', []):
             stack.append((c, m))
+    if edges is not None:
+        edges.append(split)
     if dropped:
+        if grew:
+            b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
+            j['buffers'][0]['byteLength'] = len(b) - start
         js = json.dumps(j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
         binary = bytes(b[start:])
         head = struct.pack('<II', len(js), 0x4E4F534A) + js
         total = 12 + len(head) + 8 + len(binary)
-        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + bytes(b[start - 8:start]) + binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
     return dropped
 
 
@@ -456,10 +568,11 @@ def apply(out, mid, fm, log=print, maps=None):
     heights['ponds'] = [q for q in [dict(q, cells=[c for c in q['cells'] if tuple(c) not in covered]) for q in heights.get('ponds', [])] if q['cells']]
     trees, stay, past_gone = [], [], []
     level = {c: lv for c, lv, _ in water}
-    counts = [cut_ground(f, level) if water else 0 for f in files]
+    edges = []
+    counts = [cut_ground(f, level, edges=edges) if water else 0 for f in files]
     cut = sum(counts)
     # W3: past the edge, on a connected map's water, everything but water above this map's level.
-    past_counts = [cut_ground(f, past, PAST) if past else 0 for f in files]
+    past_counts = [cut_ground(f, past, PAST, edges=edges) if past else 0 for f in files]
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
     if water or past:
         # After the cuts: the ground the map's files still draw, for the pieces standing on its water cells and past the edge (take_trees).
@@ -519,4 +632,6 @@ def apply(out, mid, fm, log=print, maps=None):
     if past:
         log('%s: wet rules W3: %d cell(s) past the edge on a connected map\'s water, %d triangle(s) cut, %d standing piece(s) taken'
             % (mid, len(past), sum(past_counts), len(past_gone)))
+    if sum(edges):
+        log("%s: wet rules: %d triangle(s) over a water cell and a cell beside it cut at the cells' edge (BUG-28b42c09)" % (mid, sum(edges)))
     return any(changed) or bool(got['raised']) or bool(water)
