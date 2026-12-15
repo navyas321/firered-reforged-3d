@@ -420,18 +420,24 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
             return false;
         }
         let here = world.map(&id);
-        let mut next: Vec<(String, Cell)> = Vec::new();
+        // Each place a key takes him to, with the way it went (a directional stairs is taken only its own way, BUG-d65a974e).
+        let mut next: Vec<(String, Cell, Cell)> = Vec::new();
         for d in WAYS {
+            // TryArrowWarp: standing on a directional stairs, its own way takes its warp whatever lies beyond it.
+            if here.stair_warp(at, d).is_some() {
+                next.push((id.clone(), at, d));
+                continue;
+            }
             // FireRed's currentElevation, from the game's own rule (step_elevation, also Game::collision_elevation).
             let c = collision(world, &id, at, crate::step_elevation(world, &id, at, elevation), d);
             let ahead = world.destination(&id, at.offset(d));
             match c {
-                Collision::None => next.extend(ahead),
+                Collision::None => next.extend(ahead.map(|(m, q)| (m, q, d))),
                 Collision::Ledge => {
                     // A ledge is crossed only downward and only to a tile that can be stood on, as the game's own step jumps it.
                     if let Some((m, q)) = world.destination(&id, at.offset(Cell(d.0 * 2, d.1 * 2))) {
                         if world.map(&m).walkable(q) {
-                            next.push((m, q));
+                            next.push((m, q, d));
                         }
                     }
                 }
@@ -441,14 +447,14 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
                     if let Some((m, q)) = ahead {
                         let there = world.map(&m);
                         if (there.water(q) || here.water(at)) && !there.npcs.iter().any(|n| n.claims(q)) {
-                            next.push((m, q));
+                            next.push((m, q, d));
                         }
                     }
                 }
                 _ => {}
             }
         }
-        for (m, q) in next {
+        for (m, q, d) in next {
             if blocked(&m, q) {
                 continue;
             }
@@ -457,8 +463,9 @@ pub fn can_land(world: &World, home: (&str, Cell), to: (&str, Cell), surf: bool,
             }
             // A step onto a door or warp tile is the warp (the field's own step takes it): he is not left standing on the tile to walk
             // on over it, he is where the warp puts him (and where a warp puts him he does not warp again until he steps). A warp event fires on
-            // arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::warp_taken_at`).
-            let (m, q) = match world.map(&m).warp_taken_at(q) {
+            // arrival only on a warp tile or on an exit mat's side cell (BL-3282, D-1106), a directional stairs only its own way
+            // (`Map::warp_taken_by`: any other way it is a tile he stands on).
+            let (m, q) = match world.map(&m).warp_taken_by(q, d) {
                 Some(w) => {
                     let to_map = w.map.clone();
                     let arrive = crate::arrival_cell(world, &to_map, w.to).0;

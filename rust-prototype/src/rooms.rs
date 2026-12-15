@@ -1705,7 +1705,7 @@ pub fn stair_steps(map: &Map, plan: &Plan) -> Vec<(Cell, bool)> {
 /// gives one cell of the landing a warp (Red's room: (10, 2) of a landing two cells wide), but the piece is drawn across its
 /// whole width, so a cell beside the warp looked like the stairs and could be stood on without going down. Every open
 /// cell on the entry side of the piece, across its width, becomes a warp to the same place (marked `LANE`) except a cell another map's
-/// warp arrives at (`World::arrival_cells`, D-1024), (its marker is its neighbour's, so it is drawn and counted as the same way through),
+/// warp arrives at or the floor below a down-left stairs landing (`World::landing_floor`, D-1024), (its marker is its neighbour's, so it is drawn and counted as the same way through),
 /// and except a cell that is an arrival cell's way off (`keeps_arrival_way_off`, BUG-9267638e).
 pub fn complete_stair_warps(map: &mut Map, arrivals: Option<&HashSet<Cell>>) {
     if !map.indoor || room(map).is_none() {
@@ -3019,7 +3019,7 @@ mod tests {
     #[test]
     fn a_cell_another_maps_warp_arrives_at_is_never_a_stairs_lane_or_step() {
         let w = world();
-        let arrivals = w.arrival_cells();
+        let arrivals = w.landing_floor();
         let mut faults: Vec<String> = Vec::new();
         for m in built_maps(&w) {
             let Some(cells) = arrivals.get(&m.id) else { continue };
@@ -3037,16 +3037,18 @@ mod tests {
         assert!(faults.is_empty(), "{} cells: {faults:#?}", faults.len());
     }
 
-    /// D-1024: where the player stands on coming down the stairs of Silph Co. 3F, 5F and 9F and the S.S. Anne's 1F corridor was a riser (a lane warp
-    /// drawn as a step). The real warp beside it still warps and is the stairs' step; the arrival cell is plain walkable floor with no warp;
-    /// the stairs of the other rooms keep their lane warps (`every_cell_of_the_stairs_warps_in_every_room`).
+    /// D-1024: where the player stood on coming down the stairs of Silph Co. 3F, 5F and 9F and the S.S. Anne's 1F corridor was a riser (a lane warp
+    /// drawn as a step). The real warp beside it still warps and is the stairs' step; the cell below it is plain walkable floor with no warp;
+    /// the stairs of the other rooms keep their lane warps (`every_cell_of_the_stairs_warps_in_every_room`). BUG-d65a974e: he now lands on the
+    /// real warp, FireRed's down-left stairs (`arrival_cell`), and the cell below stays floor (`World::landing_floor`).
     #[test]
     fn the_arrival_cell_beside_a_real_stairs_warp_is_plain_floor_and_the_real_warp_warps() {
         let w = world();
-        let arrivals = w.arrival_cells();
+        let (arrivals, floor) = (w.arrival_cells(), w.landing_floor());
         for (source, warp, arrival) in [("SilphCo_3F", Cell(28, 2), Cell(28, 3)), ("SilphCo_5F", Cell(28, 2), Cell(28, 3)), ("SilphCo_9F", Cell(16, 2), Cell(16, 3)), ("SSAnne_1F_Corridor", Cell(28, 17), Cell(28, 18))] {
             let m = w.maps.iter().find(|m| m.source == source).unwrap();
-            assert!(arrivals[&m.id].contains(&arrival), "{source}: {arrival:?} is where a warp lands");
+            assert!(arrivals[&m.id].contains(&warp) && !arrivals[&m.id].contains(&arrival), "{source}: {warp:?} is where a warp lands");
+            assert!(floor[&m.id].contains(&arrival), "{source}: {arrival:?} is the floor below the landing");
             assert!(m.warps.iter().any(|x| x.at == warp && x.source_index != LANE), "{source}: the real warp {warp:?} is still a FireRed warp");
             assert!(stair_steps(m, &plan(m)).iter().any(|(c, _)| *c == warp), "{source}: the real warp {warp:?} is still the stairs' step");
             assert!(!m.warps.iter().any(|x| x.at == arrival), "{source}: {arrival:?} warps nowhere");
@@ -3076,8 +3078,10 @@ mod tests {
         let cells = |id: &str| reach.iter().find(|(m, _)| m == id).map_or(0, |r| r.1);
         assert!(cells(&corridor.id) > 30, "the corridor is reached: {reach:?}");
         assert!(cells("ssanne_1f_corridor") > 0, "the way down to 1F, and off the ship, is reached: {reach:?}");
-        // The stairs still go up: from (30, 3) the step north onto (30, 2), FireRed's own stairs warp, takes him to the office.
-        assert_eq!(step(&w, &at(Cell(30, 3)), crate::NORTH).map(|a| a.map), Some(office.id.clone()));
+        // The stairs still go up: from (30, 3) the step north onto (30, 2), FireRed's own up-right stairs, stands him on them, and east from
+        // on them takes him to the office (TryArrowWarp, BUG-d65a974e).
+        assert_eq!(step(&w, &at(Cell(30, 3)), crate::NORTH), Some(at(Cell(30, 2))));
+        assert_eq!(step(&w, &at(Cell(30, 2)), crate::EAST).map(|a| a.map), Some(office.id.clone()));
     }
 
     /// The owner (2026-12-07): "way too many places have stairs that go upstairs and warp into places that have stairs that go upstairs".
@@ -4001,8 +4005,9 @@ mod tests {
     fn every_cell_of_the_stairs_warps_in_every_room() {
         let w = world();
         let (mut stairs, mut lanes, mut kept) = (0, 0, HashSet::new());
-        // D-1024: a cell another map's warp arrives at is plain floor, not a lane cell.
-        let arrivals = w.arrival_cells();
+        // D-1024: a cell another map's warp arrives at, or the floor below a down-left stairs landing, is plain floor, not a lane cell
+        // (`World::landing_floor`); a FireRed warp among them is the stairs' own cell.
+        let arrivals = w.landing_floor();
         for m in w.maps.iter().filter(|m| m.indoor && room(m).is_some()) {
             let p = plan(m);
             if !p.complete() {
@@ -4010,7 +4015,8 @@ mod tests {
             }
             for piece in p.pieces.iter().filter(|q| q.stairs.is_some()) {
                 let (_, entry) = piece.stairs.unwrap();
-                let open: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && !arrivals.get(&m.id).is_some_and(|a| a.contains(c))).collect();
+                let real = |c: &Cell| m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE);
+                let open: Vec<Cell> = piece.cells.iter().map(|c| c.offset(entry.step())).filter(|c| !piece.cells.contains(c) && m.terrain_walkable(*c) && (real(c) || !arrivals.get(&m.id).is_some_and(|a| a.contains(c)))).collect();
                 // BUG-9267638e: the cells that would be lanes but are an arrival's way off. The lane cells are the open ones with no FireRed warp.
                 let would_be: Vec<Cell> = open.iter().copied().filter(|c| !m.warps.iter().any(|x| x.at == *c && x.source_index != crate::LANE)).collect();
                 let lane: Vec<Cell> = open.iter().copied().filter(|c| !keeps_arrival_way_off(m, arrivals.get(&m.id), &would_be, *c)).collect();
@@ -4022,7 +4028,10 @@ mod tests {
                 for c in lane {
                     let Some(warp) = m.warps.iter().find(|x| x.at == c) else { panic!("{} {:?}: drawn as the {} but does not warp", m.id, c, piece.kind) };
                     lanes += 1;
-                    // Stepping on it from each open side takes the player through.
+                    // Stepping on it from each open side takes the player through; a directional stairs and its lanes only going the stairs'
+                    // own way (BUG-d65a974e, `Map::warp_way`): any other way he stands on it, as on FireRed's stairs tile.
+                    let way = m.warp_way(warp);
+                    let arrived_at = crate::arrival_cell(&w, &warp.map, warp.to).0;
                     for d in [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)] {
                         let from = c.offset(Cell(-d.0, -d.1));
                         if !m.terrain_walkable(from) || piece.cells.contains(&from) {
@@ -4030,10 +4039,19 @@ mod tests {
                         }
                         let mut g = crate::Game::new(&w, &m.id);
                         g.position = c;
+                        g.facing = d;
                         g.arrive(&w);
-                        let dest = w.map(&warp.map);
-                        let arrived_at = if dest.behavior(warp.to) == 0x6f { warp.to.offset(Cell(0, 1)) } else { warp.to };
-                        assert_eq!((g.map.as_str(), g.position), (warp.map.as_str(), arrived_at), "{} {:?} from {:?}", m.id, c, from);
+                        let want = if way.is_none_or(|way| way == d) { (warp.map.as_str(), arrived_at) } else { (m.id.as_str(), c) };
+                        assert_eq!((g.map.as_str(), g.position), want, "{} {:?} from {:?}", m.id, c, from);
+                    }
+                    // Standing on it, the stairs' own way takes him through, whatever lies beyond (TryArrowWarp).
+                    if let Some(way) = way {
+                        let mut g = crate::Game::new(&w, &m.id);
+                        g.position = c;
+                        g.facing = way;
+                        g.continuous = true;
+                        g.tick(&w, crate::Input { direction: Some(way), run: false, interact: false });
+                        assert_eq!((g.map.as_str(), g.position), (warp.map.as_str(), arrived_at), "{} {:?}: the stairs' own way from on it", m.id, c);
                     }
                     // The arrival is symmetric: the cell it leads to warps back.
                     let dest = w.map(&warp.map);
@@ -4047,7 +4065,7 @@ mod tests {
         assert!(stairs >= 2 && lanes >= 3, "{stairs} stairs, {lanes} cells");
         let bedroom = w.maps.iter().find(|m| m.source == "PalletTown_PlayersHouse_2F").unwrap();
         assert!(bedroom.warps.iter().any(|x| x.at == Cell(10, 2)), "the stairwell's own cell warps down");
-        assert!(arrivals.get(&bedroom.id).is_some_and(|a| a.contains(&Cell(10, 3))) && !bedroom.warps.iter().any(|x| x.at == Cell(10, 3)), "(10, 3) is where the stairs arrive: plain floor (D-1024)");
+        assert!(arrivals.get(&bedroom.id).is_some_and(|a| a.contains(&Cell(10, 3))) && !bedroom.warps.iter().any(|x| x.at == Cell(10, 3)), "(10, 3), below the stairs he lands on, is plain floor (D-1024)");
     }
 
     /// Every pair of stairs (the stairs of one floor whose warp leads to the stairs of another, which lead back) is one going up and one going
