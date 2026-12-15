@@ -61,7 +61,23 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Victory Road's 1F (the seven guards of Route 23 passed)", reached: |w| w.s.game.map == "victory_road_1f", acts: &[Act::Sail("victory_road_1f", None)] },
     Beat { name: "Victory Road's 2F (the 1F's boulder on its switch)", reached: |w| w.s.game.map == "victory_road_2f", acts: &[Act::Push("victory_road_1f"), Act::Go("victory_road_2f", None)] },
     Beat { name: "Victory Road's 3F (the 2F's boulders on their switches)", reached: |w| w.s.game.map == "victory_road_3f", acts: &[Act::Push("victory_road_2f"), Act::Go("victory_road_3f", None)] },
-    Beat { name: "The Indigo Plateau (the 3F's boulder on its switch)", reached: |w| w.s.game.map == "indigo_plateau", acts: &[Act::Push("victory_road_3f"), Act::Go("indigo_plateau", None)] },
+    // The way out is behind the 2F's second barrier (VictoryRoad_2F scripts.inc: FloorSwitch2 at (14, 19) opens (33, 16) and (33, 17)), and
+    // its boulder is the 3F's (33, 18) pushed down the hole at (34, 18): it falls to the 2F's (33, 19) (FLAG_HIDE_VICTORY_ROAD_2F_BOULDER),
+    // from where it is pushed west onto the switch. K19.2 on 7e8fc02 (BUG-a8d01daf) pushed only the 3F's (32, 5) onto its switch (7, 7),
+    // found no push of (33, 18) from there and stood at (5, 7) with no way. That boulder's part of the floor (x 19 to 34, y 16 to 19) is
+    // reached only through the 3F's own barrier at (12, 12) and (12, 13), which its switch opens (K19.3 on dc40289, BUG-be27cf00, walking
+    // there first, found no way from (34, 9)): so the 3F's switch first, then beside (33, 18), its push down the hole, then the 2F's switch.
+    Beat {
+        name: "The Indigo Plateau (the 3F's boulder on its switch)",
+        reached: |w| w.s.game.map == "indigo_plateau",
+        acts: &[
+            Act::Push("victory_road_3f"),
+            Act::Go("victory_road_3f", Some((32, 17))),
+            Act::Push("victory_road_3f"),
+            Act::Push("victory_road_2f"),
+            Act::Go("indigo_plateau", None),
+        ],
+    },
     // ---- The Plateau's Center: healed, the lead trained for the League (LANCE's highest is 60, the Champion's 63).
     Beat { name: "The Indigo Plateau's Center", reached: |w| w.s.game.map == "indigo_center" && healthy(w.session), acts: &[Act::Go("indigo_center", None), Act::Heal("indigo_center")] },
     Beat {

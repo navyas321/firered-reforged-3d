@@ -1,0 +1,9 @@
+{
+  "id": "standin-house-without-the-bike-shops-sign",
+  "areas": [
+    "route16"
+  ],
+  "changes": "A building that stands in for a house Let's Go does not have is still chosen as before, but it no longer carries another building's big sign. Route 16's house (10, 5) is drawn with Cerulean City's Bike Shop, and it wore that shop's big Bike Shop sign, because the sign is part of the Bike Shop's model. It is now drawn without the sign; nothing else of it changes. Cerulean City's own Bike Shop keeps its sign",
+  "gains": "Route 16's house no longer shows the Bike Shop's sign",
+  "at": "1.0.0"
+}
