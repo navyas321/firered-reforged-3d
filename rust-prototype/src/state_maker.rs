@@ -914,7 +914,8 @@ mod tests {
         out
     }
 
-    /// Every flag and variable row of every seed is FireRed's: its name in flags.h / vars.h has the number the row says.
+    /// Every flag and variable row of every seed is FireRed's: its name in flags.h / vars.h has the number the row says (or the game's own name
+    /// for one of FireRed's unused numbers: game-flags.json, own_scenes::TAKEN_VARIABLES).
     #[test]
     fn every_flag_and_variable_of_the_seeds_is_firereds_own() {
         let constants = firered_constants();
@@ -929,8 +930,10 @@ mod tests {
                     let firered = constants.get(name).copied().or_else(|| own.iter().find(|(n, _)| n == name).map(|(_, i)| i64::from(*i)));
                     assert_eq!(firered, Some(id), "{leg}, {}: {name} {number}", step.beat);
                 }
+                // The game's own variables (own_scenes::TAKEN_VARIABLES: K08's VAR_GAME_MEGA_GIFT_STEP) are FireRed's unused numbers under the game's name.
                 for (name, number, _) in &step.vars {
-                    assert_eq!(constants.get(name).copied(), Some(i64::from(hex(number).unwrap())), "{leg}, {}: {name} {number}", step.beat);
+                    let own = firered_native_prototype::own_scenes::TAKEN_VARIABLES.iter().find(|(n, _)| *n == name.as_str()).map(|(_, v)| i64::from(*v));
+                    assert_eq!(constants.get(name).copied().or(own), Some(i64::from(hex(number).unwrap())), "{leg}, {}: {name} {number}", step.beat);
                 }
             }
         }
