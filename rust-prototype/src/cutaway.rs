@@ -8,6 +8,7 @@
 //!   through, never opened, and a house beside him (off the line) is not touched at all;
 //! - the camera-lens clearing of a bush or a crown (level with the eye) does not apply to a building: a house is never cleared whole.
 //! Indoors the fade is off (letsgo_material::fade: strength 0), so a house RED is inside is never opened by it.
+//! - BUG-3d7a0fff: a person or Pokemon, the sky, and water and its waves are never faded (`fades`).
 
 /// The scenery's strip round the line from the eye to the head (letsgo_material.rs FADE_RADIUS).
 pub const FADE_RADIUS: f32 = 1.7;
@@ -16,6 +17,18 @@ pub const BUILDING_STRIP: f32 = 0.45;
 /// The most a piece thins: scenery, and a building (the shader's 0.85 and 0.6).
 pub const SCENERY_MOST: f32 = 0.85;
 pub const BUILDING_MOST: f32 = 0.6;
+
+/// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
+/// KIND_CHAR): water (5) and its waves (6), the sky (7), and a person or Pokemon (8). BUG-3d7a0fff: RED surfs on the water and is drawn on
+/// the ground under it, with his carrier, so the water lay in the band above his waist (`amount`'s `above`): the dither cut a soft-edged
+/// square hole round him in it, about three tiles wide (the strip round the line to his head), down to the dark bed under it: at Route
+/// 23 (10, 95), where that ground is 1.38 under the water. FireRed's surf blob shows nothing of the kind.
+pub const UNFADED_KINDS: [u32; 4] = [5, 6, 7, 8];
+
+/// Whether a piece of this material kind can be faded at all.
+pub fn fades(kind: u32) -> bool {
+    !UNFADED_KINDS.contains(&kind)
+}
 
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
@@ -53,6 +66,29 @@ mod tests {
     // RED's head at the origin of the street, the camera behind and above him (south, looking north).
     const HEAD: [f32; 3] = [10., 1.15, 10.];
     const EYE: [f32; 3] = [10., 3.2, 14.];
+
+    /// BUG-3d7a0fff: RED surfing at Route 23 (10, 95) is drawn on the ground 1.38 under the water (1.37; the water's surface 2.75). The water
+    /// between the camera and him lies in the band the fade takes (a full share of it, by `amount`), so only its kind keeps it whole: water
+    /// and waves are never faded, nor the sky or a person; ground, trees and buildings still are. The shader names the same kinds.
+    #[test]
+    fn water_is_never_faded_so_a_surfer_has_no_hole_round_him() {
+        let (eye, head) = ([10., 4.3436, 99.2], [10., 1.37 + 1.15, 95.]);
+        let water = [10., 2.75, 97.];
+        assert!(amount(eye, head, water, 1., false, false) > 0.8, "the rule by place alone would take the water: {}", amount(eye, head, water, 1., false, false));
+        for kind in [5, 6, 7, 8] {
+            assert!(!fades(kind), "kind {kind} is never faded");
+        }
+        for kind in [0, 1, 2, 3, 4, 9, 10] {
+            assert!(fades(kind), "kind {kind} is faded as before");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
+        for (name, kind) in [("KIND_WATER", 5), ("KIND_WAVE", 6), ("KIND_SKY", 7), ("KIND_CHAR", 8)] {
+            assert!(line.contains(&format!("lg.kind != {name}")), "the shader leaves {name} unfaded: {line}");
+            assert!(shader.contains(&format!("const {name}: u32 = {kind}u;")), "{name} is {kind}");
+        }
+        assert_eq!(line.matches("lg.kind != ").count(), UNFADED_KINDS.len(), "and no other kind: {line}");
+    }
 
     /// A point of a house roof/wall a given way along and off the line.
     fn on_line(t: f32, side: f32, y: f32) -> [f32; 3] {
