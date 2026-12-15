@@ -116,10 +116,12 @@ pub(super) const BEATS: &[Beat] = &[
     // BILL's scene in One Island's Center (OneIsland_PokemonCenter_1F/scripts.inc 413-489): with the Center's scene at 2 (set when the
     // METEORITE is handed over, TwoIsland_JoyfulGameCorner/scripts.inc 152) each trigger at x 12, y 6 to 9 starts it. It sets the Center's
     // scene to 3 and Cinnabar's to 3 and sails RED with BILL to Cinnabar Island, whose return scene (CinnabarIsland/scripts.inc 65-77) sets
-    // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does.
+    // 4. The ferry offers Vermilion only from 4 on (seagallop.inc 4), so the leg ends on Cinnabar, as FireRed's story does. A beat is
+    // seen only on a free frame, and the scenes run on from BILL's to Cinnabar's with none: the beat is 3 or the 4 that follows it (S03.3
+    // on 551e570 stood on Cinnabar at (21, 7) with the scene at 4, MOLTRES, HM06 and BILL's flags all set, waiting for the 3).
     Beat {
         name: "BILL's scene in One Island's Center",
-        reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(3),
+        reached: |w| matches!(w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND), Ok(v) if v >= 3),
         acts: &[Act::Sail("one_island", None), Act::Go("one_island_center", Some((12, 8)))],
     },
     // The scene sails RED to Cinnabar Island and Cinnabar's return scene runs: a script carries the player, no act is needed (the leg ends there).
@@ -210,6 +212,16 @@ mod tests {
 
     /// The bikers are started by stepping on triggers, not by a trainer's sight (BUG-737c1749): the walk's goal is a battle trigger at scene 3,
     /// and the island's way north is shut by a whole row of the scene-2 triggers below it, so the walk steps on one first.
+    /// S03.3 on 551e570: BILL's scene (Cinnabar's scene 3) and Cinnabar's return scene (4) run with no free frame between them, so BILL's
+    /// beat is seen at 4 as well; read from this file's own text, as the league's Hall of Fame test reads its beats.
+    #[test]
+    fn bill_s_scene_is_seen_after_cinnabar_s_return_scene_too() {
+        let src = include_str!("story_smoke_sevii.rs").replace("\r\n", "\n");
+        let at = src.find("name: \"BILL's scene in One Island's Center\"").expect("BILL's beat");
+        let reached = src[at..].lines().nth(1).unwrap_or_default();
+        assert!(reached.contains("VAR_MAP_SCENE_CINNABAR_ISLAND") && reached.contains("Ok(v) if v >= 3"), "{reached}");
+    }
+
     #[test]
     fn the_bikers_are_met_on_their_trigger_rows() {
         let data = firered_native_prototype::actors::Data::source();
