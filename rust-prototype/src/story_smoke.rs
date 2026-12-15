@@ -525,6 +525,8 @@ pub(super) struct StorySmoke {
     /// as they were when the last sign was read, to tell.
     spent: Vec<(String, Cell)>,
     read_cells: Option<u64>,
+    /// Act::Unlock: the world the walk plans on, its act maps as the game would load them (`UnlockWorld`); made once an act.
+    unlock_world: Option<UnlockWorld>,
     /// Act::Push: the cell of the map to walk to when no push is found from where the player stands (story_smoke_boulders::spot).
     push_to: Option<Cell>,
     /// Where this run's first beat stands in the whole chain (None for the RUNNING SHOES proofs, whose beats are their own).
@@ -865,8 +867,6 @@ fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) ->
     people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
 }
 
-/// The cells of the maps (metatile, collision and height), hashed: what a switch or a machine changes when it opens or shuts a door
-/// (setmetatile), so Act::Unlock can tell a read that opened nothing.
 /// The battle's own log lines not yet in `said`. The rules clear the log at the start of every turn (Battle::play; `log_starts` counts
 /// each new log, as ma0.rs reads it), so a new log is read from its first line: counted by length alone, a turn's log no longer than the
 /// turn's before was never said (K17.3 on 589de01, BUG-b06c852e: BLAINE's CHARIZARD Mega Evolved, the line was not said, and the beat stood).
@@ -881,6 +881,220 @@ fn said_battle_lines(said: &mut Vec<String>, read: &mut usize, starts: &mut u32,
     *read = log.len();
 }
 
+/// A leg cut by the clock saves its state only where the game loads it again. Task_DoorWarp (field_fadetransition.c 743-791) walks the
+/// player onto the door's own cell (case 1), shuts the door behind him (cases 2 and 3) and only then fades (case 4); the game's sequence
+/// (`Game::door_warp`, door_anim.rs's Entering) keeps him there with no step under way and the screen not yet dark, so the calm tests all
+/// pass. But a door's cell is collision 1 (Cinnabar's Center door (14, 11), METATILE_General_SlidingSingleDoor 0x062), and the load
+/// refuses a save on a cell that is not walkable (persistence.rs 328-331, "Invalid saved location"): K16.9 was cut there and K16.10 could
+/// not start. The cut waits until a door's sequence, in or out, is over and he stands on a cell the load takes.
+fn a_save_here_loads(game: &firered_native_prototype::Game, world: &firered_native_prototype::World) -> bool {
+    game.door_warp.is_none() && game.door_exit.is_none() && world.map(&game.map).terrain_walkable(game.position)
+}
+
+/// The game's scripts and its maps' script tables, read once: Act::Unlock's plan runs maps' ON_LOAD scripts and the signs' own.
+fn unlock_scripts() -> &'static (firered_native_prototype::field::Data, firered_native_prototype::actors::Data) {
+    static SCRIPTS: std::sync::OnceLock<(firered_native_prototype::field::Data, firered_native_prototype::actors::Data)> = std::sync::OnceLock::new();
+    SCRIPTS.get_or_init(|| (firered_native_prototype::field::Data::source(), firered_native_prototype::actors::Data::source()))
+}
+
+/// Runs a script on `state` (a copy the plan owns) to its end, every YES / NO answered YES (VAR_RESULT, as the walk answers a statue's
+/// "Press it?"); each `setmetatile` it asks for goes to `set`, and nothing else it asks for is done. A fault, or no end in 4096 runs of 64
+/// commands, stops it there.
+fn run_for_plan(
+    mut vm: firered_native_prototype::field::Vm,
+    core: &firered_native_prototype::core::Data,
+    state: &mut firered_native_prototype::core::State,
+    mut set: impl FnMut(Cell, u16, bool),
+) {
+    use firered_native_prototype::field::{Host, Step};
+    let scripts = &unlock_scripts().0;
+    for _ in 0..4096 {
+        match vm.run(scripts, core, state, 64) {
+            Ok(Step::End) | Err(_) => return,
+            Ok(Step::Host(Host::SetMetatile { x, y, metatile, impassable })) => set(Cell(i32::from(x), i32::from(y)), metatile, impassable),
+            Ok(Step::Host(Host::Choice(_))) => {
+                let _ = state.events.var_set(0x800D, 1);
+            }
+            Ok(_) => {}
+        }
+    }
+}
+
+/// A map as FireRed loads it with the flags of `state` (overworld.c LoadMapFromWarp: the layout afresh, then the map's ON_LOAD script,
+/// which puts back what the flags say; field_screen.rs's map load does the same): every cell a `setmetatile` changed goes back to the
+/// import's (`Map::shipped`), then the ON_LOAD of the map's script table (`actors::Data::table`, tag 1, as the field finds it) runs on a
+/// copy of `state` and its `setmetatile`s are made.
+fn as_entered(m: &mut firered_native_prototype::Map, state: &firered_native_prototype::core::State, core: &firered_native_prototype::core::Data) {
+    let shipped: Vec<(usize, (u16, u16))> = m.shipped.iter().map(|(i, v)| (*i, *v)).collect();
+    for (i, (cell, behavior)) in shipped {
+        m.cells[i] = cell;
+        if let Some(b) = m.behaviors.get_mut(i) {
+            *b = behavior;
+        }
+    }
+    let (scripts, actors) = unlock_scripts();
+    let mut st = state.clone();
+    let Ok(Some(address)) = actors.table(scripts, &m.id, 1, &st) else { return };
+    let Ok(vm) = firered_native_prototype::field::Vm::at(scripts, address) else { return };
+    run_for_plan(vm, core, &mut st, |c, t, impassable| m.set_metatile(c, t, impassable));
+}
+
+/// The flags and variables of a state, hashed: two states the act's maps load alike from hash alike.
+fn events_key(state: &firered_native_prototype::core::State) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    state.events.flags.hash(&mut h);
+    state.events.vars.hash(&mut h);
+    h.finish()
+}
+
+/// The act's maps in `plan` (a copy of the world): the one the player stands on (`here`) as it is now, every other as FireRed would load
+/// it with the flags of `state` (`as_entered`). With `here` None, every one as loaded.
+fn set_unlock_maps(
+    plan: &mut firered_native_prototype::World,
+    live: &firered_native_prototype::World,
+    here: Option<&str>,
+    maps: &[&str],
+    state: &firered_native_prototype::core::State,
+    core: &firered_native_prototype::core::Data,
+) {
+    for m in maps {
+        let mut map = live.map(m).clone();
+        if here != Some(*m) {
+            as_entered(&mut map, state, core);
+        }
+        if let Some(slot) = plan.maps.iter_mut().find(|x| x.id == *m) {
+            *slot = map;
+        }
+    }
+}
+
+/// Act::Unlock's world (K16.10 on b838bcf, the Pokemon Mansion): the walk plans on a copy of the world whose act maps are as the game
+/// would load them. The world's own copy of a floor the player left keeps the cells its last visit's `setmetatile`s made (the field puts a
+/// map's layout back only when it is entered), so after the 2F statue was pressed (FLAG_POKEMON_MANSION_SWITCH_STATE set) the 1F, which
+/// would load pressed (PokemonMansion_1F_OnLoad), was planned on as it was left, and the walk found no way down to B1F; when the 1F
+/// statue cleared the flag again, the 2F was planned on pressed, and the way up to the 3F statue was shut. The copy is made once an act
+/// (`key`: the map the player stands on and the flags its other maps were loaded with).
+struct UnlockWorld {
+    world: firered_native_prototype::World,
+    key: Option<(String, u64)>,
+}
+
+impl UnlockWorld {
+    fn refresh(&mut self, live: &firered_native_prototype::World, here: &str, maps: &[&str], state: &firered_native_prototype::core::State, core: &firered_native_prototype::core::Data) {
+        let key = (here.to_string(), events_key(state));
+        if self.key.as_ref() != Some(&key) {
+            set_unlock_maps(&mut self.world, live, Some(here), maps, state, core);
+            self.key = Some(key);
+        } else if let Some(slot) = self.world.maps.iter_mut().find(|x| x.id == here && maps.contains(&x.id.as_str())) {
+            // The floor he stands on changes as he walks (its people, a statue read): taken as it is now, every frame.
+            *slot = live.map(here).clone();
+        }
+    }
+}
+
+/// Every place the walk reaches from `from` on the act's maps (`route::step`, the walk's own rules), with the fewest steps to each.
+fn unlock_reach(world: &firered_native_prototype::World, from: &At, maps: &[&str]) -> std::collections::HashMap<At, usize> {
+    use firered_native_prototype::{EAST, NORTH, SOUTH, WEST};
+    let mut seen = std::collections::HashMap::from([(from.clone(), 0usize)]);
+    let mut queue = std::collections::VecDeque::from([from.clone()]);
+    while let Some(at) = queue.pop_front() {
+        let n = seen[&at];
+        for d in [NORTH, SOUTH, WEST, EAST] {
+            let Some(next) = step(world, &at, d) else { continue };
+            if maps.contains(&next.map.as_str()) && !seen.contains_key(&next) {
+                seen.insert(next.clone(), n + 1);
+                queue.push_back(next);
+            }
+        }
+    }
+    seen
+}
+
+/// Where the people (or item balls) of `target` whose script ends `who` stand: the world's own, and the map's object events. A ball is
+/// among the world's people only while the player is on its map (the field's actors), so from the 1F the SECRET KEY's ball on B1F
+/// (PokemonMansion_B1F_EventScript_ItemSecretKey, (5, 7)) is found only in the object events.
+fn goal_people(world: &firered_native_prototype::World, target: &str, who: &str) -> Vec<Cell> {
+    let mut at: Vec<Cell> = world.map(target).npcs.iter().filter(|n| n.script.ends_with(who)).map(|n| n.at).collect();
+    let objects: Vec<Cell> = unlock_scripts().1.maps.get(target).map_or_else(Vec::new, |m| m.objects.iter().filter(|o| o.script.ends_with(who)).map(|o| o.at).collect());
+    for c in objects {
+        if !at.contains(&c) {
+            at.push(c);
+        }
+    }
+    at
+}
+
+/// The act's goal is reached in `reach`: any cell of `target`, or a cell beside the person (or ball) of `target` whose script ends `who`.
+fn unlock_goal(world: &firered_native_prototype::World, reach: &std::collections::HashMap<At, usize>, target: &str, who: Option<&str>) -> bool {
+    let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+    match who {
+        None => reach.keys().any(|a| a.map == target),
+        Some(w) => goal_people(world, target, w).iter().any(|c| reach.keys().any(|a| a.map == target && spots.iter().any(|d| a.cell == c.offset(*d)))),
+    }
+}
+
+/// Act::Unlock's next sign to read when no way leads to the goal: the first of the fewest reads after which a way does, nearest first
+/// (a breadth-first search over what each read leaves: the sign's own script run on a copy of the flags, every act map then as it would
+/// load). The Mansion's statues all turn one flag, so a statue may have to be pressed again, and the walk must know which: the 1F's,
+/// then on B1F its own, the way each read leaves him. None when no reads within
+/// 24 states lead there (the walk then reads the nearest sign, as before). `plan`'s act maps are put back as the walk plans on them.
+#[allow(clippy::too_many_arguments)]
+fn unlock_plan(
+    plan: &mut UnlockWorld,
+    live: &firered_native_prototype::World,
+    state: &firered_native_prototype::core::State,
+    core: &firered_native_prototype::core::Data,
+    at: &At,
+    maps: &[&str],
+    marker: &str,
+    target: &str,
+    who: Option<&str>,
+) -> Option<(String, Cell)> {
+    let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+    let mut queue = std::collections::VecDeque::from([(at.clone(), state.clone(), None::<(String, Cell)>)]);
+    let mut seen: std::collections::HashSet<(String, Cell, u64)> = std::collections::HashSet::new();
+    let mut found = None;
+    let mut expanded = 0;
+    while let Some((from, st, first)) = queue.pop_front() {
+        expanded += 1;
+        if expanded > 24 {
+            break;
+        }
+        set_unlock_maps(&mut plan.world, live, if first.is_none() { Some(at.map.as_str()) } else { None }, maps, &st, core);
+        let reach = unlock_reach(&plan.world, &from, maps);
+        if first.is_some() && unlock_goal(&plan.world, &reach, target, who) {
+            found = first;
+            break;
+        }
+        let mut signs: Vec<(usize, String, Cell, At, String)> = maps
+            .iter()
+            .flat_map(|mp| plan.world.map(mp).signs.iter().filter(|g| g.script.contains(marker)).map(move |g| (*mp, g)))
+            .filter_map(|(mp, g)| {
+                reach
+                    .iter()
+                    .filter(|(a, _)| a.map == mp && spots.iter().any(|d| a.cell == g.at.offset(*d)))
+                    .min_by_key(|(_, n)| **n)
+                    .map(|(a, n)| (*n, mp.to_string(), g.at, a.clone(), g.script.clone()))
+            })
+            .collect();
+        signs.sort_by_key(|x| x.0);
+        for (_, mp, cell, spot, script) in signs {
+            let Ok(vm) = firered_native_prototype::field::Vm::start(&unlock_scripts().0, &script) else { continue };
+            let mut after = st.clone();
+            run_for_plan(vm, core, &mut after, |_, _, _| {});
+            if seen.insert((mp.clone(), cell, events_key(&after))) {
+                queue.push_back((spot, after, first.clone().or(Some((mp, cell)))));
+            }
+        }
+    }
+    plan.key = None;
+    plan.refresh(live, &at.map, maps, state, core);
+    found
+}
+
+/// The cells of the maps (metatile, collision and height), hashed: what a switch or a machine changes when it opens or shuts a door
+/// (setmetatile), so Act::Unlock can tell a read that opened nothing.
 fn cells_hash(world: &firered_native_prototype::World, maps: &[&str]) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -975,21 +1189,27 @@ fn key_for_row(rows: &[&str], cursor: usize, want: &str, turns: u8) -> Option<(K
 
 #[allow(clippy::too_many_arguments)]
 fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
+    talk_who_on(sm, &s.world, &s.game, at, map, who, keys, p)
+}
+
+/// `talk_who` on a world of the walk's own (Act::Unlock's `UnlockWorld`): the way there is planned on `world`, the player is `game`.
+#[allow(clippy::too_many_arguments)]
+fn talk_who_on(sm: &mut StorySmoke, world: &firered_native_prototype::World, game: &firered_native_prototype::Game, at: &At, map: &str, who: Who, keys: &mut ButtonInput<KeyCode>, p: &super::Preferences) -> bool {
     let script = who.label();
-    if s.game.map != map {
+    if game.map != map {
         // On the way to the map: to the cell the person is talked to from when it was found on the map (the way may cross
         // other maps by ladders, and a way to "anywhere on the map" can end in a room cut off from them), else to the map.
         let to = sm.talk_spot.map(|(spot, _)| spot);
         if sm.act_t % 600 == 1 {
-            let way = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None));
-            sm.note(format!("on the way to {map} from {:?} on {}: first steps {:?}", at.cell, s.game.map, way.as_ref().map(|w| w.iter().take(8).collect::<Vec<_>>())));
+            let way = route(world, at, map, to).or_else(|| route(world, at, map, None));
+            sm.note(format!("on the way to {map} from {:?} on {}: first steps {:?}", at.cell, game.map, way.as_ref().map(|w| w.iter().take(8).collect::<Vec<_>>())));
         }
-        if let Some(d) = route(&s.world, at, map, to).or_else(|| route(&s.world, at, map, None)).and_then(|way| way.first().copied()) {
+        if let Some(d) = route(world, at, map, to).or_else(|| route(world, at, map, None)).and_then(|way| way.first().copied()) {
             keys.press(arrow(d, p));
         }
         return false;
     }
-    let m = s.world.map(map);
+    let m = world.map(map);
     // Where the person (or sign) is, and the side the player must face when FireRed gives one.
     let found: Option<(Cell, Option<Cell>)> = match who {
         Who::Listed(l) => m.npcs.iter().find(|n| n.script.ends_with(l)).map(|n| (n.at, None)),
@@ -997,12 +1217,12 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
             // The one the kept spot faces while it stands there (one search, not one a frame); else the one reached first.
             let people = || m.npcs.iter().filter(|n| n.script.ends_with(l)).map(|n| n.at);
             let kept = sm.talk_spot.and_then(|spot| people().find(|c| spot_faces(spot, *c)));
-            kept.or_else(|| first_reached(people(), |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(), |c| route(&s.world, at, map, Some(c)).map(|w| w.len())))
+            kept.or_else(|| first_reached(people(), |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(), |c| route(world, at, map, Some(c)).map(|w| w.len())))
                 .or_else(|| people().next())
                 .map(|c| (c, None))
         }
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
-        Who::Sign(l) => read_at(m, l, sm.talk_spot, |c| route(&s.world, at, map, Some(c)).map(|w| w.len())).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+        Who::Sign(l) => read_at(m, l, sm.talk_spot, |c| route(world, at, map, Some(c)).map(|w| w.len())).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
     };
     let Some((person, only_face)) = found else {
@@ -1016,7 +1236,7 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
     if sm.talk_spot.is_none_or(|spot| !spot_faces(spot, person)) || sm.act_t % 120 == 1 {
         sm.talk_spot = talk_spots(m, person, only_face)
             .into_iter()
-            .filter_map(|(spot, face)| route(&s.world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
+            .filter_map(|(spot, face)| route(world, at, map, Some(spot)).map(|way| (way.len(), spot, face)))
             .min_by_key(|x| x.0)
             .map(|(_, spot, face)| (spot, face));
     }
@@ -1027,15 +1247,15 @@ fn talk_who(sm: &mut StorySmoke, s: &Simulation, at: &At, map: &str, who: Who, k
         return false;
     };
     if sm.act_t % 600 == 1 {
-        let way = route(&s.world, at, map, Some(spot));
+        let way = route(world, at, map, Some(spot));
         sm.note(format!("walking to talk to {script} on {map}: from {:?} (elevation {}) to {spot:?}, first steps {:?}", at.cell, at.elevation, way.as_ref().map(|w| w.iter().take(6).collect::<Vec<_>>())));
     }
-    match route(&s.world, at, map, Some(spot)) {
+    match route(world, at, map, Some(spot)) {
         Some(way) if !way.is_empty() => {
             keys.press(arrow(way[0], p));
             false
         }
-        Some(_) if s.game.facing != face => {
+        Some(_) if game.facing != face => {
             keys.press(arrow(face, p));
             false
         }
@@ -1296,7 +1516,7 @@ pub(super) fn drive(
     sm.beat_t += 1;
     let began = *sm.started.get_or_insert_with(std::time::Instant::now);
     if let Some(limit) = std::env::var("FR3D_STORY_LEG_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()) {
-        let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0.;
+        let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0. && a_save_here_loads(&s.game, &s.world);
         if calm && began.elapsed().as_secs() >= limit {
             let beat = sm.beats[sm.beat].name;
             let at = format!("map {} {:?}, act {}", s.game.map, s.game.position, sm.act);
@@ -1640,6 +1860,7 @@ pub(super) fn drive(
         sm.take_map = None;
         sm.spent.clear();
         sm.read_cells = None;
+        sm.unlock_world = None;
         sm.push_to = None;
     };
     match act {
@@ -1876,12 +2097,20 @@ pub(super) fn drive(
             }
         }
         Act::Unlock(maps, marker, target, who) => {
+            // The walk plans on the act's maps as the game would load them (`UnlockWorld`), never on a floor's copy as it was left.
+            let mut plan = sm.unlock_world.take().unwrap_or_else(|| UnlockWorld { world: s.world.clone(), key: None });
+            plan.refresh(&s.world, &s.game.map, maps, &session.state, &session.data);
             let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
-            let reach: Option<(Option<Cell>, usize)> = match who {
-                None => route(&s.world, &at, target, None).map(|w| (w.first().copied(), w.len())),
-                Some(w) => s.world.map(target).npcs.iter().find(|n| n.script.ends_with(w)).and_then(|n| {
-                    spots.iter().filter_map(|d| route(&s.world, &at, target, Some(n.at.offset(*d)))).min_by_key(|r| r.len()).map(|r| (r.first().copied(), r.len()))
-                }),
+            let reach: Option<(Option<Cell>, usize)> = {
+                let (w, from) = (&plan.world, &at);
+                match who {
+                    None => route(w, from, target, None).map(|r| (r.first().copied(), r.len())),
+                    Some(name) => goal_people(w, target, name)
+                        .iter()
+                        .flat_map(|c| spots.iter().filter_map(move |d| route(w, from, target, Some(c.offset(*d)))))
+                        .min_by_key(|r| r.len())
+                        .map(|r| (r.first().copied(), r.len())),
+                }
             };
             match reach {
                 Some((first, n)) => {
@@ -1901,16 +2130,22 @@ pub(super) fn drive(
                                 sm.spent.push(last);
                             }
                         }
+                        // Several floors (the Mansion): the sign the fewest reads to the goal start with (`unlock_plan`). One map (BLAINE's
+                        // quiz, whose wrong answers open a door only through the trainer's battle): the nearest sign not read, as K17 played it.
+                        let planned = if maps.len() > 1 { unlock_plan(&mut plan, &s.world, &session.state, &session.data, &at, maps, marker, target, who) } else { None };
+                        if let Some((mp, c)) = &planned {
+                            sm.note(format!("no way to {target} yet: the {marker} sign at {c:?} on {mp} is the first of the fewest reads that open one"));
+                        }
                         let spent = sm.spent.clone();
                         let and_last: Vec<(String, Cell)> = spent.iter().cloned().chain(sm.last_statue.clone()).collect();
-                        sm.statue = unlock_sign(&s.world, &at, maps, marker, &and_last).or_else(|| unlock_sign(&s.world, &at, maps, marker, &spent));
+                        sm.statue = planned.or_else(|| unlock_sign(&plan.world, &at, maps, marker, &and_last)).or_else(|| unlock_sign(&plan.world, &at, maps, marker, &spent));
                         sm.talk_spot = None;
                         if sm.statue.is_none() && sm.act_t % 600 == 1 {
                             sm.note(format!("no way to {target} and no {marker} sign to read from {} {:?}", at.map, at.cell));
                         }
                     }
                     if let Some((mp, c)) = sm.statue.clone() {
-                        if talk_who(sm, &s, &at, &mp, Who::SignAt(marker, c), &mut keys, &p) {
+                        if talk_who_on(sm, &plan.world, &s.game, &at, &mp, Who::SignAt(marker, c), &mut keys, &p) {
                             sm.note(format!("read the {marker} sign at {c:?} on {mp}"));
                             sm.read_cells = Some(cells_hash(&s.world, maps));
                             sm.last_statue = Some((mp, c));
@@ -1919,6 +2154,9 @@ pub(super) fn drive(
                         }
                     }
                 }
+            }
+            if sm.act < beat.acts.len() && matches!(beat.acts.get(sm.act), Some(Act::Unlock(..))) {
+                sm.unlock_world = Some(plan);
             }
         }
         Act::Talk(map, script) => {
@@ -3467,6 +3705,136 @@ mod tests {
         said_battle_lines(&mut said, &mut read, &mut starts, &turn4, 4);
         assert_eq!(said.len(), 8, "{said:?}");
         assert!(said.iter().any(|l| l.contains("mega evolved into")), "{said:?}");
+    }
+
+    /// K16.10: a leg cut by the clock while the player stood in Cinnabar's Center door (the door shutting behind him, no step under way,
+    /// no fade yet) saved a state the load refuses ("Invalid saved location"). Walking in by the game's own door sequence, every frame
+    /// he stands on the door's cell is one the cut does not save on, and the frames before (in front of the door) and after (inside the
+    /// Center) are; each frame the cut saves on is one `persistence` loads (a walkable cell).
+    #[test]
+    fn a_leg_is_not_cut_while_the_player_stands_in_a_door() {
+        use super::a_save_here_loads;
+        use firered_native_prototype::{Game, Input, NORTH, World, door_anim::DoorSound};
+        let w = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let door = Cell(14, 11);
+        assert!(!w.map("cinnabar_island").terrain_walkable(door), "the Center's door is collision 1, as FireRed's");
+        let mut g = Game::new(&w, "cinnabar_island");
+        g.position = Cell(14, 12);
+        g.elevation = w.map("cinnabar_island").elevation(g.position);
+        g.facing = NORTH;
+        g.door_cells.entry("cinnabar_island".to_string()).or_default().push((door, DoorSound::Sliding));
+        assert!(a_save_here_loads(&g, &w), "in front of the door a save loads");
+        g.tick(&w, Input { direction: Some(NORTH), ..Default::default() });
+        assert!(g.door_warp.is_some(), "the door's sequence begins");
+        let (mut in_door, mut ticks) = (0, 0);
+        while g.map == "cinnabar_island" && ticks < 600 {
+            if g.position == door && !g.busy() {
+                in_door += 1;
+                assert!(!a_save_here_loads(&g, &w), "standing in the door, frame {ticks}");
+            }
+            if a_save_here_loads(&g, &w) {
+                assert!(w.map(&g.map).terrain_walkable(g.position));
+            }
+            g.tick(&w, Input::default());
+            ticks += 1;
+        }
+        assert!(in_door > 0, "the sequence stands him on the door's cell with no step under way (the frames the cut used to save on)");
+        assert_eq!((g.map.as_str(), g.position), ("cinnabar_center", Cell(7, 8)));
+        while g.door_exit.is_some() && ticks < 1200 {
+            g.tick(&w, Input::default());
+            ticks += 1;
+        }
+        assert!(a_save_here_loads(&g, &w), "inside the Center, the door behind him, a save loads");
+    }
+
+    const MANSION_FLOORS: &[&str] = &["pokemon_mansion_1f", "pokemon_mansion_2f", "pokemon_mansion_3f", "pokemon_mansion_b1f"];
+    const FLAG_POKEMON_MANSION_SWITCH_STATE: u16 = 0x26C;
+
+    /// K16.10: a Mansion floor the player left is planned on as the game would load it with the switch's flag as it is now
+    /// (PokemonMansion_<floor>_OnLoad: `call_if_set FLAG_POKEMON_MANSION_SWITCH_STATE, PokemonMansion_EventScript_PressSwitch_<floor>`),
+    /// not as it was left. The 2F statue pressed on 2F sets the flag and changes the 2F's own cells; the 1F, left unpressed, loads pressed;
+    /// the 1F statue then clears the flag, and the 2F, left pressed, loads as shipped.
+    #[test]
+    fn a_mansion_floor_left_is_planned_as_it_loads_with_the_switch_as_it_is() {
+        use super::{as_entered, run_for_plan, unlock_scripts};
+        use firered_native_prototype::field::Vm;
+        let core = firered_native_prototype::core::Data::source();
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut state = firered_native_prototype::core::State::new(&core, 1, 2);
+        let scripts = &unlock_scripts().0;
+        let mut f2 = w.map("pokemon_mansion_2f").clone();
+        run_for_plan(Vm::start(scripts, "PokemonMansion_2F_EventScript_Statue").unwrap(), &core, &mut state, |c, t, i| f2.set_metatile(c, t, i));
+        assert!(state.events.flag_get(FLAG_POKEMON_MANSION_SWITCH_STATE), "YES to \"Press it?\" sets the switch");
+        assert_ne!(f2.cells, w.map("pokemon_mansion_2f").cells, "the 2F's own cells are pressed");
+        let mut f1 = w.map("pokemon_mansion_1f").clone();
+        as_entered(&mut f1, &state, &core);
+        assert_ne!(f1.cells, w.map("pokemon_mansion_1f").cells, "the 1F, left unpressed, loads pressed");
+        let mut f1_read = f1.clone();
+        run_for_plan(Vm::start(scripts, "PokemonMansion_1F_EventScript_Statue").unwrap(), &core, &mut state, |c, t, i| f1_read.set_metatile(c, t, i));
+        assert!(!state.events.flag_get(FLAG_POKEMON_MANSION_SWITCH_STATE), "the 1F statue turns the switch back");
+        let look = |m: &firered_native_prototype::Map| m.cells.iter().map(|c| (c & 0x3FF, (c >> 10) & 3 == 0)).collect::<Vec<_>>();
+        assert_eq!(look(&f1_read), look(w.map("pokemon_mansion_1f")), "and its own cells are the shipped ones again (metatile, and walkable or not)");
+        as_entered(&mut f2, &state, &core);
+        assert_eq!(look(&f2), look(w.map("pokemon_mansion_2f")), "the 2F, left pressed, loads as shipped");
+    }
+
+    /// K16.10: the walk reads the Mansion's statues to the SECRET KEY. As the game holds them (the floor he stands on as his reads left it,
+    /// every other as he left it), from the way in and from where K16.10 stood (1F at (5, 6), the 2F pressed and the 1F turned back, the
+    /// flag clear), each plan names a statue reached on the floors as they would load, its read is made (its script on the state, its
+    /// `setmetatile`s on its floor) and he stands beside it; within six reads a spot beside the SECRET KEY's ball on B1F is reached.
+    #[test]
+    fn the_mansion_s_statues_are_read_to_the_secret_key() {
+        use super::{UnlockWorld, as_entered, run_for_plan, unlock_goal, unlock_plan, unlock_reach, unlock_scripts};
+        use firered_native_prototype::field::Vm;
+        let core = firered_native_prototype::core::Data::source();
+        let live = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let scripts = &unlock_scripts().0;
+        let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+        fn floor<'a>(w: &'a mut firered_native_prototype::World, id: &str) -> &'a mut firered_native_prototype::Map {
+            w.maps.iter_mut().find(|m| m.id == id).unwrap()
+        }
+        for k16_10 in [false, true] {
+            let mut game = live.clone();
+            let mut state = firered_native_prototype::core::State::new(&core, 1, 2);
+            let mut at = At { map: "pokemon_mansion_1f".into(), cell: Cell(8, 32), elevation: live.map("pokemon_mansion_1f").elevation(Cell(8, 32)) };
+            if k16_10 {
+                // The 2F statue pressed (the 2F's cells pressed), then the 1F's (the flag clear, the 1F as shipped): he stands at (5, 6).
+                let f2 = floor(&mut game, "pokemon_mansion_2f");
+                run_for_plan(Vm::start(scripts, "PokemonMansion_2F_EventScript_Statue").unwrap(), &core, &mut state, |c, t, i| f2.set_metatile(c, t, i));
+                let f1 = floor(&mut game, "pokemon_mansion_1f");
+                as_entered(&mut *f1, &state, &core);
+                run_for_plan(Vm::start(scripts, "PokemonMansion_1F_EventScript_Statue").unwrap(), &core, &mut state, |c, t, i| f1.set_metatile(c, t, i));
+                at.cell = Cell(5, 6);
+                at.elevation = live.map("pokemon_mansion_1f").elevation(at.cell);
+            }
+            let mut plan = UnlockWorld { world: live.clone(), key: None };
+            let mut reads = Vec::new();
+            let reached = loop {
+                plan.refresh(&game, &at.map, MANSION_FLOORS, &state, &core);
+                if unlock_goal(&plan.world, &unlock_reach(&plan.world, &at, MANSION_FLOORS), "pokemon_mansion_b1f", Some("ItemSecretKey")) {
+                    break true;
+                }
+                if reads.len() >= 6 {
+                    break false;
+                }
+                let (mp, c) = unlock_plan(&mut plan, &game, &state, &core, &at, MANSION_FLOORS, "Statue", "pokemon_mansion_b1f", Some("ItemSecretKey"))
+                    .unwrap_or_else(|| panic!("k16_10 {k16_10}: no plan after the reads {reads:?}"));
+                let reach = unlock_reach(&plan.world, &at, MANSION_FLOORS);
+                let spot = reach.iter().filter(|(a, _)| a.map == mp && spots.iter().any(|d| a.cell == c.offset(*d))).min_by_key(|(_, n)| **n).map(|(a, _)| a.clone());
+                let spot = spot.unwrap_or_else(|| panic!("k16_10 {k16_10}: the planned statue {mp} {c:?} is not reached"));
+                // He walks there: each floor he enters loads as the flag says; on the statue's floor the read is made.
+                if mp != at.map {
+                    as_entered(floor(&mut game, &mp), &state, &core);
+                }
+                let script = game.map(&mp).signs.iter().find(|g| g.at == c).unwrap().script.clone();
+                let f = floor(&mut game, &mp);
+                run_for_plan(Vm::start(scripts, &script).unwrap(), &core, &mut state, |cell, t, i| f.set_metatile(cell, t, i));
+                reads.push((mp, c));
+                at = spot;
+            };
+            assert!(reached, "k16_10 {k16_10}: the SECRET KEY is not reached after the reads {reads:?}");
+            assert!(!reads.is_empty(), "the way in alone does not reach B1F's SECRET KEY: the statues are read");
+        }
     }
 
     /// K17 (BUG-283ac703): in BLAINE's Gym the first quiz answered opens its door (CinnabarIsland_Gym_EventScript_OpenDoor1, setmetatile
