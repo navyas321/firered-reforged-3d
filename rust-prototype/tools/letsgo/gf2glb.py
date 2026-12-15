@@ -52,6 +52,7 @@ def read_file(path):
 
 
 _FITTED = {}
+SEATED = [0]      # C39b: the parts the last convert set down by seat_moves_only (`stand`), for the import's log; no file holds it
 
 
 def load_model(mdl_path):
@@ -1150,7 +1151,7 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None):
+            under=None, bridge_band=None, seat_moves_only=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
@@ -1187,6 +1188,9 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     on it by its foot, whatever `lift` and `thing_lift` say for it (C39, `standing_seats`). A card of a tree mesh with no trunk is not set down
     by its foot: `authored(x, z)`, the height (model units) of the model's own ground there (None where it draws none), is what it keeps its height
     over, so the cards of a grove land and stay as the model has them (a mesh of such cards with no `authored` or no ground stops with CardNoGround).
+    `stand` may answer None at a place: a piece whose foot stands there is not set down (scenery_kinds.standing_seats). seat_moves_only (C39b):
+    only the parts a seat moves are written from the 32-bit places the feet are measured at; every other vertex keeps its own place, byte for
+    byte what the file holds without `stand`.
     building: True for the scene of one building (a house, a Center, a gym): its materials carry `building` and the cutaway rule is the building's (cutaway.rs).
     place: ((x, y, z) in model units, yaw in radians about the vertical axis): the whole scene is turned by the yaw about its own origin and
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier).
@@ -1241,6 +1245,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             pos = [(x + bridge_move[0], y, z + bridge_move[1]) if owner_b.get(v) in moved_b else (x, y, z) for v, (x, y, z) in enumerate(pos)]
         if shift:
             pos = apply_shift(pos, mesh_parts(mesh, len(pos)), gi, shift, seat, seat_keys)
+        pos_in = pos      # C39b (seat_moves_only): the places a part no seat moves keeps
         if stand is not None:
             pos = [(f32(x), f32(y), f32(z)) for x, y, z in pos]      # C39: the places the file keeps, so a foot is measured where it is drawn
         # C39: a tree, hedge or boulder is never cut (Q1, 12-08): each standing triangle's `drop` is told the place of its piece's foot (a crown's:
@@ -1274,11 +1279,12 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for v in comp:
                     owner[v] = ci
             sums = {}
+            at = pos_in if seat_moves_only else pos      # C39b: a part no seat moves is moved as it is without `stand`
             for ci, comp in enumerate(comps):
                 sx = sz = 0.0
                 for v in comp:
-                    sx += pos[v][0]
-                    sz += pos[v][2]
+                    sx += at[v][0]
+                    sz += at[v][2]
                 sums[ci] = (sx, sz, len(comp))
             dy = {r: lift(sx / k, sz / k) for r, (sx, sz, k) in sums.items()}
             bent = set()
@@ -1293,6 +1299,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 if bend is not None:
                     bent = set(range(len(comps))) - solid
             exact = {}
+            seated = set()
             if stand is not None:
                 try:
                     seats, exact, clash = scenery_kinds.standing_seats(drawn_pieces, pos, comps, stand, authored)
@@ -1302,6 +1309,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                                                      f'cell ({round(e.x * sc_ + tx_)}, {round(e.z * sc_ + tz_)})') from None
                 dy.update(seats)
                 scenery_kinds.refuse_clash(clash, f'{os.path.basename(out)}, group {gi}')
+                seated = set(seats)
             bridged = set()
             if bridge is not None and bridge_dy is not None:
                 for poly in mesh['polys']:
@@ -1310,6 +1318,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                             dy[r] = bridge_dy
                             bridged.add(r)
                 exact = {v: y for v, y in exact.items() if owner[v] not in bridged}      # a bridge's own rule holds its parts
+                seated -= bridged
             floor_v = set()
             if bent and floor_face is not None:
                 nv = cols.get(1)
@@ -1321,11 +1330,16 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                         if floor_face(name, ny):
                             floor_v.update(f[t:t + 3])
             bent_all = bool(bent)
+            if seat_moves_only and not bent:
+                SEATED[0] += len(seated)
+                pos = [pos[v] if owner[v] in seated else pos_in[v] for v in range(len(pos))]      # C39b: only a seated part from the 32-bit places
             pos = bent_positions(pos, owner, dy, bent, bend, floor_v) if bent else [(x, exact[v] if v in exact else y + dy[owner[v]], z)
                                                                                     for v, (x, y, z) in enumerate(pos)]
             if bridge_band is not None and bridged:
                 # CE-3c: a bridge moves further by the walk's change under each of its vertices (the seams' blend and easing): its deck stays the walk
                 pos = [(x, y + bridge_band(x, z), z) if owner[v] in bridged else (x, y, z) for v, (x, y, z) in enumerate(pos)]
+        elif seat_moves_only:
+            pos = pos_in      # C39b: nothing seated without a lift
         if band is not None and band_ground is not None:
             pos = band_positions(pos, mesh['polys'], [mt['name'] for mt in m['materials']], band, band_ground)
         nrm = []

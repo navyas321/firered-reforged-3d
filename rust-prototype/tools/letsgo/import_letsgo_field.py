@@ -3376,7 +3376,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
         # it, None where the model draws none (a named stop, CardNoGround).
         authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
-            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered else None
+            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or (reshaped is not None and not bent) else None
+        # C39b (BUG-85342e11): on a map that keeps its own ground, where the levelling reshaped it (S-1: the model's ground is taken away and the game
+        # draws the height map), a tree, hedge or boulder whose foot stands there is set down by its foot on that ground too, not moved by the change
+        # under its part's middle (`thing_lift`): on 0.20.5's files 283 pieces stood higher over the ground than Let's Go has them, 101 by more than
+        # a tenth of a tile, up to 1.5 (Viridian, Route 6, Pewter, Fuchsia, Celadon). Elsewhere (stand None) a piece keeps Let's Go's own height over
+        # its ground, and so does one the model drew over no ground of its own; only the parts a seat moves change (seat_moves_only).
+        if not firered and reshaped is not None and not bent:
+            def stand_at(x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']):
+                xt, zt = x * s + tx, z * s + tz
+                if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
+                    return None
+                return terrain.sample(res, stand_grid, xt, zt) / s
         # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
         thing_lift = None
         if terrace is not None and bent:
@@ -3472,18 +3483,21 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         cut_ground = ((lambda n, ny, cave=md['cave']: terrain.is_ground(n, cave) or (cave and scenery_kinds.kind(n) == 'rock' and scenery_kinds.is_floor_face(n, ny, cave)))
                       if md['cave'] else (lambda n, ny: ground_material(n))) if cuts else None
         band = (lambda x, z, tx=tx, tz=tz: blend_at(fm, band_residuals, x * s + tx, z * s + tz) / s) if band_residuals else None
+        gf2glb.SEATED[0] = 0
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=root, drop=drop, lift=lift, shift=md['shift'], skip_parts=skip,
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
                               bridge_band=(lambda x, z, tx=tx, tz=tz: seam_walk(x * s + tx, z * s + tz) / s) if seam_walk else None,
-                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
+                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
                               under=under or None)
         entries_out.insert(md_list.index(md), dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (md['area'], md['row']['model']),
                                                    sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
         log(mid, md['row']['model'], info)
+        if gf2glb.SEATED[0]:
+            log(f'{mid} {md["row"]["model"]}: C39b: {gf2glb.SEATED[0]} part(s) set down on the ground the levelling reshaped')
     if stand:
         built = world_fit.building_cells(fm, world_fit.building_boxes([t for e in entries_out if e.get('building') for t in world_fit.glb_triangles(
             os.path.join(out, os.path.basename(e['path'])), materials=True)]))
@@ -3866,6 +3880,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         f"left to the game's own filler {len(filler)}, nothing drawn on them {len(bare)}")
     heights['bare'] = len(bare)
     heights['walked_ground'] = True      # S-16: the game lays the ground picture on every walkable quad of a file that says so
+    if not firered:
+        # BUG-1a1549b5: the lowest water the map's files draw, where it lies under its lowest ground: the game's WR-9 floor goes under it.
+        low = wet_rules.lowest_water([os.path.join(out, os.path.basename(e['path'])) for e in entries_out], heights)
+        if low is not None and low < min(min(row) for row in heights['grid']):
+            heights['water_floor'] = round(low, 3)
     json.dump(heights, open(os.path.join(out, mid + '_height.json'), 'w'))
     clock.mark('census')
     if mid in SHIPS:
@@ -4688,7 +4707,7 @@ def water_pass(out, log=print):
     maps_ = world()
     for mid in manifest:
         if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
-            wet_rules.apply(out, mid, maps_[mid], log=log)
+            wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
 
 
 def in_whole_order(out, order):

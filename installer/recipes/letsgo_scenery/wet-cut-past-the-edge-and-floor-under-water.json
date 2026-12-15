@@ -1,0 +1,25 @@
+{
+  "id": "wet-cut-past-the-edge-and-floor-under-water",
+  "areas": [
+    "cerulean",
+    "cinnabar_island",
+    "pallet",
+    "route11",
+    "route12",
+    "route13",
+    "route14",
+    "route16",
+    "route17",
+    "route20",
+    "route21_north",
+    "route21_south",
+    "route24",
+    "route25",
+    "route4",
+    "route9",
+    "vermilion"
+  ],
+  "changes": "Where a Let's Go area reaches past its FireRed map's edge onto the next map's water, the wet rules now cut it there too: nothing but water stands above the sea past the edge, and a tree, hedge or boulder left with no ground under it goes whole. Cinnabar Island's trees, boulders and cliff stood in Route 20's open sea, and Pallet Town, Route 24, Routes 21 North and South, Vermilion City and others drew ground over their neighbours' sea. And the height file now names the lowest water a map draws where it lies under the map's lowest ground, so the earth floor under the map goes under that water too: on Cerulean City and Routes 4, 24 and 25 the floor lay over the sea and the river, a brown pit under the Nugget Bridge",
+  "gains": "no tree, rock or ground stands in the open sea past a town's edge, and Cerulean's river and the sea of Routes 4, 24 and 25 show as water, not as a brown pit",
+  "at": "1.0.0"
+}
