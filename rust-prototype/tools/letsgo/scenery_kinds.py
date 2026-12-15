@@ -468,8 +468,8 @@ def whole_moves(pieces, comps, dy, seated=()):
     """Q1 (BUG-85342e11): a tree, hedge or boulder moves whole. A piece the seat does not set down (`seated`: the parts standing_seats moved)
     moves as the part that holds its foot, and its crown with it, whatever the change under each other part's own middle: a trunk is drawn as
     several parts (split at its picture's seams) and its crown's cards are parts of their own, so a lift measured part by part sheared one tree
-    into pieces (0.20.5: 278 trees and 5 boulders stood up to 0.9 higher over the ground than Let's Go has them, a crown part or a sliver of
-    trunk read as a piece standing on its own). `pieces`: standing_pieces over the triangles drawn; `comps`: the mesh's parts; `dy`: {part
+    into pieces (after the seat, 278 trees and 5 boulders on 25 maps stood a median 0.88 and up to 2.6 higher over the ground than Let's Go has
+    them: a crown part or a sliver of trunk read as a piece standing on its own). `pieces`: standing_pieces over the triangles drawn; `comps`: the mesh's parts; `dy`: {part
     index: the move the caller's other rules give it}. Returns ({part index: dy}, {parts two pieces would move differently})."""
     owner = {}
     for ci, comp in enumerate(comps):
