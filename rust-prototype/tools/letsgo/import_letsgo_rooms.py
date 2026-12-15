@@ -2322,9 +2322,13 @@ def doubled_bases(manifest):
     return out
 
 
-def level_faces(model):
+FLOOR_Y = 0.0  # Let's Go's floor level in a room model (BUG-0ebaef92): the floor parts' tops lie at y = 0
+
+
+def level_faces(model, at=None):
     """The model's level faces at its floor's height (RC-2a's rule for walls, applied to floors): upward faces whose
-    height is within 15 units of the height most of the upward area lies at. [(material, face, cols, area)]."""
+    height is within 15 units of `at`, or, with none given, of the height most of the upward area lies at (room_box's bounds of a
+    model with no floor or wall part). [(material, face, cols, area)]."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
     ups, by_height = [], {}
     for mi, f, cols, nr in model.triangles(roots):
@@ -2340,7 +2344,7 @@ def level_faces(model):
         by_height[round(y / 10)] = by_height.get(round(y / 10), 0.0) + size / 2
     if not ups:
         return []
-    floor_y = max(by_height, key=by_height.get) * 10
+    floor_y = max(by_height, key=by_height.get) * 10 if at is None else at
     return [(mi, f, cols, a) for mi, f, cols, a, y in ups if abs(y - floor_y) <= 15]
 
 
@@ -2435,11 +2439,33 @@ def ground_texture(model, texdir, above=-1e9):
     return t, (round(1.0 / (per_unit * UNIT), 3) if per_unit > 0 else 1.0)
 
 
+def outside_below(model, faces):
+    """BUG-0ebaef92: whether level faces are the world outside seen below the room, not its floor: their most area is the field's
+    ground (scenery_kinds.is_ground: the city's lawn) and they lie more than a metre under Let's Go's floor level (FLOOR_Y). A lawn
+    seen below the floor is not stood on (ground_texture's rule)."""
+    area, high = {}, {}
+    for mi, f, cols, a in faces:
+        name = model.m["materials"][mi]["name"] or ""
+        area[name] = area.get(name, 0.0) + a
+        high[name] = sum(cols[0][v][1] for v in f) / 3
+    if not area:
+        return False
+    most = max(area, key=area.get)
+    return scenery_kinds.is_ground(most) and high[most] < FLOOR_Y - 100
+
+
 def floor_texture(model, texdir):
     """The floor picture when the room has no floor part by name: the material with the most area among its level
-    faces at the floor's height, and how many cells one repeat covers."""
+    faces at the floor's height, and how many cells one repeat covers. BUG-0ebaef92: where those faces are the world outside below
+    the room (`outside_below`), the floor is read at Let's Go's floor level (FLOOR_Y) instead. A roof's model holds the city below it,
+    whose lawn (17.5 and 31 metres down) holds the most upward area: the Celadon Condominiums' and Department Store's roofs and the
+    Trainer Tower's took it for their floor and had grass. The census over every room model with no floor or wall part: those two
+    models alone (the Saffron Gym's backdrop under its rooms is no field ground, and keeps its floor)."""
+    faces = level_faces(model)
+    if outside_below(model, faces):
+        faces = level_faces(model, FLOOR_Y)
     area, span = {}, {}
-    for mi, f, cols, a in level_faces(model):
+    for mi, f, cols, a in faces:
         mat = model.m["materials"][mi]
         sh, _ = gf2glb.choose(mat["shader"] or "", mat, model.m, 1.0, 0.0)
         t = gf2glb.tex_name(model.m, mat, sh) if sh else None
