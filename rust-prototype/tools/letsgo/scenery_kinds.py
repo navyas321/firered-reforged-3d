@@ -148,6 +148,17 @@ def is_door_node(path):
     return any(k in s for s in segs for k in table()['door_nodes'])
 
 
+DOOR_SHEETS = ('door', 'gate')     # doorway01_com, cavegate01_01_com, gate01_03_com, bldg_pc_door01_com, road022_door01_01 ...
+
+
+def is_door_sheet(material):
+    """BUG-c8f5c8c9: a door, a doorway's dark sheet, a gate leaf or a cave's gate is one sheet with no back. Let's Go draws it from the
+    side one walks up to; the field camera also sees it from behind (a gate's back, a doorway from inside its cut-away building), where
+    culled it showed nothing. Such a material is drawn from both sides (gf2glb.convert)."""
+    name = (material or '').lower()
+    return any(w in name for w in DOOR_SHEETS)
+
+
 def door_node(path):
     """The name of the door node in a node path (the deepest one), or None."""
     segs = path.split('/')

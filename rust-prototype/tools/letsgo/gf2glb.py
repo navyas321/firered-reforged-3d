@@ -1142,6 +1142,12 @@ def repaint_under(xz, colours, ground_v, boxes, soil_channel=0, ring=UNDER_RING)
     return out, done
 
 
+def two_sided(mat, mask):
+    """Whether a material is drawn from both sides: a cut-out (`mask`), a material Let's Go draws unculled (CullMode 2), and a door, doorway,
+    gate leaf or cave gate (scenery_kinds.is_door_sheet, BUG-c8f5c8c9), a sheet with no back."""
+    return bool(mask or mat['values'].get('CullMode', 0) == 2 or scenery_kinds.is_door_sheet(mat['name']))
+
+
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
             under=None, seat_moves_only=False):
@@ -1612,7 +1618,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
             # BlendMode 5 = alpha cut-outs (battle backdrop cards, foliage); render as MASK
             mask = mat['switches'].get('DiscardEnable', False) or mat['switches'].get('TextureAlphaTestEnable', False) \
                 or mat['values'].get('BlendMode', 0) == 5
-            double = mask or mat['values'].get('CullMode', 0) == 2
+            double = two_sided(mat, mask)
             key = '%s|%s' % (mat['name'], tn)
             color = None
             if 'Base_Color2' in mat['colors']:

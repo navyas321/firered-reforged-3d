@@ -58,10 +58,12 @@ macro_rules! sail {
 pub(super) const BEATS: &[Beat] = &[
     // ---- The half starts with SURF (HM03 from the Safari Zone's secret house) and the SOULBADGE; the lead trains to ARTICUNO's level.
     Beat { name: "SURF's and STRENGTH's HMs are in the BAG", reached: |w| has_item(w.session, "ITEM_HM03") && has_item(w.session, "ITEM_HM04"), acts: &[] },
+    // K15 leaves the player in the Power Plant by ZAPDOS (story_smoke_marsh.rs), and its doors stand on Route 10's far bank (FireRed's
+    // data/maps/PowerPlant/map.json warps to MAP_ROUTE10): a walk finds no way out, so the beat first sails back to Route 10's Center.
     Beat {
         name: "Fuchsia City, the lead trained for the sea",
         reached: |w| w.s.game.map == "fuchsia",
-        acts: &[Act::Buy("saffron_mart"), Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(ARTICUNO_LEVEL), "saffron_center"), Act::Heal("saffron_center"), Act::Go("fuchsia", None)],
+        acts: &[Act::Sail("route10_center", None), Act::Buy("saffron_mart"), Act::Heal("saffron_center"), Act::Train("route7", Goal::Level(ARTICUNO_LEVEL), "saffron_center"), Act::Heal("saffron_center"), Act::Go("fuchsia", None)],
     },
     Beat { name: "Healed at Fuchsia's Center", reached: |w| w.s.game.map == "fuchsia_center" && healthy(w.session), acts: &[Act::Go("fuchsia_center", None), Act::Heal("fuchsia_center")] },
     // ---- The sea: Route 19 (its swimmers see the player on the water), Route 20 and the cave in its cliff.
