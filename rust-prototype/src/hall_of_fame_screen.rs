@@ -137,6 +137,15 @@ fn draw_corrupted(c: &mut Commands, screen: &mut HallOfFameScreen, fonts: &Fonts
     screen.root = Some(root);
 }
 
+/// The key a member of a record is drawn by: its look's, the key every other screen draws a Pokemon by (`models::pokemon_key`: an UNOWN's
+/// letter, DEOXYS's ATTACK Forme, its regional form, in its shiny colours when it is shiny); the record keeps the whole Pokemon (core.rs
+/// `HofRecord`). So a member on the team now is drawn by the team's own picture, and one with no model by its look's FireRed front
+/// (`portraits::pick`). The kind-and-form key alone drew a shiny Pokemon with no model as its kind's plain front, every UNOWN as its A and
+/// DEOXYS as its Normal Forme.
+fn member_key(data: &firered_native_prototype::core::Data, m: &firered_native_prototype::core::Pokemon) -> String {
+    models::pokemon_key(data, m)
+}
+
 /// Draws the record while the screen is open.
 pub(super) fn draw(
     mut c: Commands,
@@ -162,8 +171,7 @@ pub(super) fn draw(
         return;
     }
     let Some(record) = session.state.hall_of_fame.get(screen.index) else { return };
-    let pictures: Vec<Portrait> =
-        record.team.iter().map(|m| portraits.of_kind(&server, &models::species_form_key(&session.data, m.species, m.form))).collect();
+    let pictures: Vec<Portrait> = record.team.iter().map(|m| portraits.of_kind(&server, &member_key(&session.data, m))).collect();
     let models_ready = pictures.iter().filter(|p| matches!(p, Portrait::Model(_))).count();
     let pad_ui = pad.shows_pad();
     let state = format!("{} {} {} {pad_ui} {models_ready}", screen.index, screen.pc, session.state.hall_of_fame.len());
@@ -229,4 +237,40 @@ pub(super) fn draw(
         })
         .id();
     screen.root = Some(root);
+}
+
+#[cfg(test)]
+mod tests {
+    use firered_native_prototype::core::{Data, OtId, Pokemon, Rng};
+    use crate::portraits::{pick, Pick};
+
+    /// BUG-746d339c (#814): a record's member is drawn by its look, as the other screens draw it. Without the Brilliant Diamond files a shiny
+    /// CHIKORITA is its shiny front, an UNOWN its own letter's front (plain and shiny), DEOXYS its ATTACK Forme's; a plain one its plain front.
+    /// The files are the ones Setup makes from the player's FireRed file (tools/battle-art-files.txt). The old rule (`species_form_key`) gave
+    /// the kind's plain front for each.
+    #[test]
+    fn a_record_s_member_is_drawn_by_its_look_and_its_shiny_colours() {
+        let data = Data::source();
+        let files: std::collections::HashSet<String> = include_str!("../tools/battle-art-files.txt").lines().map(|f| format!("battle/{f}")).collect();
+        let has = |f: &str| files.contains(f);
+        // Shiny when the ids and personality give 0 (FireRed's rule, under any odds); plain with ids far from the personality.
+        let mon = |kind: &str, personality: u32, shiny: bool| {
+            let mut m = Pokemon::create(&data, &mut Rng { state: 7, calls: 0 }, data.ids[kind], 50, 0, Some(personality), OtId::Player, 1).unwrap();
+            m.personality = personality;
+            m.ot_id = if shiny { personality } else { personality ^ 0x8000_0000 };
+            assert_eq!(m.is_shiny(), shiny, "{kind}");
+            m
+        };
+        let front = |m: &Pokemon| pick(has, &super::member_key(&data, m));
+        assert_eq!(front(&mon("SPECIES_CHIKORITA", 0, true)), Pick::Front("battle/chikorita_front_shiny.png".into()));
+        assert_eq!(front(&mon("SPECIES_CHIKORITA", 0, false)), Pick::Front("battle/chikorita_front.png".into()));
+        // UNOWN's letter is its personality's (GET_UNOWN_LETTER): 1 is B.
+        assert_eq!(front(&mon("SPECIES_UNOWN", 1, false)), Pick::Front("battle/unown_b_front.png".into()));
+        assert_eq!(front(&mon("SPECIES_UNOWN", 1, true)), Pick::Front("battle/unown_b_front_shiny.png".into()));
+        assert_eq!(front(&mon("SPECIES_DEOXYS", 0, false)), Pick::Front("battle/deoxys_attack_front.png".into()));
+        assert_eq!(front(&mon("SPECIES_DEOXYS", 0, true)), Pick::Front("battle/deoxys_attack_front_shiny.png".into()));
+        // The old rule's answer, for the record: the kind's plain front whatever the member is.
+        let m = mon("SPECIES_UNOWN", 1, true);
+        assert_eq!(pick(has, &crate::models::species_form_key(&data, m.species, m.form)), Pick::Front("battle/unown_front.png".into()));
+    }
 }
