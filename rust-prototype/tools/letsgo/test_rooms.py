@@ -1365,6 +1365,48 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
 
+class FrameCounterBar(unittest.TestCase):
+    """The gatehouse counters: the Route 12 gate's counter and the Celadon Department Store 1F's are frames (a front bar and parts behind
+    it), whose slab round the middle is wider than one bar: room_cover.straight_run cuts the front bar, so the game draws the counter it
+    leaves out (RC-19) with its own bar, not with blocks (models.rs left_out_bar, presentation.rs spawn_fill). A slab within one bar is
+    cut whole as before, and a solid piece too wide for a bar still has none."""
+
+    @staticmethod
+    def boxes_glb(path, boxes):
+        """A piece of boxes (x0, x1, z0, z1, h), standing on the floor."""
+        import gf2glb
+        g = gf2glb.GLB()
+        pos, idx = [], []
+        faces = [(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)]
+        for x0, x1, z0, z1, h in boxes:
+            base = len(pos)
+            pos += [(x, y, z) for y in (0.0, h) for x in (x0, x1) for z in (z0, z1)]
+            idx += [base + i for f in faces for i in f]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", comp=5125, target=34963))
+        g.j["meshes"].append(dict(name="m", primitives=[prim]))
+        g.j["nodes"].append(dict(name="m", mesh=0))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        g.save(path)
+
+    def test_a_frame_counter_is_cut_its_front_bar(self):
+        import tempfile
+        import room_cover
+        folder = tempfile.mkdtemp()
+        src, dst = os.path.join(folder, "frame.glb"), os.path.join(folder, "frame_run.glb")
+        # The Route 12 gate's counter, as a frame: a front bar 8 long and 0.57 deep at the front (+z), a part behind it 3.7 away.
+        self.boxes_glb(src, [(-4.0, 4.0, 3.13, 3.7, 0.65), (-0.3, 0.3, -3.7, -1.5, 0.65)])
+        self.assertEqual([round(v, 3) for v in room_cover.straight_run(src, dst)], [0.8, 0.65, 0.57], "the front bar")
+        # One bar: cut whole, as before.
+        self.boxes_glb(src, [(-1.0, 1.0, -0.3, 0.3, 0.7)])
+        self.assertEqual([round(v, 3) for v in room_cover.straight_run(src, dst)], [0.8, 0.7, 0.6])
+        # A solid piece too deep for one bar (the Celadon Department Store 3F's U as a box): none, as before.
+        self.boxes_glb(src, [(-2.413, 2.413, -1.8, 1.8, 0.722)])
+        self.assertIsNone(room_cover.straight_run(src, dst))
+
+
 class TurnedGroups(unittest.TestCase):
     """BUG-a9d0ae7c, RC-11k: the importer measures the kind's one piece over every later group that is the first group turned, turned the
     same, as the game lays it (room_cover.turned_groups, rooms.rs whole_side). Read from the plans the game lays (room-plans.json)."""

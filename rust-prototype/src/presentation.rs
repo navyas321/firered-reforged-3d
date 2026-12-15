@@ -1314,6 +1314,21 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
     (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
 }
+/// What the fill cells of `kind` are drawn with (spawn_fill): the kind's piece (its own, or that of the kind it is drawn with: a desk under a
+/// PC) and its size, and its counter's straight bar and its size. A counter the game leaves out (RC-19) has only its bar
+/// (`RoomLook::left_out_bars`, the gatehouse counters: the Route 12 gate's showed blocks). None: blocks of the wall's picture.
+type FillArt = (Option<(Handle<Scene>, Vec3)>, Option<(Handle<Scene>, Vec3)>);
+fn fill_art(look: &models::RoomLook, kind: &str) -> Option<FillArt> {
+    let art = look.pieces.get(kind);
+    let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
+    match (art, scene) {
+        (Some(art), Some(scene)) => {
+            let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
+            Some((Some((scene, art.size)), art.run.clone()))
+        }
+        _ => look.left_out_bars.get(kind).map(|bar| (None, Some(bar.clone()))),
+    }
+}
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
     use firered_native_prototype::rooms::{Class, Rect, Side};
@@ -1326,21 +1341,18 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
     };
     for kind in kinds {
         let cells: Vec<Cell> = look.fill.iter().filter(|(_, _, k)| k == kind).map(|(q, _, _)| *q).collect();
-        // The scene of the kind: its own, or that of the kind it is drawn with (a desk under a PC).
-        let art = look.pieces.get(kind);
-        let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
-        let (Some(art), Some(scene)) = (art, scene) else {
+        let Some((whole, bar)) = fill_art(look, kind) else {
             for q in &cells {
                 let r = Rect::of_cell(*q);
                 walls.block(Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] }, 0.9, look.wall.1);
             }
             continue;
         };
-        let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
-        let fit = art.run.as_ref().map_or(art.size, |(_, sz)| *sz);
+        let fit = bar.as_ref().or(whole.as_ref()).map_or(Vec3::ONE, |(_, sz)| *sz);
         // The side of the room's nearest piece of the kind (a single cell stands as it does).
         let nearest = |q: Cell| plan.pieces.iter().filter(|p| p.kind == kind).min_by_key(|p| p.cells.iter().map(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs()).min().unwrap_or(99)).map(|p| p.stairs.map_or(p.front, |(_, e)| e)).unwrap_or(Side::South);
-        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece) && (art.run.is_some() || art.size.z.max(art.size.x) > 1.6 * art.size.z.min(art.size.x));
+        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece)
+            && (bar.is_some() || whole.as_ref().is_some_and(|(_, size)| size.z.max(size.x) > 1.6 * size.z.min(size.x)));
         // Runs: cells that touch along a line, in one row or column.
         let mut left: Vec<Cell> = cells.clone();
         left.sort_by_key(|q| (q.1, q.0));
@@ -1388,7 +1400,7 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
             {
                 // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
-                let (scene, size) = art.run.as_ref().map_or((scene.clone(), art.size), |(sc, sz)| (sc.clone(), *sz));
+                let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
                 let scale = Vec3::new(ww / size.x.max(0.01), 1., dd / size.z.max(0.01));
                 c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
             }
@@ -1706,6 +1718,9 @@ fn spawn_hole_ground(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &f
 /// into its inside, and through it the clear colour showed as sky. Under every map drawn from a Let's Go area lies an
 /// earth floor below its lowest ground (and below any pond's bed), reaching as far past the map as the border fill
 /// (S2) and a few tiles more, so a slit, or a crack where two grounds of different resolution meet, shows earth.
+/// BUG-d0128367: past the map's edge it reaches only where no other drawn map is (`floor_rects`), as the border fill does: each
+/// map lies over its own floor. A sheet flat at one map's level lay over its neighbour's sea, and through that see-through sea it
+/// showed as a boardwalk: Route 21 South's, at its grid's lowest less 2.5, lay over Cinnabar Island's sea and Route 20's.
 ///
 /// On a map whose ground the game draws from FireRed's cells (`own`), the floor follows that ground a third of a tile
 /// under it, tile by tile (it has no pond), so it also closes the cracks where the border fill's tile-sized quads meet
@@ -1999,16 +2014,54 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
         return;
     }
     let y = g.lowest() - DEPTH;
-    /// Tiles past the map's edge: the border fill's 8, and 4 more for a slit's line of sight under it.
-    const WIDER: f32 = 12.;
-    let (x0, z0, x1, z1) = (-0.5 - WIDER, -0.5 - WIDER, m.width() as f32 - 0.5 + WIDER, m.height() as f32 - 0.5 + WIDER);
-    let points = [[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]];
+    let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
+    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), &|x, z| beyond(x, z).is_some()) {
+        let first = points.len() as u32;
+        points.extend([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]]);
+        idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
+    }
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points.to_vec())
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; 4])
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0., 1., 0.]; points.len()])
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, points.iter().map(|p| [p[0], p[2]]).collect::<Vec<_>>())
-        .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, points)
+        .with_inserted_indices(Indices::U32(idx));
     c.spawn((geo(), Mesh3d(meshes.add(mesh)), MeshMaterial3d(a.kit_cliff.clone()), Transform::from_translation(origin()), NotShadowCaster));
+}
+/// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
+const FLOOR_WIDER: i32 = 12;
+/// BUG-d0128367: where a map's WR-9 floor lies, as rectangles [x0, x1, z0, z1] in the map's frame: the map's own cells, and the tiles up to
+/// `FLOOR_WIDER` past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
+/// map its own floor is under it, and this one, flat at this map's level, would lie over that map's ground or sea. Touching tiles are joined
+/// into rows and rows of the same span into rectangles.
+fn floor_rects(width: usize, height: usize, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
+    let (w, h) = (width as i32, height as i32);
+    let mut out: Vec<[i32; 4]> = Vec::new();
+    let mut open: Vec<usize> = Vec::new();
+    for z in -FLOOR_WIDER..h + FLOOR_WIDER {
+        let mut runs: Vec<[i32; 2]> = Vec::new();
+        for x in -FLOOR_WIDER..w + FLOOR_WIDER {
+            let own = (0..w).contains(&x) && (0..h).contains(&z);
+            if !own && other(x as f32, z as f32) {
+                continue;
+            }
+            match runs.last_mut() {
+                Some(r) if r[1] == x - 1 => r[1] = x,
+                _ => runs.push([x, x]),
+            }
+        }
+        let mut next = Vec::new();
+        for [x0, x1] in runs {
+            if let Some(&k) = open.iter().find(|&&k| out[k][0] == x0 && out[k][1] == x1) {
+                out[k][3] = z;
+                next.push(k);
+            } else {
+                out.push([x0, x1, z, z]);
+                next.push(out.len() - 1);
+            }
+        }
+        open = next;
+    }
+    out.into_iter().map(|[x0, x1, z0, z1]| [x0 as f32 - 0.5, x1 as f32 + 0.5, z0 as f32 - 0.5, z1 as f32 + 0.5]).collect()
 }
 /// WR-2, WR-3: a blocked cell that nothing drawn shows gets what blocks it in FireRed (world_fill::fillers):
 /// undergrowth joined to its row, the place's fence, or its signpost, standing on the ground.
@@ -2029,6 +2082,8 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass, 1 + a.kit_trees_more.len());
+    // A cave mouth's box holds the rock the filler stands in: the filler keeps clear of the mouth's opening instead (world_fill::filler_boxes).
+    let filler_boxes = super::world_fill::filler_boxes(m, &boxes);
     // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
     let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
     for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
@@ -2044,7 +2099,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &filler_boxes, cave, &|c| super::world_fill::open_side(m, c));
                 let at = Vec3::new(bx, ground(bx, bz), bz);
                 // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
                 // across, so neighbours meet and none leaves its cell.
@@ -2112,14 +2167,9 @@ fn door_bodies(m: &firered_native_prototype::Map, world: &firered_native_prototy
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
-fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
-    use super::world_fill::BODY_HIGH;
-    /// The opening's width and height, the frame's post and lintel (tiles).
-    const WIDE: f32 = 0.8;
-    const HIGH: f32 = 1.1;
-    const POST: f32 = 0.1;
-    const DEEP: f32 = 0.16;
-    // SF-4: an entry a Let's Go building stands on has that building's own door.
+/// The rows of the kit's door table the kit draws on a map it dresses: every row no Let's Go building stands on (SF-4: an entry a Let's Go
+/// building stands on has that building's own door), and the robbed house's hole wherever it is.
+fn kit_map_doors(m: &firered_native_prototype::Map, world: &firered_native_prototype::World, drawn: &[Cell]) -> Vec<super::world_fill::KitDoor> {
     let mut doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
     // #532 follow-up: the robbed house's hole is drawn even where a Let's Go house stands on its warp: that model's back wall is whole there
     // (the stills show a plain wall), so the kit's ragged hole and a dark opening are set over it.
@@ -2128,9 +2178,20 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
             doors.push(d);
         }
     }
+    doors
+}
+/// The kit's doors `doors` (`kit_map_doors` on a map the kit dresses, `world_fill::doorless_rows` on one drawn from Let's Go scenery) and the
+/// buildings behind them (`bodies`).
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, doors: Vec<super::world_fill::KitDoor>, bodies: &[Cell]) {
+    use super::world_fill::BODY_HIGH;
+    /// The opening's width and height, the frame's post and lintel (tiles).
+    const WIDE: f32 = 0.8;
+    const HIGH: f32 = 1.1;
+    const POST: f32 = 0.1;
+    const DEEP: f32 = 0.16;
     // BL-3283: the building the door is in, over the blocked cells behind its face (the area's trees, which the import
     // leaves off these cells, never stand through it).
-    for cell in door_bodies(m, world, drawn) {
+    for &cell in bodies {
         let y = ground.map_or(0., |g| g.at(cell.0 as f32, cell.1 as f32));
         c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
             Transform::from_translation(Vec3::new(cell.0 as f32, y + BODY_HIGH / 2., cell.1 as f32) + origin()).with_scale(Vec3::new(1., BODY_HIGH, 1.))));
@@ -4018,7 +4079,18 @@ fn spawn_scenery(
     // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
     // a lip along the top of each south ledge's block (BL-3101, BL-3102).
     let scenery_doors = scenery.doors.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
-    let bodies = if kit_on && (!lg || overlay) { door_bodies(map, world, scenery_doors) } else { Vec::new() };
+    // BL-3283 on a map drawn from Let's Go scenery: the doors of the entries its import found no Let's Go building for, each in a frame of
+    // the building behind it where the area draws none (world_fill::doorless_rows, door_frame, D-1128): bare ground there before.
+    let doorless = if kit_on && lg && !overlay {
+        super::world_fill::doorless_rows(map, &|m| world.map(m).indoor, scenery.no_building.get(id.as_str()).map_or(&[][..], |v| v.as_slice()))
+    } else {
+        Vec::new()
+    };
+    let bodies = if kit_on && (!lg || overlay) {
+        door_bodies(map, world, scenery_doors)
+    } else {
+        super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()))
+    };
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
@@ -4026,7 +4098,9 @@ fn spawn_scenery(
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
-        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, scenery_doors));
+        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, kit_map_doors(map, world, scenery_doors), &bodies));
+    } else if !doorless.is_empty() {
+        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, doorless, &bodies));
     }
     // stills11-caves-no-exits: the ways of a map the kit alone draws (a cave with no Let's Go model): a ladder, a cave mouth.
     if kit_on && !lg {
@@ -4520,7 +4594,10 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     let cut_back = letsgo && m.indoor && firered_native_prototype::rooms::built(m);
     // D-862: the Let's Go building the player himself stands under (its eaves over a door) is not one the boom is kept out of.
     let own = if letsgo && !m.indoor { building_over(world, &around, scenery, target.x, target.z).map(|b| (b.0, b.1)) } else { None };
-    for step in 3..((longest * 10.).ceil() as i32 + 1) {
+    // Where the run of points under a building's eaves the boom is passing began (None out of it).
+    let mut eaves_from: Option<f32> = None;
+    let last = (longest * 10.).ceil() as i32;
+    for step in 3..last + 1 {
         let t = step as f32 * 0.1;
         let point = target + direction * t;
         let (m, cell, o) = cell_anywhere(world, &around, point.x, point.z).unwrap_or((m, Cell(point.x.round() as i32, point.z.round() as i32), Vec3::ZERO));
@@ -4574,14 +4651,38 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         });
         // D-862 (#828, owner: "Yes solid"): a Let's Go building is solid for the boom, whatever fades, up to its roof (the import's
         // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
-        let lg_building = letsgo && !m.indoor
+        // BUG-99f3e107: over a cell the building does not stand on, the box is its eaves or porch, open air the boom passes under
+        // (`under_eaves`). The eye never stops there (it would stand in the eaves): a boom that ends under them ends before them, as before.
+        let boxed = letsgo && !m.indoor
             && building_over(world, &around, scenery, point.x, point.z).is_some_and(|(id, i, top)| Some((id, i)) != own && point.y < top);
+        let eaves = boxed && under_eaves(m, cell);
+        let lg_building = boxed && !eaves;
         if hull || lg_building || ((building || solid) && !faded) {
-            distance = (t - 0.25).max(0.25);
+            distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
             break;
+        }
+        eaves_from = if eaves { eaves_from.or(Some(t)) } else { None };
+        if step == last {
+            distance = eaves_from.map_or(longest, |e| (e - 0.25).max(0.25));
         }
     }
     distance
+}
+
+/// Whether a Let's Go building's box over the cell `c` is open air under its eaves or a porch roof, not its body (D-862 keeps the boom out of
+/// the body): any cell FireRed's building does not stand on (the boom's own rule: not a tall blocking cell; ledges and water are open), unless
+/// it is a door set in the building's wall (a warp with a blocking cell beside it, across the way one walks into it: the Pokemon Center's door
+/// between its walls). The boxes are the footprints overhangs included (M1), and the player walks under them: Route 7's east gate stands its
+/// wall on the far side of the column one walks out of its door, under a canopy 1.4 above the ground, and its box reaches 0.735 over that
+/// column; two steps north of the door, out from under it, the boom along the column was stopped 0.4 behind RED and the camera went over the
+/// roof, 80 degrees down, where under the canopy it had been at his own pitch. A cave's mouth is rock, never eaves: in a cave every box holds.
+pub(super) fn under_eaves(m: &firered_native_prototype::Map, c: Cell) -> bool {
+    let open = |p: Cell| m.in_bounds(p) && m.tiles[p.1 as usize].as_bytes()[p.0 as usize] != b'X';
+    if super::world_fill::is_cave(m) || !open(c) {
+        return false;
+    }
+    !m.warps.iter().any(|w| w.at == c)
+        || firered_native_prototype::doors::way_of(m, c).is_some_and(|d| open(Cell(c.0 + d.1, c.1 + d.0)) && open(Cell(c.0 - d.1, c.1 - d.0)))
 }
 
 /// The Let's Go building over the point (x, z) of the current map's frame (the point on whichever map of `near` it falls on): its map, its
@@ -5305,6 +5406,30 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar
+    /// (`RoomLook::left_out_bars`), not with blocks of the wall's picture; a kind with neither a piece nor a bar is blocks.
+    #[test]
+    fn a_left_out_counter_s_cells_are_drawn_with_its_bar() {
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        let bar = (Handle::<Scene>::default(), Vec3::new(0.8, 0.65, 0.571));
+        let look = super::models::RoomLook {
+            floor: (Handle::default(), 1.),
+            wall: (Handle::default(), 1.),
+            wall_rows: 1.,
+            trim: None,
+            pieces: HashMap::new(),
+            panels: HashMap::new(),
+            water: None,
+            fill: Vec::new(),
+            left_out_bars: HashMap::from([("counter".to_string(), bar.clone())]),
+        };
+        let (whole, run) = super::fill_art(&look, "counter").expect("the left-out counter is drawn with its bar");
+        assert!(whole.is_none(), "not its whole piece: the game leaves that out");
+        assert_eq!(run.map(|(_, size)| size), Some(bar.1));
+        assert!(super::fill_art(&look, "desk").is_none(), "no piece and no bar: blocks");
+    }
+
     #[test]
     fn a_ramp_is_ground_on_a_walked_cell_and_one_face_on_a_ledge_cell() {
         // D-1007, Route 1's ledge end: a column of quads rising 0.156, 0.219, 0.281, 0.344.
@@ -5475,6 +5600,45 @@ mod tests {
         assert_eq!(floor_height(14.0, None), 14.0, "no map beyond: as today");
     }
 
+    /// BUG-d0128367: a map's WR-9 floor reaches past its edge only where no other drawn map is. Route 21 South (24 x 50) over Cinnabar
+    /// Island (24 x 20, below it) and Route 20 (east of Cinnabar): its sheet, flat 2.5 under its own lowest ground, reached 12 tiles over
+    /// both, above their sea, and showed through it as a boardwalk at Cinnabar (23, 10).
+    #[test]
+    fn a_floor_sheet_never_reaches_over_another_drawn_map() {
+        let (w, h) = (24usize, 50usize);
+        // Cinnabar below Route 21 South (x 0 to 23, z 50 to 69 here), Route 20 east of Cinnabar (x 24 on, z 50 to 69).
+        let other = |x: f32, z: f32| (0. ..=143.).contains(&x) && (50. ..=69.).contains(&z);
+        let rects = floor_rects(w, h, &other);
+        let covers = |x: f32, z: f32| rects.iter().any(|r| r[0] <= x && x <= r[1] && r[2] <= z && z <= r[3]);
+        assert!(!covers(23., 60.), "Cinnabar (23, 10): no sheet of Route 21 South's");
+        assert!(!covers(26., 58.), "Route 20 by Cinnabar");
+        for z in 50..62 {
+            for x in -12..36 {
+                assert!(!covers(x as f32, z as f32) || !other(x as f32, z as f32), "({x}, {z}) is another map's");
+            }
+        }
+        // Its own cells, whole, and the tiles past its edge no map holds, as far as before.
+        for z in 0..50 {
+            for x in 0..24 {
+                assert!(covers(x as f32, z as f32), "own ({x}, {z})");
+            }
+        }
+        for (x, z) in [(-12., -12.), (35., -12.), (-12., 49.), (35., 49.), (-12., 61.), (-1., 55.)] {
+            assert!(covers(x, z), "past the edge with no map: ({x}, {z})");
+        }
+        let area: f32 = rects.iter().map(|r| (r[1] - r[0]) * (r[3] - r[2])).sum();
+        let none = floor_rects(w, h, &|_, _| false);
+        assert_eq!(none.len(), 1, "with no other map: one sheet, as today");
+        assert_eq!(none[0], [-12.5, 35.5, -12.5, 61.5]);
+        assert_eq!(area, 48. * 74. - 36. * 12., "less only the 36 x 12 tiles the two maps hold");
+        // No two rectangles overlap (one sheet, no doubled faces).
+        for (i, a) in rects.iter().enumerate() {
+            for b in &rects[i + 1..] {
+                assert!(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], "{a:?} {b:?}");
+            }
+        }
+    }
+
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.
     #[test]
     fn a_piece_takes_one_scale_of_at_most_a_quarter() {
@@ -5614,6 +5778,56 @@ mod tests {
             clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
             clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
         );
+    }
+
+    /// BUG-99f3e107: Route 7's east gate as 0.20.5 draws it (route7_height.json: the gate's box, overhangs included, x 14.765 to 20.779, z 8.4 to
+    /// 11.6, its roof 2.42; the hut's box). Its wall stands on the far side of the column x 15 one walks out of its door (15, 10), under a
+    /// canopy, and its box reaches 0.735 over that column. Walking north out of the door, RED was under the gate (his own building) at (15, 9)
+    /// and the camera at his own pitch; at (15, 8), 0.4 out from under it, the boom along the column stopped at the box and the camera went over
+    /// the roof, 80 degrees down from close (way-014: forward y -0.96). The box over a cell one walks on is open air under the eaves or a porch
+    /// (`under_eaves`): the boom passes under it, and the camera keeps his pitch all the way out; the gate's body still holds the boom.
+    #[test]
+    fn the_boom_passes_under_a_porch_over_the_cells_one_walks_on() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route7");
+        let door = m.warps.iter().find(|w| w.map == "route7_gate_east").expect("Route 7's door into its east gate").at;
+        assert_eq!(door, Cell(15, 10));
+        // The column out of the door is under the gate's eaves, its door too (a cell one walks on either side of it); the gate's own cells are
+        // not, nor a door set in a wall between them (Viridian City's Pokemon Center).
+        assert!([Cell(15, 9), door, Cell(15, 11), Cell(15, 8), Cell(15, 12)].into_iter().all(|c| under_eaves(m, c)), "the column and the ledge below");
+        assert!(!under_eaves(m, Cell(16, 10)) && !under_eaves(m, Cell(16, 8)));
+        assert!(!under_eaves(world.map("viridian"), Cell(26, 26)), "the Center's door, between its blocked cells");
+        assert!(!under_eaves(world.map("seafoam_islands_1f"), Cell(6, 21)), "a cave's mouth is rock");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let gate = [14.765, 20.779, 8.4, 11.6];
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[5.878, 9.797, 12.134, 15.057], gate];
+        heights.tops = vec![2.627, 2.42];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("route7".into(), vec!["letsgo/route7_0.glb".into()]);
+        scenery.heights.insert("route7".into(), heights);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = |at: Cell| Vec3::new(at.0 as f32, 1.15, at.1 as f32);
+        // The camera a step leaves (`animate`): the eased view, its boom kept clear along the lifted way, the eye.
+        let view = |at: Cell| {
+            let (lifted, boom) = eased_view(&world, "route7", &scenery, true, head(at), 0., 0.42, longest);
+            let direction = boom_direction(0., lifted);
+            let boom = boom.min(clear_boom_up_to(&world, "route7", &scenery, true, head(at), direction, longest).max(MIN_BOOM));
+            (lifted, boom, eye_of(head(at), direction, boom, |_, _| 0.))
+        };
+        let in_gate = |eye: Vec3| eye.x >= gate[0] && eye.x <= gate[1] && eye.z >= gate[2] && eye.z <= gate[3] && eye.y < 2.42;
+        // Out of the door and north along the column: his own pitch and the whole boom, the eye out of the gate.
+        for z in [10, 9, 8, 7, 6] {
+            let (pitch, boom, eye) = view(Cell(15, z));
+            assert!(pitch == 0.42 && (boom - longest).abs() < 1e-4 && !in_gate(eye), "(15, {z}): pitch {} degrees, boom {boom}, eye {eye:?}", pitch.to_degrees());
+        }
+        // The eye never stops under the eaves: a boom that would end there ends before them, as it did before.
+        let short = clear_boom_up_to(&world, "route7", &scenery, true, head(Cell(15, 8)), boom_direction(0., 0.42), 2.);
+        assert!(short < 0.5, "a boom of 2 from (15, 8) ends under the canopy: cut to {short}");
+        // One column east, on the gate's own cells: the body stops the boom, and the eye is lifted over its roof.
+        let (pitch, boom, eye) = view(Cell(16, 7));
+        assert!(pitch > 0.42 && boom >= MIN_BOOM && !in_gate(eye), "(16, 7): pitch {pitch}, boom {boom}, eye {eye:?}");
     }
 
     /// Pallet Town drawn from Let's Go's scenery, by the import's own measures (0.20.2's pallet_height.json: its three buildings with their

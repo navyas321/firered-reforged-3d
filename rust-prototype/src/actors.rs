@@ -32,6 +32,13 @@ impl Object {
         (self.flag == 0 || !state.events.flag_get(self.flag)) && self.when.iter().all(|c| c.holds(state))
     }
 }
+/// RemoveObjectEventByLocalIdAndMap's flag (event_object_movement.c 1525: FlagSet(GetObjectEventFlagIdByObjectEventId)): whatever takes
+/// an object off the map (`removeobject`, a boulder down a hole) sets the object's own flag, so it is not made again until a script clears it.
+fn removed(object: &Object, state: &mut State) {
+    if object.flag != 0 {
+        state.events.flag_set(object.flag);
+    }
+}
 #[derive(Deserialize)]
 pub struct Coord {
     pub at: Cell,
@@ -821,13 +828,11 @@ impl Actors {
         map.hidden = self.hidden.iter().filter(|h| !h.underfoot && !state.events.flag_get(h.flag)).cloned().collect();
     }
     /// removeobject (RemoveObjectEventByLocalIdAndMap, event_object_movement.c 1520-1528): the object goes and its own
-    /// flag is set, so it stays gone after the map is loaded again (SO-4; an item ball taken is not back).
+    /// flag is set (`removed`), so it stays gone after the map is loaded again (SO-4; an item ball taken is not back).
     pub fn remove(&mut self, id: u16, state: &mut State) {
         if let Some(a) = self.object(id) {
             a.present = false;
-            if a.object.flag != 0 {
-                state.events.flag_set(a.object.flag);
-            }
+            removed(&a.object, state);
         }
     }
     /// The object commands of a script on this map's people (scrcmd.c), as FireRed does each. `removeobject` takes the
@@ -912,16 +917,20 @@ impl Actors {
         any
     }
     /// HandleBoulderFallThroughHole (field_control_avatar.c 1066-1074): a boulder that has come to rest on a hole (MB_FALL_WARP) falls
-    /// through: the object is removed from the room (RemoveObjectEventByLocalIdAndMap: its own hiding flag is not touched, so it is
-    /// back when the room is entered again) and the flag its template names in its trainer-type field (GetBoulderRevealFlagByLocalIdAndMap)
-    /// is cleared, which is what shows the boulder of the room below. The flags to clear, one for each boulder that fell.
-    pub fn boulders_through_holes(&mut self, world: &World) -> Vec<u16> {
+    /// through. The object is removed as `removeobject` removes one (RemoveObjectEventByLocalIdAndMap, event_object_movement.c 1525: its
+    /// own flag is set, `removed`), so the field's remaking of people whose flag is clear (`spawn_cleared`) and the room's next making leave
+    /// it gone until a script clears the flag (Route 20's OnTransition resets the Seafoam boulders); and the flag its template names in
+    /// its trainer-type field (GetBoulderRevealFlagByLocalIdAndMap) is cleared, which shows the boulder of the room below. It sinks into
+    /// its hole first (`advance_falls`: the game's own drawing of it). The reveal flags cleared, one for each boulder that fell.
+    pub fn boulders_through_holes(&mut self, world: &World, state: &mut State) -> Vec<u16> {
         let Some(m) = world.maps.iter().find(|m| m.id == self.map) else { return Vec::new() };
         let mut reveal = Vec::new();
         for a in &mut self.actors {
             if a.present && a.fall.is_none() && a.task.is_none() && a.walk.step.is_none() && a.object.script == "EventScript_StrengthBoulder" && m.behavior(a.at) == crate::MB_FALL_WARP {
                 a.fall = Some(0);
+                removed(&a.object, state);
                 if a.object.trainer_type != 0 {
+                    state.events.flag_clear(u16::from(a.object.trainer_type));
                     reveal.push(u16::from(a.object.trainer_type));
                 }
             }
@@ -1546,21 +1555,65 @@ mod tests {
         let world = World::load(&crate::game_data("world.json")).unwrap();
         let object = data.maps["seafoam_islands_1f"].objects.iter().find(|o| o.script == "EventScript_StrengthBoulder").cloned().expect("the 1F has boulders");
         assert_ne!(object.trainer_type, 0, "a boulder's template names the flag of the one below");
+        let core = crate::core::Data::source();
+        let mut state = State::new(&core, 1, 2);
         let mut actors = Actors::default();
         actors.map = "seafoam_islands_1f".to_string();
         actors.push_actor(object.clone(), true, true);
-        assert!(actors.boulders_through_holes(&world).is_empty(), "on its own cell it is not on a hole");
+        assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "on its own cell it is not on a hole");
         actors.actors[0].at = Cell(21, 8);
-        assert_eq!(actors.boulders_through_holes(&world), vec![u16::from(object.trainer_type)]);
+        assert_eq!(actors.boulders_through_holes(&world, &mut state), vec![u16::from(object.trainer_type)]);
         let id = object.local_id;
         assert_eq!(actors.fall_progress(id), Some(0.), "it sinks first");
-        assert!(actors.boulders_through_holes(&world).is_empty(), "and falls once");
+        assert!(actors.boulders_through_holes(&world, &mut state).is_empty(), "and falls once");
         for _ in 0..BOULDER_FALL_FRAMES - 1 {
             actors.advance_falls();
         }
         assert!(actors.fall_progress(id).is_some_and(|p| p > 0.9), "nearly down");
         actors.advance_falls();
         assert!(!actors.actors[0].present, "it is gone from the room"); 
+    }
+
+    /// BUG-08d25b3b (the play test at Seafoam Islands 1F): HandleBoulderFallThroughHole removes the boulder as `removeobject` removes an object
+    /// (RemoveObjectEventByLocalIdAndMap sets its own flag, event_object_movement.c 1525), so the field's remaking of a person whose flag is clear
+    /// (`spawn_cleared`, every frame) does not put it back on its own cell, and nor does the room's next making. Out on Route 20, its
+    /// OnTransition clears the flags (Route20_EventScript_ResetSeafoamBouldersForB3F, while the current of B3F runs) and the boulder is back.
+    #[test]
+    fn a_boulder_down_a_hole_stays_gone_until_route_20_resets_the_puzzle() {
+        use crate::field::{Step, Vm};
+        let (data, scripts, core) = (Data::source(), Scripts::source(), crate::core::Data::source());
+        let world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut state = State::new(&core, 42, 1234);
+        let run = |state: &mut State, label: &str| {
+            let mut vm = Vm::start(&scripts, label).unwrap();
+            assert_eq!(vm.run(&scripts, &core, state, 1024).unwrap(), Step::End, "{label}");
+        };
+        run(&mut state, "EventScript_ResetAllMapFlags");
+        // The way in is from Route 20: its OnTransition sets the puzzle up (the boulders below hidden, the 1F's shown).
+        run(&mut state, "Route20_OnTransition");
+        let mut actors = Actors::default();
+        actors.load(&data, "seafoam_islands_1f", &state, &[]).unwrap();
+        let i = actors.actors.iter().position(|a| a.object.script == "EventScript_StrengthBoulder" && a.present).expect("the 1F has its boulders");
+        let (id, flag, reveal, home) = {
+            let o = &actors.actors[i].object;
+            (o.local_id, o.flag, u16::from(o.trainer_type), o.at)
+        };
+        assert!(flag != 0 && state.events.flag_get(reveal), "the boulder has its own flag, and the one below is hidden");
+        actors.actors[i].at = Cell(21, 8);
+        assert_eq!(actors.boulders_through_holes(&world, &mut state), vec![reveal]);
+        assert!(state.events.flag_get(flag), "removed: its own flag is set");
+        assert!(!state.events.flag_get(reveal), "the boulder below is shown");
+        for _ in 0..BOULDER_FALL_FRAMES {
+            actors.advance_falls();
+        }
+        assert!(!actors.actors[i].present, "it has gone down");
+        assert!(!actors.spawn_cleared(&state) && !actors.actors[i].present, "it is not made again on its own cell {home:?}");
+        actors.load(&data, "seafoam_islands_1f", &state, &[]).unwrap();
+        assert!(!actors.actors.iter().any(|a| a.object.local_id == id && a.present), "nor when the room is made again");
+        run(&mut state, "Route20_OnTransition");
+        assert!(!state.events.flag_get(flag) && state.events.flag_get(reveal), "Route 20 resets the puzzle");
+        actors.load(&data, "seafoam_islands_1f", &state, &[]).unwrap();
+        assert!(actors.actors.iter().any(|a| a.object.local_id == id && a.present && a.at == home), "the boulder is back on its own cell");
     }
 
     /// 0.21.0 (Victory Road, HandleBoulderActivateVictoryRoadSwitch): a boulder at rest on a floor switch runs the coord event of its cell, once

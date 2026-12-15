@@ -78,8 +78,10 @@ pub(super) fn setup(mut c: Commands, mut meshes: ResMut<Assets<Mesh>>, mut image
     let mut scenes = LookScenes::default();
     if let Some(rows) = move_looks::dress() {
         let (pictures, models) = firered_native_prototype::letsgo_dress::needed(rows);
-        for stem in pictures {
-            kit.external.insert(format!("{}{stem}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
+        for worn in pictures {
+            // A sheet's worn name carries its cells (letsgo_dress::sheet); its picture is its stem's file.
+            let stem = firered_native_prototype::letsgo_dress::sheet(&worn).0;
+            kit.external.insert(format!("{}{worn}", firered_native_prototype::letsgo_dress::PICTURE_PREFIX), server.load(format!("letsgo_effects/pictures/{stem}.png")));
         }
         for file in models {
             let scene = server.load(GltfAssetLabel::Scene(0).from_asset(file.clone()));
@@ -244,7 +246,8 @@ pub(super) fn warm_set() -> &'static WarmSet {
                         }
                     }
                     Piece::Emitter(e) => {
-                        let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+                        // The frames of the picture's sheet, a Let's Go sheet's cells too (BUG-740ff713), as draw_particle reads them.
+                        let frames = move_kit::frames_of(&e.picture);
                         let v = (None, move_kit::picture_for(Some(e.picture.as_str()), e.blend != "alpha").map(str::to_string), e.blend != "alpha");
                         if !variants.contains(&v) {
                             variants.push(v);
@@ -870,7 +873,9 @@ fn draw_particle(
     if core && !additive {
         return None;
     }
-    let frames = move_kit::PICTURES.iter().find(|(n, _)| *n == e.picture).map_or(1, |(_, f)| *f);
+    // The frames of the picture's sheet: the kit's own strips and a Let's Go sheet's cells (BUG-740ff713: one flame of FLAMETHROWER's
+    // fire strip at a time, not the eight on one square).
+    let frames = move_kit::frames_of(&e.picture);
     // THE CORE RULE: the core is alpha-blended, in the ramp's own colour, a part of the particle's size and opacity.
     let material = if core {
         mats.get(assets, kit, move_kit::core_picture(Some(e.picture.as_str())), pt.frame.min(frames - 1), false, ramp[1], pt.alpha * CORE_ALPHA)?
