@@ -40,10 +40,12 @@ pub(super) const BEATS: &[Beat] = &[
     // S01 starts where K17 ends: BILL's offer declined, he waits in Cinnabar's Center. Vermilion's sailor has no SEAGALLOP before One
     // Island's Center has been seen (VermilionCity scripts.inc 52-74), and Cinnabar is no walk from Vermilion (S01.1, round 65, stood at
     // Cinnabar's gym with "no way to vermilion"). BILL asked again sails (CinnabarIsland_PokemonCenter_1F scripts.inc 29-50: YES sets
-    // VAR_MAP_SCENE_CINNABAR_ISLAND_2 to 1 and warps out, where Cinnabar's frame script boards the SEAGALLOP to One Island).
+    // VAR_MAP_SCENE_CINNABAR_ISLAND_2 to 1 and warps out, where Cinnabar's frame script boards the SEAGALLOP to One Island). BILL's
+    // scenes walk on to One Island's Center without a stop (S01.2, round 66, stood there with the METEORITE and the TRI-PASS): any One
+    // Island map is the beat.
     Beat {
         name: "With BILL from Cinnabar Island to One Island",
-        reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
+        reached: |w| w.s.game.map.starts_with("one_island"),
         acts: &[Act::Answer(true), Act::Talk("cinnabar_center", "Bill")],
     },
     Beat {
