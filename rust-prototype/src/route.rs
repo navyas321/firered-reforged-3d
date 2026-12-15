@@ -88,7 +88,14 @@ pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
     if here == there || world.map(&map).warp_taken_at(to).is_some() {
         return None;
     }
-    let e = world.map(&map).elevation(to);
+    // CanStopSurfing (pokefirered src/field_player_avatar.c 597-611, surf.rs `stop_surfing`): the land is height 3 and no object of height
+    // 0 or 3 stands on it. K19.1 on 6f111e8 (BUG-99b173c0): Route 23's MARSHBADGE guard at (10, 94) stands on the bank, and the way
+    // climbed out onto him from (10, 95); the player pressed north at the guard until the watcher's 7200 frames ran out.
+    let m = world.map(&map);
+    if here && (m.elevation(to) != crate::surf::LAND || m.npcs.iter().any(|n| n.claims(to) && (n.elevation == 0 || n.elevation == crate::surf::LAND))) {
+        return None;
+    }
+    let e = m.elevation(to);
     Some(At { map, cell: to, elevation: if e != 0 && e != 15 { e } else { at.elevation } })
 }
 
@@ -494,6 +501,23 @@ mod tests {
         let by_land = route(&w, &start, "cinnabar_island", None);
         let by_sea = route_surfing(&w, &start, "cinnabar_island", None).expect("Route 21 joins Pallet Town to Cinnabar Island by sea");
         assert!(by_land.is_none() && !by_sea.is_empty(), "the sea is the only way, and it is a way only with SURF");
+    }
+
+    /// K19.1 (BUG-99b173c0): from the water at (10, 95) on Route 23 the way to Victory Road climbed out onto (10, 94), where the MARSHBADGE
+    /// guard stands; FireRed keeps a surfer on the water there (CanStopSurfing). The way by sea goes on over the water at x 7 to 9 instead.
+    #[test]
+    fn a_surfer_does_not_climb_out_onto_route_23_s_guard() {
+        let w = world();
+        let at = At { map: "route23".into(), cell: Cell(10, 95), elevation: 1 };
+        assert!(w.map("route23").npcs.iter().any(|n| n.claims(Cell(10, 94))), "the MARSHBADGE guard stands at (10, 94)");
+        assert!(step_surfing(&w, &at, NORTH).is_none(), "no landing on the guard");
+        let way = route_surfing(&w, &at, "victory_road_1f", None).expect("a way by sea to Victory Road");
+        let mut here = at.clone();
+        for d in &way {
+            here = step_surfing(&w, &here, *d).expect("each step can be taken");
+            assert!(!(here.map == "route23" && here.cell == Cell(10, 94)), "the way crosses the guard's cell");
+        }
+        assert_eq!(here.map, "victory_road_1f");
     }
 
     /// K15 (story_smoke_marsh.rs): the Power Plant's two doors stand on Route 10's far bank, so a walk from Route 10's Center finds no way to it
