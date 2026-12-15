@@ -3702,8 +3702,9 @@ mod tests {
     }
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
-    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
-    /// wall, or another kind in the Trainer Tower's lobby) are these 83, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: the Celadon
+    /// Department Store's, the Trainer Tower lobby's) are these 21, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// (BUG-a9d0ae7c: the gatehouse counter's own metatiles are counter in the table, so its 62 cells here, called wall, are gone.)
     #[test]
     fn mb_counter_names_a_counter() {
         let expected: &[(&str, &[(i32, i32)])] = &[
@@ -3711,18 +3712,7 @@ mod tests {
             ("CeladonCity_DepartmentStore_2F", &[(2, 7)]),
             ("CeladonCity_DepartmentStore_3F", &[(8, 8), (12, 8), (8, 9), (12, 9), (8, 10)]),
             ("CeladonCity_DepartmentStore_4F", &[(7, 12), (7, 13)]),
-            ("Route11_EastEntrance_1F", &[(7, 10)]),
-            ("Route12_NorthEntrance_1F", &[(2, 2), (8, 2), (2, 3), (8, 3), (2, 4), (8, 4), (2, 5), (8, 5), (2, 6), (8, 6), (2, 7), (2, 8), (2, 9), (2, 10)]),
-            ("Route15_WestEntrance_1F", &[(7, 10)]),
-            ("Route16_NorthEntrance_1F", &[(7, 16)]),
-            ("Route18_EastEntrance_1F", &[(7, 10)]),
-            ("Route5_SouthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
-            ("Route6_NorthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
             ("TrainerTower_Lobby", &[(8, 5), (10, 5), (8, 6), (10, 6), (8, 7), (10, 7), (8, 8), (10, 8)]),
-            ("UndergroundPath_EastEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_NorthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_SouthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_WestEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
         ];
         let w = world();
         let mut not_table: Vec<(&str, Vec<(i32, i32)>)> = Vec::new();
@@ -3750,6 +3740,45 @@ mod tests {
         for gate in ["Route5_SouthEntrance", "Route6_NorthEntrance"] {
             assert!(!rooms().corrections.iter().any(|k| k.map == gate && k.kind.is_some()), "{gate}: no hand row names a kind");
         }
+    }
+
+    /// BUG-a9d0ae7c: a gatehouse's counter (GenericBuilding2) is counter from end to end and round its corners: its ends 2a4 and 2a6, its
+    /// upright run 28d and its corners 294, 296, 29c and 29e, each of whose 120 cells in the 13 gatehouses that draw them stands beside
+    /// another piece of the counter. The kind table called them wall, so the Underground Path entrances' two C-shaped counters round the
+    /// stairwell stood as plain blocks in the room's wall picture (four cream blocks, two on each side), and the Route 7 and Route 8 gates'
+    /// counters ended in a wall box at each end. Each is now a cell of a counter piece, and no wall box stands on it.
+    #[test]
+    fn a_gatehouse_counter_is_counter_to_its_ends_and_round_its_corners() {
+        const COUNTER: [u16; 7] = [0x28d, 0x294, 0x296, 0x29c, 0x29e, 0x2a4, 0x2a6];
+        let w = world();
+        let mut seen = 0;
+        for m in w.maps.iter().filter(|m| m.indoor && m.tilesets.iter().any(|t| t == "secondary/generic_building_2")) {
+            let p = plan(m);
+            let walls: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+            let counter: std::collections::HashSet<Cell> = p.pieces.iter().filter(|q| q.kind == "counter").flat_map(|q| q.cells.iter().copied()).collect();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !COUNTER.contains(&(m.cell(c) & 0x3ff)) {
+                        continue;
+                    }
+                    seen += 1;
+                    assert_eq!(cell_kind(m, c), CellKind::Kind("counter".to_string()), "{} {c:?}", m.source);
+                    assert!(counter.contains(&c) && !walls.contains(&c), "{} {c:?}: a cell of a counter piece, with no wall box on it", m.source);
+                }
+            }
+        }
+        assert_eq!(seen, 120, "the cells of the counter's ends, upright run and corners");
+        // The Underground Path's east entrance: each C round the stairwell is counter, its middle no longer the one counter cell.
+        let up = w.maps.iter().find(|m| m.source == "UndergroundPath_EastEntrance").unwrap();
+        let mut cells: Vec<Cell> = plan(up).pieces.iter().filter(|q| q.kind == "counter").flat_map(|q| q.cells.iter().copied()).collect();
+        cells.sort_by_key(|c| (c.0, c.1));
+        let want: Vec<Cell> = [(2, 3), (2, 4), (2, 5), (2, 6), (3, 3), (3, 6), (9, 3), (9, 6), (10, 3), (10, 4), (10, 5), (10, 6)].map(|(x, z)| Cell(x, z)).to_vec();
+        assert_eq!(cells, want, "the two C-shaped counters");
+        // Route 7's gate: each of its two counters is one run of nine cells, from its end at x 2 to its end at x 10.
+        let gate = w.maps.iter().find(|m| m.source == "Route7_EastEntrance").unwrap();
+        let runs: Vec<Vec<Cell>> = plan(gate).pieces.iter().filter(|q| q.kind == "counter").map(|q| q.cells.clone()).collect();
+        assert_eq!(runs, [3, 7].map(|z| (2..=10).map(|x| Cell(x, z)).collect::<Vec<_>>()).to_vec(), "Route 7's counters");
     }
 
     #[test]
