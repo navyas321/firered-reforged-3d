@@ -2394,14 +2394,21 @@ def ground_texture(model, texdir, above=-1e9):
     """BL-3235: what a player stands on. Where the room model has a ground of its own (a surface under the ground shader,
     near the floor: the Pewter Gym's arena field the rocks stand on), its picture is the floor, not the picture of the
     room shell's floor part (which there is a reflecting, glowing floor that reads as pool water when drawn flat).
+    BUG-7dd05917: only a ground inside the room counts (its face's middle within room_box). The lawn Let's Go lays round a
+    house, seen through its door, is outside the room: taken for the floor, it laid grass inside the Celadon Condominiums 1F
+    and Fuchsia's House 2. The census over the 252 rooms: of the 3 rooms whose own model has a ground face at the floor, the
+    Pewter Gym's faces are all inside, those two rooms' all outside.
     Returns (texture, cells per repeat) or (None, None)."""
     roots = [i for i, b in enumerate(model.m["bones"]) if b["parent"] < 0]
+    (x0, x1), (z0, z1) = room_box(model)
     area, span = {}, {}
     for mi, f, cols, nr in model.triangles(roots):
         mat = model.m["materials"][mi]
         if not (mat["shader"] or "").startswith("FieldGroundShader"):
             continue
         pa, pb, pc = (cols[0][v] for v in f)
+        if not (x0 <= (pa[0] + pb[0] + pc[0]) / 3 <= x1 and z0 <= (pa[2] + pb[2] + pc[2]) / 3 <= z1):
+            continue
         ux, uy, uz = pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]
         vx, vy, vz = pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]
         nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
@@ -2598,7 +2605,10 @@ def glb_box(path):
     return lo, hi
 
 
-LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
+# S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells. BUG-dea40d13: Let's Go names the deck's six chairs
+# t006r0301_00_ship_chair_001..006 (under t006r0301_00_ship_chair_group), with an underscore the pattern once lacked: they stayed in the
+# scene, over walkable cells (14, 11) and (13, 13) where FireRed's people stand and walk. FireRed's deck has no chair.
+LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass", re.I)
 
 
 def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
