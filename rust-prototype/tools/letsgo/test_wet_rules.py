@@ -265,8 +265,8 @@ class Wet(unittest.TestCase):
         fills = os.path.join(folder, 't_fills.glb')
         glb_merge.merge([(path, [(2.6, y, 0.0)])], fills)
         json.dump(dict(res=1, width=5, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
-        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/water.glb'), dict(path='letsgo/t_fills.glb', fills=True)])},
-                  open(os.path.join(folder, 'scenery.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/water.glb'), dict(path='letsgo/t_fills.glb', fills=True)],
+                             ground='firered')}, open(os.path.join(folder, 'scenery.json'), 'w'))      # on FireRed's ground a fill stands on the grid
         feet = lambda: float_census.read_scene(fills)[0]
         self.assertEqual(float_census.on_the_grid(feet(), ground), [], 'seated on the grid as the import had it')
         self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
@@ -276,6 +276,35 @@ class Wet(unittest.TestCase):
                          'the tree at x 2.6 and the boulder at 2.4 read the raised sample: set down again on the grid as written')
         entry = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes'][2]
         self.assertEqual(entry['sha256'], __import__('hashlib').sha256(open(fills, 'rb').read()).hexdigest(), "the fills file's hash is set")
+
+
+    def test_on_a_map_that_keeps_its_own_ground_a_fill_by_a_raised_cell_stands_on_the_ground_the_step_draws(self):
+        # BUG-b38add71 with BUG-d0c5aab6: on a map that keeps its own Let's Go ground the import seats a fill on the ground the game draws under
+        # its foot (terrain.DrawnGround). Cell 2 is walkable under Let's Go water, its bed 0.4 down: W1 draws ground of its own there at its
+        # neighbours' level, and the fill standing on the bed is set down on that ground.
+        import float_census
+        import terrain
+        tiles = ['.....']
+        folder = tempfile.mkdtemp()
+        bed = [[0.0, 0.0, -0.4, 0.0, 0.0, 0.0, 0.0]]
+        files = [ground_scene(folder, range(5), bed), water_scene(folder, [2], 0.5)]
+        grid = [row[:] for row in bed]
+        thing = self.pieces_file(folder, 0.0)          # trees with their feet at x 0 and 1, a boulder at -0.2
+        drawn = terrain.DrawnGround(terrain.up_ground(files[:1]), 1, grid)
+        path, y = standing_glb.seat_fill(thing, (2.3, 0.0), drawn.at, os.path.join(folder, 'seated.glb'))
+        fills = os.path.join(folder, 't_fills.glb')
+        glb_merge.merge([(path, [(2.3, y, 0.0)])], fills)
+        json.dump(dict(res=1, width=5, height=1, grid=grid, ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/water.glb'), dict(path='letsgo/t_fills.glb', fills=True)])},
+                  open(os.path.join(folder, 'scenery.json'), 'w'))
+        feet = lambda: float_census.read_scene(fills)[0]
+        self.assertEqual(float_census.on_the_grid(feet(), drawn.at), [], "seated on the model's ground, the bed")
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        after = json.load(open(os.path.join(folder, 't_height.json')))['grid']
+        now = terrain.DrawnGround(terrain.up_ground([files[0], os.path.join(folder, 't_wet.glb')]), 1, after)
+        moved = [p for p in float_census.on_the_grid(feet(), drawn.at)]
+        self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
+        self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
 
 
 if __name__ == '__main__':

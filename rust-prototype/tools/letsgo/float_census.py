@@ -4,10 +4,12 @@ A piece and the one vertex it stands on (its foot) are the importer's own (scene
 the standing triangles of one mesh node joined where they share a vertex or a place; a tree stands on its trunk (its crown's cards hang from it
 and are not read), a boulder on its rock, a hedge on all of it; the foot is the lowest such vertex, of the lowest the one of least x, then z.
 
-On a map drawn on FireRed's ground (the manifest's `ground: firered`), and in every map's fills (`fills: true`: each fill thing is set down
-piece by piece, standing_glb.seat_fill), the importer sets each foot on the height grid (`<map>_height.json`, read as the game reads it:
-models.rs Heights::at, terrain.sample) at its world place: its world height is exactly standing_glb.on_ground of its node's matrix and that
-height, the height the file can hold nearest it. Anything else is off the ground. On a map that keeps the model's own ground the importer moves
+On a map drawn on FireRed's ground (the manifest's `ground: firered`), and in the fills (`fills: true`: each fill thing is set down
+piece by piece, standing_glb.seat_fill) of such a map and of a cave, the importer sets each foot on the height grid (`<map>_height.json`, read
+as the game reads it: models.rs Heights::at, terrain.sample) at its world place: its world height is exactly standing_glb.on_ground of its node's
+matrix and that height, the height the file can hold nearest it. Anything else is off the ground. The fills of a map that keeps its own ground,
+outdoors, stand the same way on the ground the game draws at the foot (BUG-b38add71: terrain.DrawnGround of the map's other scenes, the grid
+where the game draws its own; it reads FireRed's water cells from world.json). On a map that keeps the model's own ground the importer moves
 every piece with that ground (one offset), so a foot stands where Let's Go stood it: a piece floats when its foot is above the highest ground
 the scene draws at its place (the height grid where the scene draws none). The map's ramp is not applied to either side: the game turns the
 scene and tilts the grid by the same ramp about the same centre (models.rs scene_transform, Heights::tilt).
@@ -19,7 +21,7 @@ every such node as "card grove, judged as one piece" and gives the gap of one wh
 LISTED with its gap, never counted as off the ground (it cannot fail the census; the gap's cause is not read here): its height over the ground is the importer's rule, kept by standing_seats and
 checked by test_card_groves.py against the model, not here.
 
-usage: python float_census.py <assets dir>     (the folder that holds letsgo/scenery.json)
+usage: python float_census.py <assets dir> [world.json]     (the folder that holds letsgo/scenery.json; world.json defaults to $FR3D_GAME_DATA's)
 Prints one line per piece off the ground: map, cell, kind, node, gap (tiles). Exit 1 when any piece is off the ground. `on_the_grid`,
 `above_ground` and `inside` take plain pieces and run anywhere (test_float_census.py).
 """
@@ -113,9 +115,11 @@ def read_scene(path):
     return pieces, ground, groves
 
 
-def main(assets, listing=True):
+def main(assets, listing=True, world=None):
     import terrain
     manifest = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
+    world = world or os.path.join(os.environ.get('FR3D_GAME_DATA', ''), 'world.json')
+    maps = {m['id']: m for m in json.load(open(world, encoding='utf-8'))['maps']} if os.path.exists(world) else {}
     total, bad, grove_nodes, authored = 0, 0, 0, 0
     for mid in sorted(manifest):
         hp = os.path.join(assets, 'letsgo', mid + '_height.json')
@@ -124,6 +128,17 @@ def main(assets, listing=True):
         hj = json.load(open(hp, encoding='utf-8'))
         grid = lambda x, z, hj=hj: terrain.sample(hj['res'], hj['grid'], x, z)
         firered = manifest[mid].get('ground') == 'firered'
+        fm = maps.get(mid, {})
+        own = not firered and not manifest[mid].get('cave') and fm.get('map_type') != 'MAP_TYPE_UNDERGROUND'
+        drawn = []
+
+        def drawn_ground(mid=mid, hj=hj, tiles=fm.get('tiles') or []):
+            """The ground the game draws on this map (terrain.DrawnGround), read once: its scenes other than the fills."""
+            if not drawn:
+                floor = [os.path.join(assets, s['path']) for s in manifest[mid]['scenes'] if not s.get('fills')]
+                water = lambda cx, cz: 0 <= cz < len(tiles) and 0 <= cx < len(tiles[0]) and tiles[cz][cx] == 'W'
+                drawn.append(terrain.DrawnGround(terrain.up_ground(floor), hj['res'], hj['grid'], hj.get('holes'), water).at)
+            return drawn[0]
         for e in manifest[mid].get('scenes', []):
             pieces, gv, groves = read_scene(os.path.join(assets, e['path']))
             pieces, kept = inside(pieces, hj['width'], hj['height']), inside(groves, hj['width'], hj['height'])
@@ -135,7 +150,8 @@ def main(assets, listing=True):
                 continue
             total += len(pieces) + len(groves)
             exact = firered or e.get('fills')
-            off = on_the_grid(pieces, grid) if exact else above_ground(pieces, SceneGround(gv, grid).at)
+            on_drawn = e.get('fills') and own
+            off = on_the_grid(pieces, drawn_ground() if on_drawn else grid) if exact else above_ground(pieces, SceneGround(gv, grid).at)
             hover = {g[1]: g[3] for g in above_ground(groves, SceneGround(gv, grid).at)}
             for kind, name, (x, y, z), m in groves:
                 grove_nodes += 1
@@ -147,11 +163,11 @@ def main(assets, listing=True):
             for kind, name, (x, y, z), gap in off:
                 bad += 1
                 if listing:
-                    print(f'{mid} cell ({round(x)}, {round(z)}) {kind} node {name}: {gap:+.6f} tile(s) {"off the grid" if exact else "over the"}'
-                          f' ground (scene {os.path.basename(e["path"])})')
+                    print(f'{mid} cell ({round(x)}, {round(z)}) {kind} node {name}: {gap:+.6f} tile(s) '
+                          f'{"off the drawn" if on_drawn else "off the grid" if exact else "over the"} ground (scene {os.path.basename(e["path"])})')
     print(f'float census: {total} tree/hedge/boulder pieces ({grove_nodes} of them card groves, each judged as one piece; {authored} authored above the scene\'s ground, not counted below), {bad} off the ground')
     return 1 if bad else 0
 
 
 if __name__ == '__main__':
-    sys.exit(main(sys.argv[1], listing=True))
+    sys.exit(main(sys.argv[1], listing=True, world=sys.argv[2] if len(sys.argv) > 2 else None))
