@@ -3270,6 +3270,23 @@ mod tests {
         assert!(!healthy(&session), "one HP down: not whole");
     }
 
+    /// BUG-7500a0e8 (K14.4): a floor chosen at a lift's panel is left by the lift's door (Act::LiftDoor). The door's warp goes where the
+    /// floor chosen set it (the dynamic warp), which no way-finder's search knows: a Go to the floor stood at the panel, with the dynamic
+    /// warp set to Silph Co. 7F.
+    #[test]
+    fn a_lift_floor_chosen_is_left_by_the_lift_door() {
+        let mut lifts = 0;
+        for beat in chain() {
+            for (a, act) in beat.acts.iter().enumerate() {
+                if matches!(act, Act::Lift(_) | Act::Floor(_)) {
+                    lifts += 1;
+                    assert!(matches!(beat.acts.get(a + 1), Some(Act::LiftDoor)), "{} act {a}: the act after the floor chosen is LiftDoor", beat.name);
+                }
+            }
+        }
+        assert!(lifts >= 3, "Silph Co.'s two lift rides and the Rocket Hideout's are in the chain ({lifts})");
+    }
+
     /// BUG-7395570d (K11.2): a run resumed past a beat's Heal acts knows the Center a run from the chain's start would hold, so a weak
     /// player goes to heal. KOGA's beats name none of their own: the Center is Fuchsia's, the last the chain named before them.
     #[test]

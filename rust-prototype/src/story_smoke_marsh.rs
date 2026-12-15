@@ -64,10 +64,12 @@ pub(super) const BEATS: &[Beat] = &[
     into!("Silph Co.'s 1F", "silph_co_1f"),
     Beat { name: "The CARD KEY on 5F", reached: |w| has_item(w.session, "ITEM_CARD_KEY"), acts: &[Act::Go("silph_co_5f", None), Act::Take("ItemCardKey")] },
     // ---- The lift to 7F: the rival at the west end (his trigger cells are (2, 4) and (2, 5) while the floor is his), then the LAPRAS.
+    // Out of the lift by its door (Act::LiftDoor), as the Rocket Hideout's lift: the way-finder has no way to a floor through the door, whose
+    // warp goes where the floor chosen set it (K14.4, BUG-7500a0e8: the dynamic warp was 7F, and a Go to 7F stood at the panel).
     Beat {
         name: "The lift to 7F",
         reached: |w| w.s.game.map == "silph_co_7f",
-        acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_7f"), Act::Go("silph_co_7f", None)],
+        acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_7f"), Act::LiftDoor],
     },
     // The rival's Mega row (E3, trainers 432 to 434) waits for work/mega-part-2 (#439) to merge into next/0.17.0; its rule is decided (D-289): his
     // partner at 40 is BLASTOISE (432), VENUSAUR (433) or CHARIZARD (434), and the CHARIZARD holds CHARIZARD X (distinct from Y, the best-looking).
@@ -86,7 +88,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The lift to 11F",
         reached: |w| w.s.game.map == "silph_co_11f",
-        acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_11f"), Act::Go("silph_co_11f", None)],
+        acts: &[Act::Go("silph_co_elevator", None), Act::Lift("silph_co_11f"), Act::LiftDoor],
     },
     Beat {
         name: "GIOVANNI on 11F",
