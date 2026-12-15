@@ -17,6 +17,14 @@ section. Read from the block:
     numbers index the picture's cells, so the picture holds max(table) + 1 cells.
   * the sheet layout: cells are square, so a picture of w x h holds across = w / s, down = h / s cells for the one cell size s
     that makes across x down equal the cell count. Marked "likely"; where no size does, "unknown".
+  * how the slot shows its picture: the two bytes after the id in the slot's 0x20-byte record are its wrap across and its wrap down
+    (0 mirror, 1 repeat, 2 clamp), and the emitter's byte at 0xa54 + 0x10 k is the slot's repeat (0 once, 1 twice across, 2 twice
+    down, 3 twice both ways): Let's Go draws the picture over that many copies, each further copy by the axis's wrap (the picture's
+    mirror image, the picture again, or its edge drawn out). SHOWN by the pictures themselves, on the 0.20.5 import's 634 particle
+    files: of the one-cell slots whose picture's light reaches its right and bottom edges and not its left and top (a quarter of a
+    round flash: FLAMETHROWER's fxpt_1_circle004_m), 959 of 969 repeat twice both ways with both wraps mirror; of those whose light
+    reaches the right edge alone (half of one), 139 of 139 repeat twice across, mirror across; of those dark on all four edges (a
+    whole picture), 1,713 of 1,821 repeat once.
 """
 import re
 import struct
@@ -28,6 +36,10 @@ SLOT_PATTERN = 0x110
 SLOT_PATTERN_STEP = 0x90
 SLOTS = 3
 TABLE_MAX = 32
+SLOT_WRAP = 8          # in the slot's record at SLOT_ID + SLOT_ID_STEP k: u8 wrap across, u8 wrap down
+WRAPS = ('mirror', 'repeat', 'clamp')
+SLOT_REPEAT = 0xa54
+SLOT_REPEAT_STEP = 0x10
 
 
 class ParticleError(ValueError):
@@ -120,7 +132,9 @@ def cell_layout(w, h, cells):
 
 
 def slot_of(block, k, names, infos):
-    """One texture slot of an emitter block: {slot, picture, frames, cells, across, down, layout} or None for no picture."""
+    """One texture slot of an emitter block: {slot, picture, frames, cells, across, down, layout, wrap, repeat} or None for no picture.
+    `wrap`: the wrap across and down ('mirror', 'repeat', 'clamp'; None for a number not of the three); `repeat`: how many times the
+    picture is drawn across and down (1 or 2)."""
     pic_id = struct.unpack_from('<Q', block, SLOT_ID + SLOT_ID_STEP * k)[0] if len(block) >= SLOT_ID + SLOT_ID_STEP * k + 8 else 0
     name = names.get(pic_id)
     if name is None:
@@ -133,8 +147,14 @@ def slot_of(block, k, names, infos):
     info = infos.get(name)
     w, h = (info['w'], info['h']) if info else (0, 0)
     lay = cell_layout(w, h, cells) if w else None
+    w_at = SLOT_ID + SLOT_ID_STEP * k + SLOT_WRAP
+    wrap = [WRAPS[b] if b < len(WRAPS) else None for b in block[w_at:w_at + 2]] if len(block) >= w_at + 2 else [None, None]
+    r_at = SLOT_REPEAT + SLOT_REPEAT_STEP * k
+    rep = block[r_at] if len(block) > r_at else 0
+    repeat = [1 + (rep & 1), 1 + (rep >> 1 & 1)] if rep <= 3 else [1, 1]
     return dict(slot=k, picture=name, frames=max(count, 1), cells=cells,
-                across=lay[0] if lay else None, down=lay[1] if lay else None, layout='likely' if lay else 'unknown')
+                across=lay[0] if lay else None, down=lay[1] if lay else None, layout='likely' if lay else 'unknown',
+                wrap=wrap, repeat=repeat)
 
 
 def read(d):
