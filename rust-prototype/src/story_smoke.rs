@@ -92,7 +92,8 @@ pub(super) enum Act {
     Ferry(&'static str, &'static str, &'static str),
     /// Reach a map, or a person on it (0.19.0: the Pokemon Mansion's doors, BLAINE's quiz): `Unlock(maps, marker, map, who)` walks as `Go`
     /// does; where no way is left, the nearest sign on one of `maps` whose script holds `marker` that can be reached (not the one read
-    /// last) is read, as a player presses the switch or the machine that turns the doors; then the way is asked for again. Done when
+    /// last) is read, as a player presses the switch or the machine that turns the doors; then the way is asked for again. A sign whose
+    /// read changed no cell of `maps` is not read again in the act (BLAINE's two machines of a quiz already answered). Done when
     /// the map is reached (`who` None), or when there is a way to stand beside the person of that script on it.
     Unlock(&'static [&'static str], &'static str, &'static str, Option<&'static str>),
     /// Push the boulders of the map into its holes (0.19.0, the Seafoam Islands): the player walks to the map, then, boulder by boulder, to
@@ -516,6 +517,11 @@ pub(super) struct StorySmoke {
     /// How many lines of the battle's own log are in `said` already (the foe's Mega Evolution is known from its line, 0.19.0).
     battle_said: usize,
     last_statue: Option<(String, Cell)>,
+    /// Act::Unlock: the signs whose read changed no cell of the act's maps, not read again in the act (CinnabarIsland_Gym_EventScript_
+    /// DoorAlreadyOpen: the second machine of a quiz answered says "Go on through!" and opens nothing), and the maps' cells (`cells_hash`)
+    /// as they were when the last sign was read, to tell.
+    spent: Vec<(String, Cell)>,
+    read_cells: Option<u64>,
     /// Where this run's first beat stands in the whole chain (None for the RUNNING SHOES proofs, whose beats are their own).
     chain_start: Option<usize>,
     /// The fault the run found and has not written yet, and whether one was found (the result is never a pass then).
@@ -852,6 +858,29 @@ fn read_at<'m>(m: &'m firered_native_prototype::Map, script: &str, kept: Option<
 /// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
 fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
     people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
+}
+
+/// The cells of the maps (metatile, collision and height), hashed: what a switch or a machine changes when it opens or shuts a door
+/// (setmetatile), so Act::Unlock can tell a read that opened nothing.
+fn cells_hash(world: &firered_native_prototype::World, maps: &[&str]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for m in maps {
+        world.map(m).cells.hash(&mut h);
+    }
+    h.finish()
+}
+
+/// Act::Unlock's sign to read: the nearest one on `maps` whose script holds `marker` that a walk from `at` can stand beside, leaving out
+/// those in `skip` (its map and its cell).
+fn unlock_sign(world: &firered_native_prototype::World, at: &At, maps: &[&str], marker: &str, skip: &[(String, Cell)]) -> Option<(String, Cell)> {
+    let spots = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)];
+    maps.iter()
+        .flat_map(|mp| world.map(mp).signs.iter().map(move |g| (*mp, g)))
+        .filter(|(mp, g)| g.script.contains(marker) && !skip.iter().any(|(m, c)| m == mp && *c == g.at))
+        .filter_map(|(mp, g)| spots.iter().filter_map(|d| route(world, at, mp, Some(g.at.offset(*d))).map(|w| w.len())).min().map(|n| (n, mp.to_string(), g.at)))
+        .min_by_key(|x| x.0)
+        .map(|x| (x.1, x.2))
 }
 
 /// A Go act's frame at the cell of its last no-way search, under 240 frames after it (`no_way`): None, search again; Some(None), stand;
@@ -1592,6 +1621,8 @@ pub(super) fn drive(
         sm.met = None;
         sm.goal_level = None;
         sm.take_map = None;
+        sm.spent.clear();
+        sm.read_cells = None;
     };
     match act {
         Act::Heal(c) | Act::Train(_, _, c) => sm.center = Some(c),
@@ -1826,16 +1857,16 @@ pub(super) fn drive(
                 }
                 None => {
                     if sm.statue.is_none() {
-                        let last = sm.last_statue.clone();
-                        let nearest = |skip: Option<&(String, Cell)>| -> Option<(String, Cell)> {
-                            maps.iter()
-                                .flat_map(|mp| s.world.map(mp).signs.iter().map(move |g| (*mp, g)))
-                                .filter(|(mp, g)| g.script.contains(marker) && skip != Some(&((*mp).to_string(), g.at)))
-                                .filter_map(|(mp, g)| spots.iter().filter_map(|d| route(&s.world, &at, mp, Some(g.at.offset(*d))).map(|w| w.len())).min().map(|n| (n, mp.to_string(), g.at)))
-                                .min_by_key(|x| x.0)
-                                .map(|x| (x.1, x.2))
-                        };
-                        sm.statue = nearest(last.as_ref()).or_else(|| nearest(None));
+                        let now = cells_hash(&s.world, maps);
+                        if let (Some(then), Some(last)) = (sm.read_cells.take(), sm.last_statue.clone()) {
+                            if then == now && !sm.spent.contains(&last) {
+                                sm.note(format!("the {marker} sign at {:?} on {} opened nothing: it is not read again in this act", last.1, last.0));
+                                sm.spent.push(last);
+                            }
+                        }
+                        let spent = sm.spent.clone();
+                        let and_last: Vec<(String, Cell)> = spent.iter().cloned().chain(sm.last_statue.clone()).collect();
+                        sm.statue = unlock_sign(&s.world, &at, maps, marker, &and_last).or_else(|| unlock_sign(&s.world, &at, maps, marker, &spent));
                         sm.talk_spot = None;
                         if sm.statue.is_none() && sm.act_t % 600 == 1 {
                             sm.note(format!("no way to {target} and no {marker} sign to read from {} {:?}", at.map, at.cell));
@@ -1844,6 +1875,7 @@ pub(super) fn drive(
                     if let Some((mp, c)) = sm.statue.clone() {
                         if talk_who(sm, &s, &at, &mp, Who::SignAt(marker, c), &mut keys, &p) {
                             sm.note(format!("read the {marker} sign at {c:?} on {mp}"));
+                            sm.read_cells = Some(cells_hash(&s.world, maps));
                             sm.last_statue = Some((mp, c));
                             sm.statue = None;
                             sm.talk_spot = None;
@@ -3382,5 +3414,33 @@ mod tests {
         assert_eq!(retrain_level(99), 100);
         assert_eq!(retrain_level(100), 100);
         assert!(goal_met(100, retrain_level(100)));
+    }
+    /// K17 (BUG-283ac703): in BLAINE's Gym the first quiz answered opens its door (CinnabarIsland_Gym_EventScript_OpenDoor1, setmetatile
+    /// 26-28,8-10), and its second machine opens nothing (CinnabarIsland_Gym_EventScript_DoorAlreadyOpen). Leaving out only the machine
+    /// read last, the walk went back and forth between the two machines of quiz 1; with both left out as spent, the next sign is quiz 2's,
+    /// through the open door. The maps' cells tell a read that opened something from one that did not.
+    #[test]
+    fn blaine_s_quiz_machines_already_answered_are_spent_and_the_next_quiz_is_read() {
+        let mut world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let gym: &[&str] = &["cinnabar_gym"];
+        let at = At { map: "cinnabar_gym".into(), cell: Cell(23, 11), elevation: world.map("cinnabar_gym").elevation(Cell(23, 11)) };
+        let quiz1: Vec<(String, Cell)> = vec![("cinnabar_gym".into(), Cell(22, 10)), ("cinnabar_gym".into(), Cell(23, 10))];
+        assert!(unlock_sign(&world, &at, gym, "Quiz", &quiz1).is_none(), "behind the shut door no other machine is reached");
+        let shut = cells_hash(&world, gym);
+        let open_door1 = |world: &mut firered_native_prototype::World| {
+            let m = world.maps.iter_mut().find(|m| m.id == "cinnabar_gym").unwrap();
+            for (x, y, t) in [(26, 8, 0x2C7), (27, 8, 0x2C6), (26, 9, 0x2CF), (27, 9, 0x2CE), (26, 10, 0x289), (27, 10, 0x281), (28, 10, 0x282)] {
+                m.set_metatile(Cell(x, y), t, false);
+            }
+        };
+        open_door1(&mut world);
+        let open = cells_hash(&world, gym);
+        assert_ne!(shut, open, "the right answer changed the gym's cells");
+        open_door1(&mut world);
+        assert_eq!(open, cells_hash(&world, gym), "the second machine (the door already open) changes nothing");
+        let first = unlock_sign(&world, &at, gym, "Quiz", &[]).expect("a machine of quiz 1");
+        assert!(quiz1.contains(&first), "the nearest is a machine of quiz 1: {first:?}");
+        let next = unlock_sign(&world, &at, gym, "Quiz", &quiz1).expect("a machine of quiz 2 through the open door");
+        assert!(next == ("cinnabar_gym".to_string(), Cell(15, 2)) || next == ("cinnabar_gym".to_string(), Cell(16, 2)), "quiz 2's machine: {next:?}");
     }
 }
