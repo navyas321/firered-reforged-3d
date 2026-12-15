@@ -3512,7 +3512,8 @@ mod tests {
         let mut g = Game::new(&w, "pallet");
         g.position = Cell(6, 8);
         complete(&mut g, &w, NORTH, false);
-        assert_eq!((&*g.map, g.position), ("home", Cell(4, 7)));
+        // On the mat (BUG-04b7f29b), and south from on it is the way out.
+        assert_eq!((&*g.map, g.position), ("home", Cell(4, 8)));
         complete(&mut g, &w, SOUTH, false);
         assert_eq!((&*g.map, g.position), ("pallet", Cell(6, 8)));
     }
@@ -3745,7 +3746,8 @@ mod tests {
     #[test]
     fn the_doors_of_saffron_city_are_walked_in_and_out() {
         let w = world();
-        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 7)), (Cell(33, 31), "silph_co_1f", Cell(8, 19))] {
+        // He stands on the room's mat (BUG-04b7f29b).
+        for (at, inside, room) in [(Cell(24, 39), "saffron_center", Cell(7, 8)), (Cell(33, 31), "silph_co_1f", Cell(8, 20))] {
             let mut g = Game::new(&w, "saffron");
             g.position = at;
             g.elevation = w.map("saffron").elevation(at);
@@ -3758,7 +3760,7 @@ mod tests {
     /// The two kinds of door Saffron City has, from the game's own data and nothing typed: the Pokemon Center's door and a house's, each with the
     /// sound FireRed's door table gives the metatile at its cell (the world data's `door_metatiles`, tools/import_world.py from field_door.c
     /// sDoorGraphics; the rule of tools/letsgo/door_panels.py `door_sound`, which is what the importer's record says), the room its warp leads to
-    /// and the cell he stands on there after the walk in (the warp's own cell, one north).
+    /// and the cell he stands on there after the walk in (the warp's own cell, the room's mat: BUG-04b7f29b).
     fn saffron_doors(w: &World) -> Vec<(Cell, door_anim::DoorSound, String, Cell)> {
         let raw: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(crate::game_data("world.json")).unwrap()).unwrap();
         let data = raw["maps"].as_array().unwrap().iter().find(|m| m["id"] == "saffron").expect("world.json has Saffron City");
@@ -3773,12 +3775,12 @@ mod tests {
                     (false, true) => door_anim::DoorSound::Normal,
                     (sliding, normal) => panic!("Saffron City {door:?}: metatile {metatile} is in the sliding list {sliding}, the normal list {normal}: not one door of the table"),
                 };
-                (door, sound, warp.map.clone(), Cell(warp.to.0, warp.to.1 - 1))
+                (door, sound, warp.map.clone(), warp.to)
             })
             .collect();
         assert_eq!(doors.iter().map(|d| (d.0, d.1, d.2.as_str(), d.3)).collect::<Vec<_>>(), [
-            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 7)),
-            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 6)),
+            (Cell(24, 38), door_anim::DoorSound::Sliding, "saffron_center", Cell(7, 8)),
+            (Cell(27, 21), door_anim::DoorSound::Normal, "saffron_house", Cell(4, 7)),
         ], "the world data's two doors");
         doors
     }
