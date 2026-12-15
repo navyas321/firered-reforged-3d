@@ -3814,9 +3814,8 @@ pub(super) fn update(
     field.actors.set_waving(&session.state.vs_seeker.ready);
     // battle_setup.c resets immunity when entering any battle.
     if battle.active && !replay.active {
-        // A battle's start ends the field poison's pulse (BL-3217): one that was asked for never begins (mosaic.rs ends
-        // the one on screen as it sees the battle).
-        field.poison_fx = false;
+        // A pulse of the field poison asked for on the battle's own step is not dropped (BUG-e4ce410a): it plays, and the
+        // battle's opening waits for it as FireRed's Task_BattleStart does (mosaic.rs, battle_director::opening_may_begin).
         field.encounters.reset_modifiers();
         return;
     }
@@ -6536,8 +6535,8 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         assert_eq!(steps(&app)?, before_steps + 1, "a ledge jump is one step");
         app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
     }
-    // BL-3217: a battle's start ends the pulse. With the pulse asked for, a wild battle starts at once (no wait), and
-    // the pulse that was asked for never begins.
+    // BUG-e4ce410a (BL-3217): a wild battle that starts on the step of a poison pulse is begun at once, and the pulse asked for
+    // on that step is kept for the mosaic to play: FireRed's Task_BattleStart waits for it before the transition (battle_setup.c 192).
     {
         let mut field = Field::new(0);
         field.last_step_cell = Some(("route1".into(), before));
@@ -6558,9 +6557,10 @@ pub(super) fn check_walking(world: &firered_native_prototype::World) -> Result<(
         }
         app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
         app.update();
-        assert!(app.world().resource::<super::battle_screen::Screen>().active, "the battle starts at once, the pulse does not hold it");
+        assert!(app.world().resource::<super::battle_screen::Screen>().active, "the battle is begun on the step");
         app.update();
-        assert!(!app.world().resource::<Field>().poison_fx, "the battle's start ended the pulse");
+        assert!(app.world().resource::<Field>().poison_fx, "the pulse asked for on the battle's step is not dropped: it plays, and the battle's opening waits for it");
+        app.world_mut().resource_mut::<Field>().poison_fx = false;
         app.world_mut().resource_mut::<super::battle_screen::Screen>().active = false;
         let mut simulation = app.world_mut().resource_mut::<Simulation>();
         simulation.game.script_locked = false;

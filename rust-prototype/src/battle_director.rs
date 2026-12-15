@@ -2807,6 +2807,13 @@ pub(super) fn setup(mut c: Commands) {
     ));
 }
 
+/// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
+/// or playing (BUG-e4ce410a). FireRed's Task_BattleStart waits for `!FldEffPoison_IsActive()` before the transition (battle_setup.c 192),
+/// so a battle that starts on the step of a pulse opens when the pulse is over, the field's picture whole again.
+pub(super) fn opening_may_begin(world: bool, directing: bool, pulse: bool) -> bool {
+    world && !directing && !pulse
+}
+
 /// Runs after the battle screen's controls: starts directing a world battle, plays the beats, queues a
 /// choice's events, and returns to the field.
 #[allow(clippy::too_many_arguments)]
@@ -2821,10 +2828,15 @@ pub(super) fn run(
     follow: Res<super::follow_field::Follow>,
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut black: Query<&mut BackgroundColor, With<Black>>,
+    pulse: (Option<Res<super::mosaic::Mosaic>>, Option<Res<super::field_screen::Field>>),
 ) {
     let d = &mut *d;
     let world = screen.active && screen.integrated;
-    if world && !d.directing {
+    let pulse = match pulse {
+        (Some(mosaic), Some(field)) => mosaic.active(&field),
+        _ => false,
+    };
+    if opening_may_begin(world, d.directing, pulse) {
         d.directing = true;
         // What the rules said as the battle began (the abilities' acts) is played after the opening, not dropped.
         let early = screen.battle.show_events();
@@ -3990,6 +4002,21 @@ fainted!".into(), id: None },
         assert_eq!(out(21, 0)[1], cry(CryMode::Normal), "25 of 48 pixels is green");
         assert_eq!(out(20, 0)[1], cry(CryMode::Weak), "24 of 48 pixels is yellow");
         assert_eq!(out(40, 1 << 3)[1], cry(CryMode::Weak), "poisoned");
+    }
+
+    /// BUG-e4ce410a: a world battle's opening waits while the field poison's pulse is asked for (on the battle's own step, before the mosaic
+    /// has taken it) or playing, as FireRed's Task_BattleStart waits for `!FldEffPoison_IsActive()` (battle_setup.c 192); it begins as soon
+    /// as the pulse is over.
+    #[test]
+    fn a_battle_s_opening_waits_for_the_field_poison_s_pulse() {
+        assert!(!opening_may_begin(true, false, true), "the pulse plays first");
+        assert!(opening_may_begin(true, false, false), "then the opening begins");
+        assert!(!opening_may_begin(true, true, false) && !opening_may_begin(false, false, false), "once, and only for a world battle");
+        let mut field = super::super::field_screen::Field::new(0);
+        let mosaic = super::super::mosaic::Mosaic::default();
+        assert!(!mosaic.active(&field), "no pulse");
+        field.poison_fx = true;
+        assert!(mosaic.active(&field), "a pulse asked for on the battle's step counts before the mosaic takes it");
     }
 
     /// The catch: thrown, the Pokemon pulled in, the ball lands; SE_BALL at each shake; the click, or the burst.
