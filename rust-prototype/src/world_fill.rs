@@ -104,9 +104,15 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
 /// block (outside a house, lab or sign prop), so no tree row shows air under its crowns.
 pub fn fillers(m: &Map, cover: &dyn Fn(i32, i32) -> f32, kit_pass: bool, lg_trees: &[Vec2], centred: bool, kinds: usize) -> Vec<(Cell, Filler)> {
     let mut out = Vec::new();
+    let mouths = mouth_cells(m);
     for z in 0..m.height() as i32 {
         for x in 0..m.width() as i32 {
             if tile(m, x, z) != b'X' {
+                continue;
+            }
+            // look|any|filler-stands-in-exit-openings: the blocked cell an arrow warp is walked out through
+            // is the exit's opening, where the cave mouth stands; no filler stands in it.
+            if mouths.contains(&Cell(x, z)) {
                 continue;
             }
             if kit_pass && kit_covers(m, x, z, lg_trees, centred) && !(is_tree(m, metatile(m, x, z)) && prop_at(m, x, z, &["house", "lab", "sign"]).is_none()) {
@@ -213,6 +219,27 @@ pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) 
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
     let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
     (x, z, (gap / reach).clamp(0.3, 1.).min((0.5 + spill - off) / reach))
+}
+
+/// The cells a map's ways are walked out through, where the kit and Let's Go set a cave mouth (`kit_cave_ways`): the blocked cell an arrow
+/// warp leads into, and a cave door's own cell.
+pub fn mouth_cells(m: &Map) -> Vec<Cell> {
+    kit_cave_ways(m).into_iter().filter(|w| matches!(w.kind, CaveWayKind::Mouth(_))).map(|w| w.cell).collect()
+}
+
+/// The boxes a bush filler keeps clear of (`bush_spot`): every building's drawn box, but a box that holds a way's mouth cell (`mouth_cells`)
+/// is a cave mouth's, the rock the filler stands in: the filler keeps clear of the mouth's opening (each mouth cell's square) instead, so the
+/// rock beside an exit is undergrowth at full size, never held to 0.3 inside the mouth (Seafoam Islands 1F (5, 22), (31, 22), (33, 22)).
+pub fn filler_boxes(m: &Map, boxes: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    let mouths = mouth_cells(m);
+    let holds = |b: &[f32; 4], c: &Cell| b[0] <= c.0 as f32 && c.0 as f32 <= b[1] && b[2] <= c.1 as f32 && c.1 as f32 <= b[3];
+    let mut out: Vec<[f32; 4]> = boxes.iter().filter(|b| !mouths.iter().any(|c| holds(b, c))).copied().collect();
+    for c in &mouths {
+        if boxes.iter().any(|b| holds(b, c)) {
+            out.push([c.0 as f32 - 0.5, c.0 as f32 + 0.5, c.1 as f32 - 0.5, c.1 as f32 + 0.5]);
+        }
+    }
+    out
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1223,6 +1250,40 @@ mod tests {
                 assert!(m.bush_metatiles.contains(&5) && m.fence_metatiles.contains(&238), "{}: the general round bush and post", m.id);
             }
         }
+    }
+
+    /// look|any|filler-stands-in-exit-openings: the blocked cell an arrow warp is walked out through is the exit's opening, where the cave mouth
+    /// stands; the game's filler stood in it where the drawn things covered it under half (Seafoam Islands 1F (6, 22) and (32, 22), Mt. Moon 1F
+    /// (18, 38), Vermilion's way to the dock (22, 35) and (24, 35)). No filler stands there now; the rock round it keeps its own.
+    #[test]
+    fn no_filler_stands_in_an_exit_opening() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = |id: &str| world.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id}"));
+        for (id, cell, jamb) in [("seafoam_islands_1f", Cell(6, 22), true), ("seafoam_islands_1f", Cell(32, 22), true), ("mt_moon_1f", Cell(18, 38), true),
+                                 ("vermilion", Cell(22, 35), false), ("vermilion", Cell(24, 35), false)] {
+            let m = map(id);
+            assert_eq!(tile(m, cell.0, cell.1), b'X', "{id} {cell:?} is blocked");
+            let f = fillers(m, &|_, _| 0.0, false, &[], false, 3);
+            assert!(!f.iter().any(|c| c.0 == cell), "{id} {cell:?}: no filler in the exit's opening");
+            if jamb {
+                assert!(f.iter().any(|c| c.0 == Cell(cell.0 - 1, cell.1)), "{id}: the rock beside it keeps its filler");
+            }
+        }
+    }
+
+    /// The rock beside an exit (Seafoam Islands 1F (5, 22)) lies inside the cave mouth's drawn box: its undergrowth was held to 0.3 there, and
+    /// showed 0.38 of the side one walks up to. A mouth's box is the rock the filler stands in (`filler_boxes`): the filler keeps clear of the
+    /// opening instead, at full size; a building's box still holds it (M1).
+    #[test]
+    fn the_rock_beside_an_exit_is_undergrowth_at_full_size() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.maps.iter().find(|m| m.id == "seafoam_islands_1f").expect("Seafoam Islands 1F");
+        let mouth = [3.84, 8.16, 18.62, 22.5];      // the mouth's drawn box (0.20.5's seafoam_islands_1f_height.json)
+        assert!((bush_spot(Cell(5, 22), &[mouth], true).2 - 0.3).abs() < 1e-6, "held to 0.3 inside the box");
+        let (x, _, s) = bush_spot(Cell(5, 22), &filler_boxes(m, &[mouth]), true);
+        assert!((s - 1.).abs() < 1e-6 && x + CAVE_BUSH_REACH <= 5.5 + 1e-6, "full size, clear of the opening (6, 22): x {x} size {s}");
+        let house = [2.5, 4.5, 20.5, 23.5];         // a box that holds no way: a building's, kept
+        assert_eq!(filler_boxes(m, &[house]), vec![house]);
     }
 
     #[test]

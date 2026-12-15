@@ -86,6 +86,31 @@ def way_in(m, x, z):
     return next(((dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) == 'X'), None)
 
 
+def mouth_cells(m):
+    """world_fill.rs mouth_cells: the cells a map's ways are walked out through, where the kit and Let's Go set a cave mouth (kit_cave_ways):
+    the blocked cell an arrow warp leads into, and a cave door's own cell."""
+    w = len(m['tiles'][0])
+    out = set()
+    for wp in m.get('warps', []):
+        x, z = wp['at']
+        b = m['behaviors'][z * w + x] if m.get('behaviors') else 0
+        if b in ARROWS:
+            out.add((x + ARROWS[b][0], z + ARROWS[b][1]))
+        elif b == wall_faces.MB_CAVE_DOOR and way_in(m, x, z) is not None:
+            out.add((x, z))
+    return out
+
+
+def filler_boxes(m, boxes):
+    """world_fill.rs filler_boxes: the boxes a bush filler keeps clear of: every building's, but a box holding a mouth cell is a cave mouth's,
+    and the filler keeps clear of each such mouth cell's square instead."""
+    mouths = mouth_cells(m)
+    holds = lambda b, c: b[0] <= c[0] <= b[1] and b[2] <= c[1] <= b[3]
+    out = [b for b in boxes if not any(holds(b, c) for c in mouths)]
+    out += [[c[0] - 0.5, c[0] + 0.5, c[1] - 0.5, c[1] + 0.5] for c in sorted(mouths) if any(holds(b, c) for b in boxes)]
+    return out
+
+
 def kit_doors(m, maps):
     """world_fill.rs kit_doors, the door table of a map dressed with kit pieces (WR-10 to WR-12, WR-17): one row per
     doorway into a building not under a house or lab prop. Warps to the same place (map and arrival tile) within one
@@ -359,10 +384,13 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None)
     def fence(x, z):
         return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and is_fence(m, m['cells'][z * w + x] & 0x3ff)
     out = []
+    mouths = mouth_cells(m)
     for z in range(h):
         for x in range(w):
             if m['tiles'][z][x] != 'X':
                 continue
+            if (x, z) in mouths:
+                continue        # an exit's opening, where the cave mouth stands: no filler (look|any|filler-stands-in-exit-openings)
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
                 on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
                 if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop):
@@ -781,7 +809,7 @@ def main(argv=None):
             if kind in ('bush', 'round_bush'):
                 cave = m['map_type'] == 'MAP_TYPE_UNDERGROUND'
                 # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved (lead 12-08).
-                bx, bz, size = bush_spot((x, z), bxs, cave) if kind == 'bush' else (x, z, 1.0)
+                bx, bz, size = bush_spot((x, z), filler_boxes(m, bxs), cave) if kind == 'bush' else (x, z, 1.0)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
                 low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)
