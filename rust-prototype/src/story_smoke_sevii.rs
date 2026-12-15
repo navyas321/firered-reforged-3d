@@ -94,7 +94,13 @@ pub(super) const BEATS: &[Beat] = &[
     // y 116 to 121, land to y 52 and the sea again to y 19; Mt. Ember's door is at (11, 6) and the Ember Spa's at (15, 58)). Its trainers
     // are not the leg's (playtest-route.json S03 proofs: MOLTRES, HM06, BILL's scenes); those whose sight the way crosses fight as it goes
     // (S03.1 on 2ce805f, BUG-09b5c65e: sparring every one, the walk stood at the islet SWIMMER Abigail (17, 132) stands on, no way on foot).
-    Beat { name: "Into Mt. Ember's exterior", reached: |w| w.s.game.map == "mt_ember_exterior", acts: &[Act::Sail("mt_ember_exterior", None)] },
+    // Healed at One Island's Center first, as a player does before the road and the mountain: S03.2 met MOLTRES after seven battles with
+    // MEWTWO's CONFUSION spent.
+    Beat {
+        name: "Into Mt. Ember's exterior",
+        reached: |w| w.s.game.map == "mt_ember_exterior",
+        acts: &[Act::Heal("one_island_center"), Act::Sail("mt_ember_exterior", None)],
+    },
     // MtEmber_Exterior's boulders at (22, 45) and (17, 46) stand between the way in from Kindle Road and the summit path's door (14, 24);
     // MtEmber_Summit's four at (8, 10), (8, 11), (9, 12) and (10, 12) between its door and MOLTRES (9, 6). STRENGTH pushes them aside.
     Beat {
