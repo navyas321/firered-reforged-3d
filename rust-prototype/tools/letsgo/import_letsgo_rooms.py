@@ -2605,7 +2605,10 @@ def glb_box(path):
     return lo, hi
 
 
-LOOSE_DECK = re.compile(r"table|shipchair|cafejuice|dish|glass", re.I)   # S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells
+# S8.3: the deck scene's loose furniture: the plan's pieces draw these on FireRed's cells. BUG-dea40d13: Let's Go names the deck's six chairs
+# t006r0301_00_ship_chair_001..006 (under t006r0301_00_ship_chair_group), with an underscore the pattern once lacked: they stayed in the
+# scene, over walkable cells (14, 11) and (13, 13) where FireRed's people stand and walk. FireRed's deck has no chair.
+LOOSE_DECK = re.compile(r"table|ship_?chair|cafejuice|dish|glass", re.I)
 
 
 def leave_out_nodes(path, pattern=LOOSE_DECK, names=()):
