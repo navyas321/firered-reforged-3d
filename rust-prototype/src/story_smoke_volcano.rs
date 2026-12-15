@@ -117,7 +117,13 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Unlock(MANSION, "Statue", "pokemon_mansion_b1f", Some("ItemSecretKey")), Act::Take("ItemSecretKey")],
     },
     // ---- The Lab: the DOME FOSSIL from Mt. Moon is handed over (YES), the Lab is left and entered again, and KABUTO is given.
-    Beat { name: "Out to Cinnabar Island with the SECRET KEY", reached: |w| w.s.game.map == "cinnabar_island" && has_item(w.session, "ITEM_SECRET_KEY"), acts: &[Act::Go("cinnabar_island", None)] },
+    // The way out runs through the same gates (K16.12 on 3d12dd7, BUG-60dd0f10: with the switch as the SECRET KEY's statue left it, B1F's
+    // key room has no way to its stairs, and Act::Go stood): the statues are read again until a way out to the island is open.
+    Beat {
+        name: "Out to Cinnabar Island with the SECRET KEY",
+        reached: |w| w.s.game.map == "cinnabar_island" && has_item(w.session, "ITEM_SECRET_KEY"),
+        acts: &[Act::Unlock(MANSION, "Statue", "cinnabar_island", None)],
+    },
     Beat {
         name: "The DOME FOSSIL handed to the Lab",
         reached: |w| !has_item(w.session, "ITEM_DOME_FOSSIL") && said(w, "you go for walk a little while"),
