@@ -1534,6 +1534,14 @@ def building_of(models, rec, door):
     return keep
 
 
+def standin_signs(parts, keep):
+    """BUG-dd23d64c: the parts of a building's `keep` that are its big sign (CE-6: every triangle of the part of a building-sign material,
+    scenery_kinds.is_building_sign; Cerulean's Bike Shop sign, town004_00_obj/house/bikeshop_kanban). The sign names the Let's Go building
+    it hangs on; a stand-in stands in for another, FireRed's, so it is drawn without it (Route 16's house at (10, 5) carried the Bike Shop
+    sign). Every other kind of sign is no building part (building_of takes the building and door kinds only)."""
+    return {p['key'] for p in parts if p['key'] in keep and p['tris'] and all(scenery_kinds.is_building_sign(n) for n, _ in p['tris'])}
+
+
 def building_parts(models, rec, door):
     """The parts of a drawn door's building (building_of) with their triangles, in the model's order: what place_building judges a candidate by
     and what the placed building's cells, ground and census read. Made from the parts WITHOUT the tree each crown hangs from (Models.aparts
@@ -3256,6 +3264,15 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             drawn_by(e, host)
             return None
         rec, d, k = pl['rec'], pl['door'], pl['scale']
+        mine = own is not None and rec is own[0] and d is own[1]
+        left = set()
+        if not mine:
+            # BUG-dd23d64c: a stand-in is drawn without the big sign that names the Let's Go building it is (standin_signs); it is chosen with it, as before
+            left = standin_signs(building_parts(models, rec, d), pl['keep'])
+            if left:
+                pl = dict(pl, keep=set(pl['keep']) - left)
+                log(f'{mid}: entry {e["at"]} ({e["kind"]}): the stand-in {rec["name"]} {d["node"]} is drawn without its building\'s sign '
+                    f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
         sk = SCALE * k
         ux, uz = (pl['src'][0] - rec['root'][0]) / SCALE, (pl['src'][1] - rec['root'][1]) / SCALE
         groot = (pl['dst'][0] - sk * ux, pl['dst'][1] - sk * uz, sk)
@@ -3265,7 +3282,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         pin = {key: (0.0, 0.0, axis[0], axis[1], ux, uz) for key in pl['keep']} if axis != (1.0, 1.0) else None
         info = scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
                               lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
-        mine = own is not None and rec is own[0] and d is own[1]
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
                                 **({'mouth': True} if e['kind'] == 'cave' else {})))
@@ -3297,7 +3313,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             report['standins'].append(b)
             standin_tiles.append((tuple(e['at']), e['kind']))
         if rec['name'] in {m2['row']['model'] for m2 in md_list}:
-            taken.setdefault(rec['name'], set()).update(pl['keep'])
+            taken.setdefault(rec['name'], set()).update(set(pl['keep']) | left)      # (a sign left out goes with its building, never stays behind)
         log(f'{mid}: entry {e["at"]} ({e["kind"]}): building of {rec["name"]} {d["node"]} at scale {k}'
             + (' (its own)' if mine else '') + (' SCALED DOWN' if pl['shrunk'] else ''))
         return None
