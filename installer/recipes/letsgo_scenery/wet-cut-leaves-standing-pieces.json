@@ -1,0 +1,24 @@
+{
+  "id": "wet-cut-leaves-standing-pieces",
+  "areas": [
+    "celadon",
+    "cerulean",
+    "cinnabar_island",
+    "fuchsia",
+    "route10",
+    "route11",
+    "route12",
+    "route16",
+    "route17",
+    "route18",
+    "route20",
+    "route21_north",
+    "route23",
+    "route25",
+    "route6",
+    "vermilion"
+  ],
+  "changes": "Where FireRed has water that Let's Go draws as ground, the wet rules cut that ground down to the water. The cut now leaves a tree, hedge or boulder whole: it had taken the faces of the boulders standing at the shore, because their rock counts as ground, and left them hanging off the grid (Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile). And a tree that stood on the ground the cut takes, with nothing but the sea under it after the cut, goes with it: 1,189 of Let's Go's fill trees where FireRed has sea (Routes 16, 17, 18 and 12, Cinnabar Island, Cerulean City and others)",
+  "gains": "no boulder at the shore hangs in the air with its foot cut away, and no tree stands over the open sea",
+  "at": "1.0.0"
+}
