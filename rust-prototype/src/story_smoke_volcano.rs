@@ -130,9 +130,15 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // ---- BLAINE's Gym: the door opens when Cinnabar is entered with the SECRET KEY; the machines are answered until a way to him is open.
     Beat { name: "Into Cinnabar's Gym", reached: |w| w.s.game.map == "cinnabar_gym", acts: &[Act::Go("cinnabar_island", None), Act::Heal("cinnabar_center"), Act::Go("cinnabar_gym", None)] },
+    // His CHARIZARD Mega Evolves only for a player who holds the KEY STONE (mega_teams.rs row_for, MG-13b: BLAINE's row needs it); without
+    // it he keeps FireRed's ARCANINE (K17.2 on 7c35224: the badge and TM38, no Mega line, from a made state with no KEY STONE).
     Beat {
         name: "BLAINE's VOLCANOBADGE and TM38 (his CHARIZARD Mega Evolves)",
-        reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 6) && has_item(w.session, "ITEM_TM38") && said(w, "mega evolved into"),
+        reached: |w| {
+            w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 6)
+                && has_item(w.session, "ITEM_TM38")
+                && (said(w, "mega evolved into") || !has_item(w.session, "ITEM_KEY_STONE"))
+        },
         acts: &[Act::Unlock(GYM, "Quiz", "cinnabar_gym", Some("Blaine")), Act::Heal("cinnabar_center"), Act::Talk("cinnabar_gym", "Blaine")],
     },
     // ---- BILL's scene as the player comes out (VAR_MAP_SCENE_CINNABAR_ISLAND 1): the offer is answered NO; he says he waits at the Center
