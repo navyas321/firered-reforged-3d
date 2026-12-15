@@ -1352,6 +1352,47 @@ def instance_doors(models, mid, rec, log=print):
     return got or []
 
 
+def forget_buildings(rec):
+    """Drops the buildings building_of keeps for a model's doors (after its joined nodes change)."""
+    for k in [k for k, v in _BUILDINGS.items() if v[0] is rec]:
+        del _BUILDINGS[k]
+
+
+def join_split_buildings(models, pairs, fits, log=print):
+    """BUG-268a6413 (D-1125): a building the node rule splits off (building_of: a building node of its own) that fits at its entry at no scale
+    stays with the building that carried it before the node rule. `pairs`: [(entry, model record, door)], every entry of the map with a door
+    of its own. Each door Let's Go sets with no doorway of its own (instance_doors: no doorway frame, no parts, so before the node rule its
+    parts were whichever building's they touched) whose building has a node and does not fit by itself (`fits(rec, door, entry)`: place_building
+    with it alone) has that node joined (rec['joined']: no other building to building_of) when the building of another entry's door of the same
+    model then holds every part of it under that node; else nothing changes. Saffron's Fighting Dojo (bldg_kakutou, door town011_door03 at
+    (40, 12)): under its porch roof the cell in front of its door, (40, 13), is covered at every scale and fit D-595 allows, and a stand-in house
+    stood in; it is drawn with the Gym again (doorway_01_gym, its building in 0.20.5), and the entry with it (no second copy, no stand-in).
+    Returns {door_key of each joined door: the carrier's (entry, door)}."""
+    out = {}
+    for e, rec, d in pairs:
+        if d.get('instance') is None:
+            continue
+        mine = building_of(models, rec, d)
+        boxes = models.boxes(rec)
+        nodes = {object_node(p) for p in boxes if p['key'] in mine} - {None}
+        if not nodes or fits(rec, d, e):
+            continue
+        under = {p['key'] for p in boxes if p['key'] in mine and object_node(p) in nodes}
+        before = set(rec.get('joined') or ())
+        rec['joined'] = before | nodes
+        forget_buildings(rec)
+        carrier = next(((e2, d2) for e2, rec2, d2 in pairs if rec2 is rec and d2 is not d and under <= building_of(models, rec, d2)), None)
+        if carrier is None:
+            rec['joined'] = before
+            forget_buildings(rec)
+            log(f'entry {e["at"]} ({e["kind"]}): its building {sorted(nodes)} fits at no scale and no other door of {rec["name"]} carries it: as it is')
+            continue
+        log(f'entry {e["at"]} ({e["kind"]}): its building {sorted(nodes)} (door {d["node"]}) fits at no scale by itself: it stays with the building '
+            f'of entry {carrier[0]["at"]} ({carrier[1]["node"]}), as before the node rule, and that building draws this entry (BUG-268a6413, D-1125)')
+        out[door_key(rec, d)] = carrier
+    return out
+
+
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
     parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
@@ -1368,6 +1409,15 @@ def building_node(part):
     return '/'.join(names[:2]) if len(names) >= 3 else None
 
 
+def object_node(part):
+    """The building a part belongs to by the model's names (building_of): its building node under the model's object node
+    (town011_00_obj/<building>/...), None for a part of a model whose top node is the building itself (Bill's house, masaki_house_group/...;
+    the Power Plant, road010_2_00_power_plant/...) and for a door that hangs under a door node of its own (Cerulean's gym: town004_00_obj/
+    com_doorway03/doorway_01_gym): those name no building, and touching decides."""
+    n = building_node(part)
+    return n if n is not None and n.split('/')[0].lower().endswith('_obj') and not scenery_kinds.is_door_node(n) else None
+
+
 def building_of(models, rec, door):
     """The parts that make a drawn door's building: its door's parts, then every building or door part whose box
     touches the ones gathered (a gap of a tenth of a cell at most), so one building stops where the next begins."""
@@ -1381,16 +1431,13 @@ def building_of(models, rec, door):
     # The model names its buildings: the parts of one building hang under one node of their own ('town011_00_obj/bldg_kakutou/kakutou_roof', _body,
     # _wall, _glass). A part under a building node that is not the door's own is another building, whatever its box touches (Saffron's dojo
     # stands against the gym).
-    # BUG-268a6413: the names are those of the model's object node (town011_00_obj/<building>/...): a model whose top node is the building
-    # itself (Bill's house, masaki_house_group/...; the Power Plant, road010_2_00_power_plant/...) names its parts, not other buildings, and
-    # touching decides there. A door that hangs under a door node of its own beside its building (Cerulean's gym: town004_00_obj/com_doorway03/
-    # doorway_01_gym beside town004_00_obj/bldg_gym) names no building: its building is the one whose parts its box touches.
-    def node_of(p):
-        n = building_node(p)
-        return n if n is not None and n.split('/')[0].lower().endswith('_obj') and not scenery_kinds.is_door_node(n) else None
+    # BUG-268a6413: the names are those of the model's object node (object_node). A node of `rec['joined']` (join_split_buildings: a building
+    # split off that fits at its entry at no scale) is no other building: it stays with the building it touches, as before the node rule.
+    node_of = object_node
+    joined = rec.get('joined') or ()
     touches = lambda p: p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2]
     own_nodes = ({node_of(p) for p in parts if p['key'] in seed} - {None}) or ({node_of(p) for p in parts if touches(p)} - {None})
-    other = lambda p: bool(own_nodes) and node_of(p) is not None and node_of(p) not in own_nodes
+    other = lambda p: bool(own_nodes) and node_of(p) is not None and node_of(p) not in own_nodes and node_of(p) not in joined
     keep = {p['key'] for p in parts if p['key'] in seed or (not other(p) and p['bbox'][0] <= box[1] and p['bbox'][1] >= box[0] and
                                                              p['bbox'][2] <= box[3] and p['bbox'][3] >= box[2])}
     gap = 0.1
@@ -2985,6 +3032,13 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # paired building leave their model's scene.
     ground_final = lambda x, z: terrain.sample(res, grid, x, z)
     report['buildings'] = []
+    # BUG-268a6413 (D-1125): a building split off by the node rule that fits at its entry at no scale stays with the building that carried it
+    # (join_split_buildings), and that building draws its entry; done before any building is read for this pass.
+    own_pairs = [(e_, rec_, d_) for md in md_list for tile, (rec_, d_) in md['own_doors'].items()
+                 for e_ in all_entries if tuple(e_['at']) == tile]
+    alone_fits = lambda rec_, d_, e_: (lambda pl_: pl_ is not None and not pl_['cells'])(
+        place_building(models, [(rec_, d_, 'own')], e_, fm, ground_final, lambda *a, **k: None, pinned=north))
+    joined_doors = join_split_buildings(models, own_pairs, alone_fits, lambda m: log(f'{mid}: {m}'))
     taken = {}
     for md in md_list:
         for rec_d in md['own_doors'].values():
@@ -3053,6 +3107,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if own is not None:
             theirs = building_of(models, *own)
             at_p = next((tile_p for rec_p, keep_p, tile_p in placed_buildings if rec_p is own[0] and theirs & keep_p), None)
+            if at_p is None and door_key(*own) in joined_doors and not final:
+                return WAIT      # (D-1125: its building is joined to the building of another entry, not placed yet: after every other entry)
             if at_p is not None:
                 if not usable_door(fm, e) or reaches(fm, e, covers[at_p]):
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door {own[1]["node"]} is on a building already placed: no second copy')

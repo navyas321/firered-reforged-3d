@@ -1,7 +1,8 @@
 """BUG-268a6413: an entry no drawn door pairs takes a door Let's Go sets with no doorway of its own (the zone's door instance no doorway frame
 holds: import_letsgo_field.instance_doors), within the same reach, and the building round that door is placed by it. Saffron's Fighting Dojo
 (town011_00_obj/bldg_kakutou: body, glass, roof, wall, no doorway node) has its door as the zone's town011_door03 at (40.25, 12.24); with no
-door the Dojo's parts left with the entry a stand-in took, and a house stood in for it.
+door the Dojo's parts left with the entry a stand-in took, and a house stood in for it. A building the node rule splits off that then fits at
+its entry at no scale stays with the building that carried it before (D-1125, join_split_buildings): the Dojo with the Gym.
 
 No game files: made-up parts and a made-up model record.
 """
@@ -80,6 +81,66 @@ class Models:
         return dict(centre_x=0.0, bounds=[[-50.0, 0.0, -10.0], [50.0, 200.0, 0.0]], unit=imp.SCALE)
 
 
+class Town:
+    """Saffron's Gym and Fighting Dojo side by side in one model, as the model names them: the Gym's parts under bldg_gym (its doorway among
+    them), the Dojo's under bldg_kakutou, their walls touching at x 42.6. The Dojo's door is one Let's Go sets with no doorway (no parts)."""
+    BOXES = [dict(key=(10, 0), kind='building', path='town011_00_obj/bldg_gym/gym_body', bbox=(42.6, 49.0, 8.0, 12.0)),
+             dict(key=(11, 0), kind='door', path='town011_00_obj/bldg_gym/gym_door', bbox=(45.5, 46.5, 11.9, 12.0)),
+             dict(key=(30, 0), kind='building', path='town011_00_obj/bldg_kakutou/kakutou_body', bbox=(37.0, 42.6, 9.0, 12.0)),
+             dict(key=(31, 0), kind='building', path='town011_00_obj/bldg_kakutou/kakutou_roof', bbox=(36.8, 42.4, 8.8, 12.4))]
+
+    def __init__(self, apart=0.0):
+        self.apart = apart      # how far the Dojo stands west of the Gym (cells): 0, they touch
+
+    def boxes(self, rec):
+        out = []
+        for b in self.BOXES:
+            x0, x1, z0, z1 = b['bbox']
+            dx = -self.apart if 'kakutou' in b['path'] else 0.0
+            out.append(dict(b, bbox=(x0 + dx, x1 + dx, z0, z1)))
+        return out
+
+
+GYM_DOOR = dict(node='doorway_01_gym', centre=(46.0, 11.95), bbox=(45.5, 46.5, 11.9, 12.0), opening='down', parts=[(11, 0)])
+GYM_ENTRY = dict(at=(46.0, 12.0), cells=[(46, 12)], kind='gym', map='saffron_gym')
+DOJO_DOOR = dict(DOOR03, bbox=(39.75, 40.75, 12.0, 12.3))
+
+
+def joined(models, fits):
+    imp._BUILDINGS.clear()
+    rec = dict(name='town011_00', doors=[GYM_DOOR])
+    said = []
+    out = imp.join_split_buildings(models, [(GYM_ENTRY, rec, GYM_DOOR), (ENTRY, rec, DOJO_DOOR)], lambda r, d, e: fits, said.append)
+    return rec, out, said
+
+
+def test_a_building_split_off_that_fits_at_no_scale_stays_with_the_building_that_carried_it():
+    # The node rule alone: the Gym is its own parts, the Dojo its own.
+    rec, out, _ = joined(Town(), True)
+    assert out == {} and not rec.get('joined'), 'a Dojo that fits at its entry is its own building'
+    assert imp.building_of(Town(), rec, GYM_DOOR) == {(10, 0), (11, 0)}
+    assert imp.building_of(Town(), rec, DOJO_DOOR) == {(30, 0), (31, 0)}
+    # D-1125: it fits at no scale, so it stays with the Gym, whose parts its walls touch, and the Gym's building draws its entry.
+    rec, out, said = joined(Town(), False)
+    assert rec['joined'] == {'town011_00_obj/bldg_kakutou'}
+    assert out == {imp.door_key(rec, DOJO_DOOR): (GYM_ENTRY, GYM_DOOR)}, out
+    assert imp.building_of(Town(), rec, GYM_DOOR) == {(10, 0), (11, 0), (30, 0), (31, 0)}
+    assert imp.building_of(Town(), rec, DOJO_DOOR) == {(30, 0), (31, 0)}, 'its own door still finds it (the entry it is drawn for)'
+    assert 'stays with the building of entry (46.0, 12.0)' in said[0], said
+
+
+def test_a_building_split_off_that_no_other_building_carried_keeps_todays_outcome():
+    # Three cells apart, the Gym never carried the Dojo: nothing is joined, the entry keeps the outcome it has (a stand-in).
+    rec, out, said = joined(Town(apart=3.0), False)
+    assert out == {} and not rec.get('joined') and 'no other door of town011_00 carries it' in said[0], said
+    assert imp.building_of(Town(apart=3.0), rec, GYM_DOOR) == {(10, 0), (11, 0)}
+    # A door that is one of the model's doorway frames (its own parts) is never joined: its building was its own before the node rule too.
+    imp._BUILDINGS.clear()
+    rec = dict(name='town011_00', doors=[GYM_DOOR])
+    framed = dict(DOJO_DOOR, instance=None, parts=[(30, 0)])
+    assert imp.join_split_buildings(Town(), [(GYM_ENTRY, rec, GYM_DOOR), (ENTRY, rec, framed)], lambda r, d, e: False, lambda m: None) == {}
+
+
 def test_instance_doors_are_the_frameless_unturned_instances_in_cells():
     rec = dict(name='town011_00', root=(-0.75, -14.75), doors=[dict(opening='down', centre=(-0.75 + 0.1, -14.75 + 0.04),
                                                                   bbox=(-0.75 - 0.4, -0.75 + 0.6, -14.75 + 0.0, -14.75 + 0.06))])
@@ -92,8 +153,11 @@ def test_instance_doors_are_the_frameless_unturned_instances_in_cells():
 
 def test_saffrons_dojo_is_lets_gos_own_with_no_stand_in_over_it():
     # The census of an import (FIRERED_LETSGO_ASSETS: the folder that holds letsgo\scenery.json), skipped without one: at the Dojo's entry
-    # (40, 12) the building is Let's Go's own Dojo, placed by its door town011_door03, drawn (bldg_kakutou's triangles stand round the entry's
-    # face), and no stand-in stands there or draws over it. 0.20.5's import fails it (a town004_00 house stood in over the Dojo).
+    # (40, 12) the building is Let's Go's own Dojo by its door town011_door03, drawn (bldg_kakutou's triangles stand round the entry's
+    # face), and no stand-in stands there or draws over it. 0.20.5's import fails it (a town004_00 house stood in over the Dojo), and so does
+    # the import of the node rule and instance doors alone (the Dojo fits at no scale: its porch roof, 1.9 up, over (40, 13), the cell in front
+    # of its door; a town004_00 house with the Bike Shop sign stood in). By D-1125 (join_split_buildings) the Dojo stays with the Gym's
+    # building, as in 0.20.5, and that building draws the entry: its record is the shared one of its own door.
     import json
     import pytest
     assets = os.environ.get('FIRERED_LETSGO_ASSETS')
@@ -103,6 +167,8 @@ def test_saffrons_dojo_is_lets_gos_own_with_no_stand_in_over_it():
     entry = json.load(open(os.path.join(root, 'scenery.json'), encoding='utf-8'))['saffron']
     at = [b for b in entry['fit']['buildings'] if [float(c) for c in b['tile']] == [40.0, 12.0]]
     assert [(b['model'], b['door'], b['own']) for b in at] == [('town011_00', 'town011_door03', True)], at
+    assert not any('bikeshop' in p for scene in entry['scenes'] for p, _, _ in
+                   world_fit.glb_triangles(os.path.join(root, os.path.basename(scene['path'])), materials=True)), 'no Bike Shop sign in Saffron'
     assert [40.0, 12.0] not in [[float(c) for c in s['tile']] for s in entry['fit'].get('standins', [])], entry['fit'].get('standins')
     dojo, others = [], []
     for scene in entry['scenes']:
