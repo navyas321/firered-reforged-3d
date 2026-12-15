@@ -37,9 +37,7 @@
  "waits": {
   "_comment": "A generated row keeps a `status` (the room keeps today's look, rooms.rs room() skips it) until its metatiles have names in research/furniture-work/names.txt and room-kinds.json is made again: whole tilesets, and single maps with cells the table still calls unclear.",
   "tilesets": {},
-  "maps": {
-   "FourIsland_LoreleisHouse": "three people stand in its tables (batch 3: not built until the tables are fitted)"
-  }
+  "maps": {}
  },
  "no_row_tilesets": ["primary/general"],
  "drawn_first": ["PowerPlant", "SaffronCity_Gym", "FuchsiaCity_Gym", "CeladonCity_Restaurant", "Route5_SouthEntrance", "Route6_NorthEntrance"],
