@@ -3032,6 +3032,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # paired building leave their model's scene.
     ground_final = lambda x, z: terrain.sample(res, grid, x, z)
     report['buildings'] = []
+    # (set before any building of the map is judged: join_split_buildings judges its buildings by this map's measure, not the last map's)
+    area_rules.STRICT_PLACED = map_generation(mid) >= 4
     # BUG-268a6413 (D-1125): a building split off by the node rule that fits at its entry at no scale stays with the building that carried it
     # (join_split_buildings), and that building draws its entry; done before any building is read for this pass.
     own_pairs = [(e_, rec_, d_) for md in md_list for tile, (rec_, d_) in md['own_doors'].items()
@@ -3047,7 +3049,6 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     footprints = dict(buildings=[], clusters=[], hidden=[])
-    area_rules.STRICT_PLACED = map_generation(mid) >= 4
     standin_tiles = []
     owned_doors = {door_key(rec_, d_) for md in md_list for rec_, d_ in md['own_doors'].values()}
     own_tiles = {tile: rec_d for md in md_list for tile, rec_d in md['own_doors'].items()}
