@@ -563,7 +563,7 @@ def blocked_lists(m, samples, open_samples=None):
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
             s = round(share.get((x, z), 0.0), 2)
-            if ch == 'X' and s < 0.5:
+            if ch == 'X' and s < 0.5 and not wall_faces.exit_cell(m, x, z):     # a warp's way out shows open (BUG-fba48c15)
                 blocked.append(dict(tile=[x, z], covered=s, metatile=m['cells'][z * w + x] & 0x3ff,
                                     behaviour=m['behaviors'][z * w + x], collision=(m['cells'][z * w + x] >> 10) & 3))
             elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5 and m['behaviors'][z * w + x] not in DOOR_BEHAVIOURS:

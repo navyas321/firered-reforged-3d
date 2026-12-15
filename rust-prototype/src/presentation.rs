@@ -3263,13 +3263,18 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
         let [w, d] = rect.size();
-        // RC-11n: the side the plan gives; a piece is never turned to fit.
-        let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+        // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
+        // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
+        let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-        let mut s = if p.class == Class::Wall { (want_w / art.size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art.size.x, art.size.z) };
+        // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
+        // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
+        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);
+        let (scene, art_size, art_base_back) = fit.map_or((scene, art.size, art.base_back), |f| (f.1.clone(), f.2, 0.));
+        let mut s = if p.class == Class::Wall { (want_w / art_size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art_size.x, art_size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {
             // RC-16: stairs rise no higher than the room's wall.
-            s = s.min(WALL_HIGH / art.size.y);
+            s = s.min(WALL_HIGH / art_size.y);
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
@@ -3278,19 +3283,19 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
         // room tests lay it with too.
         let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
-            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art.size.x, art.size.z], art.base_back, art.repeat));
+            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art_size.x, art_size.z], art_base_back, art.repeat));
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
-            Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
+            Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
         } else if p.class == Class::Wall {
             Vec3::new(s, 1., 1.)
         } else {
             // RC-11j made whole: height is never scaled; each floor axis is squeezed as far as it must be.
-            squeeze_scale(want_w, want_d, art.size.x, art.size.z)
+            squeeze_scale(want_w, want_d, art_size.x, art_size.z)
         };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
@@ -3300,14 +3305,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at += front * art.size.z * s / 2.;
+            at += front * art_size.z * s / 2.;
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
             let rows = repeat.map_or(1, |(_, nd)| nd);
-            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art.size.z * scale.z, art.base_back * scale.z);
+            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art_size.z * scale.z, art_base_back * scale.z);
             (at.x, at.z) = (x, z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
@@ -3320,13 +3325,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
         // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
         if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() && laid.is_none() {
-            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art.size.x, art.size.z], [scale.x, scale.z], [w, d]);
+            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art_size.x, art_size.z], [scale.x, scale.z], [w, d]);
             (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
         }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {
-            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z]);
+            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z]);
             let over = firered_native_prototype::rooms::open_cover(m, outline);
             if !over.is_empty() {
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
@@ -3340,8 +3345,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
         if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
             if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
-                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z], repeat, want_w);
-                let deep = art.size.z > art.size.x;
+                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z], repeat, want_w);
+                let deep = art_size.z > art_size.x;
                 let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
                 // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
                 let piece_long = usize::from(matches!(side, Side::South | Side::North) == deep);
@@ -3362,7 +3367,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         if let Some((nw, nd)) = repeat {
-            let (cw, cd) = (want_w / nw as f32, art.size.z * scale.z);
+            let (cw, cd) = (want_w / nw as f32, art_size.z * scale.z);
             let used_d = nd as f32 * cd;
             for ix in 0..nw {
                 for iz in 0..nd {
@@ -3379,10 +3384,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
         // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
         if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
-            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art_size.x, art_size.z) } else { (art_size.z, art_size.x) };
             let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
             let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
-            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art.size.y) * scale.y, at.z + hz * oz / 2.);
+            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art_size.y) * scale.y, at.z + hz * oz / 2.);
             // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
             let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
             let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
@@ -6870,7 +6875,7 @@ mod piece_animation_tests {
     use super::*;
 
     fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
-        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }
     }
 
     /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that

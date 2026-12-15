@@ -535,6 +535,46 @@ pub fn row_outline(at: [f32; 2], side: Side, want_w: f32, nw: usize, piece_w: f3
     Rect { lo: [at[0] - hx, at[1] - hz], hi: [at[0] + hx, at[1] + hz] }
 }
 
+/// RC-11k, BUG-a9d0ae7c: the side the kind's one piece (`whole` in the room's manifest) faces over the group whose first rectangle is
+/// `plan.pieces[i]`. The import fits the one piece to the kind's first group, facing that group's side, and measures it there
+/// (room_cover.bare_cells); a later group that is that group turned a quarter, a half or three quarters takes the piece turned the same, so
+/// it stands over it as it does over the first: the Underground Path entrances' two C-shaped counters round the stairwell are each the
+/// other turned a half, and the piece laid the first's way round over the second stood over the cells one walks on inside it. A group of
+/// the first's own shape, any other group and any other piece keep their own side.
+pub fn whole_side(plan: &Plan, i: usize) -> Side {
+    let p = &plan.pieces[i];
+    let Some((own, true)) = p.group else { return p.front };
+    let Some(first) = plan.pieces.iter().find(|q| q.kind == p.kind && q.group.is_some_and(|(_, f)| f)) else { return p.front };
+    let Some((box0, _)) = first.group else { return p.front };
+    if box0 == own {
+        return p.front;
+    }
+    let cells_of = |g: Rect| -> Vec<Cell> {
+        plan.pieces.iter().filter(|q| q.kind == p.kind && q.group.is_some_and(|(h, _)| h == g)).flat_map(|q| q.cells.iter().copied()).collect()
+    };
+    let shape = |cells: Vec<Cell>| -> Vec<Cell> {
+        let (x0, z0) = (cells.iter().map(|c| c.0).min().unwrap_or(0), cells.iter().map(|c| c.1).min().unwrap_or(0));
+        let mut out: Vec<Cell> = cells.iter().map(|c| Cell(c.0 - x0, c.1 - z0)).collect();
+        out.sort_by_key(|c| (c.1, c.0));
+        out
+    };
+    // A quarter turn as the piece's yaw turns it (from facing south to facing west): (x, z) -> (-z, x).
+    let quarter = |c: Cell| Cell(-c.1, c.0);
+    let (mut turned, want) = (shape(cells_of(box0)), shape(cells_of(own)));
+    if turned == want {
+        return p.front;
+    }
+    let mut side = first.front.step();
+    for _ in 1..4 {
+        turned = shape(turned.into_iter().map(quarter).collect());
+        side = quarter(side);
+        if turned == want {
+            return [Side::South, Side::East, Side::North, Side::West].into_iter().find(|s| s.step() == side).unwrap_or(p.front);
+        }
+    }
+    p.front
+}
+
 /// The row a counter's piece is laid as (spawn_room, every room, released or not): with `repeat` = Some((nw, nd)), nw x nd whole pieces
 /// side by side over its rectangle `want_w` wide (`row_outline`); else the one piece (`drawn_outline`). `size` is the piece's own width and
 /// depth, `scale` its scale on them. The row runs along the longer side of its outline.
@@ -796,6 +836,39 @@ pub fn warps_without_marker(m: &Map) -> Option<Vec<Cell>> {
     }
     let steps = stair_steps(m, &p);
     Some(ways_out(m).into_iter().filter(|c| !p.dead_warps.contains(c) && !shows_marker(m, &p, &steps, *c)).collect())
+}
+
+/// BUG-cf3f1557: a run matches a fitted file's run within this, in cells (tools/letsgo/room_cover.py FIT_MATCH).
+pub const FIT_MATCH: f32 = 0.05;
+/// BUG-cf3f1557: one file the room import made for one of a kind's runs (rooms.json `fitted`): the kind's own building's part on a base, its
+/// base cut to the run (tools/letsgo/room_cover.py fitted_piece). `want`: the run's width and depth in cells in its side's frame.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FittedRun {
+    pub want: [f32; 2],
+    pub path: String,
+    pub size: [f32; 3],
+}
+/// BUG-cf3f1557: the fitted files of a kind's entry in rooms.json (`fitted`). Empty when the entry has none (every entry before, and every kind
+/// the import did not fit): the game then lays the kind's own file on every run, as before. An entry of the list that is not whole is skipped.
+pub fn fitted_runs(piece: &serde_json::Value) -> Vec<FittedRun> {
+    let num = |v: &serde_json::Value, i: usize| v.get(i).and_then(|x| x.as_f64()).map(|x| x as f32);
+    piece["fitted"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|f| {
+            Some(FittedRun {
+                want: [num(&f["want"], 0)?, num(&f["want"], 1)?],
+                path: f["path"].as_str()?.to_owned(),
+                size: [num(&f["size"], 0)?.max(0.01), num(&f["size"], 1)?.max(0.01), num(&f["size"], 2)?.max(0.01)],
+            })
+        })
+        .collect()
+}
+/// BUG-cf3f1557: which fitted file a run of `want_w` x `want_d` cells (its side's frame) lays: the one made for that run, within FIT_MATCH;
+/// None when there is none (no `fitted`, or no file for this run), and the kind's own file is laid.
+pub fn fitted_index(runs: &[[f32; 2]], want_w: f32, want_d: f32) -> Option<usize> {
+    runs.iter().position(|r| (r[0] - want_w).abs() < FIT_MATCH && (r[1] - want_d).abs() < FIT_MATCH)
 }
 
 /// The height of a solid cell's top in a room drawn as FireRed's blocks (a low cutaway block of `BLOCK_HIGH` and its 0.08 thick cap at
@@ -3418,6 +3491,27 @@ mod tests {
         assert!(rooms().rooms.iter().any(|r| r.map == m.source && r.status.is_empty()), "rooms.json gives it no status");
     }
 
+    /// BUG-cf3f1557: a kind's entry with `fitted` gives each run the file made for it, and only that run; an entry without it (every entry
+    /// before) gives none, so the game lays the kind's own file on every run, exactly as before.
+    #[test]
+    fn a_kind_with_fitted_runs_lays_each_runs_own_file_and_one_without_lays_its_own() {
+        let with = serde_json::json!({"path": "letsgo/rooms/silphco_2f_telephone_fit_192x92.glb", "size": [1.92, 0.823, 0.92], "fitted": [
+            {"want": [1.92, 0.92], "path": "letsgo/rooms/silphco_2f_telephone_fit_192x92.glb", "size": [1.92, 0.823, 0.92]},
+            {"want": [0.92, 1.92], "path": "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb", "size": [0.92, 0.823, 1.92]},
+            {"want": [0.92], "path": "letsgo/rooms/broken.glb", "size": [1.0, 1.0, 1.0]}
+        ]});
+        let runs = fitted_runs(&with);
+        assert_eq!(runs.len(), 2, "the entry that is not whole is skipped");
+        assert_eq!(runs[1], FittedRun { want: [0.92, 1.92], path: "letsgo/rooms/silphco_2f_telephone_fit_92x192.glb".into(), size: [0.92, 0.823, 1.92] });
+        let wants: Vec<[f32; 2]> = runs.iter().map(|r| r.want).collect();
+        assert_eq!(fitted_index(&wants, 0.92, 1.92), Some(1), "the run into the room lays its own file");
+        assert_eq!(fitted_index(&wants, 1.92, 0.92), Some(0), "the run along the wall lays its own file");
+        assert_eq!(fitted_index(&wants, 2.92, 0.92), None, "a run with no file of its own lays the kind's own");
+        let without = serde_json::json!({"path": "letsgo/rooms/silphco_9f_telephone.glb", "size": [2.946, 0.823, 0.92]});
+        assert!(fitted_runs(&without).is_empty());
+        assert_eq!(fitted_index(&[], 0.92, 1.92), None, "no fitted files: the kind's own file on every run");
+    }
+
     /// D-1122 (BUG-a75f8d23, the other half): LORELEI's house on Four Island is built. Her dolls (FireRed's doll script, Npc::is_doll) rest on
     /// the furniture under them as a ball does, never stand in it as people do (RC-21 holds): SEEL, PIKACHU, MEOWTH and CHANSEY on the
     /// yellow table, PSYDUCK on the checked one, and PIDGEOT and FEAROW, in the wall row, on the bookshelf standing against that wall below
@@ -3702,8 +3796,9 @@ mod tests {
     }
 
     /// rooms-gate-counter-cells-hand-kinds: FireRed's behaviour names a counter. Every MB_COUNTER cell of every indoor map (but one a
-    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: a gatehouse
-    /// wall, or another kind in the Trainer Tower's lobby) are these 83, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// corrections row names) is kind counter; the cells whose metatile the kind table calls something else (by its picture: the Celadon
+    /// Department Store's, the Trainer Tower lobby's) are these 21, exactly; and the Saffron gates have no corrections row naming a kind.
+    /// (BUG-a9d0ae7c: the gatehouse counter's own metatiles are counter in the table, so its 62 cells here, called wall, are gone.)
     #[test]
     fn mb_counter_names_a_counter() {
         let expected: &[(&str, &[(i32, i32)])] = &[
@@ -3711,18 +3806,7 @@ mod tests {
             ("CeladonCity_DepartmentStore_2F", &[(2, 7)]),
             ("CeladonCity_DepartmentStore_3F", &[(8, 8), (12, 8), (8, 9), (12, 9), (8, 10)]),
             ("CeladonCity_DepartmentStore_4F", &[(7, 12), (7, 13)]),
-            ("Route11_EastEntrance_1F", &[(7, 10)]),
-            ("Route12_NorthEntrance_1F", &[(2, 2), (8, 2), (2, 3), (8, 3), (2, 4), (8, 4), (2, 5), (8, 5), (2, 6), (8, 6), (2, 7), (2, 8), (2, 9), (2, 10)]),
-            ("Route15_WestEntrance_1F", &[(7, 10)]),
-            ("Route16_NorthEntrance_1F", &[(7, 16)]),
-            ("Route18_EastEntrance_1F", &[(7, 10)]),
-            ("Route5_SouthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
-            ("Route6_NorthEntrance", &[(2, 2), (6, 2), (2, 3), (6, 3), (2, 4), (6, 4), (2, 5), (6, 5), (2, 6), (6, 6), (2, 7), (6, 7), (2, 8), (6, 8)]),
             ("TrainerTower_Lobby", &[(8, 5), (10, 5), (8, 6), (10, 6), (8, 7), (10, 7), (8, 8), (10, 8)]),
-            ("UndergroundPath_EastEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_NorthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_SouthEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
-            ("UndergroundPath_WestEntrance", &[(2, 4), (10, 4), (2, 5), (10, 5)]),
         ];
         let w = world();
         let mut not_table: Vec<(&str, Vec<(i32, i32)>)> = Vec::new();
@@ -3749,6 +3833,68 @@ mod tests {
         assert_eq!(not_table, expected, "the MB_COUNTER cells the kind table does not call counter");
         for gate in ["Route5_SouthEntrance", "Route6_NorthEntrance"] {
             assert!(!rooms().corrections.iter().any(|k| k.map == gate && k.kind.is_some()), "{gate}: no hand row names a kind");
+        }
+    }
+
+    /// BUG-a9d0ae7c: a gatehouse's counter (GenericBuilding2) is counter from end to end and round its corners: its ends 2a4 and 2a6, its
+    /// upright run 28d and its corners 294, 296, 29c and 29e, each of whose 120 cells in the 13 gatehouses that draw them stands beside
+    /// another piece of the counter. The kind table called them wall, so the Underground Path entrances' two C-shaped counters round the
+    /// stairwell stood as plain blocks in the room's wall picture (four cream blocks, two on each side), and the Route 7 and Route 8 gates'
+    /// counters ended in a wall box at each end. Each is now a cell of a counter piece, and no wall box stands on it.
+    #[test]
+    fn a_gatehouse_counter_is_counter_to_its_ends_and_round_its_corners() {
+        const COUNTER: [u16; 7] = [0x28d, 0x294, 0x296, 0x29c, 0x29e, 0x2a4, 0x2a6];
+        let w = world();
+        let mut seen = 0;
+        for m in w.maps.iter().filter(|m| m.indoor && m.tilesets.iter().any(|t| t == "secondary/generic_building_2")) {
+            let p = plan(m);
+            let walls: std::collections::HashSet<Cell> = p.walls.iter().map(|b| Cell(b.rect.centre()[0].round() as i32, b.rect.centre()[1].round() as i32)).collect();
+            let counter: std::collections::HashSet<Cell> = p.pieces.iter().filter(|q| q.kind == "counter").flat_map(|q| q.cells.iter().copied()).collect();
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    let c = Cell(x, z);
+                    if !COUNTER.contains(&(m.cell(c) & 0x3ff)) {
+                        continue;
+                    }
+                    seen += 1;
+                    assert_eq!(cell_kind(m, c), CellKind::Kind("counter".to_string()), "{} {c:?}", m.source);
+                    assert!(counter.contains(&c) && !walls.contains(&c), "{} {c:?}: a cell of a counter piece, with no wall box on it", m.source);
+                }
+            }
+        }
+        assert_eq!(seen, 120, "the cells of the counter's ends, upright run and corners");
+        // The Underground Path's east entrance: each C round the stairwell is counter, its middle no longer the one counter cell.
+        let up = w.maps.iter().find(|m| m.source == "UndergroundPath_EastEntrance").unwrap();
+        let mut cells: Vec<Cell> = plan(up).pieces.iter().filter(|q| q.kind == "counter").flat_map(|q| q.cells.iter().copied()).collect();
+        cells.sort_by_key(|c| (c.0, c.1));
+        let want: Vec<Cell> = [(2, 3), (2, 4), (2, 5), (2, 6), (3, 3), (3, 6), (9, 3), (9, 6), (10, 3), (10, 4), (10, 5), (10, 6)].map(|(x, z)| Cell(x, z)).to_vec();
+        assert_eq!(cells, want, "the two C-shaped counters");
+        // Route 7's gate: each of its two counters is one run of nine cells, from its end at x 2 to its end at x 10.
+        let gate = w.maps.iter().find(|m| m.source == "Route7_EastEntrance").unwrap();
+        let runs: Vec<Vec<Cell>> = plan(gate).pieces.iter().filter(|q| q.kind == "counter").map(|q| q.cells.clone()).collect();
+        assert_eq!(runs, [3, 7].map(|z| (2..=10).map(|x| Cell(x, z)).collect::<Vec<_>>()).to_vec(), "Route 7's counters");
+    }
+
+    /// BUG-a9d0ae7c, RC-11k: the kind's one piece stands over a later group that is the first group turned, turned the same (`whole_side`).
+    /// The Underground Path entrances' two C-shaped counters are each the other turned a half: the right one's piece faces north where the
+    /// left one's faces south, so it stands over the right C as over the left, clear of the cells inside it. A group of the first's own shape
+    /// (Silph Co. 3F's two machines) and every other piece keep their own side.
+    #[test]
+    fn a_whole_piece_stands_turned_over_a_group_that_is_the_first_turned() {
+        let w = world();
+        for name in ["UndergroundPath_EastEntrance", "UndergroundPath_NorthEntrance", "UndergroundPath_SouthEntrance", "UndergroundPath_WestEntrance"] {
+            let m = w.maps.iter().find(|m| m.source == name).unwrap();
+            let p = plan(m);
+            let firsts: Vec<(Cell, Side)> = p.pieces.iter().enumerate().filter(|(_, q)| q.kind == "counter" && q.group.is_some_and(|(_, f)| f)).map(|(i, q)| (q.cells[0], whole_side(&p, i))).collect();
+            assert_eq!(firsts, [(Cell(2, 3), Side::South), (Cell(9, 3), Side::North)], "{name}: the left C's piece faces south, the right one's north");
+            for (i, q) in p.pieces.iter().enumerate().filter(|(_, q)| !q.group.is_some_and(|(_, f)| f)) {
+                assert_eq!(whole_side(&p, i), q.front, "{name} {:?}: no group's first rectangle keeps its side", q.cells);
+            }
+        }
+        let silph = w.maps.iter().find(|m| m.source == "SilphCo_3F").unwrap();
+        let p = plan(silph);
+        for (i, q) in p.pieces.iter().enumerate() {
+            assert_eq!(whole_side(&p, i), q.front, "Silph Co. 3F {} {:?}: one shape, its own side", q.kind, q.cells);
         }
     }
 
