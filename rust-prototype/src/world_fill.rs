@@ -1225,6 +1225,35 @@ mod tests {
         }
     }
 
+    /// BUG-fba48c15 (12-15, the outdoor census on 0.20.5's files): 294 blocked cells outdoors drew nothing, their metatiles of no kind. Each is
+    /// one now (tools/import_world.py KIND_ANCHORS): Route 17's lamp posts on its railing a fence, the Safari Zone's gate roof the block, a
+    /// Fuchsia hedge pen and the edge of a Safari Zone big tree a round bush, a Mart's roof the block.
+    #[test]
+    fn the_outdoor_census_blocked_cells_have_a_kind() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = |id: &str| world.maps.iter().find(|m| m.id == id).unwrap_or_else(|| panic!("{id}"));
+        for (id, cell, want) in [
+            ("route17", Cell(1, 1), "fence"),
+            ("route17", Cell(15, 2), "fence"),
+            ("safari_zone_center", Cell(25, 33), "stone"),
+            ("safari_zone_center", Cell(1, 19), "fence"),
+            ("safari_zone_center", Cell(2, 2), "round bush"),
+            ("fuchsia", Cell(5, 7), "round bush"),
+            ("fuchsia", Cell(11, 13), "stone"),
+        ] {
+            let m = map(id);
+            assert_eq!(tile(m, cell.0, cell.1), b'X', "{id} {cell:?} blocks walking");
+            let got = fillers(m, &|_, _| 0.0, false, &[], false, 3).into_iter().find(|c| c.0 == cell).map(|c| match c.1 {
+                Filler::Fence { .. } => "fence",
+                Filler::Stone => "stone",
+                Filler::RoundBush => "round bush",
+                Filler::Bush => "bush",
+                Filler::Sign => "sign",
+            });
+            assert_eq!(got, Some(want), "{id} {cell:?} (metatile {:#x})", metatile(m, cell.0, cell.1));
+        }
+    }
+
     #[test]
     fn only_a_blocked_cell_gets_a_tree() {
         // A 2x2 block of tree metatiles all open: no tree; one of them blocked: a tree over it.
