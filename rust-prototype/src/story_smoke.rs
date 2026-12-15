@@ -100,6 +100,10 @@ pub(super) enum Act {
     /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes. Where no
     /// push is found from where he stands, he walks to a cell beside a boulder from which one is, through other maps if need be.
     Push(&'static str),
+    /// Push the boulders of the map aside until the way to the cell is open (S03, Mt. Ember: MtEmber_Exterior's boulders shut the summit
+    /// path's door from the way in from Kindle Road, MtEmber_Summit's shut MOLTRES from its door): the player walks to the map, then follows
+    /// `story_smoke_boulders::clear`, planned again every frame from the room as it stands; done when `route` reaches the cell.
+    Clear(&'static str, (i32, i32)),
     /// Birth Island's triangle of stones (P13), touched until DEOXYS wakes: from the cell `story_smoke_after::triangle_plan` gives for the
     /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
     /// that leaves the stage as it was, or one that sends the puzzle back (FireRed's step caps), stops the leg, named.
@@ -328,13 +332,6 @@ fn beaten(session: &persistence::Session, trainer: u16) -> bool {
 /// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
 pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
     session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
-}
-
-/// Every trainer of a map has been beaten (their 0x500 + number marks, set only by a win): a beat of "its trainers fought" is reached by this,
-/// never by a battle having started there and never by a count.
-pub(super) fn all_beaten_on(w: &Seen, map: &str) -> bool {
-    let trainers = w.field.stands_on(map, &w.session.state);
-    !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
 }
 
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
@@ -2093,6 +2090,25 @@ pub(super) fn drive(
                             None => sm.push_to = None,
                         },
                         None => next(sm),
+                    }
+                }
+            }
+        }
+        Act::Clear(map, (x, y)) => {
+            let target = Cell(x, y);
+            if s.game.map != map {
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else if route(&s.world, &at, map, Some(target)).is_some() {
+                next(sm);
+            } else {
+                match super::story_smoke_boulders::clear(&s.world, map, at.cell, target) {
+                    Some(presses) => keys.press(arrow(presses[0], &p)),
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no pushes open the way from {:?} to {target:?} on {map}", at.cell));
+                        }
                     }
                 }
             }
