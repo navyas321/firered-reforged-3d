@@ -1769,9 +1769,10 @@ impl Game {
             return;
         }
         // TryArrowWarp (field_control_avatar.c 825-850, BUG-d65a974e, BUG-04b7f29b): standing on a directional stairs or an arrow warp, the
-        // key held its way (west for the left stairs, east for the right, an exit mat's arrow) takes its warp, whatever lies beyond it.
+        // key held its way (west for the left stairs, east for the right, an exit mat's arrow) takes its warp, whatever lies beyond it. It
+        // is the grid's key, as a step onto it is (`arrive_at` by_door): out through a door that has a record, Task_ExitDoor walks him out.
         if !diagonal && world.map(&self.map).stair_warp(self.position, d).is_some() {
-            self.arrive(world);
+            self.arrive_at(world, true);
             return;
         }
         self.last_collision = collision(world, &self.map, self.position, self.collision_elevation(world), d);
