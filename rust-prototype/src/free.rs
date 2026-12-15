@@ -984,7 +984,8 @@ impl Controller {
             // a warp tile or on an exit mat's side cell (BL-3282, D-1106: `Map::fires`): where a hole drops him is floor.
             let doors = m.warps.iter().filter(|w| m.fires(w)).map(|w| w.at).chain(m.dynamic_warps.iter().copied());
             if self.warp_ready {
-                // A directional stairs only going its own way (BUG-d65a974e, `Map::warp_way`): any other way it is a tile he walks over.
+                // A directional stairs or an arrow warp only going its own way (BUG-d65a974e, BUG-04b7f29b, `Map::warp_way`): any other way
+                // it is a tile he walks over.
                 let taken = |w: &&crate::Warp| m.fires(w) && m.warp_way(w).is_none_or(|way| way == game.facing);
                 if let Some(at) = m.warps.iter().filter(taken).map(|w| w.at).filter(|at| m.behavior(*at) != 0x69).chain(m.dynamic_warps.iter().copied()).find(|at| {
                     distance(self.position, [at.0 as f32, at.1 as f32]) < 0.30
