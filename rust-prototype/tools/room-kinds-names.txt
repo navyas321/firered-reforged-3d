@@ -53,7 +53,8 @@ Lab | 300 308 | lab machine | joined to the Cinnabar lab apparatus
 GenericBuilding1 | 284 28c 294 | bed | 1x3: 284 head (walkable), 28c middle (walkable), 294 foot (blocking)
 GenericBuilding1 | 287 28f | PC | 1x2 Red's PC on a desk
 GenericBuilding1 | 28e | game console | console on the floor in front of the TV (walkable)
-GenericBuilding2 | 287 28d 28f 294 296 297 29c 29e 2a4 2a6 303 304 30c 305 30b 30d | wall | gatehouse walls, pillars, wall foot
+GenericBuilding2 | 287 28f 297 303 304 30c 305 30b 30d | wall | gatehouse walls, pillars, wall foot
+GenericBuilding2 | 28d 294 296 29c 29e 2a4 2a6 | counter | BUG-a9d0ae7c: the guard's counter's ends, corners and upright runs (2a4 and 2a6 end a 2a5 run, 28d runs north to south, 294 296 29c 29e turn it): every cell of them in the 13 gatehouses that draw them stands beside another piece of the counter (was wall: the Underground Path entrances' C-shaped counters round the stairwell drew as plain wall blocks, the gate counters' ends as wall boxes)
 GenericBuilding2 | 288 289 28a 290 292 | doorway | 3x2 north door of a gatehouse
 GenericBuilding2 | 291 | doorway | its walkable warp cell
 GenericBuilding2 | 295 | counter | end of the guard's counter
@@ -190,7 +191,7 @@ SilphCo | 390 | warp pad | teleport pad on the floor
 SilphCo | 397 398 | notice | clipboard or paper on the wall
 SilphCo | 3c6 3c7 3c8 3c9 3ca 3cc 3ce 3cf 3d0 3d1 3d2 3d3 3d4 3d5 3d6 3d7 3d9 3da 3db 3dc 3dd 3de 3df | fountain | indoor fountain and its pool (Silph Co lobby)
 SilphCo | 3f0 3f1 3f2 3f3 | table | orange-top table
-SilphCo | 3f8 3f9 | railing | orange balustrade
+SilphCo | 3f8 3f9 | table | front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)
 PokemonMansion | 2a1 2a3 2a9 2ab 2b1 2b3 2e3 2e4 2a0 2a2 2a4 2a5 2ad 2a8 2aa 2ac 2b2 2b4 2bd 2bf 340 2c7 2cd 2ce 2cf 2d3 2d4 2dc 2ed 2ee 2ef 2f3 2fb 303 2f4 2fc 304 2f5 2f6 2f7 32d 32e 331 339 341 332 33a 342 335 336 350 358 360 368 370 362 36a 372 328 330 338 367 374 | wall | walls, wall foot and pillars (ruined mansion)
 PokemonMansion | 2cb 2cc 37c | rubble | broken floor and rocks
 PokemonMansion | 2c5 | stairs | small wooden steps (walkable)

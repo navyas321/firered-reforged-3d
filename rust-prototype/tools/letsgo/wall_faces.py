@@ -58,9 +58,31 @@ def whole_cells(samples, cells):
     return out
 
 
+# FireRed's warps whose way out is a blocked cell beside them (metatile_behaviors.h): an arrow warp's is the cell its arrow points to
+# (world_fit.ARROW_WARPS), a cave door's (MB_CAVE_DOOR) the rock it is cut into.
+MB_CAVE_DOOR = 0x60
+ARROWS = {0x62: (1, 0), 0x63: (-1, 0), 0x64: (0, -1), 0x65: (0, 1)}
+
+
+def way_out(fm, wx, wz, dx, dz):
+    """Whether the side of a blocked cell met from cell (wx, wz), going (dx, dz), is a warp's way out (BUG-fba48c15): the opening the
+    player leaves the map by, not a wall. A map without behaviours has none."""
+    b = fm.get('behaviors')
+    if not b:
+        return False
+    k = b[wz * len(fm['tiles'][0]) + wx]
+    return k == MB_CAVE_DOOR or ARROWS.get(k) == (dx, dz)
+
+
+def exit_cell(fm, x, z):
+    """Whether blocked cell (x, z) is a warp's way out from a cell beside it (`way_out`): the exit's opening, which shows open."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    return any(0 <= x - dx < w and 0 <= z - dz < h and way_out(fm, x - dx, z - dz, dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)))
+
+
 def sides(fm, samples):
     """[(x, z, dx, dz, covered)] for every side of a blocked cell ('X') that borders a cell one walks on (OPEN_TILES): the
-    share of that side's band under `samples`."""
+    share of that side's band under `samples`. A side that is a warp's way out (`way_out`: a cave's exit) is no wall and is not listed."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     out = []
     for z, row in enumerate(fm['tiles']):
@@ -70,6 +92,8 @@ def sides(fm, samples):
             for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)):
                 nx, nz = x + dx, z + dz
                 if not (0 <= nx < w and 0 <= nz < h) or fm['tiles'][nz][nx] not in OPEN_TILES:
+                    continue
+                if way_out(fm, nx, nz, -dx, -dz):
                     continue
                 x0, x1, z0, z1 = x - 0.5, x + 0.5, z - 0.5, z + 0.5
                 if dx:

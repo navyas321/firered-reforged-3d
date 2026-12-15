@@ -1371,15 +1371,8 @@
    "tileset": "secondary/generic_building_2",
    "ids": [
     "287",
-    "28d",
     "28f",
-    "294",
-    "296",
     "297",
-    "29c",
-    "29e",
-    "2a4",
-    "2a6",
     "303",
     "304",
     "30c",
@@ -1389,6 +1382,20 @@
    ],
    "kind": "wall",
    "note": "gatehouse walls, pillars, wall foot"
+  },
+  {
+   "tileset": "secondary/generic_building_2",
+   "ids": [
+    "28d",
+    "294",
+    "296",
+    "29c",
+    "29e",
+    "2a4",
+    "2a6"
+   ],
+   "kind": "counter",
+   "note": "BUG-a9d0ae7c: the guard's counter's ends, corners and upright runs (2a4 and 2a6 end a 2a5 run, 28d runs north to south, 294 296 29c 29e turn it): every cell of them in the 13 gatehouses that draw them stands beside another piece of the counter (was wall: the Underground Path entrances' C-shaped counters round the stairwell drew as plain wall blocks, the gate counters' ends as wall boxes)"
   },
   {
    "tileset": "secondary/generic_building_2",
@@ -3012,8 +3019,8 @@
     "3f8",
     "3f9"
    ],
-   "kind": "railing",
-   "note": "orange balustrade"
+   "kind": "table",
+   "note": "front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)"
   },
   {
    "tileset": "secondary/pokemon_mansion",

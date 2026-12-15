@@ -25,6 +25,7 @@ SUB = 8                 # samples per cell side
 HIGH = 0.25             # a solid part counts when its top is more than this above the floor (metres)
 BARE_BELOW = 0.15       # a blocking cell whose piece stands over less than this share of it is bare
 INSET = 0.04            # rooms.rs INSET: a piece is drawn this far inside its cells' edge
+FIT_MATCH = 0.05        # a run matches a fitted file's run within this, in cells (rooms.rs FIT_MATCH)
 PRIMARY_COUNT = 0x280
 WAYS = ("stairs", "stairs up", "stairs down", "escalator up", "escalator down")
 YAW = {"south": 0.0, "east": math.pi / 2, "north": math.pi, "west": -math.pi / 2}
@@ -153,6 +154,15 @@ def keep_clear(world_map, plan_pieces, at, centre, side, size, sx, sz, cells):
     return centre, sx * f, sz * f
 
 
+def fitted_for(art, want_w, want_d):
+    """BUG-cf3f1557: the art the game lays on a run of `want_w` x `want_d` cells (its side's frame): the kind's file made for that run where
+    the import fitted the kind to each of its runs (`fitted`, room_cover.fitted_piece; rooms.rs `RoomPiece::fitted_for`), else the kind's own."""
+    for v in art.get("fitted") or []:
+        if abs(v["want"][0] - want_w) < FIT_MATCH and abs(v["want"][1] - want_d) < FIT_MATCH:
+            return {k: x for k, x in art.items() if k != "base_back"} | {"path": v["path"], "size": v["size"]}
+    return art
+
+
 def placed(entry, plan_piece, kind_class, glb_dir, cache, world_map=None, plan_pieces=None, stand=False):
     """(tris, tx, tz, rot, sx, sz, tiles) for one plan piece with the art the import made for its kind: where and how the game
     draws it. `tiles` is how many whole pieces side by side (nw, nd) for a repeating kind, else None. A piece the plan stands against
@@ -162,15 +172,16 @@ def placed(entry, plan_piece, kind_class, glb_dir, cache, world_map=None, plan_p
     art = entry["pieces"].get(plan_piece["kind"])
     if not art or "path" not in art:
         return None
+    side = plan_piece["side"]
+    x0, z0, x1, z1 = piece_rect(plan_piece["cells"])
+    w, d = x1 - x0, z1 - z0
+    want_w, want_d = (w, d) if side in ("south", "north") else (d, w)
+    art = fitted_for(art, want_w, want_d)
     path = os.path.join(glb_dir, os.path.basename(art["path"]))
     if path not in cache:
         cache[path] = read_glb(path)
     tris = cache[path]
     size = art["size"]   # width, height, depth made facing south
-    side = plan_piece["side"]
-    x0, z0, x1, z1 = piece_rect(plan_piece["cells"])
-    w, d = x1 - x0, z1 - z0
-    want_w, want_d = (w, d) if side in ("south", "north") else (d, w)
     tx, tz = (x0 + x1) / 2, (z0 + z1) / 2
     tiles = None
     if art.get("repeat") and kind_class == "piece":
@@ -221,6 +232,46 @@ def piece_cover(entry, plan_piece, kind_class, glb_dir, cache, blocked, world_ma
 NOT_FILLED = {"electric barrier": "a puzzle gate drawn as a thin beam (opens with the two switches); no solid block"}
 
 
+def turned_groups(plan_pieces, first):
+    """RC-11k, BUG-a9d0ae7c (rooms.rs `whole_side`): the other groups of `first`'s kind (a group: the cells of the kind joined side by side
+    round a piece the plan cuts from a group, `group`) that are `first`'s group turned a quarter, a half or three quarters, each with the
+    side the kind's one piece faces over it, turned the same: [(cells, side)]; a group of the first's own shape keeps its own side. The
+    Underground Path entrances' two C-shaped counters are each the other turned a half."""
+    kind = first["kind"]
+    left = {tuple(c) for q in plan_pieces if q["kind"] == kind for c in q["cells"]}
+    heads = {tuple(c) for q in plan_pieces if q["kind"] == kind and q.get("group") for c in q["cells"]}
+    groups = []
+    while left:
+        group, todo = set(), [left.pop()]
+        while todo:
+            c = todo.pop()
+            group.add(c)
+            for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                o = (c[0] + d[0], c[1] + d[1])
+                if o in left:
+                    left.discard(o)
+                    todo.append(o)
+        if group & heads:
+            groups.append(group)
+
+    def shape(cells):
+        x0, z0 = min(c[0] for c in cells), min(c[1] for c in cells)
+        return frozenset((c[0] - x0, c[1] - z0) for c in cells)
+    g0 = next(g for g in groups if tuple(first["cells"][0]) in g)
+    out = []
+    for g in groups:
+        if g is g0 or shape(g) == shape(g0):
+            continue
+        turned, step = shape(g0), STEP[first["side"]]
+        for _ in range(3):
+            # a quarter turn as the piece's yaw turns it (from facing south to facing west): (x, z) -> (-z, x)
+            turned, step = shape({(-c[1], c[0]) for c in turned}), (-step[1], step[0])
+            if turned == shape(g):
+                out.append((g, next(s for s, v in STEP.items() if v == step)))
+                break
+    return out
+
+
 def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
     """The bare blocking cells of one built room: {cell: (kind, share)} for each blocking cell of a drawn piece (a piece or a way
     up) that the piece stands over by less than BARE_BELOW; and the kinds with no art at all (their cells are bare too).
@@ -260,6 +311,14 @@ def bare_cells(world_map, plan_pieces, entry, kinds, glb_dir, released=False):
             for c, v in cover.items():
                 if v < BARE_BELOW:
                     bare[c] = (p["kind"], round(v, 3))
+            # BUG-a9d0ae7c: a later group that is the first turned has the piece laid over it turned the same (rooms.rs whole_side).
+            for g, side in turned_groups(plan_pieces, p):
+                cx, cz = (min(c[0] for c in g) + max(c[0] for c in g)) / 2, (min(c[1] for c in g) + max(c[1] for c in g)) / 2
+                for c in g:
+                    bare.pop(c, None)
+                for c, v in footprint(tris, cx, cz, YAW[side], sx, sz, [c for c in g if c in blocked]).items():
+                    if v < BARE_BELOW:
+                        bare[c] = (p["kind"], round(v, 3))
             continue
         if "joined_into" in entry["pieces"].get(p["kind"], {}):
             continue    # drawn as one piece with its partner (RC-13): the partner's footprint covers both
@@ -531,6 +590,25 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     if not xs:
         return None
     cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
+    if not box and cross > max_cross:
+        # The gatehouse counters: the slab across a counter that is a frame (the Route 12 gate's, the Celadon Department Store 1F's) is
+        # wider than one bar: it crosses the frame's front bar and its back. The parts of the slab are its runs along the cross axis that
+        # touch; the front one (+z, the side the piece is made facing; +x for a slab across z) is the counter's bar. A slab within one
+        # bar's width is kept whole, as before.
+        c_ax = 2 if axis == 0 else 0
+        spans = sorted((min(v[c_ax] for v in t), max(v[c_ax] for v in t)) for _, _, _, out in cut for t in out)
+        parts = []
+        for a, b in spans:
+            if parts and a <= parts[-1][1] + 0.02:
+                parts[-1][1] = max(parts[-1][1], b)
+            else:
+                parts.append([a, b])
+        if len(parts) > 1:
+            keep_lo, keep_hi = parts[-1]
+            cut = [(pr, names, comps, [t for t in out if min(v[c_ax] for v in t) >= keep_lo - 1e-6]) for pr, names, comps, out in cut]
+            kept = [v for _, _, _, out in cut for t in out for v in t]
+            xs, zs, ys = [v[0] for v in kept], [v[2] for v in kept], [v[1] for v in kept]
+    cross = (max(zs) - min(zs)) if axis == 0 else (max(xs) - min(xs))
     if cross > max_cross or max(ys) < 0.2:
         return None
     cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
@@ -600,6 +678,148 @@ def straight_run(src, dst, half=0.4, max_cross=1.6, meshes=None, box=None, scale
     w = (max(xs) - min(xs)) if axis == 0 else (max(zs) - min(zs))
     d = cross
     return [round(w, 3), round(max(ys) - floor, 3), round(d, 3)]
+
+
+def _glb_prims(src):
+    """The primitives of a piece file: (json, binary, [(primitive, material name, attribute names, sizes, [triangles of vertex tuples])])."""
+    with open(src, "rb") as f:
+        data = f.read()
+    n = struct.unpack("<I", data[12:16])[0]
+    j = json.loads(data[20:20 + n])
+    binary = data[20 + n + 8:]
+
+    def floats(acc_i, comps):
+        a = j["accessors"][acc_i]
+        bv = j["bufferViews"][a["bufferView"]]
+        off = bv.get("byteOffset", 0) + a.get("byteOffset", 0)
+        return [struct.unpack_from("<%df" % comps, binary, off + 4 * comps * i) for i in range(a["count"])]
+
+    out = []
+    for mesh in j["meshes"]:
+        for pr in mesh["primitives"]:
+            at = pr["attributes"]
+            names = [k for k in ("POSITION", "NORMAL", "TEXCOORD_0", "TEXCOORD_1", "COLOR_0") if k in at]
+            comps = [{"VEC2": 2, "VEC3": 3, "VEC4": 4}[j["accessors"][at[k]]["type"]] for k in names]
+            cols = [floats(at[k], c) for k, c in zip(names, comps)]
+            ia = j["accessors"][pr["indices"]]
+            iv = j["bufferViews"][ia["bufferView"]]
+            ioff = iv.get("byteOffset", 0) + ia.get("byteOffset", 0)
+            fmt, size = {5125: ("<I", 4), 5123: ("<H", 2)}[ia["componentType"]]
+            idx = [struct.unpack_from(fmt, binary, ioff + size * k)[0] for k in range(ia["count"])]
+            verts = [tuple(x for c in cols for x in c[i]) for i in range(len(cols[0]))]
+            mat = j.get("materials", [{}])[pr.get("material", 0)].get("name", "") if j.get("materials") else ""
+            out.append((pr, mat, names, comps, [(verts[idx[k]], verts[idx[k + 1]], verts[idx[k + 2]]) for k in range(0, len(idx) - 2, 3)]))
+    return j, binary, out
+
+
+def _write_glb(dst, j, binary, prims, name):
+    """Writes `prims` [(primitive, attribute names, sizes, triangles)] as one mesh, with the source's materials and pictures (bytes kept)."""
+    blob = bytearray()
+    views, accessors, out = [], [], []
+    for pr, names, comps, tris in prims:
+        if not tris:
+            continue
+        verts = [v for t in tris for v in t]
+        attrs, o = {}, 0
+        for k, c in zip(names, comps):
+            col = [v[o:o + c] for v in verts]
+            o += c
+            raw = b"".join(struct.pack("<%df" % c, *q) for q in col)
+            while len(blob) % 4:
+                blob.append(0)
+            views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34962})
+            blob += raw
+            a = {"bufferView": len(views) - 1, "componentType": 5126, "count": len(col), "type": {2: "VEC2", 3: "VEC3", 4: "VEC4"}[c]}
+            if k == "POSITION":
+                a["min"] = [min(q[i] for q in col) for i in range(3)]
+                a["max"] = [max(q[i] for q in col) for i in range(3)]
+            accessors.append(a)
+            attrs[k] = len(accessors) - 1
+        raw = struct.pack("<%dI" % len(verts), *range(len(verts)))
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw), "target": 34963})
+        blob += raw
+        accessors.append({"bufferView": len(views) - 1, "componentType": 5125, "count": len(verts), "type": "SCALAR"})
+        out.append({"attributes": attrs, "indices": len(accessors) - 1, "material": pr.get("material", 0)})
+    images = []
+    for img in j.get("images", []):
+        bv = j["bufferViews"][img["bufferView"]]
+        raw = binary[bv.get("byteOffset", 0):bv.get("byteOffset", 0) + bv["byteLength"]]
+        while len(blob) % 4:
+            blob.append(0)
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(raw)})
+        blob += raw
+        images.append({**{k: v for k, v in img.items() if k != "bufferView"}, "bufferView": len(views) - 1})
+    doc = {k: v for k, v in j.items() if k not in ("accessors", "bufferViews", "buffers", "meshes", "images", "nodes", "scenes", "scene")}
+    doc.update({"asset": j["asset"], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}], "meshes": [{"name": name, "primitives": out}],
+                "accessors": accessors, "bufferViews": views, "buffers": [{"byteLength": len(blob)}]})
+    if images:
+        doc["images"] = images
+    while len(blob) % 4:
+        blob.append(0)
+    doc["buffers"][0]["byteLength"] = len(blob)
+    js = json.dumps(doc, separators=(",", ":")).encode()
+    js += b" " * (-len(js) % 4)
+    data = struct.pack("<III", 0x46546C67, 2, 12 + 8 + len(js) + 8 + len(blob)) + struct.pack("<II", len(js), 0x4E4F534A) + js + struct.pack("<II", len(blob), 0x004E4942) + bytes(blob)
+    with open(dst, "wb") as f:
+        f.write(data)
+
+
+def fitted_piece(src, dst, want, part_words):
+    """BUG-cf3f1557, BUG-66a5e4aa (the owner's ruling, 12-14: made pieces, chosen by rule): Let's Go's own part on its base (`src`, a piece
+    file the import wrote: Silph Co. 9F's telephone on its table) fitted to one of FireRed's runs of the kind, `want` = (width, depth) in
+    cells in the piece's own frame (made facing south). The part (the primitives whose material names hold one of `part_words`) is kept
+    whole; the base is cut to the run's length around it. A run along the wall (width at least its depth) keeps the base lying along x,
+    cut to the width; a run into the room (deeper than wide: Silph Co.'s telephones against the north wall, one cell wide and two deep) has
+    the base turned a quarter to lie along z, cut to the depth, the part on its middle still facing south. Centred on the floor plan,
+    standing on the floor. Returns the piece's size [width, height, depth], or None when the file has no part or no base."""
+    j, binary, prims = _glb_prims(src)
+    words = [w.lower() for w in part_words]
+    part = [p for p in prims if any(w in p[1].lower() for w in words)]
+    base = [p for p in prims if p not in part]
+    if not part or not base:
+        return None
+    pv = [v for p in part for t in p[4] for v in t]
+    bv = [v for p in base for t in p[4] for v in t]
+    px = (min(v[0] for v in pv) + max(v[0] for v in pv)) / 2
+    lo, hi = min(v[0] for v in bv), max(v[0] for v in bv)
+    bz = (min(v[2] for v in bv) + max(v[2] for v in bv)) / 2
+    along = want[0] >= want[1]
+    cut = min(hi - lo, want[0] if along else want[1])
+    mid = min(max(px, lo + cut / 2), hi - cut / 2)
+    floor = min(v[1] for v in bv + pv)
+    out = []
+    for pr, _, names, comps, tris in base:
+        kept = []
+        for t in tris:
+            poly = _clip_poly(list(t), 0, mid + cut / 2, True)
+            poly = _clip_poly(poly, 0, mid - cut / 2, False) if len(poly) >= 3 else poly
+            for k in range(1, len(poly) - 1):
+                kept.append((poly[0], poly[k], poly[k + 1]))
+        normal = "NORMAL" in names
+        n0 = sum(comps[:names.index("NORMAL")]) if normal else 0
+
+        def moved(v):
+            x, y, z = v[0] - mid, v[1] - floor, v[2] - bz
+            if along:
+                return (x, y, z) + tuple(v[3:])
+            # turned a quarter: its length along x now lies along z
+            w = list(v)
+            w[0], w[1], w[2] = z, y, -x
+            if normal:
+                w[n0], w[n0 + 2] = v[n0 + 2], -v[n0]
+            return tuple(w)
+        out.append((pr, names, comps, [tuple(moved(v) for v in t) for t in kept]))
+    pz = (min(v[2] for v in pv) + max(v[2] for v in pv)) / 2
+    for pr, _, names, comps, tris in part:
+        # the part keeps its own facing; along the wall it keeps its place on the base, into the room it stands on the base's middle
+        dx, dz = (-mid, -bz) if along else (-px, -pz)
+        out.append((pr, names, comps, [tuple((v[0] + dx, v[1] - floor, v[2] + dz) + tuple(v[3:]) for v in t) for t in tris]))
+    pts = [v for _, _, _, tris in out for t in tris for v in t]
+    if not pts:
+        return None
+    _write_glb(dst, j, binary, out, os.path.splitext(os.path.basename(dst))[0])
+    return [round(max(v[0] for v in pts) - min(v[0] for v in pts), 3), round(max(v[1] for v in pts), 3),
+            round(max(v[2] for v in pts) - min(v[2] for v in pts), 3)]
 
 
 def rail_box(src, meshes, scale=0.01, cell=1.0):

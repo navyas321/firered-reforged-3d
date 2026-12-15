@@ -1096,7 +1096,9 @@ fn furniture(c: &mut Commands, a: &Art, p: &Prop) {
 /// drawn is `people_models::plan`'s decision, carried out here: its model where the player has it, a flat slab (the TOWN MAP: a plain
 /// slab the game draws, not a picture of a map), or a small neutral post. A Pokemon also gets the post, shown while the POKEMON
 /// models setting is off. `rest` is how high it lies above the ground: the top of the furniture on its cell. `at` stands on the ground.
-fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>) {
+/// `doll`: the object is a doll (D-1122, Npc::is_doll): a Pokemon's model drawn at a doll's size, resting on its furniture as a ball does.
+/// `shift`: from the object's own cell to the cell it is drawn on (a doll in the wall row is drawn on the piece below it, D-1122).
+fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, id: u16, cell: Cell, at: Vec3, rest: f32, built: Option<&firered_native_prototype::rooms::Plan>, doll: bool, shift: Vec2) {
     use firered_native_prototype::people_models::{Plan, plan, table};
     let t = table();
     let room_has = matches!((t.room_has(graphics), built), (Some(kind), Some(p)) if firered_native_prototype::rooms::has_beside(p, kind, cell));
@@ -1104,8 +1106,9 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     let mut pokemon = false;
     let mut model = None;
     if let Plan::Model { key, pokemon: is_pokemon } = drawn {
-        let entity = models::spawn(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest));
-        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon }));
+        let size = if doll && is_pokemon { firered_native_prototype::people_models::doll_scale(t.foot_of_key(key), catalog.height(key)) } else { 1. };
+        let entity = models::spawn_sized(c, catalog, key, models::Role::Npc(id), at + Vec3::Y * (firered_native_prototype::rooms::thing_lift(rest) + rest), size);
+        c.entity(entity).insert((Geometry, models::Thing { rest, pokemon: is_pokemon, size, shift }));
         if !is_pokemon {
             return;
         }
@@ -1117,10 +1120,10 @@ fn thing(c: &mut Commands, a: &Art, catalog: &models::Catalog, graphics: &str, i
     // A slab or a post (and a Pokemon's, for when its models are off): they stand on the ground, rest on their furniture, and follow
     // their object as a person's parts do (NpcPart sets the height from its offset, so the ground is in it).
     let (offset, size, flat) = match drawn {
-        Plan::Flat(_) => (Vec3::new(0., at.y + rest + 0.03, 0.), Vec3::new(0.55, 0.03, 0.42), true),
-        _ => (Vec3::new(0., at.y + rest + 0.25, 0.), Vec3::new(0.12, 0.5, 0.12), false),
+        Plan::Flat(_) => (Vec3::new(shift.x, at.y + rest + 0.03, shift.y), Vec3::new(0.55, 0.03, 0.42), true),
+        _ => (Vec3::new(shift.x, at.y + rest + 0.25, shift.y), Vec3::new(0.12, 0.5, 0.12), false),
     };
-    let base = Vec3::new(at.x, 0., at.z);
+    let base = Vec3::new(at.x - shift.x, 0., at.z - shift.y);
     let part = if flat {
         c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.thing_map.clone()), Transform::from_translation(base + offset + origin()).with_scale(size))).id()
     } else {
@@ -1311,6 +1314,21 @@ pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
     let (d, tan_v) = (-local.z, 30_f32.to_radians().tan());
     (local.y / d).abs() < tan_v && (local.x / d).abs() < tan_v * 16. / 9.
 }
+/// What the fill cells of `kind` are drawn with (spawn_fill): the kind's piece (its own, or that of the kind it is drawn with: a desk under a
+/// PC) and its size, and its counter's straight bar and its size. A counter the game leaves out (RC-19) has only its bar
+/// (`RoomLook::left_out_bars`, the gatehouse counters: the Route 12 gate's showed blocks). None: blocks of the wall's picture.
+type FillArt = (Option<(Handle<Scene>, Vec3)>, Option<(Handle<Scene>, Vec3)>);
+fn fill_art(look: &models::RoomLook, kind: &str) -> Option<FillArt> {
+    let art = look.pieces.get(kind);
+    let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
+    match (art, scene) {
+        (Some(art), Some(scene)) => {
+            let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
+            Some((Some((scene, art.size)), art.run.clone()))
+        }
+        _ => look.left_out_bars.get(kind).map(|bar| (None, Some(bar.clone()))),
+    }
+}
 /// 0.17.2: the pieces that cover the blocking cells their kind's piece leaves open (RoomLook::fill): see spawn_room.
 fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_prototype::Map, plan: &firered_native_prototype::rooms::Plan, look: &models::RoomLook) {
     use firered_native_prototype::rooms::{Class, Rect, Side};
@@ -1323,21 +1341,18 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
     };
     for kind in kinds {
         let cells: Vec<Cell> = look.fill.iter().filter(|(_, _, k)| k == kind).map(|(q, _, _)| *q).collect();
-        // The scene of the kind: its own, or that of the kind it is drawn with (a desk under a PC).
-        let art = look.pieces.get(kind);
-        let scene = art.and_then(|p| p.scene.clone()).or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind)).and_then(|p| p.scene.clone()));
-        let (Some(art), Some(scene)) = (art, scene) else {
+        let Some((whole, bar)) = fill_art(look, kind) else {
             for q in &cells {
                 let r = Rect::of_cell(*q);
                 walls.block(Rect { lo: [r.lo[0] + 0.02, r.lo[1] + 0.02], hi: [r.hi[0] - 0.02, r.hi[1] - 0.02] }, 0.9, look.wall.1);
             }
             continue;
         };
-        let art = look.pieces.get(kind).filter(|p| p.scene.is_some()).unwrap_or_else(|| look.pieces.values().find(|p| p.joins.as_deref() == Some(kind) && p.scene.is_some()).unwrap_or(art));
-        let fit = art.run.as_ref().map_or(art.size, |(_, sz)| *sz);
+        let fit = bar.as_ref().or(whole.as_ref()).map_or(Vec3::ONE, |(_, sz)| *sz);
         // The side of the room's nearest piece of the kind (a single cell stands as it does).
         let nearest = |q: Cell| plan.pieces.iter().filter(|p| p.kind == kind).min_by_key(|p| p.cells.iter().map(|o| (o.0 - q.0).abs() + (o.1 - q.1).abs()).min().unwrap_or(99)).map(|p| p.stairs.map_or(p.front, |(_, e)| e)).unwrap_or(Side::South);
-        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece) && (art.run.is_some() || art.size.z.max(art.size.x) > 1.6 * art.size.z.min(art.size.x));
+        let counter = plan.pieces.iter().any(|p| p.kind == kind && p.class == Class::Piece)
+            && (bar.is_some() || whole.as_ref().is_some_and(|(_, size)| size.z.max(size.x) > 1.6 * size.z.min(size.x)));
         // Runs: cells that touch along a line, in one row or column.
         let mut left: Vec<Cell> = cells.clone();
         left.sort_by_key(|q| (q.1, q.0));
@@ -1385,7 +1400,7 @@ fn spawn_fill(c: &mut Commands, _a: &Art, walls: &mut Quads, m: &firered_native_
             let (ww, dd) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
             {
                 // The counter's run is one stretched bar; a single cell is one piece squeezed to it. Height kept.
-                let (scene, size) = art.run.as_ref().map_or((scene.clone(), art.size), |(sc, sz)| (sc.clone(), *sz));
+                let Some((scene, size)) = bar.clone().or_else(|| whole.clone()) else { continue };
                 let scale = Vec3::new(ww / size.x.max(0.01), 1., dd / size.z.max(0.01));
                 c.spawn((geo(), SceneRoot(scene), Transform::from_translation(Vec3::new(cx, 0., cz) + origin()).with_rotation(rotation).with_scale(scale)));
             }
@@ -2026,6 +2041,8 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     // (the import dropped it) is never left bare: the game's own filler stands on it, like on any map dressed with the kit.
     // A kit tree stands over its block's blocked tree cells wherever the kit dresses the map (spawn_map_blocks).
     let filled = super::world_fill::fillers(m, &cover, kit_pass, &trees, kit_pass, 1 + a.kit_trees_more.len());
+    // A cave mouth's box holds the rock the filler stands in: the filler keeps clear of the mouth's opening instead (world_fill::filler_boxes).
+    let filler_boxes = super::world_fill::filler_boxes(m, &boxes);
     // BL-3264: and the game's signpost on every FireRed signpost nothing else draws (the cells are drawn where kit_pass).
     let posts = super::world_fill::bare_signposts(m, model_signs, kit_pass, &filled);
     for (cell, kind) in filled.into_iter().chain(posts.into_iter().map(|c| (c, Filler::Sign))) {
@@ -2041,7 +2058,7 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &filler_boxes, cave);
                 let at = Vec3::new(bx, ground(bx, bz), bz);
                 // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
                 // across, so neighbours meet and none leaves its cell.
@@ -3260,13 +3277,18 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
         let [w, d] = rect.size();
-        // RC-11n: the side the plan gives; a piece is never turned to fit.
-        let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+        // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
+        // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
+        let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
-        let mut s = if p.class == Class::Wall { (want_w / art.size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art.size.x, art.size.z) };
+        // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
+        // with no file for this run, it lays the kind's own as before (rooms::fitted_index).
+        let fit = firered_native_prototype::rooms::fitted_index(&art.fitted.iter().map(|f| f.0).collect::<Vec<_>>(), want_w, want_d).map(|i| &art.fitted[i]);
+        let (scene, art_size, art_base_back) = fit.map_or((scene, art.size, art.base_back), |f| (f.1.clone(), f.2, 0.));
+        let mut s = if p.class == Class::Wall { (want_w / art_size.x).clamp(0.75, 1.25) } else { fit_scale(want_w, want_d, art_size.x, art_size.z) };
         if p.stairs.is_some_and(|(up, _)| up) {
             // RC-16: stairs rise no higher than the room's wall.
-            s = s.min(WALL_HIGH / art.size.y);
+            s = s.min(WALL_HIGH / art_size.y);
         }
         // RC-15: a floor covering is laid exactly on its cells, stretched on each axis by itself; RC-11k, RC-11j: a
         // piece keeps its height and may be squeezed along its depth or width alone.
@@ -3275,19 +3297,19 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // A piece on its own cells is laid by rooms::lay_piece (repeat, squeeze, against the wall, clear of open cells): the one function the
         // room tests lay it with too.
         let laid = (whole.is_none() && partner.is_none() && p.class == Class::Piece && p.stairs.is_none())
-            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art.size.x, art.size.z], art.base_back, art.repeat));
+            .then(|| firered_native_prototype::rooms::lay_piece(m, plan, p, side, [art_size.x, art_size.z], art_base_back, art.repeat));
         let repeat = laid.and_then(|(_, _, r)| r);
         let mut scale = if let Some((_, [sx, sz], _)) = laid {
             Vec3::new(sx, 1., sz)
         } else if matches!(p.class, Class::Cover | Class::Cushion) {
-            Vec3::new(want_w / art.size.x, 1., want_d / art.size.z)
+            Vec3::new(want_w / art_size.x, 1., want_d / art_size.z)
         } else if let Some((_, _, (sx, sz))) = whole {
             Vec3::new(sx, 1., sz)
         } else if p.class == Class::Wall {
             Vec3::new(s, 1., 1.)
         } else {
             // RC-11j made whole: height is never scaled; each floor axis is squeezed as far as it must be.
-            squeeze_scale(want_w, want_d, art.size.x, art.size.z)
+            squeeze_scale(want_w, want_d, art_size.x, art_size.z)
         };
         let [cx, cz] = rect.centre();
         let mut at = Vec3::new(cx, 0., cz);
@@ -3297,14 +3319,14 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         let front = Vec3::new(side.step().0 as f32, 0., side.step().1 as f32);
         if p.class == Class::Wall {
             // On the wall's face, its back against it.
-            at += front * art.size.z * s / 2.;
+            at += front * art_size.z * s / 2.;
             // RC-18: it hangs clear above what stands in front of it.
             at.y += wall_piece_lift(plan, look, p, art.bottom, side);
         } else if p.against_wall && p.stairs.is_none() && laid.is_none() {
             // Its back against the wall it stands at: by what touches the floor, not by the box round all of it (RC-17); a
             // repeated piece's rows together stand against it.
             let rows = repeat.map_or(1, |(_, nd)| nd);
-            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art.size.z * scale.z, art.base_back * scale.z);
+            let [x, z] = firered_native_prototype::rooms::against_wall_at([at.x, at.z], side, want_d, rows, art_size.z * scale.z, art_base_back * scale.z);
             (at.x, at.z) = (x, z);
         }
         let rotation = Quat::from_rotation_y(side.yaw());
@@ -3317,13 +3339,13 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // a stairwell's cells (a way up or down is kept clear). Where the wall or base offset would, the piece stands on its cells'
         // centre; where it still would, it is squeezed to its own cells (a listed fault, counted below).
         if p.class == Class::Piece && !p.stand && whole.is_none() && repeat.is_none() && p.stairs.is_none() && laid.is_none() {
-            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art.size.x, art.size.z], [scale.x, scale.z], [w, d]);
+            let ([x, z], [sx, sz]) = firered_native_prototype::rooms::keep_clear(m, plan, [at.x, at.z], [cx, cz], side, [art_size.x, art_size.z], [scale.x, scale.z], [w, d]);
             (at.x, at.z, scale.x, scale.z) = (x, z, sx, sz);
         }
         // RC-11a: the drawn outline after placing, and the open cells it stands over.
         // (A piece over a whole group is checked by the import on its own footprint, RC-11k.)
         if p.class == Class::Piece && !p.stand && whole.is_none() {
-            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z]);
+            let outline = firered_native_prototype::rooms::drawn_outline([at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z]);
             let over = firered_native_prototype::rooms::open_cover(m, outline);
             if !over.is_empty() {
                 eprintln!("[rooms] over open: {} {} at {:?}: {:?}", m.source, p.kind, p.cells[0], over.iter().map(|(c, f)| format!("({},{}) {:.2}", c.0, c.1, f)).collect::<Vec<_>>());
@@ -3337,8 +3359,8 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // long side: a deep piece's bar was turned a quarter to make it) along the piece's long side, turned with the piece.
         if let (Some(_), Some((run, run_size))) = (p.group, art.run.as_ref()) {
             if whole.is_none() && partner.is_none() && p.stairs.is_none() && p.class == Class::Piece {
-                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art.size.x, art.size.z], [scale.x, scale.z], repeat, want_w);
-                let deep = art.size.z > art.size.x;
+                let row = firered_native_prototype::rooms::laid_row(pi, [at.x, at.z], side, [art_size.x, art_size.z], [scale.x, scale.z], repeat, want_w);
+                let deep = art_size.z > art_size.x;
                 let turn = if deep { Quat::from_rotation_y(-std::f32::consts::FRAC_PI_2) } else { Quat::IDENTITY };
                 // The world axis the piece's long side lies along: facing south or north a deep piece's depth lies along z, else along x.
                 let piece_long = usize::from(matches!(side, Side::South | Side::North) == deep);
@@ -3359,7 +3381,7 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             }
         }
         if let Some((nw, nd)) = repeat {
-            let (cw, cd) = (want_w / nw as f32, art.size.z * scale.z);
+            let (cw, cd) = (want_w / nw as f32, art_size.z * scale.z);
             let used_d = nd as f32 * cd;
             for ix in 0..nw {
                 for iz in 0..nd {
@@ -3376,10 +3398,10 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
         // 0.12.0: where a Sea Cottage machine or its cable stands as drawn (the box of the placed piece), for the lights of Bill's
         // scene (teleporter_screen.rs); a machine's door cut from it is laid on the same spot and moves by itself.
         if p.class == Class::Piece && matches!(p.kind.as_str(), "teleporter" | "cable") {
-            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art.size.x, art.size.z) } else { (art.size.z, art.size.x) };
+            let (hx, hz) = if matches!(side, Side::South | Side::North) { (art_size.x, art_size.z) } else { (art_size.z, art_size.x) };
             let (ox, oz) = if matches!(side, Side::South | Side::North) { (scale.x, scale.z) } else { (scale.z, scale.x) };
             let lo = Vec3::new(at.x - hx * ox / 2., at.y + art.bottom * scale.y, at.z - hz * oz / 2.);
-            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art.size.y) * scale.y, at.z + hz * oz / 2.);
+            let hi = Vec3::new(at.x + hx * ox / 2., at.y + (art.bottom + art_size.y) * scale.y, at.z + hz * oz / 2.);
             // A box of the piece's own frame in the room: turned to its side, scaled as the piece is.
             let turn = |v: Vec3| at + rotation * Vec3::new(v.x * scale.x, v.y * scale.y, v.z * scale.z);
             let lamp = art.lamp.map(|(l, h)| (turn(l).min(turn(h)), turn(l).max(turn(h))));
@@ -4994,7 +5016,7 @@ pub(super) fn rebuild(
         let o = maps.iter().find(|(id, _)| *id == p.map).map_or(Vec3::ZERO, |(_, o)| *o);
         let lift = scenery.ground(preferences.letsgo_scenery, &p.map, at.x - o.x, at.z - o.z);
         if !firered_native_prototype::people_models::table().is_person(&p.graphics) {
-            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None);
+            thing(&mut c, &a, &catalog, &p.graphics, 0, Cell(p.at.0, p.at.1), at + Vec3::Y * lift, 0., None, false, Vec2::ZERO);
             continue;
         }
         let pkey = (map_tag(&p.map), p.local_id);
@@ -5023,12 +5045,16 @@ pub(super) fn rebuild(
             continue;
         }
         if !people.is_person(&n.graphics) {
-            let rest = plan
-                .as_ref()
-                .and_then(|p| firered_native_prototype::rooms::surface_at(p, n.at))
-                .map_or(0., |piece| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
-            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, n.at.0 as f32, n.at.1 as f32);
-            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(n.at) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p));
+            // D-1122: a doll rests on the piece under it, a doll in the wall row on the piece standing against that wall (rooms::doll_rest),
+            // and is drawn on that piece's cell.
+            let under = plan.as_ref().and_then(|p| {
+                if n.is_doll() { firered_native_prototype::rooms::doll_rest(p, n.at) } else { firered_native_prototype::rooms::surface_at(p, n.at).map(|piece| (piece, n.at)) }
+            });
+            let rest = under.map_or(0., |(piece, _)| room.as_ref().and_then(|(look, _)| look.pieces.get(&piece.kind)).map_or(firered_native_prototype::rooms::SURFACE_H, |art| if art.scene.is_none() { firered_native_prototype::rooms::SURFACE_H } else { art.rest.unwrap_or(art.size.y + art.bottom) }));
+            let drawn = under.map_or(n.at, |(_, cell)| cell);
+            let ground = scenery.ground(preferences.letsgo_scenery, &m.id, drawn.0 as f32, drawn.1 as f32);
+            let shift = Vec2::new((drawn.0 - n.at.0) as f32, (drawn.1 - n.at.1) as f32);
+            thing(&mut c, &a, &catalog, &n.graphics, n.local_id, n.at, cell_position(drawn) + Vec3::Y * ground, rest, room.as_ref().map(|(_, p)| p), n.is_doll(), shift);
             continue;
         }
         let pkey = (cur_tag, n.local_id);
@@ -5293,6 +5319,30 @@ pub(super) fn ground_pictures_held<'a>(maps: impl Iterator<Item = &'a str>, inst
 
 #[cfg(test)]
 mod tests {
+    /// The gatehouse counters: a counter the game leaves out (RC-19) is drawn over its cells with its own straight bar
+    /// (`RoomLook::left_out_bars`), not with blocks of the wall's picture; a kind with neither a piece nor a bar is blocks.
+    #[test]
+    fn a_left_out_counter_s_cells_are_drawn_with_its_bar() {
+        use bevy::prelude::*;
+        use std::collections::HashMap;
+        let bar = (Handle::<Scene>::default(), Vec3::new(0.8, 0.65, 0.571));
+        let look = super::models::RoomLook {
+            floor: (Handle::default(), 1.),
+            wall: (Handle::default(), 1.),
+            wall_rows: 1.,
+            trim: None,
+            pieces: HashMap::new(),
+            panels: HashMap::new(),
+            water: None,
+            fill: Vec::new(),
+            left_out_bars: HashMap::from([("counter".to_string(), bar.clone())]),
+        };
+        let (whole, run) = super::fill_art(&look, "counter").expect("the left-out counter is drawn with its bar");
+        assert!(whole.is_none(), "not its whole piece: the game leaves that out");
+        assert_eq!(run.map(|(_, size)| size), Some(bar.1));
+        assert!(super::fill_art(&look, "desk").is_none(), "no piece and no bar: blocks");
+    }
+
     #[test]
     fn a_ramp_is_ground_on_a_walked_cell_and_one_face_on_a_ledge_cell() {
         // D-1007, Route 1's ledge end: a column of quads rising 0.156, 0.219, 0.281, 0.344.
@@ -6863,7 +6913,7 @@ mod piece_animation_tests {
     use super::*;
 
     fn piece(anim: Option<std::sync::Arc<super::super::scene_anim::SceneAnimData>>) -> models::RoomPiece {
-        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None }
+        models::RoomPiece { scene: None, joins: None, mirror: None, anim, react: 0., whole: None, size: Vec3::ONE, stand: None, base_back: 0., bottom: 0., unbound: false, repeat: false, rest: None, tops: None, door: None, lamp: None, run: None, fitted: Vec::new() }
     }
 
     /// `animate_piece` (the step `spawn_room` takes for every drawing of a piece): a piece with a sidecar's clip gets `SceneAnimRoot` with that

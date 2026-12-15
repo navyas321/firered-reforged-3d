@@ -375,3 +375,22 @@ if __name__ == '__main__':
         if name.startswith('test_'):
             f()
     print('ok')
+
+
+def test_a_sevii_cave_s_ground_has_no_riser_and_each_ledge_still_drops():
+    # BUG-f351f9b6 over world.json: a side ledge's row (Dotted Hole 1F's, Icefall Cave 1F's, Mt. Ember Ruby Path 1F's) made the whole row a
+    # step of half a tile, so cells one walks on at one level stood half a tile apart (S-31's risers: 26, 26 and 17). The Sevii caves' ground
+    # takes the rules of every map on FireRed's ground (firered_levels): no riser, and every ledge falls enough for the game to draw its lip.
+    import import_letsgo_field as field
+    maps = field.world()
+    risers, shallow = {}, {}
+    for m in field.sevii_maps(maps):
+        fm = maps[m]
+        res, grid = field.sevii_cave_ground(fm, log=lambda *a: None)
+        if field.riser_pairs(fm, grid, res):
+            risers[m] = field.riser_pairs(fm, grid, res)
+        low = [c for c, (top, foot) in field.ledge_drops(fm, res, grid).items() if top - foot < field.LIP_MIN_DROP]
+        if low:
+            shallow[m] = low
+    assert not risers, risers
+    assert not shallow, shallow
