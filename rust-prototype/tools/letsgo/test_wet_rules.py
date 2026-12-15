@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb_merge  # noqa: E402
 import gf2glb  # noqa: E402
 import harbour_rules as hr  # noqa: E402
+import standing_glb  # noqa: E402
 import wet_rules  # noqa: E402
 
 SHADER = dict(kind=5, shader='FieldOceanShader07', tex=[], cloud=-1)
@@ -124,6 +125,38 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_ground(ground, {(2, 0): -0.5}), 2, "the ground's two triangles above the water's level are cut")
         self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
         self.assertEqual(len(hr.triangles_uv(boulder)), 2)
+
+    def test_where_the_cut_takes_the_ground_a_tree_with_none_left_at_its_foot_goes_and_one_on_land_and_a_boulder_stay(self):
+        # BUG-85342e11: 0.20.5's Cinnabar Island, Vermilion and Route 20 kept 9 trees standing in the air over W2 water.
+        import struct
+        trunk = 'area02_tree2_tree_miki|stem01_com'
+        rock = 'rock01_com_grass01_com|rock01_com'
+        pos = [(2.0, 0.0, 0.0), (2.2, 0.0, 0.0), (2.0, 2.0, 0.0), (2.2, 0.0, 0.0), (2.2, 2.0, 0.0), (2.0, 2.0, 0.0),     # a tree on the water cell (2, 0)
+               (0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.0, 2.0, 0.0),                                                      # a tree on land, cell (0, 0)
+               (1.8, 0.0, 0.2), (2.3, 0.0, 0.2), (2.0, 0.6, 0.2)]                                                      # a boulder on the water cell
+        pb = b''.join(struct.pack('<3f', *v) for v in pos)
+        ib = struct.pack('<9I', *range(9)) + struct.pack('<3I', 9, 10, 11)
+        j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name='g', mesh=0)],
+                 meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=0), dict(attributes=dict(POSITION=0), indices=2, material=1)])],
+                 materials=[dict(name=trunk, extras=dict(lg=dict(shader='FieldObjectShader'))), dict(name=rock, extras=dict(lg=dict(shader='FieldObjectShader')))],
+                 accessors=[dict(bufferView=0, componentType=5126, count=len(pos), type='VEC3', min=[0, 0, 0], max=[2.3, 2, 0.2]),
+                            dict(bufferView=1, componentType=5125, count=9, type='SCALAR'), dict(bufferView=2, componentType=5125, count=3, type='SCALAR')],
+                 bufferViews=[dict(buffer=0, byteOffset=0, byteLength=len(pb)), dict(buffer=0, byteOffset=len(pb), byteLength=36),
+                              dict(buffer=0, byteOffset=len(pb) + 36, byteLength=12)],
+                 buffers=[dict(byteLength=len(pb) + len(ib))])
+        g = standing_glb.Glb.__new__(standing_glb.Glb)
+        g.j, g.bin, g.shader_of = j, bytearray(pb + ib), {}
+        path = os.path.join(tempfile.mkdtemp(), 'scene.glb')
+        g.save(path)
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): -0.5}, lambda x, z: [0.0] if x < 2.1 else []), ([], [(2.0, 0.0)]),
+                         'a tree on the water cell with ground still drawn at its foot keeps its place')
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): -0.5}, lambda x, z: [-1.0]), ([(2.0, 0.0)], []),
+                         "the tree whose foot is on the water cell, above its level, with no ground over the water there, goes")
+        left = standing_glb.Glb(path)
+        got, places, _ = left.pieces(0, standing_glb.I4)
+        self.assertEqual(sorted((p['kind'], tuple(round(c, 3) for c in places[p['foot']])) for p in got), [('boulder', (1.8, 0.0, 0.2)), ('tree', (0.0, 0.0, 0.0))],
+                         'the tree on land and the boulder stay')
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): 0.5}, lambda x, z: []), ([], []), 'a foot under the water level stood on no ground the cut takes')
 
     def test_the_raised_cells_ground_is_written_as_a_file_of_its_own_and_the_samples_are_set(self):
         tiles = ['.....']
