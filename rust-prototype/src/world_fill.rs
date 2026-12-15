@@ -190,8 +190,9 @@ pub fn is_cave(m: &Map) -> bool {
 /// Where a bush filler for `cell` stands and how big (1 is full size), so that it stays clear of every building's
 /// drawn box (x0, x1, z0, z1; M1: no undergrowth inside a building). It moves away from a box it would reach into, by
 /// up to 0.3 of a tile, and is made smaller when that is not enough or when its crown would reach more than SPILL
-/// past its cell.
-pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) {
+/// past its cell into a cell one walks on (`open`, `open_side`; look|outdoor|gaps-left-after-1153: moved toward a blocked
+/// cell, a tree beside it, it keeps its size, so the tree cell it stands for stays covered).
+pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool, open: &dyn Fn(Cell) -> bool) -> (f32, f32, f32) {
     let (mut x, mut z) = (cell.0 as f32, cell.1 as f32);
     // A cave's bush is as it was (no spill cap).
     let (reach, shift, spill) = if cave { (CAVE_BUSH_REACH, CAVE_SHIFT, f32::MAX / 4.) } else { (BUSH_REACH, 0.3, SPILL) };
@@ -211,8 +212,40 @@ pub fn bush_spot(cell: Cell, boxes: &[[f32; 4]], cave: bool) -> (f32, f32, f32) 
         }
     }
     let gap = boxes.iter().map(|b| box_gap(x, z, b)).fold(f32::MAX, f32::min);
-    let off = (x - cell.0 as f32).abs().max((z - cell.1 as f32).abs());
-    (x, z, (gap / reach).clamp(0.3, 1.).min((0.5 + spill - off) / reach))
+    // The crown reaches past its cell on the side it moved to: at most SPILL there when that side is walked on.
+    let room = |off: f32, side: Cell| if off == 0. || !open(side) { f32::MAX } else { (0.5 + spill - off.abs()) / reach };
+    let (dx, dz) = (x - cell.0 as f32, z - cell.1 as f32);
+    let spill_room = room(dx, Cell(cell.0 + dx.signum() as i32, cell.1)).min(room(dz, Cell(cell.0, cell.1 + dz.signum() as i32)));
+    (x, z, (gap / reach).clamp(0.3, 1.).min(spill_room))
+}
+
+/// Whether a filler's crown reaching into `c` would reach into a cell one walks on: any cell that does not block walking,
+/// and any cell off the map (the next map's cell, which this one does not know).
+pub fn open_side(m: &Map, c: Cell) -> bool {
+    c.0 < 0 || c.1 < 0 || c.0 >= m.width() as i32 || c.1 >= m.height() as i32 || tile(m, c.0, c.1) != b'X'
+}
+
+/// How far the kit's bush (letsgo/kit/tree3.glb, Let's Go's small tree) reaches from its trunk below head height, in its own
+/// units: at BUSH_SCALE it reaches 0.54 to 0.63 of a tile with `piece_jitter`, past its cell's edge.
+pub const KIT_BUSH_RADIUS: f32 = 1.2225;
+
+/// The size jitter every kit piece gets from its seed (presentation.rs `piece_parts`): 0.92 to 1.08.
+pub fn piece_jitter(seed: usize) -> f32 {
+    0.92 + (seed % 5) as f32 * 0.04
+}
+
+/// Where FireRed's round bush (`Filler::RoundBush`, at full size on its own cell) stands: at its cell's centre, held back
+/// from a side one walks on by as much as its crown reaches past the cell, when the other side of it blocks (D-260: a fill
+/// never reaches into the cells one walks on; look|outdoor|gaps-left-after-1153, the Safari Zone's (40, 5)). It still fills
+/// its cell to that side's edge; between two open sides it stays at the centre.
+pub fn round_bush_spot(cell: Cell, seed: usize, open: &dyn Fn(Cell) -> bool) -> (f32, f32) {
+    let over = (KIT_BUSH_RADIUS * BUSH_SCALE * piece_jitter(seed) - 0.5).max(0.);
+    let hold = |before: Cell, after: Cell| match (open(before), open(after)) {
+        (true, false) => over,
+        (false, true) => -over,
+        _ => 0.,
+    };
+    (cell.0 as f32 + hold(Cell(cell.0 - 1, cell.1), Cell(cell.0 + 1, cell.1)), cell.1 as f32 + hold(Cell(cell.0, cell.1 - 1), Cell(cell.0, cell.1 + 1)))
 }
 
 /// How far a point is from a box (0 inside it), by the larger of the two axes' gaps (the reach is square).
@@ -1392,14 +1425,53 @@ mod tests {
         // A house from x 4.5 to 9.7, z 4.35 to 7.9: the bush of cell (7, 4) behind it moves north a little and is smaller;
         // one far from it stands in its cell at full size.
         let house = [[4.5, 9.7, 4.35, 7.9]];
-        let (x, z, s) = bush_spot(Cell(7, 4), &house, false);
+        let (x, z, s) = bush_spot(Cell(7, 4), &house, false, &|_| true);
         assert_eq!(x, 7.);
         assert!((z - 3.79).abs() < 1e-4, "{z}");
         assert!(z + BUSH_REACH * s <= 4.35 + 1e-4, "clear of the box: {z} {s}");
-        assert_eq!(bush_spot(Cell(1, 1), &house, false), (1., 1., 1.));
+        assert_eq!(bush_spot(Cell(1, 1), &house, false, &|_| true), (1., 1., 1.));
         // Beside the box's east side.
-        let (x, _, s) = bush_spot(Cell(10, 6), &house, false);
+        let (x, _, s) = bush_spot(Cell(10, 6), &house, false, &|_| true);
         assert!(x - BUSH_REACH * s >= 9.7 - 1e-4, "{x} {s}");
+    }
+
+    /// look|outdoor|gaps-left-after-1153: Saffron's tree cell (12, 15) under a building's box (z to 14.77) has its undergrowth
+    /// moved south, onto the tree cell (12, 16) below it. The crown's spill cap is for a cell one walks on: toward a blocked
+    /// cell the bush keeps its size, clear of the building, so the tree cell stays covered (the old rule made it 0.75).
+    #[test]
+    fn undergrowth_moved_toward_a_blocked_cell_keeps_its_size() {
+        let building = [[11.25, 27.25, 9.25, 14.77]];
+        let (x, z, s) = bush_spot(Cell(12, 15), &building, false, &|c| c != Cell(12, 16));
+        assert_eq!(x, 12.);
+        assert!((z - 15.3).abs() < 1e-4, "{z}");
+        assert!(s > 0.9, "a tree below: no spill cap, {s}");
+        assert!(z - BUSH_REACH * s >= 14.77 - 1e-4, "M1: clear of the building: {z} {s}");
+        // Toward a cell one walks on it is held to SPILL past its cell, as before.
+        let (_, z, s) = bush_spot(Cell(12, 15), &building, false, &|_| true);
+        assert!(z + BUSH_REACH * s <= 15.5 + SPILL + 1e-4 && s < 0.8, "{z} {s}");
+        // West, toward a blocked cell (Saffron (31, 46) beside its building's west wall at 31.27).
+        let (x, _, s) = bush_spot(Cell(31, 46), &[[31.27, 37.73, 45.77, 50.36]], false, &|c| c != Cell(30, 46));
+        assert!(x < 31. && s > 0.95 && x + BUSH_REACH * s <= 31.27 + 1e-4, "{x} {s}");
+    }
+
+    /// look|outdoor|gaps-left-after-1153: the Safari Zone's round bush (40, 5) has a path south of it, (40, 6), and the tree edge
+    /// north: it stands held back north by as much as its crown reaches past its cell, so it reaches the cell's south edge and no
+    /// further. Between two open sides, or two blocked ones, it stays at its cell's centre.
+    #[test]
+    fn a_round_bush_is_held_back_from_the_side_one_walks_on() {
+        let cell = Cell(40, 5);
+        let seed = (40 * 29 + 5 * 13) as usize;
+        let reach = KIT_BUSH_RADIUS * BUSH_SCALE * piece_jitter(seed);
+        assert!(reach > 0.5, "the kit bush reaches past its cell: {reach}");
+        let (x, z) = round_bush_spot(cell, seed, &|c| c == Cell(40, 6));
+        assert_eq!(x, 40.);
+        assert!((z + reach - 5.5).abs() < 1e-4, "its crown ends at the path's edge: {z} {reach}");
+        assert!(z - reach <= 4.5 + 1e-4, "it still fills its cell");
+        assert_eq!(round_bush_spot(cell, seed, &|c| c.1 != 5), (40., 5.), "open both sides");
+        assert_eq!(round_bush_spot(cell, seed, &|_| false), (40., 5.), "blocked all round");
+        // West open, east blocked: held back east.
+        let (x, z) = round_bush_spot(cell, seed, &|c| c == Cell(39, 5));
+        assert!(x > 40. && z == 5., "{x} {z}");
     }
 
     #[test]

@@ -2044,17 +2044,19 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
                 // M1: clear of every building (world_fill::bush_spot).
                 let cave = super::world_fill::is_cave(m);
-                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave);
+                let (bx, bz, size) = super::world_fill::bush_spot(cell, &boxes, cave, &|c| super::world_fill::open_side(m, c));
                 let at = Vec3::new(bx, ground(bx, bz), bz);
                 // A cave keeps its released look (world_fill::CAVE_BUSH_SCALE); elsewhere Let's Go's small tree at 0.48: about a tile
                 // across, so neighbours meet and none leaves its cell.
                 let scale = if cave { super::world_fill::CAVE_BUSH_SCALE } else { super::world_fill::BUSH_SCALE };
                 piece(c, &a.kit_bush, at, seed, scale * size, 0.01);
             }
-            // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved (world_fill::Filler::RoundBush).
+            // FireRed's round bush fills its own cell: the kit's bush on the cell, full size, never shoved off it (world_fill::Filler::RoundBush),
+            // held back from a side one walks on (world_fill::round_bush_spot).
             Filler::RoundBush => {
                 let seed = (cell.0 * 29 + cell.1 * 13).unsigned_abs() as usize;
-                piece(c, &a.kit_bush, at, seed, super::world_fill::BUSH_SCALE, 0.01);
+                let (bx, bz) = super::world_fill::round_bush_spot(cell, seed, &|c| super::world_fill::open_side(m, c));
+                piece(c, &a.kit_bush, Vec3::new(bx, ground(bx, bz), bz), seed, super::world_fill::BUSH_SCALE, 0.01);
             }
             Filler::Fence { along_x } => {
                 if let Some((fence, len)) = &a.kit_fence {
@@ -3443,7 +3445,7 @@ fn piece(c: &mut Commands, scene: &Handle<Scene>, at: Vec3, seed: usize, size: f
 /// makes repeated pieces read as natural. The one rule for a piece, whoever keeps it (`piece`, the border fill's trees).
 fn piece_parts(scene: &Handle<Scene>, at: Vec3, seed: usize, size: f32, sway: f32) -> (SceneRoot, Sway, Transform) {
     let yaw = (seed % 12) as f32 * 0.52;
-    let scale = size * (0.92 + (seed % 5) as f32 * 0.04);
+    let scale = size * super::world_fill::piece_jitter(seed);
     let rotation = Quat::from_rotation_y(yaw);
     (SceneRoot(scene.clone()), Sway { base: rotation, phase: (seed % 97) as f32 * 0.37, amount: sway },
         Transform::from_translation(at).with_rotation(rotation).with_scale(Vec3::splat(scale)))

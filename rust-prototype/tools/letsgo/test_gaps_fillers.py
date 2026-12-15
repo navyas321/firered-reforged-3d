@@ -57,6 +57,43 @@ def test_each_blocked_cell_gets_its_kind_in_the_games_order():
     assert (5, 4) not in pallet and none[(5, 4)] == 649
 
 
+def test_the_bushes_spill_only_into_cells_one_walks_on():
+    """look|outdoor|gaps-left-after-1153, the mirror of world_fill.rs bush_spot and round_bush_spot: a tree cell's undergrowth moved
+    off a building toward a blocked cell keeps its size (Saffron (12, 15), the tree cell (12, 16) below it); toward a cell one walks
+    on its crown spills at most SPILL. FireRed's round bush is held back from a path beside it (the Safari Zone's (40, 5))."""
+    r = world_gaps_report
+    building = [[11.25, 27.25, 9.25, 14.77]]
+    x, z, s = r.bush_spot((12, 15), building, False, lambda c: c != (12, 16))
+    assert x == 12 and abs(z - 15.3) < 1e-6 and s > 0.9 and z - r.BUSH_REACH * s >= 14.77 - 1e-6
+    _, z, s = r.bush_spot((12, 15), building, False, lambda c: True)
+    assert s < 0.8 and z + r.BUSH_REACH * s <= 15.5 + r.SPILL + 1e-6
+    seed = 40 * 29 + 5 * 13
+    reach = r.KIT_BUSH_RADIUS * r.BUSH_SCALE * r.piece_jitter(seed)
+    x, z = r.round_bush_spot((40, 5), seed, lambda c: c == (40, 6))
+    assert x == 40 and abs(z + reach - 5.5) < 1e-6
+    assert r.round_bush_spot((40, 5), seed, lambda c: c[1] != 5) == (40, 5)
+    m = dict(tiles=['XX', 'X.'])
+    assert not r.open_side(m, (0, 1)) and r.open_side(m, (1, 1)) and r.open_side(m, (2, 0)) and r.open_side(m, (0, -1))
+
+
+def test_the_kit_bush_reach_is_the_models():
+    """world_fill.rs KIT_BUSH_RADIUS is the kit bush's (letsgo/kit/tree3.glb) widest reach from its trunk, in its own units, where the
+    import made it (FIRERED_LETSGO_ASSETS: the folder that holds letsgo/scenery.json; skipped without it)."""
+    import math
+    path = os.path.join(os.environ.get('FIRERED_LETSGO_ASSETS') or '-', 'letsgo', 'kit', 'tree3.glb')
+    if not os.path.exists(path):
+        try:
+            import pytest
+            pytest.skip('no kit bush at %s' % path)
+        except ImportError:
+            print('skipped: no kit bush')
+            return
+    widest = max(math.hypot(v[0], v[2]) for _, t in world_gaps_report.glb_triangles(path) for v in t)
+    assert abs(widest - world_gaps_report.KIT_BUSH_RADIUS) < 1e-3, widest
+
+
 if __name__ == '__main__':
     test_each_blocked_cell_gets_its_kind_in_the_games_order()
+    test_the_bushes_spill_only_into_cells_one_walks_on()
+    test_the_kit_bush_reach_is_the_models()
     print('ok')
