@@ -1365,6 +1365,28 @@ class CounterCorner(unittest.TestCase):
         R.counter_bars("Some_Room", [dict(laid[0], group=None)], entry, {"counter"}, folder, released=False)
         self.assertNotIn("run", entry["pieces"]["counter"])
 
+class TurnedGroups(unittest.TestCase):
+    """BUG-a9d0ae7c, RC-11k: the importer measures the kind's one piece over every later group that is the first group turned, turned the
+    same, as the game lays it (room_cover.turned_groups, rooms.rs whole_side). Read from the plans the game lays (room-plans.json)."""
+
+    def test_the_second_c_shaped_counter_is_the_first_turned_a_half(self):
+        import room_cover
+        plans = load("room-plans.json")["rooms"]
+        for name in ("UndergroundPath_EastEntrance", "UndergroundPath_NorthEntrance", "UndergroundPath_SouthEntrance", "UndergroundPath_WestEntrance"):
+            plan = plans[name]
+            first = next(p for p in plan if p["kind"] == "counter" and p.get("group"))
+            self.assertEqual(first["side"], "south", name)
+            self.assertEqual([(sorted(g), side) for g, side in room_cover.turned_groups(plan, first)],
+                             [([(9, 3), (9, 6), (10, 3), (10, 4), (10, 5), (10, 6)], "north")], name)
+        # Silph Co. 3F's two machines are one shape: the second is no turned group, it keeps its own side.
+        plan = plans["SilphCo_3F"]
+        self.assertEqual(room_cover.turned_groups(plan, next(p for p in plan if p["kind"] == "machine" and p.get("group"))), [])
+        # A quarter turn: an L facing south, and the same L turned a quarter (as the piece's yaw turns it, south to west).
+        laid = [dict(kind="desk", cells=[[0, 0], [0, 1], [1, 1]], group=[1.92, 1.92], side="south"),
+                dict(kind="desk", cells=[[6, 0], [5, 0], [5, 1]], group=[1.92, 1.92], side="south")]
+        self.assertEqual([(sorted(g), side) for g, side in room_cover.turned_groups(laid, laid[0])], [([(5, 0), (5, 1), (6, 0)], "west")])
+
+
 class DrawnFirst(unittest.TestCase):
     def test_the_rooms_that_take_the_drawn_piece_first_are_rooms_of_rooms_json_and_none_is_pinned(self):
         """D-903: the rule "a piece the room draws before one it leaves out" is for the rooms this row builds only: each is a room of rooms.json, and none is
@@ -1850,6 +1872,55 @@ class StairsCutToCells(unittest.TestCase):
         self.assertEqual([(m.name(o), w) for o, w in flights], [("stairsup_1", "up"), ("stairsdown_1", "down")])
         self.assertIn("kaidan_set_1 (a set of 2 flights", listed[0])
 
+    def pictured(self, bones, parts, mats, named=()):
+        """A model whose bones are `bones` ([(name, parent)]), the triangles of bone i `parts[i]` in material `mats[i]` (an index into the
+        model's materials), and whose stairs candidates are the bones `named`, read as `own_flights` reads one."""
+        R = self.R
+        m = object.__new__(R.Model)
+        m.key = "com_chika/fake"
+        names = sorted(set(mats.values()))
+        m.m = {"bones": [{"name": n, "parent": p} for n, p in bones], "materials": [{"name": n} for n in names]}
+        m.objects, m.extents, m.made_cache, m.surfaces = {}, {}, {}, {}
+        m.children = {}
+        for i, (_, p) in enumerate(bones):
+            m.children.setdefault(p, []).append(i)
+        m.meshes = {i: [i] for i in parts}
+        tris = {i: [(names.index(mats[i]),) + tuple(t[1:]) for t in ts] for i, ts in parts.items()}
+        m.triangles = lambda bs, drop=(), _m=m: [t for b in bs for c in ([b] if b in _m.objects else _m.under(b)) for t in (_m.objects[c][1] if c in _m.objects else tris.get(c, []))]
+        m.candidates = lambda words, stairs, *rest, _m=m: [(0, i, _m.extent([i])) for i in named]
+        m.surface = lambda kind: None
+        R.ROOM[0] = "Fake_Tunnel"
+        R.TIDY[0] = False
+        return m
+
+    def test_a_stairs_part_named_only_by_its_picture_is_the_rooms_own(self):
+        """BUG-491ee0d8: the Underground Path tunnels' two flights up (one at each end) are one part whose name is a hash, under the model's root,
+        in the picture stair01_com_chika. The candidate search reads no hashed name, so the rule found no flight of the room's own and left the
+        four ways up as floor. A hashed part whose picture names stairs is a stairs part of the room; one that a stairs part already counted
+        holds is not read twice, and a hashed part in another picture (the tunnel's lamps) is none."""
+        R = self.R
+        up = synthetic_way_up()
+        far = [shifted(t, 1500.0) for t in up]
+        bones = [("underground01_00_model", -1), ("c0e36940647dbf5f0665b9119b", 0), ("e9ee7320100f2dc4c625a2f75", 0)]
+        m = self.pictured(bones, {1: up + far, 2: synthetic_frame()}, {1: "stair01_com_chika", 2: "light01_com_chika"})
+        self.assertEqual(R.pictured_stairs(m, list(R.STAIR_WORDS), set()), [1], "the stairs picture's part, not the lamp's")
+        flights, listed = R.own_flights(m, list(R.STAIR_WORDS))
+        self.assertEqual([(m.name(o), w) for o, w in flights], [("c0e36940647dbf5f0665b9119b#flight0", "up"), ("c0e36940647dbf5f0665b9119b#flight1", "up")])
+        self.assertTrue(R.alike(m, [o for o, _ in flights]), "the two ends' flights are one flight made twice")
+        found, rec = R.cut_to_cells(m, "Fake_Tunnel", "stairs up", self.laid([(1, 3), (2, 3), (1, 4), (2, 4)], kind="stairs up"), list(R.STAIR_WORDS))
+        self.assertEqual(rec and rec["flight"] or m.name(found[1]), "c0e36940647dbf5f0665b9119b#flight0", "the room's own flight, not floor")
+        # A hashed flight under a stairs part the search names (the Pokemon Tower's stair0N_00) is that part's: read once, not twice.
+        bones = [("t005r0302_room", -1), ("stair02_00", 0), ("b65f9e8b033ad45304de5cc6ff", 1)]
+        m = self.pictured(bones, {2: up + far}, {2: "stair01_t005r03"}, named=(1,))
+        self.assertEqual(R.pictured_stairs(m, list(R.STAIR_WORDS), set(m.under(1))), [])
+        flights, _ = R.own_flights(m, list(R.STAIR_WORDS))
+        self.assertEqual([m.name(o) for o, _ in flights], ["stair02_00#flight0", "stair02_00#flight1"])
+        # A hashed flight under a named part that is no stairs part (the Celadon Condominiums' under t007r0102_step01) is that part's: not read.
+        bones = [("t007r0102_room", -1), ("t007r0102_step01", 0), ("bf3429e8e04b7d8549b7c", 1)]
+        m = self.pictured(bones, {2: up + far}, {2: "stairs01_t007r01"})
+        self.assertEqual(R.pictured_stairs(m, list(R.STAIR_WORDS), set()), [])
+        self.assertEqual(R.own_flights(m, list(R.STAIR_WORDS))[0], [])
+
     def test_the_ss_anne_2f_corridor_cuts_its_way_down_on_its_own_cells(self):
         R = self.R
         self.assertIn("stairs down", R.STAIRS_CUT["SSAnne_2F_Corridor"])
@@ -1941,7 +2012,9 @@ class StairsCutToCells(unittest.TestCase):
     def test_each_listed_rooms_own_flights_are_read_from_its_parts(self):
         """The room's own flights as `own_flights` reads them from Let's Go's models (needs FIRERED_LETSGO_ROMFS): a set (Silph Co.), flights
         apart in one mesh (the Pokemon Tower; the S.S. Anne 1F corridor's, which RC-16 alone would leave out as its wall), flights alike (Rocket
-        Hideout B1F's two wells), and none (the Underground Path's tunnels have no stairs part)."""
+        Hideout B1F's two wells), flights apart in a part Let's Go names only by its picture (BUG-491ee0d8: the Underground Path's tunnels, one
+        flight up at each end), and none (the Celadon Condominiums, whose hashed flights hang from their part t007r010N_step01, a name that is
+        no stairs word; the Celadon Hotel)."""
         R = self.R
         romfs = os.environ.get("FIRERED_LETSGO_ROMFS", "")
         if not os.path.isdir(os.path.join(romfs, "bin", "field", "model", "t011r04")):
@@ -1957,7 +2030,8 @@ class StairsCutToCells(unittest.TestCase):
             "RocketHideout_B3F": [("stairs_03_01", "up"), ("stairs_03_02", "down")],
             "RocketHideout_B2F": [("stairs_02#0", "down"), ("stairs_02#1", "up"), ("stairs_02#2", "up")],
             "SaffronCity_CopycatsHouse_1F": [("stairs_t011r0101", "up")],
-            "UndergroundPath_NorthSouthTunnel": [],
+            "UndergroundPath_NorthSouthTunnel": [("a867290ef434d56244889410#flight0", "up"), ("a867290ef434d56244889410#flight1", "up")],
+            "UndergroundPath_EastWestTunnel": [("c0e36940647dbf5f0665b9119b#flight0", "up"), ("c0e36940647dbf5f0665b9119b#flight1", "up")],
             "CeladonCity_Condominiums_2F": [],
             "CeladonCity_Hotel": [],
         }
@@ -2019,8 +2093,10 @@ class StairsCutToCells(unittest.TestCase):
                     self.assertLessEqual(art["size"][0], across + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
                     self.assertLessEqual(art["size"][2], along + 1e-3, f"{name} {kind}: {art['size']} on {across} x {along} cells")
         if "UndergroundPath_NorthSouthTunnel" in rooms and "CeladonCity_Condominiums_3F" in rooms:
-            self.assertEqual(left - self.NO_WAY_UP, {("UndergroundPath_EastWestTunnel", "stairs up"), ("UndergroundPath_NorthSouthTunnel", "stairs up")},
-                             "the tunnels' model has no stairs part, no other room's flight up fits 3 x 2 cells whole, and the line's is drawn below half")
+            self.assertEqual(left - self.NO_WAY_UP, set(), "BUG-491ee0d8: the tunnels' ways up are their own flights, read from the part Let's Go names "
+                             "only by its picture, cut to their 3 x 2 cells: no way up but the hotel's is floor")
+            for tunnel in ("UndergroundPath_EastWestTunnel", "UndergroundPath_NorthSouthTunnel"):
+                self.assertIn("flight", rooms[tunnel]["pieces"]["stairs up"]["cut"]["flight"], f"{tunnel}: its own flight, cut to its cells")
         if "CeladonCity_Hotel" in rooms:
             self.assertEqual(left & self.NO_WAY_UP, self.NO_WAY_UP, "the hotel's model has no stairs part, no other room's flight up fits 2 x 1 cells whole and "
                              "reaches the floor above, and the line's pick reaches 1.2 m: no way up")

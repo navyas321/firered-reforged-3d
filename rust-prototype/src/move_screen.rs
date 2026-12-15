@@ -4,9 +4,10 @@
 //! on the stage:
 //!   * the two models' poses (`Player::mon_pose`, which models.rs adds to their spots): shake, sway, squash and stretch, turn, lunge,
 //!     dip, ellipse, and a Pokemon that really leaves and returns (FLY up, DIG down, TELEPORT);
-//!   * a tint of the whole view: a quad just in front of the camera, in the 3D scene, so the battle's text and buttons stay above it
-//!     (colour washes, flashes, inverts); and a colour wash on one battler (that model's own materials, cloned for the look and put
-//!     back exactly when it ends);
+//!   * a tint of the view: a quad in the 3D scene, so the battle's text and buttons stay above it; just in front of the camera for
+//!     a tint of the whole screen (flashes, inverts, overlays), and behind the battlers for a colour wash on the background, which
+//!     tints the backdrop and never the Pokemon (`tint_distance`); and a colour wash on one battler (that model's own materials,
+//!     cloned for the look and put back exactly when it ends);
 //!   * the stage's ground (the `StagePart` entities) and, only where FireRed shakes the whole screen, the camera (battle_stage.rs);
 //!   * a type-coloured backdrop behind the two models with stripes that slide;
 //!   * a status condition's own row (burn, poison ...), played by the same code on the afflicted Pokemon.
@@ -35,8 +36,23 @@ pub(super) struct Washed {
 }
 
 const STRIPES: usize = 9;
-/// How far in front of the camera the tint quad is (metres): in front of everything on the stage, which is never that close.
+/// How far in front of the camera the tint quad of the whole screen is (metres): in front of everything on the stage, which is never
+/// that close.
 const TINT_DISTANCE: f32 = 0.3;
+/// A tint of the backdrop stands behind each battler's spot by this share of the model's height, and this many metres more.
+const BEHIND_BY: f32 = 1.;
+const BEHIND_GAP: f32 = 0.25;
+
+/// How far along the camera's forward the tint quad stands (metres). A tint of the whole screen (a flash, an invert, an overlay):
+/// `TINT_DISTANCE`, in front of everything. A tint of the backdrop alone (BUG-7b2dfc40: FireRed's blend of the background palette, which
+/// never tints the Pokemon): behind the farthest battler, by its own size, so every model stands in front of the quad and only what is
+/// behind them is tinted. `battlers`: each battler's depth along the camera's forward and its model's height.
+pub(super) fn tint_distance(on_backdrop: bool, battlers: &[(f32, f32)]) -> f32 {
+    if !on_backdrop {
+        return TINT_DISTANCE;
+    }
+    battlers.iter().map(|(depth, height)| depth + height * BEHIND_BY + BEHIND_GAP).fold(TINT_DISTANCE, f32::max)
+}
 
 #[derive(Default)]
 pub(super) struct Last {
@@ -45,7 +61,7 @@ pub(super) struct Last {
     charging: bool,
     ends_hidden: bool,
     backdrop_key: Option<(move_tasks::Backdrop, Vec3, Quat)>,
-    tint_key: Option<([f32; 4], Vec3, Quat)>,
+    tint_key: Option<([f32; 4], Vec3, Quat, f32)>,
     ground_key: Option<[f32; 3]>,
 }
 
@@ -158,10 +174,15 @@ pub(super) fn update(
         measure.view_px = 2. * depth * (p.fov * 0.5).tan() * p.aspect_ratio / 240.;
     }
     let out = drive(&mut director.player, screen.active, [height(0), height(1), height(2), height(3)], measure, &mut last);
-    // The tint of the whole view.
+    // The tint of the view: over the whole of it, or behind the battlers (the backdrop alone).
     let want = if out.tint[3] > 0.002 { Some(out.tint) } else { None };
     // BC-23: this frame's pose (the Transform the camera wrote), not last frame's propagated one.
     let cam_pose = cam.map(|(g, _)| (g.translation, g.rotation));
+    let tint_at = cam_pose.map_or(TINT_DISTANCE, |(pos, rot)| {
+        let forward = rot * Vec3::NEG_Z;
+        let battlers: Vec<(f32, f32)> = (0..layout.count()).map(|s| ((layout.battler(s) - pos).dot(forward), height(s))).collect();
+        tint_distance(out.tint_on_backdrop, &battlers)
+    });
     if tint.is_empty() && want.is_some() {
         let quad = meshes.add(Rectangle::new(1., 1.));
         let material = materials.add(StandardMaterial { base_color: Color::srgba(1., 1., 1., 0.), unlit: true, alpha_mode: AlphaMode::Blend, cull_mode: None, double_sided: true, fog_enabled: false, ..default() });
@@ -170,10 +191,11 @@ pub(super) fn update(
     for (_, mut t, m, mut vis) in &mut tint {
         match (want, cam_pose) {
             (Some(w), Some((pos, rot))) => {
-                if last.tint_key != Some((w, pos, rot)) {
-                    last.tint_key = Some((w, pos, rot));
-                    // Big enough to fill any view from that close.
-                    *t = Transform::from_translation(pos + rot * (Vec3::NEG_Z * TINT_DISTANCE)).with_rotation(rot).with_scale(Vec3::new(6., 6., 1.));
+                if last.tint_key != Some((w, pos, rot, tint_at)) {
+                    last.tint_key = Some((w, pos, rot, tint_at));
+                    // Big enough to fill any view from that far (6 metres across at TINT_DISTANCE).
+                    let size = 6. / TINT_DISTANCE * tint_at;
+                    *t = Transform::from_translation(pos + rot * (Vec3::NEG_Z * tint_at)).with_rotation(rot).with_scale(Vec3::new(size, size, 1.));
                     if let Some(mat) = materials.get_mut(&m.0) {
                         mat.base_color = Color::srgba(w[0], w[1], w[2], w[3]);
                     }
@@ -427,6 +449,23 @@ mod tests {
     fn m() -> Measure {
         let l = battle_stage::Layout::SINGLE;
         Measure { ground_px: 0.02, view_px: 0.02, spots: [l.battler(0), l.battler(1), l.battler(0), l.battler(1)] }
+    }
+
+    /// BUG-7b2dfc40: a colour wash on the background (ABSORB's) is drawn behind both battlers, so the two Pokemon stand in front of the
+    /// tint as FireRed's background palette blend leaves them; a tint of the whole screen (ENCORE's fade and spotlight) is drawn in front
+    /// of everything. Through the real move data and the stage's own measures.
+    #[test]
+    fn a_background_wash_stands_behind_both_battlers_and_a_whole_screen_tint_in_front_of_them() {
+        let ctx = ctx_for(0, 1, [0.7; move_tasks::SIDES], m());
+        let first_tint = |id: &str| (0..600).map(|f| move_tasks::evaluate(id, 0, &ctx, f as f32, false, 1e9)).find(|o| o.tint[3] > 0.05).unwrap_or_else(|| panic!("{id} tints the view"));
+        let (wash, whole) = (first_tint("MOVE_ABSORB"), first_tint("MOVE_ENCORE"));
+        assert!(wash.tint_on_backdrop && !whole.tint_on_backdrop, "ABSORB's wash is on the backdrop, ENCORE's tint on the whole screen");
+        // The player's battler near the camera, the foe farther, a big foe.
+        let battlers = [(3., 0.7), (7., 1.6)];
+        let behind = tint_distance(wash.tint_on_backdrop, &battlers);
+        assert!(battlers.iter().all(|(depth, height)| behind > depth + height), "behind both models: {behind}");
+        let front = tint_distance(whole.tint_on_backdrop, &battlers);
+        assert!(battlers.iter().all(|(depth, height)| front < depth - height), "in front of everything: {front}");
     }
 
     /// A stat change's look is FireRed's stripes over the Pokemon, through the real path (the engine's event, the beats, the player

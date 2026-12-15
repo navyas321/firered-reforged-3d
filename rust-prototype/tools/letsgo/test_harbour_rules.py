@@ -190,6 +190,57 @@ class DockPier(unittest.TestCase):
         self.assertEqual(hr.dry_cells(fm_of(['.XW', 'WX.'])), {(0, 0), (1, 0), (1, 1), (2, 1)})
 
 
+class MetBlockedCells(unittest.TestCase):
+    """BUG-10a0a278 (Vermilion, a thin line of the kit's grass at the foot of the Fan Club's back wall, row 15): R2 set the walkable strip behind
+    the Fan Club (row 14) down to the stand-in's floor, and the ring of samples round what it set down reached into the blocked row 15. Let's Go's
+    ground there was taken away, R2's quads laid only the walkable cells, and the game drew its kit grass in the blocked row's holes. A blocked
+    cell R2 set down is laid as a walkable one is."""
+
+    ROWS = ['....', 'XXXW']     # row 0 the strip one walks (R2 set it down), row 1 the building's blocked back row and a water cell
+
+    def plan(self, rows, **kw):
+        res = 2
+        layers = {}
+        for i in range(res):                      # cell (0, 0) keeps its paving; every other sample of row 0 and row 1 has no ground
+            for j in range(res):
+                layers[(j, i)] = [(0.0, 'land', 'tile03_01_area09')]
+        for i in range(2 * res, 3 * res):         # cell (2, 1): the building stands over the whole cell
+            for j in range(res, 2 * res):
+                layers[(j, i)] = [(0.5, 'standing', 'bldg_minka')]
+        orig = hr.classes
+        hr.classes = lambda files, w, h, r: (layers, {})
+        try:
+            w, h = len(rows[0]), len(rows)
+            return hr.plan_walk(fm_of(rows), [], [[0.0] * (w * res + 1)] * (h * res + 1), [[False] * (w * res)] * (h * res), res, **kw)
+        finally:
+            hr.classes = orig
+
+    def test_a_blocked_cell_r2_set_down_takes_the_walk_surface_not_the_kit_grass(self):
+        quads, grass, _ = self.plan(self.ROWS)
+        self.assertNotIn((1, 1), [c for c, _ in quads], "today's R2 alone: the blocked row is left to the game's kit grass")
+        quads, grass, _ = self.plan(self.ROWS, met={(0, 1), (1, 1), (2, 1), (3, 1)})
+        laid = dict(quads)
+        self.assertEqual(laid.get((0, 1)), 'tile03_01_area09', 'the blocked cell R2 set down is laid in the nearest walk surface')
+        self.assertEqual(laid.get((1, 1)), 'tile03_01_area09')
+        self.assertNotIn((2, 1), laid, 'a blocked cell the building covers whole has no bare sample: nothing to lay')
+        self.assertNotIn((3, 1), laid, 'a water cell is never laid')
+        self.assertEqual(sorted(c for c in laid if c[1] == 0), [(1, 0), (2, 0), (3, 0)], 'the walkable strip as before')
+
+    def test_only_the_blocked_cells_r2_set_down_and_never_in_a_cave(self):
+        quads, _, _ = self.plan(self.ROWS, met={(1, 1)})
+        self.assertEqual(sorted(c for c, _ in quads if c[1] == 1), [(1, 1)], 'a blocked cell R2 did not reshape is still the game\'s')
+        quads, _, _ = self.plan(self.ROWS, met={(1, 1)}, cave=True)
+        self.assertNotIn((1, 1), [c for c, _ in quads], "the game draws no ground on a cave's blocked cells")
+
+    def test_met_cells_are_the_blocked_cells_with_a_reshaped_sample(self):
+        res = 2
+        fm = fm_of(['....', 'XXXW'])
+        near = [[False] * 8 for _ in range(4)]
+        for i in range(8):
+            near[1][i] = near[2][i] = True        # the last sample row of row 0 and the first of row 1 (the ring round a set-down strip)
+        self.assertEqual(hr.met_cells(fm, near, res), {(0, 1), (1, 1), (2, 1)}, 'blocked cells only: neither the walkable strip nor the water')
+
+
 class DockRocks(unittest.TestCase):
     """E5 (BUG-f1e51c63): the dock's town (Vermilion's town006_00) has sea rocks, searock02_com, which the kinds table files as water by their name
     ('^sea'). R1 (one sea) dropped the town's water and the rocks with it, while the harbour sea (sea_00) kept the foam rings it draws round them
