@@ -445,9 +445,12 @@ mod tests {
             }
             let m = &leg.makes;
             m.flags.iter().for_each(|f| flag(&f.name, &f.number));
-            m.vars.iter().for_each(|v| var(&v.name, &v.number));
+            // The game's own variables and items (the Hideout's gifts under the mega rule, K08) by the game's own names.
+            let own_var = |name: &str, number: &str| firered_native_prototype::own_scenes::TAKEN_VARIABLES.iter().any(|(n, v)| *n == name && *v == super::number(number));
+            m.vars.iter().filter(|v| !own_var(&v.name, &v.number)).for_each(|v| var(&v.name, &v.number));
+            let own_item = |name: &str| name == firered_native_prototype::mega::KEY_STONE || firered_native_prototype::mega::forms().iter().any(|f| f.stone == name);
             for i in &m.items {
-                assert!(i.quantity > 0 && define(&items, &i.item).is_some(), "{id}: item {}", i.item);
+                assert!(i.quantity > 0 && (define(&items, &i.item).is_some() || own_item(&i.item)), "{id}: item {}", i.item);
             }
             if let Some(t) = &m.team {
                 assert!(t.leader.is_some() != t.level.is_some(), "{id}: team has one of leader and level");

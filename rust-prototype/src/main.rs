@@ -1034,6 +1034,40 @@ fn main() {
     }
     // ResetMenuAndMonGlobals seeds transient wild RNG on session initialization.
     let field = field_screen::Field::new(persistence.state.rng.next16());
+    // A player's start: not a test run, not asked to be fullscreen. Test runs keep the window hidden so they never flash up or take
+    // focus on a PC someone is using (the controller smoke feeds synthetic input and needs no focus); a test run asked to be
+    // fullscreen has to be shown. Every run that TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
+    // added here (the story smoke was missing from the list below and drew on the screen). A player's start is made hidden too and
+    // shown when the loading screen is whole (BUG-09b8d42a: shown at once it stood blank while the start's work ran).
+    let player_start = !force_fullscreen
+        && !test_run(&args)
+        && capture.is_none()
+        && !smoke
+        && !battle_smoke
+        && !field_smoke
+        && !scene_smoke
+        && !pad_smoke
+        && probe.is_none()
+        && !grass_smoke
+        && model_sheet.is_none()
+        && model_probe.is_none()
+        && look_sheet.is_none()
+        && dense_smoke.is_none()
+        && style_sheet.is_none()
+        && !roam_smoke
+        && !battle_flow
+        && !battle_looks
+        && !team_smoke
+        && !service_smoke
+        && !shop_smoke
+        && !ride_smoke
+        && !own_smoke
+        && !exhibit_smoke
+        && !choice_smoke
+        && !slot_smoke
+        && !bill_smoke
+        && !pc_smoke
+        && !launcher_smoke;
     App::new()
         .insert_resource(field_screen::Replay::new(
             field_smoke || scene_smoke,
@@ -1152,40 +1186,9 @@ fn main() {
                         } else {
                             bevy::window::PresentMode::default()
                         },
-                        // Test runs keep the window hidden so they never flash up or take focus
-                        // on a PC someone is using (the controller smoke feeds synthetic input and
-                        // needs no focus). A test run asked to be fullscreen has to be shown. Every run that
-                        // TEST_FLAGS calls a test run is hidden, so a new test mode is hidden without being
-                        // added here (the story smoke was missing from the list below and drew on the screen).
-                        visible: force_fullscreen
-                            || (!test_run(&args)
-                                && capture.is_none()
-                                && !smoke
-                                && !battle_smoke
-                                && !field_smoke
-                                && !scene_smoke
-                                && !pad_smoke
-                                && probe.is_none()
-                                && !grass_smoke
-                                && model_sheet.is_none()
-                                && model_probe.is_none()
-                                && look_sheet.is_none()
-                                && dense_smoke.is_none()
-                                && style_sheet.is_none()
-                                && !roam_smoke
-                                && !battle_flow
-                                && !battle_looks
-                                && !team_smoke
-                                && !service_smoke
-                                && !shop_smoke
-                                && !ride_smoke
-                                && !own_smoke
-                                && !exhibit_smoke
-                                && !choice_smoke
-                                && !slot_smoke
-                                && !bill_smoke
-                                && !pc_smoke
-                                && !launcher_smoke),
+                        // Every window is made hidden (`title_gate::made_visible`): a test run's stays hidden, and a player's start
+                        // is shown by `title_gate::show_window` once the loading screen is whole (`player_start` above).
+                        visible: title_gate::made_visible(force_fullscreen),
                         ..default()
                     }),
                     ..default()
@@ -1222,6 +1225,7 @@ fn main() {
         .add_plugins(gpu_uploads::GpuUploadsPlugin(qa))
         .add_systems(Last, flat_check::release_shots)
         .add_plugins(title_gate::TitleGatePlugin(launcher_smoke || (!qa && !args.iter().any(|a| a == "--launcher"))))
+        .insert_resource(title_gate::ShowWindow::new(player_start))
         .insert_resource(gpu_watch::Forced(
             args.iter().position(|a| a == gpu_watch::FORCE).and_then(|i| args.get(i + 1)).and_then(|v| v.parse().ok()),
         ))
@@ -1597,7 +1601,7 @@ fn main() {
                 presentation::rebuild.run_if(title_gate::world_may_start),
                 presentation::animate,
                 presentation::effects,
-                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model).chain(),
+                (battle_stage::update, battle_stage::clear_strip, battle_stage::ghost_board, battle_stage::battle_boards, battle_stage::camera, battle_stage::backdrop, billboard::follower_board, billboard::face, models::hands, battle_stage::ball, battle_stage::ball_model, battle_stage::shade_ball).chain(),
                 presentation::sway,
                 models::update,
                 (music::update, sound_device::output).chain(),

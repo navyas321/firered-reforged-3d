@@ -1,0 +1,28 @@
+{
+  "id": "sevii-yellow-paths-cave-water-dug-out-tunnel",
+  "areas": [
+    "bond_bridge",
+    "four_island",
+    "green_path",
+    "icefall_cave_back",
+    "icefall_cave_entrance",
+    "kindle_road",
+    "kindle_road_ember_spa",
+    "memorial_pillar",
+    "navel_rock_base",
+    "resort_gorgeous",
+    "sevault_canyon",
+    "sevault_canyon_entrance",
+    "six_island",
+    "tanoby_ruins",
+    "three_island",
+    "three_island_dunsparce_tunnel",
+    "treasure_beach",
+    "two_island",
+    "water_labyrinth",
+    "water_path"
+  ],
+  "changes": "Sevii's looks by rule: an island cell is a path where FireRed paints its yellow ground, not where import_world's letter p marks FireRed's plain grass and flowers (SV-3); a Sevii cave's water, hot springs and a waterfall's foot are ponds on a bed under the water, with no wall standing on them (SV-11); a cave FireRed switches to a second layout is made in each, and the game draws the scene of the layout the map shows (SV-10)",
+  "gains": "Three Island's streets, the Water Labyrinth's and Treasure Beach's yellow ground as paths and their plain grass as grass; the Ember Spa's hot springs and Icefall Cave's and Navel Rock's water as water; the Dunsparce Tunnel dug out once the prospector has dug it, without him standing on the rock",
+  "at": "1.0.0"
+}

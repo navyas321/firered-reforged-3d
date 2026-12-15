@@ -366,7 +366,8 @@ fn run(plan: &Plan, st: &Shared, cancel: &AtomicBool, repaint: &(dyn Fn() + Send
         .filter_map(|p| crate::notes::fingerprint(p).ok())
         .collect();
     let lg_groups = plan.letsgo.as_ref().map(|_| crate::notes::to_make(&plan.dir, "Let's Go", &lg_sources, plan.again.letsgo)).unwrap_or_default();
-    // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace, so they are made again whenever those are.
+    // Brilliant Diamond: its models sit in the models folder Let's Go's Pokémon replace. With its files chosen they are made again whenever
+    // those are; without them, the Let's Go import keeps the ones the game has (keep_bdsp_models).
     let bd_sources: Vec<_> = plan
         .bdsp
         .iter()
@@ -1299,6 +1300,12 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
             clear_made(&assets.join("letsgo"), clears_whole_scenery(made("letsgo_scenery"), plan.field_maps.as_deref()), made("letsgo_rooms") && plan.rooms.is_none())
                 .map_err(|e| cx_err("reading what the game already has", &e.to_string()))?;
         }
+        // The people and the Pokémon both made (a whole import among them): the models' work copy starts without the game's folder, and
+        // what is made replaces that folder whole. Brilliant Diamond's models live in it too, and no Let's Go script makes them, so the
+        // copy starts with them (#823: made without the Brilliant Diamond files, they were lost and Setup asked for the files again).
+        if made("letsgo_people") && made("letsgo_pokemon") {
+            keep_bdsp_models(&dir.join("assets/models"), &assets.join("models")).map_err(|e| cx_err("reading what the game already has", &e))?;
+        }
         let total = scripts.len();
         let first = STAGES.iter().find(|(script, _)| Some(script) == scripts.first()).map_or("", |(_, name)| name);
         cx.mark(&format!("Let's Go: making {}", scripts.join(", ")));
@@ -1364,6 +1371,40 @@ fn clear_made(letsgo: &Path, scenery: bool, rooms: bool) -> std::io::Result<()> 
         }
     }
     Ok(())
+}
+
+/// Puts Brilliant Diamond's models from the game's models folder (`game`) into the work copy the Let's Go scripts run over (`work`): every
+/// entry of the game's `slice-models.json` whose `source` is "bdsp" (the kinds 152 to 386 and the seven balls), with the folders its files are
+/// in (`models/bd0152/`, `models/ball_safari/`). The entries go after the work list's own, replacing any of the same key, as the Brilliant
+/// Diamond import merges them (bdsp_stages.merge_manifest); the scripts then add Let's Go's beside them, by key. Returns how many were kept: none
+/// when the game has no models list or no Brilliant Diamond entry in it.
+fn keep_bdsp_models(game: &Path, work: &Path) -> Result<usize, String> {
+    let read = |path: &Path| -> Option<Vec<serde_json::Value>> { serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok() };
+    let bd: Vec<serde_json::Value> = read(&game.join("slice-models.json")).unwrap_or_default().into_iter().filter(|e| e["source"] == "bdsp").collect();
+    if bd.is_empty() {
+        return Ok(0);
+    }
+    let folders: std::collections::BTreeSet<&str> = bd
+        .iter()
+        .flat_map(|e| ["file", "shiny_file", "female_file", "female_shiny_file"].map(|field| e[field].as_str()))
+        .flatten()
+        .filter_map(|file| file.strip_prefix("models/")?.rsplit_once('/').map(|(folder, _)| folder))
+        .filter(|folder| !folder.split('/').any(|part| part.is_empty() || part == ".." || part == "."))
+        .collect();
+    for folder in folders {
+        let from = game.join(folder);
+        if from.is_dir() {
+            system::copy_dir(&from, &work.join(folder)).map_err(|e| format!("{}: {e}", from.display()))?;
+        }
+    }
+    let path = work.join("slice-models.json");
+    let keys: std::collections::HashSet<&str> = bd.iter().filter_map(|e| e["key"].as_str()).collect();
+    let mut list = read(&path).unwrap_or_default();
+    list.retain(|e| !e["key"].as_str().is_some_and(|k| keys.contains(k)));
+    let kept = bd.len();
+    list.extend(bd);
+    std::fs::create_dir_all(work).and_then(|()| std::fs::write(&path, serde_json::to_string_pretty(&list).unwrap_or_default())).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(kept)
 }
 
 /// The importer's count from its finished output: its last "pokemon: <n> of <m> Pokemon added ..." line, in plain
@@ -1740,6 +1781,93 @@ mod tests {
         assert_eq!(std::fs::read_to_string(to.join("keep.txt")).unwrap(), "old keep", "the old folder is as it was");
         assert!(!to.join("a.txt").exists(), "no new file is mixed into the old folder");
         assert!(!super::beside(&to, ".new").exists() && !super::beside(&to, ".old").exists(), "no half copy and no .old is left");
+    }
+
+    /// #823: Let's Go's people and Pokémon made again (a whole import, or an update that makes both) without the Brilliant Diamond files. What the
+    /// scripts make replaces the game's models folder whole; Brilliant Diamond's models live in it and no Let's Go script makes them. On the old
+    /// rule (the work copy starts empty) they were lost, their group read as damaged and Setup asked for the files again; the work copy now
+    /// starts with them, and their group stays up to date.
+    #[test]
+    fn a_lets_go_import_without_the_brilliant_diamond_files_keeps_their_models() {
+        let guard = crate::testdir::TestDir::new("keep-bd");
+        let root = guard.path().to_path_buf();
+        let bd_state = |dir: &Path| crate::notes::status(dir).into_iter().find(|(r, _, _)| r.group == "bdsp_pokemon").map(|(_, s, _)| s);
+        let manifest = |models: &Path| -> Vec<serde_json::Value> { serde_json::from_str(&std::fs::read_to_string(models.join("slice-models.json")).unwrap()).unwrap() };
+        let keys = |list: &[serde_json::Value]| list.iter().map(|e| e["key"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // The game: Let's Go's RED and BULBASAUR, Brilliant Diamond's CHIKORITA (normal and shiny), Unown's letter B and the SAFARI BALL.
+        let game = |name: &str| {
+            let dir = root.join(name);
+            let models = dir.join("assets/models");
+            for (file, text) in [
+                ("red/red.glb", "old red"),
+                ("bulbasaur/bulbasaur.glb", "old bulbasaur"),
+                ("bd0152/bd0152.glb", "chikorita"),
+                ("bd0152/bd0152_shiny.glb", "shiny chikorita"),
+                ("bd0201_f01/bd0201_f01.glb", "unown b"),
+                ("ball_safari/ball_safari.glb", "safari ball"),
+            ] {
+                put(&models.join(file), text);
+            }
+            put(&models.join("slice-models.json"), r#"[
+                {"key": "red", "file": "models/red/red.glb", "source": "letsgo"},
+                {"key": "bulbasaur", "file": "models/bulbasaur/bulbasaur.glb", "dex": 1, "source": "letsgo"},
+                {"key": "ball_safari", "file": "models/ball_safari/ball_safari.glb", "source": "bdsp", "moves": "static"},
+                {"key": "chikorita", "bd_key": "bd0152", "file": "models/bd0152/bd0152.glb", "shiny_file": "models/bd0152/bd0152_shiny.glb", "dex": 152, "source": "bdsp"},
+                {"key": "unown_b", "bd_key": "bd0201_f01", "file": "models/bd0201_f01/bd0201_f01.glb", "dex": 201, "form": 1, "form_of": "unown", "source": "bdsp"}
+            ]"#);
+            crate::notes::write(&dir, &[crate::notes::note("bdsp_pokemon", vec![], "")]).unwrap();
+            (dir, models)
+        };
+        // What the people's and the Pokémon's scripts do over the work copy: write Let's Go's models and add their entries to its list by key.
+        let scripts = |work: &Path| {
+            put(&work.join("red/red.glb"), "new red");
+            put(&work.join("bulbasaur/bulbasaur.glb"), "new bulbasaur");
+            let mut list: Vec<serde_json::Value> = std::fs::read_to_string(work.join("slice-models.json")).ok().map_or_else(Vec::new, |t| serde_json::from_str(&t).unwrap());
+            for e in [serde_json::json!({"key": "red", "file": "models/red/red.glb", "source": "letsgo"}), serde_json::json!({"key": "bulbasaur", "file": "models/bulbasaur/bulbasaur.glb", "dex": 1, "source": "letsgo"})] {
+                match list.iter_mut().find(|x| x["key"] == e["key"]) {
+                    Some(x) => *x = e,
+                    None => list.push(e),
+                }
+            }
+            put(&work.join("slice-models.json"), &serde_json::to_string_pretty(&list).unwrap());
+        };
+        let copy = |a: &Path, b: &Path| std::fs::copy(a, b);
+
+        // The old rule: the work copy starts empty, and putting it in place loses Brilliant Diamond's models.
+        let (before, before_models) = game("before");
+        assert_eq!(bd_state(&before), Some(crate::notes::State::UpToDate));
+        let work = root.join("work-before/models");
+        scripts(&work);
+        super::replace_dir_with(&work, &before_models, None, &copy).unwrap();
+        assert_eq!(bd_state(&before), Some(crate::notes::State::Damaged), "the old rule loses them");
+
+        // The rule: the work copy starts with them.
+        let (dir, models) = game("after");
+        let work = root.join("work/models");
+        assert_eq!(super::keep_bdsp_models(&models, &work), Ok(3));
+        scripts(&work);
+        super::replace_dir_with(&work, &models, None, &copy).unwrap();
+        assert_eq!(bd_state(&dir), Some(crate::notes::State::UpToDate), "kept, so Setup does not ask for the Brilliant Diamond files");
+        assert_eq!(std::fs::read_to_string(models.join("bd0152/bd0152_shiny.glb")).unwrap(), "shiny chikorita");
+        assert_eq!(std::fs::read_to_string(models.join("bd0201_f01/bd0201_f01.glb")).unwrap(), "unown b");
+        assert_eq!(std::fs::read_to_string(models.join("ball_safari/ball_safari.glb")).unwrap(), "safari ball");
+        assert_eq!(std::fs::read_to_string(models.join("red/red.glb")).unwrap(), "new red", "Let's Go's own are the new ones");
+        let list = manifest(&models);
+        assert_eq!(keys(&list), ["ball_safari", "chikorita", "unown_b", "red", "bulbasaur"], "each entry once");
+        assert_eq!(list[1]["shiny_file"], "models/bd0152/bd0152_shiny.glb", "a kept entry is whole");
+
+        // Kept into a list that holds one of the same key: Brilliant Diamond's replaces it, after the list's others.
+        let work = root.join("work-again/models");
+        put(&work.join("slice-models.json"), r#"[{"key": "chikorita", "file": "models/chikorita/old.glb"}, {"key": "red", "file": "models/red/red.glb"}]"#);
+        assert_eq!(super::keep_bdsp_models(&models, &work), Ok(3));
+        let list = manifest(&work);
+        assert_eq!(keys(&list), ["red", "ball_safari", "chikorita", "unown_b"]);
+        assert_eq!(list[2]["file"], "models/bd0152/bd0152.glb");
+        // A game without Brilliant Diamond's models keeps nothing and writes nothing.
+        let none = root.join("work-none/models");
+        assert_eq!(super::keep_bdsp_models(&before_models, &none), Ok(0));
+        assert_eq!(super::keep_bdsp_models(&root.join("no-game/assets/models"), &none), Ok(0));
+        assert!(!none.exists());
     }
 
     /// A drive too short for the new files says how much is needed and free, before anything is copied or renamed.

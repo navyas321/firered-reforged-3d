@@ -86,6 +86,58 @@ def way_in(m, x, z):
     return next(((dx, dz) for dx, dz in ((0, -1), (0, 1), (-1, 0), (1, 0)) if tile(x + dx, z + dz) == 'X'), None)
 
 
+def mouth_ways(m):
+    """world_fill.rs kit_cave_ways' mouths: (the cell the mouth is set in, the way one walks through it) for each way a map is walked out
+    through: the blocked cell an arrow warp leads into, and a cave door's own cell."""
+    w = len(m['tiles'][0])
+    out = []
+    for wp in m.get('warps', []):
+        x, z = wp['at']
+        b = m['behaviors'][z * w + x] if m.get('behaviors') else 0
+        if b in ARROWS:
+            out.append(((x + ARROWS[b][0], z + ARROWS[b][1]), ARROWS[b]))
+        elif b == wall_faces.MB_CAVE_DOOR and way_in(m, x, z) is not None:
+            out.append(((x, z), way_in(m, x, z)))
+    return out
+
+
+def mouth_cells(m):
+    """world_fill.rs mouth_cells: the cells a map's ways are walked out through, where the kit and Let's Go set a cave mouth (kit_cave_ways):
+    the blocked cell an arrow warp leads into, and a cave door's own cell."""
+    return {c for c, _ in mouth_ways(m)}
+
+
+def filler_boxes(m, boxes):
+    """world_fill.rs filler_boxes: the boxes a bush filler keeps clear of: every building's, but in a cave a box holding a mouth cell is a cave
+    mouth's, and the filler keeps clear of each such mouth cell's square instead (outdoors it is a building's: a gatehouse's), and of the
+    square of each cell one walks on in front of the rock either side of it (`jamb_fronts`)."""
+    if m.get('map_type') != 'MAP_TYPE_UNDERGROUND':
+        return list(boxes)
+    ways = mouth_ways(m)
+    mouths = {c for c, _ in ways}
+    holds = lambda b, c: b[0] <= c[0] <= b[1] and b[2] <= c[1] <= b[3]
+    out = [b for b in boxes if not any(holds(b, c) for c in mouths)]
+    square = lambda c: [c[0] - 0.5, c[0] + 0.5, c[1] - 0.5, c[1] + 0.5]
+    held = sorted({(c, s) for c, s in ways if any(holds(b, c) for b in boxes)})
+    out += [square(c) for c in sorted({c for c, _ in held})]
+    out += [square(f) for f in sorted({f for c, s in held for f in jamb_fronts(m, c, s)})]
+    return out
+
+
+def jamb_fronts(m, c, step):
+    """world_fill.rs jamb_fronts: the cells one walks on in front of the rock either side of the mouth `c` walked through `step` (the jambs):
+    the cell before each blocked jamb, on the side one comes from."""
+    w, h = len(m['tiles'][0]), len(m['tiles'])
+    tile = lambda x, z: m['tiles'][z][x] if 0 <= x < w and 0 <= z < h else '#'
+    out = []
+    for s in (1, -1):
+        jx, jz = c[0] + step[1] * s, c[1] + step[0] * s
+        fx, fz = jx - step[0], jz - step[1]
+        if tile(jx, jz) == 'X' and tile(fx, fz) not in 'XW#':
+            out.append((fx, fz))
+    return out
+
+
 def kit_doors(m, maps):
     """world_fill.rs kit_doors, the door table of a map dressed with kit pieces (WR-10 to WR-12, WR-17): one row per
     doorway into a building not under a house or lab prop. Warps to the same place (map and arrival tile) within one
@@ -359,10 +411,13 @@ def fillers(m, cover, kit_pass, lg_trees, centred=False, kinds=3, kindless=None)
     def fence(x, z):
         return 0 <= x < w and 0 <= z < h and m['tiles'][z][x] == 'X' and is_fence(m, m['cells'][z * w + x] & 0x3ff)
     out = []
+    mouths = mouth_cells(m)
     for z in range(h):
         for x in range(w):
             if m['tiles'][z][x] != 'X':
                 continue
+            if (x, z) in mouths:
+                continue        # an exit's opening, where the cave mouth stands: no filler (look|any|filler-stands-in-exit-openings)
             if kit_pass and kit_covers(m, x, z, lg_trees, centred):
                 on_prop = any(p['at'][0] <= x < p['at'][0] + p['size'][0] and p['at'][1] <= z < p['at'][1] + p['size'][1] for p in props)
                 if not (FACE_RULE and is_tree(m, m['cells'][z * w + x] & 0x3ff) and not on_prop):
@@ -412,8 +467,15 @@ def box_gap(x, z, b):
     return max(max(b[0] - x, x - b[1], 0.0), max(b[2] - z, z - b[3], 0.0))
 
 
-def bush_spot(cell, boxes, cave=False):
-    """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box."""
+def open_side(m, c):
+    """world_fill.rs open_side: a cell one walks on (not blocked), or one off the map."""
+    x, z = c
+    return x < 0 or z < 0 or z >= len(m['tiles']) or x >= len(m['tiles'][0]) or m['tiles'][z][x] != 'X'
+
+
+def bush_spot(cell, boxes, cave=False, opened=lambda c: True):
+    """world_fill.rs bush_spot: where a bush filler stands and its size, clear of every building box; its crown spills past
+    its cell at most SPILL into a cell one walks on (`opened`)."""
     x, z = float(cell[0]), float(cell[1])
     reach, shift, spill = (CAVE_BUSH_REACH, CAVE_SHIFT, 1e9) if cave else (BUSH_REACH, 0.3, SPILL)
     for b in boxes:
@@ -429,8 +491,12 @@ def bush_spot(cell, boxes, cave=False):
         elif over_x and z > z1 and z - z1 < reach:
             z = min(z1 + reach, cell[1] + shift)
     gap = min([box_gap(x, z, b) for b in boxes] or [1e9])
-    off = max(abs(x - cell[0]), abs(z - cell[1]))
-    return x, z, min(max(gap / reach, 0.3), 1.0, (0.5 + spill - off) / reach)
+
+    def room(off, side):
+        return 1e9 if off == 0 or not opened(side) else (0.5 + spill - abs(off)) / reach
+    dx, dz = x - cell[0], z - cell[1]
+    sign = lambda v: (v > 0) - (v < 0)
+    return x, z, min(max(gap / reach, 0.3), 1.0, room(dx, (cell[0] + sign(dx), cell[1])), room(dz, (cell[0], cell[1] + sign(dz))))
 
 
 def piece_samples(assets, name, px, pz, scale, yaw, low=False, yscale=None):
@@ -563,7 +629,7 @@ def blocked_lists(m, samples, open_samples=None):
     for z, row in enumerate(m['tiles']):
         for x, ch in enumerate(row):
             s = round(share.get((x, z), 0.0), 2)
-            if ch == 'X' and s < 0.5:
+            if ch == 'X' and s < 0.5 and not wall_faces.exit_cell(m, x, z):     # a warp's way out shows open (BUG-fba48c15)
                 blocked.append(dict(tile=[x, z], covered=s, metatile=m['cells'][z * w + x] & 0x3ff,
                                     behaviour=m['behaviors'][z * w + x], collision=(m['cells'][z * w + x] >> 10) & 3))
             elif ch in '.pg' and round(open_share.get((x, z), 0.0), 2) > 0.5 and m['behaviors'][z * w + x] not in DOOR_BEHAVIOURS:
@@ -781,7 +847,7 @@ def main(argv=None):
             if kind in ('bush', 'round_bush'):
                 cave = m['map_type'] == 'MAP_TYPE_UNDERGROUND'
                 # world_fill.rs Filler::RoundBush: FireRed's round bush stands on its own cell at full size, never shoved (lead 12-08).
-                bx, bz, size = bush_spot((x, z), bxs, cave) if kind == 'bush' else (x, z, 1.0)
+                bx, bz, size = bush_spot((x, z), filler_boxes(m, bxs), cave, lambda c, m=m: open_side(m, c)) if kind == 'bush' else (x, z, 1.0)
                 filled.append(dict(tile=[x, z], kind=kind, at=[round(bx, 3), round(bz, 3)], size=round(size, 3), reach=CAVE_BUSH_REACH if cave else BUSH_REACH))
                 piece = bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), cave=cave)
                 low |= bush_samples(a.assets, x, z, heights_of[i].at(bx, bz), size, (bx, bz), low=True, cave=cave)

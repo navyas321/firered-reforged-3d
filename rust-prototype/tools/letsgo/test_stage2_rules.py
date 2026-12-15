@@ -244,15 +244,15 @@ def test_s4_a_building_is_never_drawn_under_three_quarters_a_landmark_keeps_its_
     world_fit.door_face = lambda d: (0.0, 0.0)
     world_fit.tile_face = lambda at, op: (0.0, 0.0)
     # Every scale of a quarter or more covers a walkable cell; only a smaller one clears.
-    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
+    area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
     try:
         gate = dict(kind='gate', at=(1, 1), cells=[(1, 1)], map='gate')
         assert imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None) is None
         # S-23: the building paired with the way in by its door that edges ONE cell is kept over the kind's stand-in
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0)] if k >= 0.7 else [], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0)] if k >= 0.7 else [], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gate, {}, lambda x, z: 0.0, log=lambda *x: None)
         assert got is not None and got['cells'] == [(0, 0)]
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, walked_only=True: ([(0, 0), (1, 0)] if k >= 0.7 else [], 0.0)
         gym = dict(kind='gym', at=(1, 1), cells=[(1, 1)], map='gym')
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, {}, lambda x, z: 0.0, log=lambda *x: None)
         assert got is not None and got['scale'] >= 0.75 and got['cells'] == [(0, 0), (1, 0)] and not got['shrunk']   # a landmark keeps its own building, never below a quarter, its wall cells listed
@@ -291,18 +291,18 @@ def test_d595_a_pinned_building_is_fitted_about_its_door_face_or_becomes_a_stand
     fm = dict(tiles=['..'], behaviors=[0, 0])
     try:
         # only a width scale of 15% clears the cell: fitted, the door face fixed (the cells ask for kx), one axis at a time
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([] if kx <= 0.85 and kz == 1.0 else [(0, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == [] and got['axis'] == (0.85, 1.0), got
         # nothing within 15% clears it: D-617, the entry is never left undrawn: the building that covers the fewest cells at its best fit is kept, its cells listed; nothing is cut
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([(0, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([(0, 0)], 0.0)
         logged = []
         kept = imp.place_building(Models(), [(rec, door, 'own')], gym, fm, lambda x, z: 0.0, log=logged.append, pinned=True)
         assert kept is not None and kept['cells'] == [(0, 0)], kept
         assert any('STAND-IN' in l for l in logged) and any('keeps the building' in l for l in logged)
         # a door cell is never a fault: the cell the building covers is a door's
         fm2 = dict(tiles=['..'], behaviors=[0, 96])
-        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0: ([] if (1, 0) in free else [(1, 0)], 0.0)
+        area_rules.placed_cells = lambda parts, src, dst, k, ground, fm, free=(), low=None, kx=1.0, kz=1.0, walked_only=True: ([] if (1, 0) in free else [(1, 0)], 0.0)
         got = imp.place_building(Models(), [(rec, door, 'own')], gym, fm2, lambda x, z: 0.0, log=lambda *x: None, pinned=True)
         assert got is not None and got['cells'] == []
     finally:

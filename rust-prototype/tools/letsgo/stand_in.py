@@ -153,6 +153,63 @@ def opened(fm, warps):
     return out
 
 
+FIRST_LAYOUT = 'first'      # SV-10: the name a scene of a map's first layout carries (models.rs Scenery::off_layout reads the same word)
+
+
+def layouts(fm):
+    """SV-10: the layouts a Sevii cave is made in: [(name, map)]: its first ('first', the map itself), then each second layout FireRed's
+    own scripts switch it to (world.json alt_layouts: setmaplayoutindex) whose tile letters are not the first's, as a map of its own with
+    that layout's cells, behaviours and letters. The Dunsparce Tunnel's dug-out tunnel (ON_TRANSITION, once the National Pokedex is on) is
+    the one: drawn in its first layout's walls, the tunnel one walks through was rock, and the prospector stood on it (BUG-00251ba5)."""
+    out = [(FIRST_LAYOUT, fm)]
+    for alt in fm.get('alt_layouts') or []:
+        if alt['tiles'] != fm['tiles']:
+            out.append((alt['name'], dict(fm, tiles=alt['tiles'], cells=alt['cells'], behaviors=alt['behaviors'], terrains=alt.get('terrains', fm.get('terrains')))))
+    return out
+
+
+# SV-11: the behaviours FireRed draws a cave's water with beside its water tiles (include/constants/metatile_behaviors.h:18, 34).
+MB_WATERFALL, MB_HOT_SPRINGS = 0x13, 0x28
+POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
+
+
+def cave_water(fm):
+    """SV-11: the cells of a Sevii cave FireRed draws water on: its water tiles ('W': pond, fast, deep and ocean water), its hot springs
+    (MB_HOT_SPRINGS, the pools one walks into and the ones one cannot: the Ember Spa's), and a waterfall's foot where no wall stands
+    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool).
+    A waterfall's cells in a wall stay wall. A cell of a warp is never water (its way is drawn, SV-6)."""
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    behaviours = fm.get('behaviors') or []
+    if len(behaviours) != w * h:
+        raise SeviiError(f"{fm.get('id')}: {len(behaviours)} metatile behaviours for {w * h} cells (world.json): its water cannot be read")
+    warps = {tuple(wp['at']) for wp in fm.get('warps', [])}
+    out = set()
+    for z in range(h):
+        for x in range(w):
+            ch, b = fm['tiles'][z][x], behaviours[z * w + x]
+            if (x, z) in warps:
+                continue
+            if ch == 'W' or b == MB_HOT_SPRINGS or (b == MB_WATERFALL and ch != 'X'):
+                out.add((x, z))
+    return out
+
+
+def cave_ponds(fm, ground, water):
+    """SV-11: the cave's water cells (`water`, cave_water) as ponds, area_rules.ponds' rule over any cells: each group of them side by side is
+    one pond, its level one rim under the lowest ground (`ground(x, z)`) of the cells beside it that are not water (its banks, the floor
+    and the walls round it; its own lowest ground when it has none): [{set, level}]. The importer lowers the ground under each pond half
+    a unit under its level (its bed), so one wades into a hot spring and its banks are the faces round the bed."""
+    import area_rules
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    out = []
+    for group in sorted(area_rules.patches(water), key=min):
+        banks = {(x + dx, z + dz) for x, z in group for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                 if 0 <= x + dx < w and 0 <= z + dz < h and (x + dx, z + dz) not in group}
+        low = min(ground(*c) for c in (banks or group))
+        out.append(dict(set=group, level=round(low - POND_RIM, 3)))
+    return out
+
+
 def usual_thing(things):
     """SV-6: the donor's usual piece among `things` (area_rules.things of one kind): the shape most of them share (their
     triangle count, and their size rounded to a tenth of a tile), the first by its parts' keys among those. None for none."""
@@ -204,11 +261,43 @@ CLASS_DONORS = {
     'sand': ('area02', 'road021_00'),
 }
 
+# SV-3: the metatiles FireRed draws its yellow ground with, the ground of its paths and its beaches: every metatile of the islands'
+# tilesets whose ground (its lower layer) is at least half YELLOW, by tileset (a secondary tileset's numbers from 640, as world.json's
+# cells). Worked out from FireRed's own tiles (pokefirered data/tilesets/*/metatiles.bin, tiles.png and palettes; test_stand_in's census
+# works them out again from the decomp and holds this table to them), not chosen by hand. Such a cell is a path, or a beach's sand where
+# its behaviour says sand. (The class came from import_world's letter 'p' before: that letter is metatiles 1 and 4 of the general tileset,
+# FireRed's plain grass and its flowers, so the plain grass wore Cinnabar's soil and the yellow paths of Three Island and the Water
+# Labyrinth's yellow patch wore grass, BUG-7a94a54c.)
+YELLOW = (238, 230, 139)       # FireRed's sand yellow: 9 in 10 of the pixels of the islands' MB_SAND metatiles (the census)
+YELLOW_GROUND = {
+    'primary/general': frozenset((126, 127, 151, 152, 153, 154, 160, 162, 163, 164, 165, 166, 168, 170, 171, 172, 173, 174, 175, 188, 192,
+                                  193, 200, 201, 212, 219, 220, 221, 228, 258, 259, 260, 261, 268, 269, 270, 276, 277, 278, 284, 285, 286,
+                                  293, 294, 301, 302, 312, 316, 320, 324, 328, 332, 376, 377, 378, 408, 409, 410, 470, 477, 479, 486, 488,
+                                  489, 490, 491, 501, 502, 517, 518, 525, 526, 528, 529, 532, 533, 534, 536, 537, 576, 577, 578, 579, 584,
+                                  585, 586, 587, 592, 593, 594, 600, 602, 603, 604, 608, 609, 610, 611, 612)),
+    'secondary/sevii_islands_123': frozenset((804, 805, 806, 807, 808, 809, 810, 811, 812, 813, 814, 836, 840, 841, 842, 848, 849, 850, 856,
+                                              857, 858, 895, 903, 911, 916, 922, 923)),
+    'secondary/sevii_islands_45': frozenset((648, 775)),
+    'secondary/sevii_islands_67': frozenset((736, 738, 775, 831, 839)),
+}
 
-def cell_class(fm, x, z):
+
+def yellow_ground(fm):
+    """SV-3: the metatile numbers of the map's two tilesets that draw FireRed's yellow ground (YELLOW_GROUND). A tileset the table does
+    not hold stops the import (SeviiError, naming the map and the tileset)."""
+    out = set()
+    for t in fm.get('tilesets') or []:
+        if t not in YELLOW_GROUND:
+            raise SeviiError(f"{fm.get('id')}: no yellow ground table for tileset {t}: add it to stand_in.YELLOW_GROUND (SV-3)")
+        out |= YELLOW_GROUND[t]
+    return out
+
+
+def cell_class(fm, x, z, yellow=None):
     """SV-3: 'water' (a water tile), 'blocked' (a blocked tile: SV-4, SV-5 draw it), else the ground it shows: 'sand' (MB_SAND,
     and MB_SHALLOW_WATER, the wet sand of a beach), 'rock' (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS: a mountain's bare rock), 'path'
-    (the general tileset's path metatiles, import_world's 'p'), else 'grass' (FireRed's plain ground and its tall grass)."""
+    (any other cell FireRed draws in its yellow ground: a metatile of `yellow`, yellow_ground(fm) when not given), else 'grass'
+    (FireRed's plain ground, its flowers and its tall grass)."""
     ch = fm['tiles'][z][x]
     if ch == 'W':
         return 'water'
@@ -223,7 +312,10 @@ def cell_class(fm, x, z):
         return 'sand'
     if b in (MB_MOUNTAIN_TOP, MB_ROCK_STAIRS):
         return 'rock'
-    if ch == 'p':
+    cells = fm.get('cells') or []
+    if len(cells) != len(behaviours):
+        raise SeviiError(f"{fm.get('id')}: {len(cells)} metatiles for {len(behaviours)} cells (world.json): its ground cannot be classed")
+    if cells[z * w + x] & 0x3ff in (yellow_ground(fm) if yellow is None else yellow):
         return 'path'
     return 'grass'
 
@@ -306,10 +398,10 @@ def sea_offset(wet, covered):
 def class_quads(fm, ground, holes=()):
     """SV-3: the floor quads of each ground class: {class: [quad]} (as made_faces' floor: four (x, y, z) corners on FireRed's
     ground), every cell one walks on in the quad list of its class."""
-    out = {}
+    out, yellow = {}, yellow_ground(fm)
     for z in range(len(fm['tiles'])):
         for x in range(len(fm['tiles'][0])):
-            cls = cell_class(fm, x, z)
+            cls = cell_class(fm, x, z, yellow)
             if cls in ('water', 'blocked') or (x, z) in holes:
                 continue
             out.setdefault(cls, []).append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
@@ -452,16 +544,17 @@ def material_picture(path, material, dest):
     return None
 
 
-def made_faces(fm, ground, looks, is_wall, holes=()):
+def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     """SV-3, SV-4: the map's own faces, in tiles: {'floor': [quad], 'wall': [quad]}, each quad four (x, y, z) corners in
     order round it. Every cell that is not a wall nor water is a floor quad on `ground(x, z)` (FireRed's ground: its ledges);
     every wall cell stands `looks['wall_height']` above the ground at its middle, its top a quad and each side `wall_runs`
-    names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it."""
+    names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
+    `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
     floor, wall = [], []
     for z in range(h):
         for x in range(w):
-            if is_wall(x, z) or fm['tiles'][z][x] == 'W' or (x, z) in holes:
+            if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes:
                 continue
             floor.append([(x + dx, ground(x + dx, z + dz), z + dz) for dx, dz in ((-.5, -.5), (.5, -.5), (.5, .5), (-.5, .5))])
     for x, z, side in wall_runs(fm, is_wall):

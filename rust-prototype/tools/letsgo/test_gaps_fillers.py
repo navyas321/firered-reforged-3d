@@ -57,6 +57,21 @@ def test_each_blocked_cell_gets_its_kind_in_the_games_order():
     assert (5, 4) not in pallet and none[(5, 4)] == 649
 
 
+def test_the_bushes_spill_only_into_cells_one_walks_on():
+    """look|outdoor|gaps-left-after-1153, the mirror of world_fill.rs bush_spot: a tree cell's undergrowth moved off a building toward
+    a blocked cell keeps its size (Saffron (12, 15), the tree cell (12, 16) below it); toward a cell one walks on its crown spills at
+    most SPILL."""
+    r = world_gaps_report
+    building = [[11.25, 27.25, 9.25, 14.77]]
+    x, z, s = r.bush_spot((12, 15), building, False, lambda c: c != (12, 16))
+    assert x == 12 and abs(z - 15.3) < 1e-6 and s > 0.9 and z - r.BUSH_REACH * s >= 14.77 - 1e-6
+    _, z, s = r.bush_spot((12, 15), building, False, lambda c: True)
+    assert s < 0.8 and z + r.BUSH_REACH * s <= 15.5 + r.SPILL + 1e-6
+    m = dict(tiles=['XX', 'X.'])
+    assert not r.open_side(m, (0, 1)) and r.open_side(m, (1, 1)) and r.open_side(m, (2, 0)) and r.open_side(m, (0, -1))
+
+
 if __name__ == '__main__':
     test_each_blocked_cell_gets_its_kind_in_the_games_order()
+    test_the_bushes_spill_only_into_cells_one_walks_on()
     print('ok')

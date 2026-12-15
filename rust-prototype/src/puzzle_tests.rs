@@ -118,6 +118,8 @@ fn every_warp_of_the_puzzle_maps_takes_him_where_the_decomp_says() {
             assert_eq!((w.map.as_str(), w.to), (dest_id.as_str(), Cell(dx, dy)), "{source}: the warp at {x},{y}");
             let mut g = Game::new(&world, &id);
             g.position = Cell(x, y);
+            // A directional stairs is stepped onto its own way (BUG-d65a974e).
+            g.facing = map.warp_way(w).unwrap_or(g.facing);
             g.arrive(&world);
             walked += 1;
             if !map.fires(w) {

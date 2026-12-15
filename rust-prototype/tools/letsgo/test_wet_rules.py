@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import glb_merge  # noqa: E402
 import gf2glb  # noqa: E402
 import harbour_rules as hr  # noqa: E402
+import standing_glb  # noqa: E402
 import wet_rules  # noqa: E402
 
 SHADER = dict(kind=5, shader='FieldOceanShader07', tex=[], cloud=-1)
@@ -111,6 +112,132 @@ class Wet(unittest.TestCase):
         self.assertEqual(json.load(open(os.path.join(folder, 't_height.json')))['ponds'], [], "the flat sheet is off the cell the water covers")
         self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(files[0], 'rb').read()).hexdigest(), "the cut file's hash is set")
         self.assertFalse(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None), "the step ran: the entries name the files")
+
+    def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
+        # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on
+        # the ground and is not it (scenery_kinds.standing_piece). 0.20.5's shore boulders lost the faces over the water and stood off the grid.
+        folder = tempfile.mkdtemp()
+        grid = [[0.0] * 7]
+        ground = os.path.join(folder, 'ground.glb')
+        boulder = os.path.join(folder, 'boulder.glb')
+        hr.write_walk(ground, [((2, 0), 'grass01_com')], {}, [], grid, 1)
+        hr.write_walk(boulder, [((2, 0), 'rock01_com_grass01_com')], {}, [], grid, 1)
+        self.assertEqual(wet_rules.cut_ground(ground, {(2, 0): -0.5}), 2, "the ground's two triangles above the water's level are cut")
+        self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
+        self.assertEqual(len(hr.triangles_uv(boulder)), 2)
+
+    def test_where_the_cut_takes_the_ground_a_tree_with_none_left_at_its_foot_goes_and_one_on_land_and_a_boulder_stay(self):
+        # BUG-85342e11: 0.20.5's Cinnabar Island, Vermilion and Route 20 kept 9 trees standing in the air over W2 water.
+        import struct
+        trunk = 'area02_tree2_tree_miki|stem01_com'
+        rock = 'rock01_com_grass01_com|rock01_com'
+        pos = [(2.0, 0.0, 0.0), (2.2, 0.0, 0.0), (2.0, 2.0, 0.0), (2.2, 0.0, 0.0), (2.2, 2.0, 0.0), (2.0, 2.0, 0.0),     # a tree on the water cell (2, 0)
+               (0.0, 0.0, 0.0), (0.2, 0.0, 0.0), (0.0, 2.0, 0.0),                                                      # a tree on land, cell (0, 0)
+               (1.8, 0.0, 0.2), (2.3, 0.0, 0.2), (2.0, 0.6, 0.2)]                                                      # a boulder on the water cell
+        pb = b''.join(struct.pack('<3f', *v) for v in pos)
+        ib = struct.pack('<9I', *range(9)) + struct.pack('<3I', 9, 10, 11)
+        j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name='g', mesh=0)],
+                 meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=0), dict(attributes=dict(POSITION=0), indices=2, material=1)])],
+                 materials=[dict(name=trunk, extras=dict(lg=dict(shader='FieldObjectShader'))), dict(name=rock, extras=dict(lg=dict(shader='FieldObjectShader')))],
+                 accessors=[dict(bufferView=0, componentType=5126, count=len(pos), type='VEC3', min=[0, 0, 0], max=[2.3, 2, 0.2]),
+                            dict(bufferView=1, componentType=5125, count=9, type='SCALAR'), dict(bufferView=2, componentType=5125, count=3, type='SCALAR')],
+                 bufferViews=[dict(buffer=0, byteOffset=0, byteLength=len(pb)), dict(buffer=0, byteOffset=len(pb), byteLength=36),
+                              dict(buffer=0, byteOffset=len(pb) + 36, byteLength=12)],
+                 buffers=[dict(byteLength=len(pb) + len(ib))])
+        g = standing_glb.Glb.__new__(standing_glb.Glb)
+        g.j, g.bin, g.shader_of = j, bytearray(pb + ib), {}
+        path = os.path.join(tempfile.mkdtemp(), 'scene.glb')
+        g.save(path)
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): -0.5}, lambda x, z: [0.0] if x < 2.1 else []), ([], [(2.0, 0.0)]),
+                         'a tree on the water cell with ground still drawn at its foot keeps its place')
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): -0.5}, lambda x, z: [-1.0]), ([(2.0, 0.0)], []),
+                         "the tree whose foot is on the water cell, above its level, with no ground over the water there, goes")
+        left = standing_glb.Glb(path)
+        got, places, _ = left.pieces(0, standing_glb.I4)
+        self.assertEqual(sorted((p['kind'], tuple(round(c, 3) for c in places[p['foot']])) for p in got), [('boulder', (1.8, 0.0, 0.2)), ('tree', (0.0, 0.0, 0.0))],
+                         'the tree on land and the boulder stay')
+        self.assertEqual(wet_rules.take_trees(path, {(2, 0): 0.5}, lambda x, z: []), ([], []), 'a foot under the water level stood on no ground the cut takes')
+
+    @staticmethod
+    def pieces_file(folder, at):
+        """A scene of standing pieces: a tree with its foot at (at, 0), a boulder with its foot at (at - 0.2, 0.2) and a tree on (1, 0)."""
+        import struct
+        trunk = 'area02_tree2_tree_miki|stem01_com'
+        rock = 'rock01_com_grass01_com|rock01_com'
+        pos = [(at, 0.0, 0.0), (at + 0.2, 0.0, 0.0), (at, 2.0, 0.0), (at + 0.2, 0.0, 0.0), (at + 0.2, 2.0, 0.0), (at, 2.0, 0.0),
+               (1.0, 0.0, 0.0), (1.2, 0.0, 0.0), (1.0, 2.0, 0.0),
+               (at - 0.2, 0.0, 0.2), (at + 0.3, 0.0, 0.2), (at, 0.6, 0.2)]
+        pb = b''.join(struct.pack('<3f', *v) for v in pos)
+        ib = struct.pack('<9I', *range(9)) + struct.pack('<3I', 9, 10, 11)
+        j = dict(asset=dict(version='2.0'), scene=0, scenes=[dict(nodes=[0])], nodes=[dict(name='g', mesh=0)],
+                 meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1, material=0), dict(attributes=dict(POSITION=0), indices=2, material=1)])],
+                 materials=[dict(name=trunk, extras=dict(lg=dict(shader='FieldObjectShader'))), dict(name=rock, extras=dict(lg=dict(shader='FieldObjectShader')))],
+                 accessors=[dict(bufferView=0, componentType=5126, count=len(pos), type='VEC3', min=[0, 0, 0], max=[at + 0.3, 2, 0.2]),
+                            dict(bufferView=1, componentType=5125, count=9, type='SCALAR'), dict(bufferView=2, componentType=5125, count=3, type='SCALAR')],
+                 bufferViews=[dict(buffer=0, byteOffset=0, byteLength=len(pb)), dict(buffer=0, byteOffset=len(pb), byteLength=36),
+                              dict(buffer=0, byteOffset=len(pb) + 36, byteLength=12)],
+                 buffers=[dict(byteLength=len(pb) + len(ib))])
+        g = standing_glb.Glb.__new__(standing_glb.Glb)
+        g.j, g.bin, g.shader_of = j, bytearray(pb + ib), {}
+        path = os.path.join(folder, 'scene.glb')
+        g.save(path)
+        return path
+
+    def test_a_connected_maps_water_cells_are_placed_in_this_maps_frame_on_every_side(self):
+        # BUG-3a792f3a (W3): neighbour_ground_squares' placing, the connection's offset along the edge.
+        fm = dict(fm_of(['...', '...']), connections=[dict(direction='right', offset=1, map='e'), dict(direction='up', offset=0, map='n'),
+                                                      dict(direction='left', offset=0, map='w'), dict(direction='down', offset=-1, map='s'),
+                                                      dict(direction='dive', offset=0, map='d')])
+        maps = dict(e=dict(tiles=['W.']), n=dict(tiles=['..W', '...']), w=dict(tiles=['.W', '..']), s=dict(tiles=['.W..']), d=dict(tiles=['W']))
+        self.assertEqual(wet_rules.past_water(fm, maps), {(3, 1), (2, -2), (-1, 0), (0, 2)})
+
+    def test_past_the_edge_the_level_is_the_harbours_sea_else_the_nearest_water_of_the_map_else_none(self):
+        folder = tempfile.mkdtemp()
+        ground = os.path.join(folder, 'ground.glb')
+        hr.write_walk(ground, [((x, 0), 'grass01_com') for x in range(5)], {}, [], [[0.0] * 8], 1)
+        fm = dict(fm_of(['...']), connections=[dict(direction='right', offset=0, map='n')])
+        maps = dict(n=dict(tiles=['W.']))
+        self.assertEqual(wet_rules.past_levels(fm, maps, [ground], dict(water=-0.25), {(0, 0): [(-0.5, 'sea_com')]}), {(3, 0): -0.25}, "the harbour's sea")
+        self.assertEqual(wet_rules.past_levels(fm, maps, [ground], {}, {(9, 0): [(-0.9, 'sea_com')], (2, 0): [(-0.5, 'sea_com')]}), {(3, 0): -0.5},
+                         "the nearest sample of the map's water; cell 4 is the connected map's land and is not named")
+        self.assertEqual(wet_rules.past_levels(fm, maps, [ground], {}, {}), {(3, 0): float('-inf')}, 'no water of its own: all of it is cut')
+        self.assertEqual(wet_rules.cut_ground(ground, {(3, 0): 0.5}, wet_rules.PAST), 0, 'ground under the level stays')
+
+    def test_past_the_edge_on_a_connected_maps_water_nothing_but_water_stands_above_the_maps_level(self):
+        # BUG-3a792f3a (W3): Let's Go's Cinnabar Island is wider than FireRed's: 0.20.5 stood its trees, boulders, cliff and ground on
+        # Route 20's open sea past Cinnabar's edge, where the W2 cut (the map's own cells) never reached.
+        folder = tempfile.mkdtemp()
+        tiles = ['...']
+        fm = dict(fm_of(tiles), connections=[dict(direction='right', offset=0, map='n')])
+        maps = dict(t=fm, n=dict(id='n', tiles=['W.'], connections=[]))
+        grid = [[0.0] * 8]
+        ground, things = os.path.join(folder, 'ground.glb'), os.path.join(folder, 'things.glb')
+        hr.write_walk(ground, [((x, 0), 'grass01_com') for x in range(5)], {}, [], grid, 1)          # cells 3 and 4 lie past the edge
+        hr.write_walk(things, [((3, 0), 'fence01_com'), ((4, 0), 'flower01_com'), ((3, 0), 'flower01_com')], {}, [], grid, 1)
+        pieces = self.pieces_file(folder, 3.0)
+        json.dump(dict(res=1, width=3, height=1, grid=[[0.0] * 3], ponds=[], buildings=[], water=-0.5), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/ground.glb'), dict(path='letsgo/things.glb'), dict(path='letsgo/scene.glb')])},
+                  open(os.path.join(folder, 'scenery.json'), 'w'))
+        height_before = open(os.path.join(folder, 't_height.json'), 'rb').read()
+        self.assertFalse(wet_rules.apply(folder, 't', fm, log=lambda s: None), 'without the maps nothing past the edge is known: as before')
+        self.assertTrue(wet_rules.apply(folder, 't', fm, log=lambda s: None, maps=maps))
+        self.assertEqual(len(hr.triangles_uv(ground)), 8, "cell 3's ground (the connected map's water) is cut; its land (cell 4) and the map's own cells keep theirs")
+        self.assertEqual(len(hr.triangles_uv(things)), 2, "the fence and the flowers on cell 3 are cut, the flowers on cell 4 stay")
+        got, places, _ = standing_glb.Glb(pieces).pieces(0, standing_glb.I4)
+        self.assertEqual(sorted((p['kind'], tuple(round(c, 3) for c in places[p['foot']])) for p in got), [('tree', (1.0, 0.0, 0.0))],
+                         'the tree and the boulder past the edge go whole; the tree on the own land stays')
+        scenes = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes']
+        self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(ground, 'rb').read()).hexdigest(), "the cut file's hash is set")
+        self.assertEqual(open(os.path.join(folder, 't_height.json'), 'rb').read(), height_before, 'the height file is not touched')
+        self.assertFalse(wet_rules.apply(folder, 't', fm, log=lambda s: None, maps=maps), 'run again: nothing left to cut')
+
+    def test_the_lowest_water_a_map_draws_is_its_files_water_its_ponds_or_its_harbour_sea(self):
+        # BUG-1a1549b5: Cerulean's sea (a sea_00 donor) lies at -0.5 under its town at about 9; the game's floor goes under it.
+        folder, files, grid = self.made(range(3), [1], ['...'], level=-0.5)
+        self.assertEqual(wet_rules.lowest_water(files, {}), -0.5, "the water file's")
+        self.assertEqual(wet_rules.lowest_water(files, dict(ponds=[dict(level=-0.75, cells=[[0, 0]])])), -0.75, "a pond's level, lower")
+        self.assertEqual(wet_rules.lowest_water(files, dict(water=-1.0)), -1.0, "the harbour's sea, lower")
+        self.assertIsNone(wet_rules.lowest_water(files[:1], {}), 'no water at all')
 
     def test_the_raised_cells_ground_is_written_as_a_file_of_its_own_and_the_samples_are_set(self):
         tiles = ['.....']

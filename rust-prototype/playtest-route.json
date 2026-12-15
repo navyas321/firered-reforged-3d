@@ -292,13 +292,19 @@
           {"name": "VAR_MAP_SCENE_POKEMON_CENTER_TEALA", "number": "0x407C", "value": 1},
           {"name": "VAR_MAP_SCENE_CERULEAN_CITY_ROCKET", "number": "0x407D", "value": 1},
           {"name": "VAR_MAP_SCENE_VERMILION_CITY", "number": "0x407E", "value": 3},
-          {"name": "VAR_MAP_SCENE_MT_MOON_B2F", "number": "0x408B", "value": 1}
+          {"name": "VAR_MAP_SCENE_MT_MOON_B2F", "number": "0x408B", "value": 1},
+          {"name": "VAR_GAME_MEGA_GIFT_STEP", "number": "0x40BD", "value": 5, "note": "the game's own (own_scenes.rs TAKEN_VARIABLES): GIOVANNI's talk after the battle gives the five gifts under the mega rule (own-scenes.json OwnScene_Hideout_Stones)"}
         ],
         "items": [
           {"item": "ITEM_SILPH_SCOPE", "quantity": 1},
           {"item": "ITEM_LIFT_KEY", "quantity": 1},
           {"item": "ITEM_NUGGET", "quantity": 1},
-          {"item": "ITEM_FAME_CHECKER", "quantity": 1}
+          {"item": "ITEM_FAME_CHECKER", "quantity": 1},
+          {"item": "ITEM_KEY_STONE", "quantity": 1},
+          {"item": "ITEM_VENUSAURITE", "quantity": 1},
+          {"item": "ITEM_CHARIZARDITE_X", "quantity": 1},
+          {"item": "ITEM_CHARIZARDITE_Y", "quantity": 1},
+          {"item": "ITEM_BLASTOISINITE", "quantity": 1}
         ],
         "place": {"map": "rocket_hideout_b4f"},
         "team": {"leader": "TRAINER_BOSS_GIOVANNI"},

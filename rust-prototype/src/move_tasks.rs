@@ -7,8 +7,9 @@
 //!   * the MODEL moves (never the screen): a shake (mon_shake), a body movement (body_move), a battler's own move (battler_move),
 //!     and a battler that really leaves and returns (battler_hide and battler_show): a `Pose` per side, exactly `Pose::REST`
 //!     again once the tasks are over;
-//!   * a tint of the whole view (colour_wash on the background or the whole screen, screen_flash, invert, screen_overlay) and a
-//!     tint of ONE model (a colour_wash whose target is a battler), both under the photosensitivity bound below;
+//!   * a tint of the view: a colour_wash on the background tints the backdrop behind the battlers and never the Pokemon (FireRed's
+//!     background palette), screen_flash, invert and screen_overlay tint the whole view; and a tint of ONE model (a colour_wash whose
+//!     target is a battler), all under the photosensitivity bound below;
 //!   * the stage's ground (ground_shake) and the camera (screen_shake, only where FireRed shakes the whole screen), in the stage's
 //!     own measure (`Ctx::ground_px`, `Ctx::view_px`);
 //!   * a type-coloured backdrop behind the two models (background, bg_slide).
@@ -77,8 +78,11 @@ pub const SIDES: usize = 4;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Out {
     pub pose: [Pose; SIDES],
-    /// A tint of the whole view: colour and opacity (0 for none).
+    /// A tint of the view: colour and opacity (0 for none).
     pub tint: [f32; 4],
+    /// Whether that tint is FireRed's blend of the background palette alone, which tints the backdrop and not the Pokemon: it is drawn
+    /// behind the battlers. Otherwise (a flash, an invert, an overlay: the whole screen) it is drawn over the whole view.
+    pub tint_on_backdrop: bool,
     /// A colour wash on a battler tints THAT model: colour and weight per side (0 for none).
     pub battler_tint: [[f32; 4]; SIDES],
     /// The camera's own shake, metres.
@@ -88,7 +92,7 @@ pub struct Out {
     pub backdrop: Option<Backdrop>,
 }
 impl Out {
-    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None };
+    pub const REST: Out = Out { pose: [Pose::REST; SIDES], tint: [0.; 4], tint_on_backdrop: false, battler_tint: [[0.; 4]; SIDES], camera: [0.; 3], ground: [0.; 3], backdrop: None };
 }
 
 /// Who plays and where: the two sides' heights (metres), the unit direction from each side's Pokemon to the other, and the stage's
@@ -243,8 +247,10 @@ struct Turn {
     slides: Vec<usize>,
     /// Indices of the backdrop commands, by frame.
     backdrops: Vec<usize>,
-    /// The turn's tints, per frame at 60 a second, already under the bound: the whole view's, the attacker's model's, the target's.
+    /// The turn's tints, per frame at 60 a second, already under the bound: the view's, the attacker's model's, the target's.
     tint: [Vec<[f32; 4]>; 3],
+    /// Per frame, whether the view's tint is on the backdrop alone (`backdrop_only`).
+    on_backdrop: Vec<bool>,
 }
 
 fn num(v: &Value, key: &str) -> Option<f32> {
@@ -467,9 +473,15 @@ fn prepare(t: &Value) -> Turn {
     let backdrops = by_frame(&|x| x.kind == Kind::Background);
     let end = tasks.iter().map(|x| x.frame + x.frames).fold(length, f32::max).ceil() as usize + 1;
     let mut raw: [Vec<([f32; 3], f32)>; 3] = [vec![([1.; 3], 0.); end], vec![([1.; 3], 0.); end], vec![([1.; 3], 0.); end]];
+    // The frames at which a tint of the whole screen (a flash, an invert, an overlay) is on the view; a colour wash's part of the view
+    // is FireRed's background palette, the backdrop.
+    let mut whole = vec![false; end];
     for x in &tasks {
         for f in 0..end {
             if let Some((c, a, on)) = raw_tint(x, f as f32 - x.frame) {
+                if on[0] && x.kind != Kind::ColourWash && a > 0.002 {
+                    whole[f] = true;
+                }
                 for r in 0..3 {
                     // A blend of the background or the screen shows at FireRed's own weight (not under the bound's share of it): the
                     // bound caps the swell at TINT_MAX, and `swell` reads this as a share of it.
@@ -507,6 +519,7 @@ fn prepare(t: &Value) -> Turn {
         }
     }
     let tint = [swell(&raw[0]), swell(&raw[1]), swell(&raw[2])];
+    let on_backdrop = backdrop_only(&tint[0], &whole);
     // Where the blends are over: the last frame a tint shows at all (any weight: the model tints are scaled up, so a faint end still counts), and each backdrop restore with its fade back out.
     let mut tail = tint.iter().flat_map(|s| s.iter().rposition(|v| v[3] > 0.)).map(|i| i as f32 + 1.).fold(0., f32::max);
     for i in &backdrops {
@@ -514,7 +527,30 @@ fn prepare(t: &Value) -> Turn {
             tail = tail.max(tasks[*i].frame + BACKDROP_FADE);
         }
     }
-    Turn { turn: t.get("turn").and_then(Value::as_u64).map(|n| n as u32), length, tail, tasks, leave, slides, backdrops, tint }
+    Turn { turn: t.get("turn").and_then(Value::as_u64).map(|n| n as u32), length, tail, tasks, leave, slides, backdrops, tint, on_backdrop }
+}
+
+/// Per frame of the view's swells (BUG-7b2dfc40): whether that swell is FireRed's blend of the background palette alone, which tints
+/// the backdrop and not the Pokemon. A swell that holds any frame of a whole-screen tint (`whole`: a flash, an invert, an overlay)
+/// covers the whole view for all its length, so the battlers never go in and out of one swell. The frame before each swell carries
+/// its answer too (the swell's first frame is read between them).
+fn backdrop_only(view: &[[f32; 4]], whole: &[bool]) -> Vec<bool> {
+    let mut out = vec![false; view.len()];
+    let mut i = 0;
+    while i < view.len() {
+        if view[i][3] > 0. {
+            let s = i;
+            while i + 1 < view.len() && view[i + 1][3] > 0. {
+                i += 1;
+            }
+            let backdrop = !(s..=i).any(|f| whole.get(f).copied().unwrap_or(false));
+            for v in &mut out[s.saturating_sub(1)..=i] {
+                *v = backdrop;
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 fn table() -> &'static HashMap<String, Vec<Turn>> {
@@ -890,8 +926,10 @@ fn evaluate_turn(t: &Turn, ctx: &Ctx, f: f32, held: bool, auto_show: bool, limit
             _ => {}
         }
     }
-    // The tints, already under the bound (one swell for each burst), by role: the whole view, the attacker's model, the target's.
+    // The tints, already under the bound (one swell for each burst), by role: the view (the backdrop alone, or the whole screen), the
+    // attacker's model, the target's.
     out.tint = series_at(&t.tint[0], f);
+    out.tint_on_backdrop = f >= 0. && t.on_backdrop.get(f.floor() as usize).copied().unwrap_or(false);
     for side in 0..SIDES {
         let (a, b) = (if ctx.attacker == side { series_at(&t.tint[1], f) } else { [0.; 4] }, if ctx.target == side { series_at(&t.tint[2], f) } else { [0.; 4] });
         out.battler_tint[side] = if a[3] >= b[3] { a } else { b };
@@ -1265,6 +1303,33 @@ mod tests {
             }
         }
         assert!(on_model && on_view);
+    }
+
+    /// BUG-7b2dfc40: a colour wash on the background is FireRed's blend of the background palette, which tints the backdrop and not the
+    /// Pokemon: every turn whose view is tinted only by such washes says so at every frame its tint shows (it is drawn behind the
+    /// battlers), and every turn tinted only by a flash, an invert or an overlay tints the whole view.
+    #[test]
+    fn a_wash_on_the_background_tints_the_backdrop_not_the_two_pokemon() {
+        let c = ctx();
+        let (mut backdrop_turns, mut whole_turns) = (0, 0);
+        for (id, turns) in table() {
+            for (i, t) in turns.iter().enumerate() {
+                let washes = t.tasks.iter().any(|x| x.kind == Kind::ColourWash && wash_targets(x)[0]);
+                let whole = t.tasks.iter().any(|x| matches!(x.kind, Kind::ScreenFlash | Kind::Invert | Kind::ScreenOverlay));
+                let shown: Vec<Out> = (0..t.tint[0].len()).map(|f| evaluate(id, i, &c, f as f32 + 0.5, false, 1e9)).filter(|o| o.tint[3] > 0.002).collect();
+                if shown.is_empty() || washes == whole {
+                    continue;
+                }
+                if washes {
+                    backdrop_turns += 1;
+                    assert!(shown.iter().all(|o| o.tint_on_backdrop), "{id} turn {i}: a wash of the background is drawn over the Pokemon");
+                } else {
+                    whole_turns += 1;
+                    assert!(shown.iter().all(|o| !o.tint_on_backdrop), "{id} turn {i}: a tint of the whole screen leaves the Pokemon out");
+                }
+            }
+        }
+        assert!(backdrop_turns > 0 && whole_turns > 0, "{backdrop_turns} turns washed on the backdrop, {whole_turns} on the whole screen");
     }
 
     /// Kinds are counted by the data's names; a multi-hit or two-turn move's turns are counted apart; alpha_blend is not ours.

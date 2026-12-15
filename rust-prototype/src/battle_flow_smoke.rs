@@ -2068,15 +2068,9 @@ pub(super) fn drive(
                     Case::RedEnd => has(" fainted!") && super::sound_proof::beep_asked(&sm.timeline),
                     Case::Status => has("was poisoned!") && has("hurt by poison") && has("ATTACK fell!") && has(" fainted!"),
                 };
-                // BL-3226: the waits are counted. The `win` case says "Wild PIDGEY appeared!", "PIDGEY fainted!", the experience
-                // line (and "grew to" when a level comes): FireRed's strings for them end in a page wait, so the smoke must
-                // have pressed once at each (a wait that went missing would pass every other check).
+                // BL-3226: the waits are counted (`owed_presses`): a wait that went missing would pass every other check.
                 let waits_ok = !matches!(case, Case::Win | Case::TeamShare) || {
-                    let wait_of = |phrase: &str, id: &str| u32::from(has(phrase) && firered_native_prototype::engine::waits_for_button(id));
-                    let owed = wait_of("Wild PIDGEY appeared!", "sText_WildPkmnAppeared")
-                        + wait_of(" fainted!", "STRINGID_TARGETFAINTED")
-                        + wait_of("EXP. Points!", "STRINGID_PKMNGAINEDEXP")
-                        + wait_of(" grew to LV.", "STRINGID_PKMNGREWTOLV");
+                    let owed = owed_presses(&has);
                     let pressed = sm.wait_presses - sm.case_presses;
                     if pressed != owed {
                         sm.failures.push(format!("{tag}: pressed {pressed} times at a waiting line, FireRed's strings give {owed}: {:?}", sm.lines));
@@ -2122,9 +2116,33 @@ pub(super) fn drive(
     }
 }
 
+/// The presses the `win` and team-share cases owe at a waiting line (BL-3226): one at each of these lines that was said, as FireRed's strings
+/// for "Wild PIDGEY appeared!", "PIDGEY fainted!", the experience line and "grew to" end in a page wait. The team-share line waits for A too
+/// (`field_screen::TEAM_SHARE_ID`, a page id: the owner, it must not pass by itself), so a case that says it owes its press (BUG-26e99f10: the
+/// team-share case pressed once more than it owed, on every run). `has` is whether a line said holds the phrase.
+fn owed_presses(has: &dyn Fn(&str) -> bool) -> u32 {
+    let wait_of = |phrase: &str, id: &str| u32::from(has(phrase) && firered_native_prototype::engine::waits_for_button(id));
+    wait_of("Wild PIDGEY appeared!", "sText_WildPkmnAppeared")
+        + wait_of(" fainted!", "STRINGID_TARGETFAINTED")
+        + wait_of("EXP. Points!", "STRINGID_PKMNGAINEDEXP")
+        + wait_of(" grew to LV.", "STRINGID_PKMNGREWTOLV")
+        + wait_of(field_screen::TEAM_SHARE_LINE, field_screen::TEAM_SHARE_ID)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-26e99f10: the team-share case's lines owe one press more than the same battle's lines without the team-share line: the line
+    /// waits for A, as `field_screen::TEAM_SHARE_ID` (a page id) says, so the press the smoke makes there is owed, not counted as extra.
+    #[test]
+    fn the_team_share_line_owes_its_press() {
+        assert!(firered_native_prototype::engine::waits_for_button(field_screen::TEAM_SHARE_ID), "the team-share line waits for A");
+        let win = ["Wild PIDGEY appeared!", "PIDGEY fainted!", "BULBASAUR gained 52 EXP. Points!", "PIDGEY grew to LV. 4!"];
+        let share: Vec<&str> = win[..3].iter().copied().chain([field_screen::TEAM_SHARE_LINE, win[3]]).collect();
+        let owed = |lines: &[&str]| owed_presses(&|p: &str| lines.iter().any(|l| l.contains(p)));
+        assert_eq!(owed(&share), owed(&win) + 1, "the team-share line is owed its press");
+    }
 
     #[test]
     fn every_case_by_default_and_named_ones_in_order() {

@@ -28,6 +28,8 @@ const FLAG_FOUGHT_MOLTRES: u16 = 0x2BD;
 const VAR_MAP_SCENE_CINNABAR_ISLAND: u16 = 0x4071;
 /// VAR_MAP_SCENE_THREE_ISLAND (vars.h 175): ThreeIsland scripts.inc 260 sets it to 4 once the bikers are beaten and gone.
 const VAR_MAP_SCENE_THREE_ISLAND: u16 = 0x407B;
+/// A cell of Three Island's row of bikers' battle triggers (map.json coord_events: (7..11, 26) at scene 3).
+const BIKERS_ROW: (i32, i32) = (9, 26);
 /// VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F (vars.h 170): TwoIsland_JoyfulGameCorner scripts.inc 152 sets it to 2 when LOSTELLE's daddy takes the METEORITE.
 const VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F: u16 = 0x4076;
 /// FLAG_RESCUED_LOSTELLE (flags.h 700): ThreeIsland_BerryForest scripts.inc 35 sets it once LOSTELLE's HYPNO is fought and the berry is given to the player.
@@ -59,8 +61,11 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "three_island_harbor" || w.s.game.map == "three_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "Three Island")],
     },
-    Beat { name: "Three Island's bikers fought", // ThreeIsland scripts.inc 260: VAR_MAP_SCENE_THREE_ISLAND (0x407B) is set to 4 once the bikers are beaten and gone.
-    reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", None), Act::Spar] },
+    // ThreeIsland scripts.inc 260: VAR_MAP_SCENE_THREE_ISLAND (0x407B) is set to 4 once the bikers are beaten and gone. The bikers
+    // are not sparred: two rows of coord triggers start them (S02.1 stood on the island, BUG-737c1749). Row 27 at scene 2 is PAXTON's
+    // talk (it sets 3), row 26 at scene 3 the fights; the walk north to BIKERS_ROW crosses both.
+    Beat { name: "Three Island's bikers fought",
+    reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_THREE_ISLAND) == Ok(4), acts: &[Act::Go("three_island", Some(BIKERS_ROW))] },
     into!("Into the Berry Forest", "berry_forest"),
     Beat { name: "LOSTELLE met in the Berry Forest, her HYPNO fought", reached: |w| w.session.state.events.flag_get(FLAG_RESCUED_LOSTELLE), acts: &[Act::Talk("berry_forest", "Lostelle")] },
     Beat {
@@ -170,5 +175,19 @@ mod tests {
         let help = body("TwoIsland_JoyfulGameCorner_EventScript_HelpFindLostelleScene");
         assert!(help.windows(5).any(|x| x[0] == setvar && h(x, 1) == VAR_MAP_SCENE_THREE_ISLAND && h(x, 3) == 2), "the Game Corner scene sets Three Island's scene to 2");
         assert!(at("Into Two Island's Joyful Game Corner: the owner asks after LOSTELLE") < at("Three Island's bikers fought"));
+    }
+
+    /// The bikers are started by stepping on triggers, not by a trainer's sight (BUG-737c1749): the walk's goal is a battle trigger at scene 3,
+    /// and the island's way north is shut by a whole row of the scene-2 triggers below it, so the walk steps on one first.
+    #[test]
+    fn the_bikers_are_met_on_their_trigger_rows() {
+        let data = firered_native_prototype::actors::Data::source();
+        let map = data.maps.get("three_island").unwrap();
+        let at = |c: (i32, i32), v: u16| map.coords.iter().any(|t| t.at == firered_native_prototype::Cell(c.0, c.1) && t.variable == VAR_MAP_SCENE_THREE_ISLAND && t.value == v);
+        assert!(at(BIKERS_ROW, 3), "the goal is a battle trigger");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let row = BIKERS_ROW.1 + 1;
+        let open: Vec<i32> = (0..24).filter(|&x| world.map("three_island").tiles[row as usize].as_bytes()[x as usize] == b'.').collect();
+        assert!(!open.is_empty() && open.iter().all(|&x| at((x, row), 2)), "every open cell of the row below is the talk's trigger: {open:?}");
     }
 }

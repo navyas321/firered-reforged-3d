@@ -26,7 +26,8 @@ const STILLS: [f32; 6] = [0.05, 0.2, 0.4, 0.0, -1.0, 0.97];
 const SCENE_STILLS: [f32; 8] = [0.05, 0.2, 0.34, 0.48, 0.54, 0.62, 0.78, 0.97];
 /// A look not over after this many frames of the game stands stuck.
 const STUCK_FRAMES: u32 = 4000;
-/// A frame longer than this while a look plays fails the run (nothing is built or compiled for the first time during a look).
+/// A frame longer than this while a look plays fails the run when the game built something in it and worked through it (nothing is built or
+/// compiled for the first time during a look): `outside_the_kit`.
 const SLOW_FRAME_MS: f32 = 50.;
 
 /// What a frame cost the machine, read from Windows each frame (the check's own evidence for a slow frame, 0.18.2: a 50 ms frame that built nothing is
@@ -65,6 +66,21 @@ pub(super) fn cost_between(before: Cost, now: Cost) -> (f32, Option<f32>) {
     let total = now.total - before.total;
     let busy = (total > 0).then(|| (now.busy - before.busy) as f32 / total as f32 * 100.);
     ((now.process - before.process) as f32 / 10_000., busy)
+}
+
+/// Why a frame over `SLOW_FRAME_MS` while a look played is not the kit's (None: it is, and it fails the run). The kit's when the game built
+/// something in it (`made` shared materials, or the look's pieces on its first frame) and worked through it: this process's CPU time in the frame
+/// (`cpu_ms`, every thread: the main world, the render world's pipelines and uploads, the task pool) over the same bar, the way the play test's
+/// watcher judges a spike by the game's own work (story_watch.rs). A frame the process did not work through waited on the PC (other games, an
+/// import, memory paged out) or on something outside the process; its line names the stall and the render frame beside it. C09 failed so at
+/// 9d039ccf (MOVE_BULLET_SEED's first frame, 140 ms, the kit's own part 0.03 ms, beside 242 stalls of up to 8 s) and at 02041f38 (MOVE_WILL_O_WISP's
+/// first frame, 73 ms, this process at 0 ms of CPU and the PC 2% busy). With no CPU numbers (not Windows) the wall time alone.
+fn outside_the_kit(made: u32, look_frame: u32, cpu_ms: Option<f32>) -> Option<String> {
+    if made == 0 && look_frame != 1 {
+        return Some("nothing built in it".into());
+    }
+    let cpu = cpu_ms?;
+    (cpu <= SLOW_FRAME_MS).then(|| format!("the process did not work through it: {cpu:.0} ms of CPU in it, not over {SLOW_FRAME_MS} ms"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -136,7 +152,8 @@ pub(super) struct LooksSmoke {
     worst_ms: BTreeMap<String, f32>,
     /// Every frame over 50 ms while a look played: the move, the frame's number in its look, how long it took.
     slow: Vec<String>,
-    /// Frames over 50 ms in which the game built nothing (no shared material, no piece): reported as outside, they do not fail.
+    /// Frames over 50 ms that were not the kit's (`outside_the_kit`: nothing built, or the process did not work through it): reported, with
+    /// why, and not failed.
     outside: Vec<String>,
     /// Each line of `slow` (true) or `outside` (false), by its index, with its frame's start and end: at the run's end the line is told what the
     /// machine and the render world did beside it (stutter_smoke::machine_beside; the render world's frame is stamped only once it has ended).
@@ -273,7 +290,25 @@ fn still_due(since: f32, times: &[f32], done: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{first_unwritten, still_due};
+    use super::{first_unwritten, outside_the_kit, still_due};
+
+    /// C09 (BUG-2636598a): a look's first frame over 50 ms fails only when the process worked through it. MOVE_WILL_O_WISP's first frame at 02041f38,
+    /// 73 ms with this process at 0 ms of CPU (the PC 2% busy), waited outside the process; the kit's own part of it was 0.03 ms.
+    #[test]
+    fn a_slow_first_frame_is_the_kits_only_when_the_process_worked_through_it() {
+        assert!(outside_the_kit(0, 1, Some(0.)).is_some_and(|why| why.contains("0 ms of CPU")));
+        // Three of Windows' clock ticks (about 15.6 ms each) are not over the bar; four are.
+        assert!(outside_the_kit(0, 1, Some(46.875)).is_some());
+        assert_eq!(outside_the_kit(0, 1, Some(62.5)), None);
+        // A shared material made during a look, worked through, fails on any frame of it.
+        assert_eq!(outside_the_kit(1, 7, Some(125.)), None);
+        assert!(outside_the_kit(1, 7, Some(15.625)).is_some());
+        // A later frame that built nothing is outside whatever its CPU (the kit made nothing in it).
+        assert!(outside_the_kit(0, 2, Some(400.)).is_some_and(|why| why.contains("nothing built")));
+        // No CPU numbers (not Windows; on Windows the run fails by name): the wall time alone, as before.
+        assert_eq!(outside_the_kit(0, 1, None), None);
+        assert_eq!(outside_the_kit(2, 9, None), None);
+    }
 
     /// A run ends only when every still it asked for has been written: the first one not yet back holds the run, in the order asked.
     #[test]
@@ -927,10 +962,10 @@ pub(super) fn drive(
                     (if sm.look_frame == 1 { &mut sm.first_frames } else { &mut sm.other_frames }).push((ms, cpu_ms, pc_busy));
                 }
                 if ms > SLOW_FRAME_MS && !sm.pictures {
-                    // Built something in this frame (a shared material, or the look's pieces on its first frame): it fails. Nothing
-                    // built: the stall is outside the kit, reported and not failed.
-                    let built = made > 0 || sm.look_frame == 1;
+                    // Built something in this frame (a shared material, or the look's pieces on its first frame) and worked through it: it
+                    // fails. Otherwise the stall is outside the kit, reported with why and not failed (`outside_the_kit`).
                     // `cost` is None only on the run's first frame (no reading before it), which never has a look, or after the named failure above.
+                    let outside = outside_the_kit(made, sm.look_frame, cost.map(|(cpu_ms, _)| cpu_ms));
                     let spent = match cost {
                         Some((cpu_ms, Some(pc_busy))) => format!("; this process used {cpu_ms:.0} ms of CPU in it, the whole PC was {pc_busy:.0}% busy (both in Windows' clock ticks, about 15.6 ms)"),
                         Some((cpu_ms, None)) => format!("; this process used {cpu_ms:.0} ms of CPU in it (in Windows' clock ticks, about 15.6 ms)"),
@@ -941,12 +976,12 @@ pub(super) fn drive(
                         sm.look_frame, draw.ms, parts.iter().count(), draw.drawn, draw.spawned, draw.recipe, if draw.charging { "(charge turn)" } else { "" }, !draw.seen_recipe
                     );
                     let from = frame_from.expect("a frame before the look's");
-                    if built {
+                    if let Some(why) = outside {
+                        sm.beside.push((false, sm.outside.len(), from, now));
+                        sm.outside.push(format!("{line}; outside the kit: {why}"));
+                    } else {
                         sm.beside.push((true, sm.slow.len(), from, now));
                         sm.slow.push(line);
-                    } else {
-                        sm.beside.push((false, sm.outside.len(), from, now));
-                        sm.outside.push(line);
                     }
                 }
             }

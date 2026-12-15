@@ -197,6 +197,21 @@ def test_a_buildings_sill_is_never_below_its_ground():
                     assert dy + k * v[1] >= min(g, at_door + area_rules.SILL_LIFT_MAX) - 1e-9, (slope, k, v)
 
 
+
+def test_a_building_is_lifted_only_by_the_ground_under_it_on_cells_one_walks_on():
+    # R-15a (BUG-85342e11, the float census): ground rising under a building's back over cells one cannot reach lifted the whole building and its
+    # door off the street (Saffron's east gate stand-in stood 0.6 over the street, its back corner over the border's 0.5).
+    foundation = [('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 0.0, 4.0))), ('x', ((0.0, 0.0, 0.0), (4.0, 0.0, 4.0), (0.0, 0.0, 4.0)))]
+    parts = [dict(kind='building', key=(0, 1), centre=(2, 2), bbox=(0, 4, 0, 4), tris=foundation, low=0.0, path='')]
+    src, dst = (2.0, 4.0), (10.0, 10.5)          # the door's face on the south side: the building stands on cells 8..12, 6..10 (world)
+    back = lambda x, z: 0.5 if z < 7.5 else 0.0     # the ground rises under its back row (world z 6.5: cell row 7)
+    fm = made_map(['X' * 16] * 8 + ['.' * 16] * 8, tree_metatiles=[])      # rows 0..7 cannot be walked on, rows 8.. can
+    assert area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0) == 0.5, 'R-15: every foundation vertex lifts it'
+    assert area_rules.sill_dy(parts, src, dst, 1.0, back, 0.0, area_rules.walked(fm)) == 0.0, 'R-15a: the back over cells one cannot reach does not'
+    front = lambda x, z: 0.3 if x > 11.5 and z > 9.0 else 0.0     # ground rising under its front east corner, on a cell one walks on, still lifts it
+    assert abs(area_rules.sill_dy(parts, src, dst, 1.0, lambda x, z: max(back(x, z), front(x, z)), 0.0, area_rules.walked(fm)) - 0.3) < 1e-9
+
+
 def test_nothing_of_the_ground_or_border_is_above_the_horizon_band():
     # R-15b census: ground, paving and border parts above the highest ground by more than the reach are sky; the rest of the kinds are left alone.
     top = 10.0
