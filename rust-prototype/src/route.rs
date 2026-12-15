@@ -523,6 +523,17 @@ mod tests {
         assert!(route(&w, &center, "saffron_center", None).is_some(), "from Route 10's Center a walk reaches Saffron's Center");
     }
 
+    /// K16.8 (BUG-3587b8d3): the beat "Cinnabar Island by sea" is reached on the island's water, at (23, 10), height 1, still surfing; a walk
+    /// from there finds no way to the Center (route() has no water), and a way by sea does (Act::Sail lands on the island and goes in).
+    #[test]
+    fn cinnabar_s_center_is_reached_from_its_water_by_sea_and_not_on_foot() {
+        let w = world();
+        let start = At { map: "cinnabar_island".into(), cell: Cell(23, 10), elevation: 1 };
+        assert!(route(&w, &start, "cinnabar_center", None).is_none(), "no walk from the water");
+        let by_sea = route_surfing(&w, &start, "cinnabar_center", None).expect("a way by sea onto the island and into the Center");
+        assert!(!by_sea.is_empty());
+    }
+
     /// P03 and P04 (story_smoke_rainbow.rs): FireRed's Icefall Cave (FourIsland map.json: its door at (38, 12); the entrance's way out at
     /// (17, 30), FourIsland_IcefallCave_Entrance map.json) is joined to Four Island's harbor by water. From the back room, where LORELEI's
     /// thanks leave the player (FourIsland_IcefallCave_Back scripts.inc 77-86) and P04 begins, a walk finds no way to the harbor:

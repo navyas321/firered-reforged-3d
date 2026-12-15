@@ -106,7 +106,9 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Sail("seafoam_islands_b4f", Some("Articuno")), Act::Talk("seafoam_islands_b4f", "Articuno")],
     },
     sail!("Cinnabar Island by sea", "cinnabar_island"),
-    Beat { name: "Healed at Cinnabar's Center", reached: |w| w.s.game.map == "cinnabar_center" && healthy(w.session), acts: &[Act::Go("cinnabar_center", None), Act::Heal("cinnabar_center")] },
+    // "Cinnabar Island by sea" is reached on the island's water (K16.8: at 23,10, height 1, still surfing), where a walk finds no way
+    // (route() has no water, BUG-3587b8d3): the way to the Center is sailed, the jump onto the land a step of it.
+    Beat { name: "Healed at Cinnabar's Center", reached: |w| w.s.game.map == "cinnabar_center" && healthy(w.session), acts: &[Act::Sail("cinnabar_center", None), Act::Heal("cinnabar_center")] },
     // ---- The Pokemon Mansion: its trainers, its statues and the SECRET KEY on B1F.
     into!("Into the Pokemon Mansion's 1F", "pokemon_mansion_1f"),
     Beat {
