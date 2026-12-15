@@ -61,6 +61,15 @@ fn free_for_player(m: &Map, b: Cell, c: Cell) -> bool {
     m.in_bounds(c) && m.terrain_walkable(c) && c != b && m.behavior(c) != MB_FALL_WARP && !surfable_behavior(m.behavior(c)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && n.claims(c))
 }
 
+/// IsElevationMismatchAt (pokefirered src/event_object_movement.c 8346-8362, asked by GetCollisionAtCoords 4839 before any object): one
+/// standing at his cell's height (ObjectEventUpdateElevation) cannot step onto a cell of another; height 0 goes anywhere, and a cell of
+/// 0 or 15 takes anyone. The player's walk, the push (his step into the boulder's cell) and the boulder's step all ask it (K16.5, the
+/// Seafoam Islands' B2F: from (21, 10), height 4, the plan walked north onto the height-3 floor by the boulder and he stood).
+fn heights_meet(m: &Map, from: Cell, to: Cell) -> bool {
+    let (z, e) = (m.elevation(from), m.elevation(to));
+    z == 0 || z == 15 || e == 0 || e == 15 || z == e
+}
+
 /// Whether the boulder at `b` may be pushed onto `t`.
 fn free_for_boulder(m: &Map, b: Cell, t: Cell) -> bool {
     m.in_bounds(t) && m.terrain_walkable(t) && m.behavior(t) != MB_CAVE_DOOR && !surfable_behavior(m.behavior(t)) && !m.npcs.iter().any(|n| !n.invisible && n.at != b && n.claims(t))
@@ -80,7 +89,7 @@ fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
         while let Some(c) = flood.pop_front() {
             for d in DIRECTIONS {
                 let n = c.offset(d);
-                if reached.contains(&n) || !free_for_player(m, b, n) {
+                if reached.contains(&n) || !free_for_player(m, b, n) || !heights_meet(m, c, n) {
                     continue;
                 }
                 reached.insert(n);
@@ -94,7 +103,7 @@ fn push_one(m: &Map, player: Cell, start: Cell) -> Option<Vec<Cell>> {
                     continue;
                 }
                 let t = b.offset(d);
-                if !free_for_boulder(m, b, t) {
+                if !free_for_boulder(m, b, t) || !heights_meet(m, behind, b) || !heights_meet(m, b, t) {
                     continue;
                 }
                 // The walk from `p` to `behind`, then the push.
@@ -151,6 +160,32 @@ mod tests {
         for d in &presses {
             let next = at.offset(*d);
             if let Some(i) = boulders.iter().position(|b| *b == next) {
+                boulders[i] = next.offset(*d);
+            }
+            at = next;
+        }
+        assert!(boulders.iter().any(|b| m.behavior(*b) == MB_FALL_WARP), "a boulder is on a hole: {boulders:?}");
+    }
+
+    /// K16.5 (BUG-c406a3ce): on the Seafoam Islands' B2F the player came down at (17, 9) and the plan sent him from (21, 10), height 4,
+    /// north onto the height-3 floor where the boulders stand: FireRed refuses that step (IsElevationMismatchAt), and he stood. Every step
+    /// and push of the plan now keeps to the floor's heights, from where he stood or from the cell `spot` names.
+    #[test]
+    fn the_seafoam_b2f_plan_keeps_to_the_floor_s_heights() {
+        let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
+        let map = "seafoam_islands_b2f";
+        let m = world.map(map);
+        let start = Cell(21, 10);
+        let from = At { map: map.into(), cell: start, elevation: m.elevation(start) };
+        let cell = if plan(&world, map, start).is_some() { start } else { spot(&world, map, &from).expect("a cell from which a push is found") };
+        let presses = plan(&world, map, cell).expect("a push from there");
+        let mut boulders: Vec<Cell> = m.npcs.iter().filter(|n| n.pushable() && !n.invisible).map(|n| n.at).collect();
+        let mut at = cell;
+        for d in &presses {
+            let next = at.offset(*d);
+            assert!(heights_meet(m, at, next), "the step {at:?} to {next:?} crosses heights {} and {}", m.elevation(at), m.elevation(next));
+            if let Some(i) = boulders.iter().position(|b| *b == next) {
+                assert!(heights_meet(m, next, next.offset(*d)), "the boulder's step from {next:?}");
                 boulders[i] = next.offset(*d);
             }
             at = next;
