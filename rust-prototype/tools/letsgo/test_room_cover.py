@@ -22,10 +22,12 @@ KNOWN = {}
 # height and stands whole, so it keeps the nearest one (the import says so in the room's `why`).
 WAYS_KNOWN = {}
 
-# The rooms whose telephone the import leaves out (RC-19: no Let's Go phone it may take fits FireRed's two cells within the bound): their
-# telephone cells show blocks until a corrections row (FA-9) names a phone, as the Rocket Hideout's do. Named, never skipped silently.
-PHONES_LEFT_OUT = ["SilphCo_2F", "SilphCo_3F", "SilphCo_4F", "SilphCo_5F", "SilphCo_6F", "SilphCo_7F", "SilphCo_8F", "SilphCo_10F", "SilphCo_11F",
-                   "FiveIsland_RocketWarehouse"]
+# The rooms whose telephone the import leaves out (RC-19: no Let's Go phone it may take fits all of FireRed's telephones of the room within
+# the bound, one piece for the kind): their telephone cells show blocks. Named, never skipped silently. Silph Co. 3F, 5F, 6F, 8F and 10F take
+# 9F's phone on its table from their own building (RC-3b, BUG-cf3f1557). 2F, 4F, 7F and 11F also have a telephone against the north wall,
+# one cell wide and two deep, which no phone on a table fits together with the side walls' two wide and one deep. The Rocket Warehouse's
+# are one cell (BUG-66a5e4aa).
+PHONES_LEFT_OUT = ["SilphCo_2F", "SilphCo_4F", "SilphCo_7F", "SilphCo_11F", "FiveIsland_RocketWarehouse"]
 
 
 def load(name):
@@ -73,8 +75,8 @@ class NoInvisibleWalls(unittest.TestCase):
         a word of the telephone kind. Over the import, every built room whose plan has a telephone has a piece of the kind, never none (the
         game stood flat blocks on the cells of a kind with no piece): 18 rooms (the Rocket Warehouse since BUG-a75f8d23). FireRed's telephone is two cells (a phone on its table); a
         phone found with a table under it that fits is drawn. Where none fits its cells within the bound (RC-19) the piece is left out
-        (`unbound`) and its cells show blocks, as every unbound piece's do, until a corrections row (FA-9) names one: a Silph Co. floor's own
-        phones stand on desks the importer does not take as their base, and RC-3 offers no other Silph Co. floor's (one Let's Go folder).
+        (`unbound`) and its cells show blocks, as every unbound piece's do: a Silph Co. floor's own phones stand on desks the importer does
+        not take as their base, so it takes another floor's, 9F's phone on its table, from its own building (RC-3b), where that fits.
         The Rocket Hideout's four floors and the Celadon Department Store 1F take a phone alone by corrections row (the store's two by two
         telephone: a phone on a table would stand against the wall and leave its south row open)."""
         folder = import_folder()
