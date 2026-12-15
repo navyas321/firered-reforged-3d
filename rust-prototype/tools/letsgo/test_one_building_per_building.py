@@ -327,6 +327,29 @@ def test_the_bound_s_rule_is_next_0_17_0_s():
         assert area_rules.placed_cells(parts, src, dst, chosen['scale'], lambda x, z: 0.0, fm, entry['cells'], closed=imp.exit_cells(fm, entry))[0] == [(3, 2)]
 
 
+def test_the_bound_keeps_next_0_17_0_s_building_at_r_15_s_lift_and_the_rest_take_r_15a_s():
+    # R-15a (BUG-85342e11): only the ground under the cells one walks on lifts a building. The bound restores what next/0.17.0 drew at a way in,
+    # by next/0.17.0's own rule, and that rule lifted by the ground under every foundation vertex (R-15). Judged by R-15a's lower lift, the
+    # cave mouths of Cerulean Cave 1F (33, 22) and Seafoam Islands 1F (6, 22) and (32, 22) stood on cells one walks on, no longer fitted by
+    # the bound's own measure, and were not drawn at all.
+    fm, entry = back_door_map()
+    rises = lambda x, z: 0.5 if z > 4.0 else 0.0      # the ground rises under the house's back, over the cells FireRed blocks (rows 4..7)
+    strict = area_rules.STRICT_PLACED
+    area_rules.STRICT_PLACED = False
+    try:
+        got = {}
+        for base in (False, True):
+            imp.reset_map_state()
+            got[base] = imp.place_building(Models(), [house('b', 'up')], entry, fm, rises, log=lambda *a: None, base=base)
+    finally:
+        area_rules.STRICT_PLACED = strict
+        imp.reset_map_state()
+    assert got[False] is not None and got[True] is not None
+    parts, src, dst = got[True]['rec']['aparts'], got[True]['src'], got[True]['dst']
+    assert got[True]['dy'] == area_rules.sill_dy(parts, src, dst, 1.0, rises, 0.0) == 0.5, 'the bound: R-15, every foundation vertex lifts it'
+    assert got[False]['dy'] == area_rules.sill_dy(parts, src, dst, 1.0, rises, 0.0, area_rules.walked(fm)) == 0.0, 'the rest: R-15a'
+
+
 def test_the_entry_s_own_building_at_its_best_fit_keeps_no_wall_on_its_way_out():
     # round 4 of #1093 (Route 6's and Route 23's gates): the entry's own building, kept at its best fit only because nothing fits clean, is
     # not kept when that fit has walls on a cell of its way out; by next/0.17.0's rule it is
