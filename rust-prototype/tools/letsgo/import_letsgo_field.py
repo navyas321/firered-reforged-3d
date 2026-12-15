@@ -1887,7 +1887,7 @@ def beyond_door(part, door, slack=0.05):
     return {'down': z0 >= dz1 - slack, 'up': z1 <= dz0 + slack, 'right': x0 >= dx1 - slack, 'left': x1 <= dx0 + slack}.get(door['opening'], False)
 
 
-def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
+def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True):
     """The parts of a placed building (a porch, steps) that stand over a cell one walks on, each judged alone, taken off `keep`, and with them the
     rest of any material whose parts all stand outside the door's wall (a porch is made of one material, some of its parts cover a cell only with
     the others). The walls and the door's own parts stay."""
@@ -1895,7 +1895,7 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
     off = set()
     for p in parts:
         if p['kind'] == 'building':
-            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 off.add(p['key'])
     first = lambda p: sorted({n for n, _ in p['tris']})[0] if p['tris'] else None
@@ -1906,14 +1906,14 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door):
     return set(keep) - off
 
 
-def fence_off(parts, keep, src, dst, k, ground, fm, free):
+def fence_off(parts, keep, src, dst, k, ground, fm, free, walked_only=True):
     """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
     (the part, not the cell)."""
     low = min(v[1] for p in parts for _, tri in p['tris'] for v in tri)
     out = set(keep)
     for p in parts:
         if any(scenery_kinds.kind(n) == 'fence' for n, _ in p['tris']):
-            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low)
+            cells, _ = area_rules.placed_cells([p], src, dst, k, ground, fm, free, low=low, walked_only=walked_only)
             if cells:
                 out.discard(p['key'])
     return out
@@ -1980,7 +1980,24 @@ def choose_by_cover(fits, blocked):
     return min(fits, key=lambda f: (blocked_missing(f[1], blocked, box), f[0]))[2]
 
 
-def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False):
+def bound_building(models, cands, entry, fm, ground, log=print, pinned=False):
+    """The bound's building at a way in (round 4 of #1093: no way in loses the building it had there): next/0.17.0's, found by next/0.17.0's own
+    rule and lift (`place_building` base, r15: R-15 lifts a building by the ground under every foundation vertex). R-15a (BUG-85342e11): it
+    takes R-15a's lift where the same building fits the bound's measure there too (Victory Road 1F's cave mouth); where it does not, it keeps
+    R-15's, marked `r15`, so no way in loses its building or gets another one (the cave mouths of Cerulean Cave 1F (33, 22) and Seafoam
+    Islands 1F (6, 22) and (32, 22): at R-15a's lower lift their walls stood on cells one walks on, and they were not drawn at all)."""
+    old = place_building(models, cands, entry, fm, ground, log, pinned=pinned, base=True, r15=True)
+    if old is None:
+        return None
+    new = place_building(models, cands, entry, fm, ground, lambda *a, **k: None, pinned=pinned, base=True)
+    if new is not None and new['rec'] is old['rec'] and new['door'] is old['door'] and set(new['keep']) == set(old['keep']) \
+            and new['scale'] == old['scale'] and new.get('axis') == old.get('axis'):
+        return new
+    old['r15'] = True      # (kept at R-15's lift wherever it is measured again: SF-4d's check, its footprint and cover)
+    return old
+
+
+def place_building(models, cands, entry, fm, ground, log=print, pinned=False, taken=(), base=False, r15=False):
     """SF-4a, SF-4b: the first candidate that, its door on the entry and one scale within a quarter, keeps its walls
     off every cell one walks on; if none can, None: the stand-in (never scaled down below a quarter). A landmark
     (`landmark`) that has its own building keeps it, at the scale that fits. Fence parts on a cell one walks on are
@@ -2005,7 +2022,8 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     Route 23's gates stood over the cells in front of their doors).
 
     `base`: the rule of next/0.17.0, for the bound (`import_map`, round 4 of #1093: no way in loses the building it had there): none of
-    SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit."""
+    SF-4d and SF-4e, and D-617 keeps any candidate at its best pinned fit. `r15`: every measure by R-15's lift, the ground under every
+    foundation vertex, as next/0.17.0 had it (`bound_building`); else R-15a's (`area_rules.sill_dy`)."""
     own = bool(cands) and cands[0][2:3] == ('own',)
     entry0_cells = [tuple(c) for c in entry['cells']]
     entry0, exits = entry, None      # SF-4d: the entry's way out (exit_cells), read when a stand-in is first judged
@@ -2029,7 +2047,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         entry = dict(entry, cells=list(entry['cells']) + sorted(free_doors))
     def fitted_by(item, order_i, k_axes=(1.0, 1.0)):
         parts_f = [p for p in building_parts(models, item['rec'], item['door']) if p['key'] in item['keep']]
-        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1])), item)
+        return (order_i, set(area_rules.covered_cells(parts_f, item['src'], item['dst'], item['scale'], ground, kx=k_axes[0], kz=k_axes[1], fm=None if r15 else fm)), item)
 
     for order_i, cand in enumerate(order()):
         rec, d = cand[0], cand[1]
@@ -2064,9 +2082,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
             closed.update(tall=True, taken=taken)      # SF-4e: nothing of a stand-in over a cell one walks on or another building
         apron = (lambda k_, kx_=1.0, kz_=1.0: dict(apron=set(exits or ()) | door_front_cells(d, src, dst, k_, kx_, kz_))) if closed.get('tall') else (lambda *a_: {})
         for k in area_rules.BUILDING_SCALES:
-            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+            keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
             kept = [p for p in parts if p['key'] in keep_k]
-            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k))
+            cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], **closed, **apron(k), walked_only=not r15)
             if not cells:
                 item = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=[], shrunk=False)
                 if own and cand is cands[0]:
@@ -2078,9 +2096,9 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
                 # S-24: a porch or steps of the model's own building that stand over the cells one walks up to it by are not walls (Bill's Sea Cottage
                 # kept three path cells under its porch and was passed over for a stand-in): the building without those parts is the same building,
                 # and fits where the whole did not. Each part is judged alone, as a fence is (`fence_off`), and only the parts that cover a cell one walks on go.
-                keep_f = porch_off(kept, keep_k, src, dst, k, ground, fm, entry['cells'], d)
+                keep_f = porch_off(kept, keep_k, src, dst, k, ground, fm, entry['cells'], d, walked_only=not r15)
                 if keep_f != keep_k:
-                    cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'])
+                    cells_f, dy_f = area_rules.placed_cells([p for p in parts if p['key'] in keep_f], src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                     if not cells_f:
                         return dict(rec=rec, door=d, keep=keep_f, scale=k, dy=dy_f, src=src, dst=dst, cells=[], shrunk=False)  # (its own building, first: no choice)
             if own and cand is cands[0] and not way_out & set(cells) and (best is None or len(cells) < len(best['cells'])):
@@ -2090,10 +2108,10 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
         if pinned:
             fitted = None
             for k in area_rules.BUILDING_SCALES:
-                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'])
+                keep_k = fence_off(parts, keep, src, dst, k, ground, fm, entry['cells'], walked_only=not r15)
                 kept = [p for p in parts if p['key'] in keep_k]
                 for kx, kz in area_rules.pinned_axes():
-                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz))
+                    cells, dy = area_rules.placed_cells(kept, src, dst, k, ground, fm, entry['cells'], kx=kx, kz=kz, **closed, **apron(k, kx, kz), walked_only=not r15)
                     if cells and (base or (own and cand is cands[0])) and not way_out & set(cells) and (pin_best is None or len(cells) < len(pin_best['cells'])):
                         pin_best = dict(rec=rec, door=d, keep=keep_k, scale=k, dy=dy, src=src, dst=dst, cells=cells, shrunk=False, axis=(kx, kz))
                     if not cells:
@@ -3031,7 +3049,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                         base_of[tuple(e_b['at'])] = ('share', host_b)
                         continue
                 cands_b = candidates(models, md_list or stand, e_b, own_b, fm, owned_doors)
-                pl_b = place_building(models, cands_b, e_b, fm, ground_final, lambda *a, **k: None, pinned=north, base=True) if cands_b else None
+                pl_b = bound_building(models, cands_b, e_b, fm, ground_final, lambda *a, **k: None, pinned=north) if cands_b else None
                 base_of[tuple(e_b['at'])] = ('place', pl_b) if pl_b else ('none',)
                 if pl_b:
                     placed_b.append((pl_b['rec'], set(pl_b['keep']), tuple(e_b['at'])))
@@ -3088,7 +3106,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return None
             if was[0] == 'share':      # (its building is not placed here: placed for this way in, by next/0.17.0's rule)
                 cands_b = candidates(models, md_list or stand, e, own, fm, owned_doors)
-                was = ('place', place_building(models, cands_b, e, fm, ground_final, log, pinned=north, base=True) if cands_b else None)
+                was = ('place', bound_building(models, cands_b, e, fm, ground_final, log, pinned=north) if cands_b else None)
             if was[0] == 'place' and was[1] is not None:
                 twin = next((t for r, kp, t in placed_buildings if own is not None and r is own[0] is was[1]['rec'] and set(was[1]['keep']) & kp), None)
                 if twin is not None:      # (next/0.17.0's building here is this way in's own, placed here already for another way in: no second copy)
@@ -3102,7 +3120,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 if pl['rec'] is not (own or (None,))[0] and exit_cells(fm, e):
                     parts_s = [p_ for p_ in building_parts(models, pl['rec'], pl['door']) if p_['key'] in pl['keep']]
                     kx_s, kz_s = pl.get('axis') or (1.0, 1.0)
-                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s)
+                    samples_s, _ = area_rules._placed_samples(parts_s, pl['src'], pl['dst'], pl['scale'], ground_final, None, kx_s, kz_s,
+                                                              walk=None if pl.get('r15') else area_rules.walked(fm))
                     shut = sorted(area_rules.walled_in(samples_s, exit_cells(fm, e)))      # (SF-4d's measure: walls round or on the way out)
                 if shut:
                     log(f'{mid}: entry {e["at"]} ({e["kind"]}): no building fits by SF-4e, and next/0.17.0\'s {pl["rec"]["name"]} {pl["door"]["node"]} '
@@ -3147,9 +3166,10 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         report['buildings'].append(b)
         fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
+        fm_lift = None if pl.get('r15') else fm      # (covered_cells: the map for R-15a's lift; the bound's building keeps R-15's)
         footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
-            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1])]))
-        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True))
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)]))
+        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift))
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
