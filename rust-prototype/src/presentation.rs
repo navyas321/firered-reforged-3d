@@ -3263,8 +3263,9 @@ fn spawn_room(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             hi: [p.rect.hi[0].max(q.rect.hi[0]), p.rect.hi[1].max(q.rect.hi[1])],
         }));
         let [w, d] = rect.size();
-        // RC-11n: the side the plan gives; a piece is never turned to fit.
-        let side = p.stairs.map_or(p.front, |(_, entry)| entry);
+        // RC-11n: the side the plan gives; a piece is never turned to fit. RC-11k: the one piece over a later group that is the first turned
+        // stands turned the same (rooms::whole_side, BUG-a9d0ae7c).
+        let side = if whole.is_some() { firered_native_prototype::rooms::whole_side(plan, pi) } else { p.stairs.map_or(p.front, |(_, entry)| entry) };
         let (want_w, want_d) = if matches!(side, Side::South | Side::North) { (w, d) } else { (d, w) };
         // BUG-cf3f1557: a kind the import fitted to each of its runs (rooms.json `fitted`) lays the file made for this run; without `fitted`, or
         // with no file for this run, it lays the kind's own as before (rooms::fitted_index).

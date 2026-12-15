@@ -53,7 +53,8 @@ Lab | 300 308 | lab machine | joined to the Cinnabar lab apparatus
 GenericBuilding1 | 284 28c 294 | bed | 1x3: 284 head (walkable), 28c middle (walkable), 294 foot (blocking)
 GenericBuilding1 | 287 28f | PC | 1x2 Red's PC on a desk
 GenericBuilding1 | 28e | game console | console on the floor in front of the TV (walkable)
-GenericBuilding2 | 287 28d 28f 294 296 297 29c 29e 2a4 2a6 303 304 30c 305 30b 30d | wall | gatehouse walls, pillars, wall foot
+GenericBuilding2 | 287 28f 297 303 304 30c 305 30b 30d | wall | gatehouse walls, pillars, wall foot
+GenericBuilding2 | 28d 294 296 29c 29e 2a4 2a6 | counter | BUG-a9d0ae7c: the guard's counter's ends, corners and upright runs (2a4 and 2a6 end a 2a5 run, 28d runs north to south, 294 296 29c 29e turn it): every cell of them in the 13 gatehouses that draw them stands beside another piece of the counter (was wall: the Underground Path entrances' C-shaped counters round the stairwell drew as plain wall blocks, the gate counters' ends as wall boxes)
 GenericBuilding2 | 288 289 28a 290 292 | doorway | 3x2 north door of a gatehouse
 GenericBuilding2 | 291 | doorway | its walkable warp cell
 GenericBuilding2 | 295 | counter | end of the guard's counter
