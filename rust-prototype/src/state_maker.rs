@@ -347,6 +347,13 @@ fn hex(text: &str) -> Result<u16, String> {
     u16::from_str_radix(text.trim_start_matches("0x").trim_start_matches("0X"), 16).map_err(|_| format!("{text} is not a hex number"))
 }
 
+/// FireRed's FLAG_HIDE_CELADON_ROCKETS (flags.h 0x05F): GIOVANNI's defeat in the Hideout sets it (RocketHideout_B4F/scripts.inc 33).
+const FLAG_HIDE_CELADON_ROCKETS: u16 = 0x05F;
+/// The game's VAR_GAME_MEGA_GIFT_STEP (own_scenes::TAKEN_VARIABLES): how many of the Hideout's five gifts are in the bag.
+const VAR_GAME_MEGA_GIFT_STEP: u16 = 0x40BD;
+/// The Hideout's five gifts in the order GIOVANNI gives them (own-scenes.json OwnScene_Hideout_Stone0 to Stone4).
+const MEGA_GIFTS: [&str; 5] = ["ITEM_KEY_STONE", "ITEM_VENUSAURITE", "ITEM_CHARIZARDITE_X", "ITEM_CHARIZARDITE_Y", "ITEM_BLASTOISINITE"];
+
 /// The one rule of the recipe's steps: every row of every step goes through `apply`.
 struct Maker<'a> {
     session: &'a mut Session,
@@ -402,6 +409,22 @@ impl Maker<'_> {
         }
         self.changes.push(format!("item {name} x{count}"));
         Ok(())
+    }
+
+    /// The Hideout's gifts (12-15, K17's BLAINE with no Mega): under the mega rule (the MegaRuleOn special) GIOVANNI's talk after his
+    /// Hideout battle gives the KEY STONE, VENUSAURITE, CHARIZARDITE X, CHARIZARDITE Y and BLASTOISINITE and sets VAR_GAME_MEGA_GIFT_STEP
+    /// to 5 (OwnScene_Hideout_Stones). A recipe that skips the Hideout sets its flags without that talk, and every state made from it after
+    /// lacked them; so a state past the Hideout (FLAG_HIDE_CELADON_ROCKETS set) under the rule, with the count under 5, is given the ones
+    /// not in the bag by the bag's own `add`, and the count is set at 5, as the talk leaves it.
+    fn mega_gifts(&mut self) -> Result<(), String> {
+        let state = &self.session.state;
+        if !state.rules().mega_evolution() || !state.events.flag_get(FLAG_HIDE_CELADON_ROCKETS) || state.events.var_get(VAR_GAME_MEGA_GIFT_STEP)? >= 5 {
+            return Ok(());
+        }
+        for item in MEGA_GIFTS {
+            self.item(&(item.to_string(), 1))?;
+        }
+        self.var(&("VAR_GAME_MEGA_GIFT_STEP".to_string(), format!("{VAR_GAME_MEGA_GIFT_STEP:#X}"), 5))
     }
 
     /// FireRed's trainer flag of trainer number `n`: FLAG_TRAINER_FLAGS_START (0x500) + n, the one the game reads for "beaten".
@@ -731,6 +754,8 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
         maker.session.state.respawn = index as u16 + 1;
         maker.changes.push(format!("healed last at {center}"));
     }
+    // A state past the Hideout holds its gifts under the mega rule, as GIOVANNI's talk leaves it.
+    maker.mega_gifts()?;
     let changes = std::mem::take(&mut maker.changes);
     session.state.play = Some(Play::Story);
     // Where the player stands: a cell the game's own terrain lets him stand on (the load asks the same).
@@ -786,6 +811,37 @@ mod tests {
     fn intro() -> Intro {
         Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap()
     }
+    /// The K17 fault of 12-15 (BUG-b06c852e: BLAINE led with ARCANINE, no Mega, from a state made over K08.made): a state past the Hideout
+    /// (FLAG_HIDE_CELADON_ROCKETS set) under the mega rule is given GIOVANNI's five gifts and the count at 5, the KEY STONE in KEY ITEMS;
+    /// a state before the Hideout, one under FireRed original's rules, and one whose count is at 5 already are left as they are.
+    #[test]
+    fn a_state_past_the_hideout_holds_giovanni_s_mega_gifts_under_the_mega_rule() {
+        assert!(firered_native_prototype::own_scenes::TAKEN_VARIABLES.contains(&("VAR_GAME_MEGA_GIFT_STEP", VAR_GAME_MEGA_GIFT_STEP)));
+        let (world, intro) = (world(), intro());
+        let made = |rules: firered_native_prototype::core::Rules, flag: bool, step: u16| {
+            let mut game = Game::new_game(&world, &intro);
+            let mut session = Session::open(Default::default(), false, &mut game, &world);
+            session.state.rules = Some(rules);
+            if flag {
+                session.state.events.flag_set(FLAG_HIDE_CELADON_ROCKETS);
+            }
+            session.state.events.var_set(VAR_GAME_MEGA_GIFT_STEP, step).unwrap();
+            let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+            maker.mega_gifts().unwrap();
+            let changes = std::mem::take(&mut maker.changes);
+            let held: Vec<bool> = MEGA_GIFTS.iter().map(|i| session.state.bag.has(&session.data, session.data.ids[*i], 1)).collect();
+            (held, session.state.events.var_get(VAR_GAME_MEGA_GIFT_STEP).unwrap(), changes, session.data.pocket(session.data.ids["ITEM_KEY_STONE"]))
+        };
+        use firered_native_prototype::core::Rules;
+        let (held, step, changes, pocket) = made(Rules::modern(), true, 0);
+        assert_eq!((held, step), (vec![true; 5], 5), "past the Hideout under the mega rule: the five gifts and the count at 5");
+        assert_eq!(pocket, Some(1), "the KEY STONE is a KEY ITEM");
+        assert!(changes.contains(&"item ITEM_KEY_STONE x1".to_string()) && changes.contains(&"var VAR_GAME_MEGA_GIFT_STEP 0x40BD = 5".to_string()), "{changes:?}");
+        assert_eq!(made(Rules::modern(), false, 0).0, vec![false; 5], "before the Hideout: nothing");
+        assert_eq!(made(Rules::firered(), true, 0).0, vec![false; 5], "FireRed original: GIOVANNI gives no stone");
+        assert_eq!(made(Rules::modern(), true, 5).0, vec![false; 5], "the count at 5: the talk gave them already, nothing more");
+    }
+
     /// A machine's move is taught to a free slot first, else the last slot no move taught here has taken: three machines on a PIKACHU (two level moves)
     /// leave its first move and all three machine moves; a fourth machine on a full set of taught slots stops by name, it does not overwrite a move just taught.
     #[test]
