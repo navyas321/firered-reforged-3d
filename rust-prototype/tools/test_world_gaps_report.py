@@ -28,6 +28,32 @@ def test_blocked_tile_with_nothing_drawn_is_listed_and_covered_ones_are_not():
     assert [x['tile'] for x in looks] == [[1, 1]]
 
 
+
+def cave_exit_map():
+    # A cave, 3 x 3: rock round a south arrow warp at (1, 1); its way out is the rock (1, 2) below it, the exit's opening.
+    tiles = ['XXX', 'X.X', 'XXX']
+    beh = [0] * 9
+    beh[1 * 3 + 1] = 0x65
+    return dict(id='c', tiles=tiles, cells=[0x50 | 1 << 10] * 9, behaviors=beh, props=[], warps=[dict(at=[1, 1], map='x', to=[0, 0])],
+                connections=[], indoor=False, map_type='MAP_TYPE_UNDERGROUND', stone_metatiles=[], bush_metatiles=[], fence_metatiles=[])
+
+
+def test_no_filler_stands_in_an_exit_opening_and_the_rock_beside_it_is_held_by_the_opening_not_the_mouths_box():
+    # look|any|filler-stands-in-exit-openings (world_fill.rs fillers, mouth_cells, filler_boxes).
+    m = cave_exit_map()
+    got = {(x, z) for x, z, _ in r.fillers(m, lambda x, z: 0.0, False, ())}
+    assert (1, 2) not in got and (0, 2) in got and (2, 2) in got
+    mouth = [-0.5, 2.5, -0.5, 2.5]
+    assert r.filler_boxes(m, [mouth]) == [[0.5, 1.5, 1.5, 2.5]]
+    x, _, size = r.bush_spot((0, 2), r.filler_boxes(m, [mouth]), cave=True)
+    assert size == 1.0 and x + r.CAVE_BUSH_REACH <= 0.5 + 1e-9
+    assert r.bush_spot((0, 2), [mouth], cave=True)[2] == 0.3, 'inside the box, as before'
+    house = [5.5, 7.5, 0.5, 2.5]
+    assert r.filler_boxes(m, [house]) == [house]
+    outdoors = dict(m, map_type='MAP_TYPE_ROUTE')      # a gatehouse's arrow warp: its box is a building's
+    assert r.filler_boxes(outdoors, [mouth]) == [mouth] and (1, 2) not in {(x, z) for x, z, _ in r.fillers(outdoors, lambda x, z: 0.0, False, ())}
+
+
 def test_a_lets_go_tree_nearby_means_no_kit_tree():
     m = made_up_map()
     blocked, _ = r.blocked_lists(m, r.kit_cover(m, lg_trees=[(0.5, 0.5)]))
