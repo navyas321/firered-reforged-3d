@@ -142,8 +142,16 @@ pub(super) fn arm_panic_hook(dir: &Path) {
     }));
 }
 
+/// Whether the story hook writes a record for a panic. Not while the game ends for its graphics device (gpu_watch). Not for a panic that the
+/// swap chain's guard catches either (gpu_surface::guarded_prepare_windows: it skips the frame or configures the surface again, and writes its
+/// own [gpu] line), as main.rs's hook stays quiet for it. K11.4 on v0.20.5 (12-14): one frame's acquire Timeout was filed as a panic, while the
+/// game skipped the frame and played on to the leg's clock.
+fn hook_records(ending: bool, guarding: bool) -> bool {
+    !ending && !guarding
+}
+
 fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
-    if super::gpu_watch::ending() {
+    if !hook_records(super::gpu_watch::ending(), super::gpu_surface::guarding()) {
         return;
     }
     let Some(dir) = HOOK_DIR.get() else { return };
@@ -624,6 +632,14 @@ mod tests {
         assert_eq!((tail.len(), tail[0].as_str(), tail[39].as_str()), (40, Some("line 60"), Some("line 99")));
         assert_eq!(r["commit"].as_str(), Some(crate::smoke_report::COMMIT));
         assert!(r["state_at"].is_string() && r["picture"].is_string());
+    }
+
+    /// A panic the swap chain's guard catches is no fault of the run (K11.4 on v0.20.5): the guard skips the frame and the game plays on.
+    #[test]
+    fn a_panic_the_swap_chain_guard_catches_is_no_fault() {
+        assert!(hook_records(false, false), "a panic of the game is recorded");
+        assert!(!hook_records(false, true), "the guard's caught acquire is not");
+        assert!(!hook_records(true, false), "nor a panic while the game ends for its device");
     }
 
     fn slow(wall_ms: f32, slowest: Option<(&'static str, f32)>, cpu_ms: Option<f32>) -> SlowFrame {

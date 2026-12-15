@@ -3012,8 +3012,8 @@
     "3f8",
     "3f9"
    ],
-   "kind": "railing",
-   "note": "orange balustrade"
+   "kind": "table",
+   "note": "front of the orange-top table: its orange panel with slats, the row under 3f0 3f1 / 3f2 3f3 (Five Island's Rocket Warehouse, every table two cells deep; was railing, BUG-a75f8d23)"
   },
   {
    "tileset": "secondary/pokemon_mansion",

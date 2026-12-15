@@ -701,6 +701,26 @@ pub(super) const CLICK_SECS: f32 = 25. / 60.;
 const CLICK_AT_SECS: f32 = CLICK_SECS * 0.99;
 const CATCH_FANFARE_SECS: f32 = CLICK_AT_SECS + (95. - 40.) / 60.;
 const CLICK_DONE_SECS: f32 = CLICK_AT_SECS + (315. - 40.) / 60.;
+
+/// How dark the caught ball is drawn `after` seconds past its click (0 none to 1 black), as FireRed's SpriteCB_ThrowBall_DoClick darkens
+/// it (BUG-4aaecb82): on the click's frame BlendPalettes(the ball's palette, 6, RGB_BLACK), held; on frame 60 (20 frames on)
+/// BeginNormalPaletteFade(the ball's palette, 2, 6, 0, RGB_BLACK), whose object pass (palette.c UpdateNormalPaletteFade: two steps a
+/// change, two frames' wait between) puts the ball at 6/16 until 25 frames past the click, 4/16 until 29, 2/16 until 33, then none.
+pub(super) fn click_shade(after: f32) -> f32 {
+    let frame = after * 60.;
+    let y = if frame < 0. {
+        0.
+    } else if frame < 25. {
+        6.
+    } else if frame < 29. {
+        4.
+    } else if frame < 33. {
+        2.
+    } else {
+        0.
+    };
+    y / 16.
+}
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
@@ -1542,6 +1562,14 @@ impl Player {
         }
     }
     /// The ball the stage draws in a slot: the first is the one every battle has (`ball` and its fellows), the second a double's.
+    /// How dark the catch's ball is drawn now (0 none to 1 black): FireRed's darkening at the click (`click_shade`), only while the
+    /// ball clicks shut; never at any other beat.
+    pub fn ball_shade(&self) -> f32 {
+        match self.current {
+            Some(Beat::Click) => click_shade(self.t - CLICK_AT_SECS),
+            _ => 0.,
+        }
+    }
     pub fn ball_view(&self, slot: usize) -> BallView {
         if slot == 0 {
             BallView { ball: self.ball, side: self.ball_side, from: self.ball_from, hand: self.ball_hand, item: self.ball_item, clip: self.ball_clip }
@@ -2779,6 +2807,13 @@ pub(super) fn setup(mut c: Commands) {
     ));
 }
 
+/// Whether a world battle's directing (its opening over the field's picture) begins now: not while the field poison's pulse is asked for
+/// or playing (BUG-e4ce410a). FireRed's Task_BattleStart waits for `!FldEffPoison_IsActive()` before the transition (battle_setup.c 192),
+/// so a battle that starts on the step of a pulse opens when the pulse is over, the field's picture whole again.
+pub(super) fn opening_may_begin(world: bool, directing: bool, pulse: bool) -> bool {
+    world && !directing && !pulse
+}
+
 /// Runs after the battle screen's controls: starts directing a world battle, plays the beats, queues a
 /// choice's events, and returns to the field.
 #[allow(clippy::too_many_arguments)]
@@ -2793,10 +2828,15 @@ pub(super) fn run(
     follow: Res<super::follow_field::Follow>,
     sound: Option<ResMut<super::sound_device::SoundPlayer>>,
     mut black: Query<&mut BackgroundColor, With<Black>>,
+    pulse: (Option<Res<super::mosaic::Mosaic>>, Option<Res<super::field_screen::Field>>),
 ) {
     let d = &mut *d;
     let world = screen.active && screen.integrated;
-    if world && !d.directing {
+    let pulse = match pulse {
+        (Some(mosaic), Some(field)) => mosaic.active(&field),
+        _ => false,
+    };
+    if opening_may_begin(world, d.directing, pulse) {
         d.directing = true;
         // What the rules said as the battle began (the abilities' acts) is played after the opening, not dropped.
         let early = screen.battle.show_events();
@@ -3964,6 +4004,21 @@ fainted!".into(), id: None },
         assert_eq!(out(40, 1 << 3)[1], cry(CryMode::Weak), "poisoned");
     }
 
+    /// BUG-e4ce410a: a world battle's opening waits while the field poison's pulse is asked for (on the battle's own step, before the mosaic
+    /// has taken it) or playing, as FireRed's Task_BattleStart waits for `!FldEffPoison_IsActive()` (battle_setup.c 192); it begins as soon
+    /// as the pulse is over.
+    #[test]
+    fn a_battle_s_opening_waits_for_the_field_poison_s_pulse() {
+        assert!(!opening_may_begin(true, false, true), "the pulse plays first");
+        assert!(opening_may_begin(true, false, false), "then the opening begins");
+        assert!(!opening_may_begin(true, true, false) && !opening_may_begin(false, false, false), "once, and only for a world battle");
+        let mut field = super::super::field_screen::Field::new(0);
+        let mosaic = super::super::mosaic::Mosaic::default();
+        assert!(!mosaic.active(&field), "no pulse");
+        field.poison_fx = true;
+        assert!(mosaic.active(&field), "a pulse asked for on the battle's step counts before the mosaic takes it");
+    }
+
     /// The catch: thrown, the Pokemon pulled in, the ball lands; SE_BALL at each shake; the click, or the burst.
     #[test]
     fn the_catch_s_ball_sounds_at_its_moments() {
@@ -3974,6 +4029,35 @@ fainted!".into(), id: None },
         let free = sounds_of(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut], [None, None]);
         assert_eq!(hooks(&free), ["ball.throw", "ball.absorb", "ball.bounce.1", "ball.rock", "ball.open"]);
         assert_eq!(hooks(&sounds_of(vec![ShowEvent::ReturnToBall { side: 0, ball: 4 }], [None, None])), ["recall"]);
+    }
+
+    /// BUG-4aaecb82: the caught ball darkens at its click as FireRed's SpriteCB_ThrowBall_DoClick darkens it (6/16 toward black on the
+    /// click's frame, faded back from 20 frames on), through the real beats; never before the click, and never in a catch that breaks out.
+    #[test]
+    fn the_caught_ball_darkens_at_its_click_and_is_back_to_its_colour_after() {
+        let run = |events: Vec<ShowEvent>| -> Vec<(bool, f32)> {
+            let mut p = Player::default();
+            p.queue.extend(turn_beats(&events, false, "PIDGEY", true));
+            let mut seen = Vec::new();
+            for _ in 0..2400 {
+                p.step(1. / 60., p.waiting_for_button(), false);
+                let clicked = std::mem::take(&mut p.sounds).contains(&Ask::Hook("ball.click"));
+                seen.push((clicked, p.ball_shade()));
+            }
+            seen
+        };
+        let caught = run(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick]);
+        let click = caught.iter().position(|(c, _)| *c).expect("the ball clicks");
+        assert!(caught[..click].iter().all(|(_, s)| *s == 0.), "no shade before the click");
+        assert_eq!(caught[click].1, 6. / 16., "6/16 toward black on the click's frame");
+        assert_eq!(caught[click + 20].1, 6. / 16., "held until the fade back begins");
+        let back = click + caught[click..].iter().position(|(_, s)| *s == 0.).expect("the shade is over");
+        assert!((back - click) as f32 > 30. && (back - click) as f32 <= 34., "faded back about 33 frames past the click: {}", back - click);
+        assert!(caught[click..back].windows(2).all(|w| w[1].1 <= w[0].1), "it only lightens");
+        assert!(caught[back..].iter().all(|(_, s)| *s == 0.), "back to its own colour for the rest of the click");
+        let free = run(vec![ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallBreakOut]);
+        assert!(free.iter().all(|(_, s)| *s == 0.), "a ball that breaks open is never darkened");
+        assert_eq!((click_shade(-0.01), click_shade(0.), click_shade(26. / 60.), click_shade(30. / 60.), click_shade(40. / 60.)), (0., 6. / 16., 4. / 16., 2. / 16., 0.));
     }
 
     /// The stat arrows' sound up or down; the status animations' own sounds (poison six times, 13 frames apart; the

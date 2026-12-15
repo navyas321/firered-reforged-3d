@@ -203,7 +203,7 @@ impl Plugin for TitleGatePlugin {
             .add_systems(Update, || enter("Update"))
             .add_systems(PostUpdate, || enter("PostUpdate"))
             .add_systems(Last, (|| enter("Last"), end_frame).chain());
-        app.init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
+        app.add_systems(Update, show_window).init_resource::<StartLog>().add_systems(PreStartup, || note(format!("app built at {} ms", super::gpu_watch::since_start()))).add_systems(Update, trace.after(super::presentation::rebuild));
         if self.0 {
             app.add_systems(Startup, cover.after(super::style_sheet::setup)).add_systems(Update, (update.after(super::presentation::rebuild), cover_motion.after(update)));
         }
@@ -319,6 +319,84 @@ fn update(
         if timed_out {
             let what = missing(&server, &residency, &people, snap.roots - snap.roots_over, (world, drawn, song, idle.0, !deferred.is_empty()));
             note(format!("not ready at the lift: {what}"));
+        }
+    }
+}
+
+// ---- The window of a player's start (ST-10, BUG-09b8d42a) ---------------------------------------------------------------------
+//
+// A window shown when it is made stands blank (white, or the desktop behind it) for as long as the start's own work runs before the
+// first frame (the Startup systems: the scenery's height files, the rooms, the models), and then shows a cover still being compiled.
+// So every window is made hidden, and a player's is shown when the loading screen is whole: the cover drawn and nothing left to
+// compile for `SHOW_CALM_FRAMES` frames in a row, or `SHOW_LATEST_MS` after the first frame whatever is not ready.
+
+/// Whether the window is visible when it is made: only for a run asked to be fullscreen (`--fullscreen`). A test run's window stays
+/// hidden; a player's start is shown by `show_window`.
+pub fn made_visible(force_fullscreen: bool) -> bool {
+    force_fullscreen
+}
+
+/// The hidden window of a player's start, waiting to be shown (`show_window`).
+#[derive(Resource)]
+pub struct ShowWindow {
+    pending: bool,
+    calm: u32,
+    first_ms: Option<u128>,
+    shown_ms: Option<u128>,
+    asked: bool,
+}
+
+impl ShowWindow {
+    /// `pending`: the window was made hidden and waits to be shown (a player's start); a test run's never is.
+    pub fn new(pending: bool) -> Self {
+        Self { pending, calm: 0, first_ms: None, shown_ms: None, asked: false }
+    }
+}
+
+/// Frames in a row with the cover there and no pipeline waiting before the hidden window is shown.
+const SHOW_CALM_FRAMES: u32 = 3;
+/// Milliseconds after the first frame at which the window is shown whatever is not ready.
+const SHOW_LATEST_MS: u128 = 1500;
+/// Milliseconds after it is shown at which a window that has no focus asks for it, once (a window shown late may not be given it).
+const ASK_FOCUS_MS: u128 = 500;
+
+/// Whether the hidden window is shown now: the cover is there (or there is none to wait for) and nothing waits to be compiled for
+/// `SHOW_CALM_FRAMES` frames in a row, or `SHOW_LATEST_MS` have passed since the first frame.
+fn show_now(calm: u32, waited_ms: u128, cover_ready: bool) -> bool {
+    (cover_ready && calm >= SHOW_CALM_FRAMES) || waited_ms >= SHOW_LATEST_MS
+}
+
+/// Whether a shown window that is not focused asks for focus now (once).
+fn ask_focus(since_shown_ms: u128, focused: bool, asked: bool) -> bool {
+    !asked && !focused && since_shown_ms >= ASK_FOCUS_MS
+}
+
+fn show_window(
+    show: Option<ResMut<ShowWindow>>,
+    idle: Res<PipelinesIdle>,
+    gate: Option<Res<TitleGate>>,
+    covers: Query<(), With<Cover>>,
+    mut windows: Query<&mut Window, With<bevy::window::PrimaryWindow>>,
+) {
+    let Some(mut show) = show else { return };
+    let now = super::gpu_watch::since_start();
+    let Ok(mut window) = windows.single_mut() else { return };
+    if show.pending {
+        let first = *show.first_ms.get_or_insert(now);
+        show.calm = if idle.0 { show.calm + 1 } else { 0 };
+        // A start with no cover (the gate does not hold: `--launcher`) has none to wait for.
+        let cover_ready = !covers.is_empty() || gate.is_none_or(|g| !g.held);
+        if show_now(show.calm, now - first, cover_ready) {
+            window.visible = true;
+            show.pending = false;
+            show.shown_ms = Some(now);
+            note(format!("window shown at {now} ms"));
+        }
+    } else if let Some(at) = show.shown_ms {
+        if ask_focus(now - at, window.focused, show.asked) {
+            window.focused = true;
+            show.asked = true;
+            note(format!("window asked for focus at {now} ms"));
         }
     }
 }
@@ -452,8 +530,12 @@ fn trace(
     if log.frames == 1 {
         let startup: Vec<String> = lock(&SPANS).iter().map(|(n, ms)| format!("{n} {ms}")).collect();
         note(format!("first frame at {now} ms (startup systems: {})", startup.join(", ")));
-        let focused = windows.single().is_ok_and(|w| w.focused);
-        note(format!("window visible at {now} ms (focused {})", if focused { "yes" } else { "no" }));
+        let (shown, focused) = windows.single().map_or((false, false), |w| (w.visible, w.focused));
+        if shown {
+            note(format!("window visible at {now} ms (focused {})", if focused { "yes" } else { "no" }));
+        } else {
+            note(format!("window hidden at {now} ms (shown when the loading screen is whole)"));
+        }
     }
     let snap = snapshot(&server, &residency, &roots, &people);
     if log.world_at.is_none() && !s.dirty {
@@ -508,6 +590,40 @@ pub const AFTER_FRAMES: u32 = 120;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// BUG-09b8d42a: a player's start makes its window hidden (only a run asked to be fullscreen is shown when it is made), and
+    /// `show_window` shows it once the cover is there and nothing waits to be compiled for SHOW_CALM_FRAMES frames in a row, or
+    /// SHOW_LATEST_MS after the first frame. A test run's window is never shown. A shown window with no focus asks for it once.
+    #[test]
+    fn a_players_window_is_made_hidden_and_shown_when_the_loading_screen_is_whole() {
+        assert!(!made_visible(false), "a player's start is made hidden, not shown blank while the start's work runs");
+        assert!(made_visible(true), "a run asked to be fullscreen is shown when it is made");
+        fn visible(app: &mut App) -> bool {
+            let world = app.world_mut();
+            world.query::<&Window>().single(world).unwrap().visible
+        }
+        for player in [true, false] {
+            let mut app = App::new();
+            app.insert_resource(ShowWindow::new(player)).insert_resource(PipelinesIdle(false)).insert_resource(TitleGate::holding()).add_systems(Update, show_window);
+            app.world_mut().spawn((Window { visible: made_visible(false), ..default() }, bevy::window::PrimaryWindow));
+            app.world_mut().spawn(Cover);
+            for _ in 0..5 {
+                app.update();
+            }
+            assert!(!visible(&mut app), "pipelines still compile: the window stays hidden");
+            app.insert_resource(PipelinesIdle(true));
+            for _ in 0..SHOW_CALM_FRAMES - 1 {
+                app.update();
+                assert!(!visible(&mut app), "not yet SHOW_CALM_FRAMES calm frames");
+            }
+            app.update();
+            assert_eq!(visible(&mut app), player, "a player's window is shown once the loading screen is whole; a test run's never");
+        }
+        assert!(!show_now(SHOW_CALM_FRAMES, 100, false), "no cover there yet");
+        assert!(!show_now(SHOW_CALM_FRAMES - 1, 100, true), "a pipeline waited a frame ago");
+        assert!(show_now(0, SHOW_LATEST_MS, false), "never later than SHOW_LATEST_MS after the first frame");
+        assert!(ask_focus(ASK_FOCUS_MS, false, false) && !ask_focus(ASK_FOCUS_MS, false, true) && !ask_focus(ASK_FOCUS_MS, true, false) && !ask_focus(100, false, false), "focus is asked once, ASK_FOCUS_MS on, only if missing");
+    }
 
     /// The gate opens only after CALM_FRAMES frames in a row with everything ready; a frame that is not ready starts again.
     #[test]

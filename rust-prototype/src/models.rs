@@ -2075,6 +2075,115 @@ pub(super) fn scenery_left_out(assets: &std::path::Path) -> Vec<String> {
     let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { return Vec::new() };
     manifest.as_object().into_iter().flatten().filter(|(_, e)| entry_left_out(e, assets)).map(|(m, _)| m.clone()).collect()
 }
+/// One map's height file (and its walls file beside it) read and parsed: the part of `scenery_from` that `parse_heights` runs on worker threads.
+fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> Option<Heights> {
+    let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+    if let Some(h) = heights {
+        let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
+        let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        let trees = h["trees"].as_array().into_iter().flatten()
+            .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
+        let res = num("res").max(1);
+        let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
+        let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
+            .flat_map(|row| row.as_array().cloned().unwrap_or_default())
+            .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
+        // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
+        // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
+        let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
+        let width = num("width");
+        for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
+            if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
+                if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
+                    *v = 0.;
+                }
+            }
+        }
+        let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
+            .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
+            .collect();
+        let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let water = h["water"].as_f64().map(|v| v as f32);
+        let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
+        let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
+        let fills = h["fill"].as_array().map(|list| list.iter()
+            .filter(|f| f["drawn"].as_bool() == Some(true))
+            .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
+            .collect());
+        let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
+            .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
+        let ponds = h["ponds"].as_array().into_iter().flatten()
+            .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
+                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
+            .collect();
+        let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
+            .map(|b| {
+                let v = |i: usize| b[i].as_f64().map(|v| v as f32);
+                match (v(0), v(1), v(2), v(3), v(4)) {
+                    (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
+                    // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
+                    // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
+                    _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
+                }
+            })
+            .collect();
+        let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
+        let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
+        if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
+            let n = grid.len();
+            let cells = num("width") * num("height");
+            return Some(Heights {
+                res: res as f32, width: num("width"), height: num("height"), grid, trees,
+                holes: if holes.len() == n { holes } else { vec![] },
+                cover: if cover.len() == cells { cover } else { vec![] },
+                edge_tints,
+                floor_tint,
+                ground_tint,
+                water,
+                neighbour,
+                buildings,
+                tops,
+                fills,
+                grass_missing,
+                ponds,
+                walked_ground: h["walked_ground"].as_bool() == Some(true),
+                lift: 0.,
+                moved: vec![],
+            });
+        }
+    }
+    None
+}
+/// Every height file of the manifest read and parsed on worker threads (BUG-09b8d42a: the game's thread read the 156 files, 59 MB, one after
+/// another while the window stood blank). Only the maps `scenery_from` keeps are read. A fault that stops the game in a height file still
+/// stops it, by its own message: a worker's panic is carried to the caller.
+fn parse_heights(root: &std::path::Path, manifest: &serde_json::Value) -> HashMap<String, Heights> {
+    let jobs: Vec<(&String, &serde_json::Value)> = manifest.as_object().into_iter().flatten()
+        .filter(|(_, e)| e["heights"].is_string() && !entry_left_out(e, root))
+        .collect();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8).min(jobs.len().max(1));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(|| {
+            let mut got = Vec::new();
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((map, entry)) = jobs.get(i) else { break };
+                if let Some(h) = heights_of(map, root, entry) {
+                    got.push(((*map).clone(), h));
+                }
+            }
+            got
+        })).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+    })
+}
 /// The scenery manifest at `path` and the height files beside it, as the game reads them.
 fn scenery_from(path: &std::path::Path) -> Scenery {
     let Ok(text) = std::fs::read_to_string(path) else { return Scenery::default() };
@@ -2084,6 +2193,7 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
     };
     let root = path.parent().and_then(|p| p.parent()).map(|p| p.to_path_buf()).unwrap_or_default();
     let mut out = Scenery::default();
+    let mut heights = parse_heights(&root, &manifest);
     for (map, entry) in manifest.as_object().into_iter().flatten() {
         // The cause of a flat world: a map listed here whose files the install does not have (assets of an older recipe, a Setup that did not finish) was
         // still "a map with Let's Go scenery", so its blocks were never drawn and nothing took their place. A map is dressed in Let's Go's scenery only
@@ -2164,86 +2274,8 @@ fn scenery_from(path: &std::path::Path) -> Scenery {
         if !blocks.is_empty() {
             out.blocks.insert(map.clone(), blocks);
         }
-        let heights = entry["heights"].as_str().and_then(|p| std::fs::read_to_string(root.join(p)).ok())
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-        if let Some(h) = heights {
-            let num = |k: &str| h[k].as_u64().unwrap_or(0) as usize;
-            let grid: Vec<f32> = h["grid"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            let trees = h["trees"].as_array().into_iter().flatten()
-                .filter_map(|t| Some(Vec2::new(t[0].as_f64()? as f32, t[1].as_f64()? as f32))).collect();
-            let res = num("res").max(1);
-            let holes: Vec<bool> = h["holes"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_str().unwrap_or("").bytes().map(|b| b == b'1').collect::<Vec<_>>()).collect();
-            let mut cover: Vec<f32> = h["cover"].as_array().into_iter().flatten()
-                .flat_map(|row| row.as_array().cloned().unwrap_or_default())
-                .map(|v| v.as_f64().unwrap_or(0.) as f32).collect();
-            // D-260: the blocked cells with a side one meets them from that nothing drawn covers (the import's <map>_walls.json, a file of
-            // its own): their cover is none, so the game's own filler stands on them (world_fill::fillers) as on any cell the models leave bare.
-            let walls = entry["heights"].as_str().map(|p| root.join(p.replace("_height.json", "_walls.json")))
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok());
-            let width = num("width");
-            for c in walls.iter().flat_map(|w| w["cells"].as_array().into_iter().flatten()) {
-                if let (Some(x), Some(z)) = (c[0].as_u64(), c[1].as_u64()) {
-                    if let Some(v) = cover.get_mut(z as usize * width + x as usize).filter(|_| (x as usize) < width) {
-                        *v = 0.;
-                    }
-                }
-            }
-            let edge_tints = h["edge_tints"].as_object().into_iter().flatten()
-                .filter_map(|(k, v)| Some((k.clone(), [v[0].as_f64()? as f32, v[1].as_f64()? as f32, v[2].as_f64()? as f32])))
-                .collect();
-            let floor_tint = h["floor_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let water = h["water"].as_f64().map(|v| v as f32);
-            let neighbour = h["neighbour"].as_array().into_iter().flatten().filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect();
-            let ground_tint = h["ground_tint"].as_array().and_then(|v| Some([v.first()?.as_f64()? as f32, v.get(1)?.as_f64()? as f32, v.get(2)?.as_f64()? as f32]));
-            let fills = h["fill"].as_array().map(|list| list.iter()
-                .filter(|f| f["drawn"].as_bool() == Some(true))
-                .filter_map(|f| Some((f["cell"][0].as_i64()? as i32, f["cell"][1].as_i64()? as i32)))
-                .collect());
-            let grass_missing = h["grass_missing"].as_array().map(|list| list.iter()
-                .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect());
-            let ponds = h["ponds"].as_array().into_iter().flatten()
-                .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
-                    .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
-                .collect();
-            let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
-                .map(|b| {
-                    let v = |i: usize| b[i].as_f64().map(|v| v as f32);
-                    match (v(0), v(1), v(2), v(3), v(4)) {
-                        (Some(x0), Some(x1), Some(z0), Some(z1), Some(top)) => [x0, x1, z0, z1, top],
-                        // D-862: the boom takes a building as solid up to its roof; an import older than the recipe row
-                        // `building-tops-and-foliage` has no roof height, and the game stops rather than guess one.
-                        _ => panic!("{map}: a building box of its height file has no roof height (box {b}); run the import with the recipe row building-tops-and-foliage"),
-                    }
-                })
-                .collect();
-            let buildings: Vec<[f32; 4]> = boxes.iter().map(|b| [b[0], b[1], b[2], b[3]]).collect();
-            let tops: Vec<f32> = boxes.iter().map(|b| b[4]).collect();
-            if grid.len() == num("width") * num("height") * res * res && !grid.is_empty() {
-                let n = grid.len();
-                let cells = num("width") * num("height");
-                out.heights.insert(map.clone(), Heights {
-                    res: res as f32, width: num("width"), height: num("height"), grid, trees,
-                    holes: if holes.len() == n { holes } else { vec![] },
-                    cover: if cover.len() == cells { cover } else { vec![] },
-                    edge_tints,
-                    floor_tint,
-                    ground_tint,
-                    water,
-                    neighbour,
-                    buildings,
-                    tops,
-                    fills,
-                    grass_missing,
-                    ponds,
-                    walked_ground: h["walked_ground"].as_bool() == Some(true),
-                    lift: 0.,
-                    moved: vec![],
-                });
-            }
+        if let Some(h) = heights.remove(map) {
+            out.heights.insert(map.clone(), h);
         }
     }
     out
@@ -2330,17 +2362,25 @@ fn foe_trainer_key_in(specs: &[&str], made: impl Fn(&str) -> bool) -> Option<&'s
 }
 /// A thing or a Pokemon placed as an object, not a person (the people table's kind, BL-3184): it never plays a talking move, rests
 /// this far above the ground (a ball on a table), and is drawn whether or not the people's models are on; a Pokemon's model
-/// follows the POKEMON models setting instead.
+/// follows the POKEMON models setting instead. `size` is the share of its model's size it is drawn at: 1, or a doll's (D-1122,
+/// people_models::doll_scale), which its footprint follows too.
 #[derive(Component)]
 pub(super) struct Thing {
     pub rest: f32,
     pub pokemon: bool,
+    pub size: f32,
+    /// From the object's own cell to where it is drawn, in cells (x, z): a doll in the wall row on the piece below it (D-1122).
+    pub shift: Vec2,
 }
 pub(super) fn spawn(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3) -> Entity {
+    spawn_sized(c, catalog, key, role, at, 1.)
+}
+/// `spawn` at `size` times the model's own size (a doll, D-1122).
+pub(super) fn spawn_sized(c: &mut Commands, catalog: &Catalog, key: &str, role: Role, at: Vec3, size: f32) -> Entity {
     c.spawn((
         Character::new(key, role),
         SceneRoot(catalog.scene(key)),
-        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale))),
+        Transform::from_translation(at).with_scale(Vec3::splat(catalog.0.get(key).map_or(1., |m| m.scale) * size)),
         Visibility::Hidden,
     ))
     .observe(scene_ready)
@@ -2821,13 +2861,14 @@ pub(super) fn update(
                     if let Some((at, facing)) = field.actors.displayed_apart(id) {
                         // A Pokemon FireRed places in the world never reaches into a solid cell (SLOWBRO's tail into Cerulean's house):
                         // it is turned and nudged within its cell by `settle`, standing still on a cell of the map the player is on.
-                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|_| firered_native_prototype::people_models::table().foot_of_key(&root.key)) {
+                        let (at, facing) = match thing.filter(|t| t.pokemon).and_then(|t| firered_native_prototype::people_models::table().foot_of_key(&root.key).map(|f| f.map(|v| v * t.size))) {
                             Some(foot) if (at[0] - at[0].round()).abs() < 0.01 && (at[1] - at[1].round()).abs() < 0.01 => {
                                 let r = firered_native_prototype::people_models::settle_in(s.world.map(&s.game.map), foot, firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32), facing);
                                 ([at[0] + r.shift.0, at[1] + r.shift.1], firered_native_prototype::Cell(r.facing.0, r.facing.1))
                             }
                             _ => (at, facing),
                         };
+                        let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
                         if thing.is_none() {
@@ -4565,6 +4606,51 @@ mod tests {
         left.sort();
         assert_eq!(left, ["gone", "half", "own"]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// BUG-09b8d42a: the height files are read on worker threads (`parse_heights`), not one after another on the game's thread. Every map
+    /// the manifest keeps gets its own file's heights, more maps than there are workers included; a map left out is not given any.
+    #[test]
+    fn every_kept_map_gets_its_own_height_file_read_on_the_workers() {
+        use super::{parse_heights, scenery_from};
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-workers-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let height = |v: f32| serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[v]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": [], "edge_tints": {}});
+        let mut manifest = serde_json::Map::new();
+        for i in 0..40 {
+            std::fs::write(dir.join(format!("letsgo/m{i}_height.json")), height(i as f32).to_string()).unwrap();
+            manifest.insert(format!("m{i}"), serde_json::json!({"scenes": [], "ground": "firered", "heights": format!("letsgo/m{i}_height.json")}));
+        }
+        manifest.insert("gone".into(), serde_json::json!({"scenes": [{"path": "letsgo/gone_0.glb"}], "heights": "letsgo/m0_height.json"}));
+        let manifest = serde_json::Value::Object(manifest);
+        std::fs::write(dir.join("letsgo/scenery.json"), manifest.to_string()).unwrap();
+        let read = parse_heights(&dir, &manifest);
+        assert_eq!(read.len(), 40, "every kept map's file is read, the left-out map's is not");
+        let sc = scenery_from(&dir.join("letsgo/scenery.json"));
+        for i in 0..40 {
+            assert_eq!(sc.heights[&format!("m{i}")].grid, [i as f32], "m{i} has its own file's heights");
+        }
+        assert!(!sc.heights.contains_key("gone") && sc.left_out == ["gone"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A height file the game stops on (a building box with no roof height, D-862) still stops it by its own message when it is read
+    /// on a worker thread: the worker's panic is carried to the game's.
+    #[test]
+    #[should_panic(expected = "m7: a building box of its height file has no roof height")]
+    fn a_height_file_fault_read_on_a_worker_still_stops_the_game_by_name() {
+        use super::scenery_from;
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-fault-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("letsgo")).unwrap();
+        let mut manifest = serde_json::Map::new();
+        for i in 0..12 {
+            let buildings = if i == 7 { serde_json::json!([[0.0, 1.0, 0.0, 1.0]]) } else { serde_json::json!([]) };
+            let height = serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[0.0]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": buildings, "edge_tints": {}});
+            std::fs::write(dir.join(format!("letsgo/m{i}_height.json")), height.to_string()).unwrap();
+            manifest.insert(format!("m{i}"), serde_json::json!({"scenes": [], "heights": format!("letsgo/m{i}_height.json")}));
+        }
+        std::fs::write(dir.join("letsgo/scenery.json"), serde_json::Value::Object(manifest).to_string()).unwrap();
+        scenery_from(&dir.join("letsgo/scenery.json"));
     }
 
     /// D-260: a cell listed in <map>_walls.json (an invisible wall: a side of a blocked cell nothing drawn shows) has no cover

@@ -265,19 +265,50 @@ fn turn_options() -> Vec<(f32, i32, i32)> {
 /// The strip finder (BS-2): RED stands at `red` (feet, in the world) at `red_local` of the frame; the row should run along `way` (world
 /// x, z: the way he faces, or the way the foe's person stands). Among the turns of the row (steps of `TURN_STEP`, both sides) and
 /// the slides along it (a metre at a time, up to `SLIDE_MAX`), the cheapest that fits (a turn costs a step each, a slide `SLIDE_COST` a
-/// metre; none and none costs nothing); None when none fits (the far stage is used, BS-3).
+/// metre; none and none costs nothing); None when none fits (the far stage is used, BS-3). A row whose camera foreground is clear comes
+/// first (`clear_first`).
 pub(super) fn find(red: Vec3, red_local: Vec3, way: Vec2, double: bool, ground: &Ground, accept: &dyn Fn(Frame) -> bool) -> Option<Frame> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
     let options = turn_options();
-    PASSES.iter().find_map(|pass| options.iter().find_map(|&(_, k, slide)| {
+    clear_first(|foreground| PASSES.iter().find_map(|pass| options.iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         // RED's place slides along the row (towards the foe when positive): the frame is laid so he stands where he is, then its origin
         // moves by the slide, so the row (and its camera) lies elsewhere and he is moved to his own place on it.
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
-        (fits_pass(frame, double, ground, pass) && accept(frame)).then_some(frame)
-    }))
+        (fits_pass(frame, double, ground, pass) && (!foreground || foreground_clear(frame, ground)) && accept(frame)).then_some(frame)
+    })))
+}
+
+/// The one rule of every finder's choice (BUG-96f02404, 0.18.0 #442): a row whose camera foreground is clear (no ledge step or solid block in the
+/// lower corners of the picture, `foreground_clear`) is the first choice over all the finder's tries; only when none is, the row it takes as before.
+/// `pick(true)` is the finder asking for a clear foreground, `pick(false)` without.
+fn clear_first(pick: impl Fn(bool) -> Option<Frame>) -> Option<Frame> {
+    pick(true).or_else(|| pick(false))
+}
+
+/// The most the ground may step from the row's own level in the camera's foreground, in metres (a ledge's step is about a metre).
+pub(super) const FOREGROUND_STEP: f32 = 0.6;
+
+/// Whether the camera's foreground of the row laid by `frame` is clear (0.18.0, "Battles in the world": a ledge or a log in the lower right of
+/// the picture): to each side of the row, from the foe's side of the camera back past it, the ground is within `FOREGROUND_STEP` of the row's
+/// level and no solid scenery stands on the cells nearest the camera.
+pub(super) fn foreground_clear(frame: Frame, ground: &Ground) -> bool {
+    let mut z = 1.5;
+    while z <= REACH_BACK + 1.5 + 1e-3 {
+        let mut x = -4.0;
+        while x <= 4.0 + 1e-3 {
+            let p = frame.world(Vec3::new(x, 0., z));
+            let near = x.abs() <= 2.5 && z >= 3.;
+            if ((ground.height)(p.x, p.z) - frame.origin.y).abs() > FOREGROUND_STEP || (near && (ground.solid)(p.x, p.z)) {
+                return false;
+            }
+            x += 0.5;
+        }
+        z += 0.5;
+    }
+    true
 }
 
 /// What a battle needs of the world when no whole row fits (C38, "battles possible pretty much anywhere"): only the places something stands
@@ -340,13 +371,13 @@ const REACH_RED_Z: f32 = 3.9;
 /// The finder of last resort before the far set: the turn and slide nearest the wanted way on which only the standing places need ground.
 pub(super) fn find_standing(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground, st: &Standing) -> Option<Frame> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
-    turn_options().iter().find_map(|&(_, k, slide)| {
+    clear_first(|foreground| turn_options().iter().find_map(|&(_, k, slide)| {
         let yaw = wanted + (k as f32 * TURN_STEP).to_radians();
         let base = Frame::at_red(red, red_local, yaw);
         let along = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
         let frame = Frame { origin: base.origin + along * slide as f32, yaw, scale: 1. };
-        standing_breaks(frame, ground, st).is_none().then_some(frame)
-    })
+        (standing_breaks(frame, ground, st).is_none() && (!foreground || foreground_clear(frame, ground))).then_some(frame)
+    }))
 }
 
 /// How much the row's places may be drawn together, from the stage's own spacing down (Let's Go's indoor battles stand close).
@@ -355,11 +386,12 @@ pub(super) const SQUEEZES: [f32; 5] = [1., 0.85, 0.7, 0.55, 0.4];
 /// The roomiest spacing and the nearest turn at which every standing place is on ground, RED where he stands: like `find_standing` over the squeezes.
 pub(super) fn find_squeezed(red: Vec3, red_local: Vec3, way: Vec2, ground: &Ground, st: &Standing) -> Option<Frame> {
     let wanted = Frame::yaw_towards(if way.length_squared() > 1e-6 { way.normalize() } else { Vec2::new(0., -1.) });
+    // The spacing comes first (a clear foreground never draws the row tighter); at each, a turn with a clear foreground.
     SQUEEZES.iter().find_map(|&scale| {
-        turn_options().iter().find_map(|&(_, k, _)| {
+        clear_first(|foreground| turn_options().iter().find_map(|&(_, k, _)| {
             let frame = Frame::at_red_scaled(red, red_local, wanted + (k as f32 * TURN_STEP).to_radians(), scale);
-            standing_breaks(frame, ground, st).is_none().then_some(frame)
-        })
+            (standing_breaks(frame, ground, st).is_none() && (!foreground || foreground_clear(frame, ground))).then_some(frame)
+        }))
     })
 }
 
@@ -602,6 +634,55 @@ mod tests {
         let banked = open(&|_, _| true, &|_, _| false, &bank);
         let far = arc_room_of(&eye_at, aim, 36., &banked);
         assert!(far < 36., "{far}");
+    }
+
+    /// A ledge step (a metre) on the cells round the far lower corner of the straight row's camera foreground (`foreground_clear`'s corner
+    /// sample), and nowhere else: the row's own ground is open and level whichever way it turns.
+    fn corner_ledge(red: Vec3, local: Vec3, way: Vec2) -> (Frame, Vec2) {
+        let straight = Frame::at_red(red, local, Frame::yaw_towards(way));
+        let p = straight.world(Vec3::new(-4., 0., 7.5));
+        (straight, Vec2::new(p.x, p.z))
+    }
+
+    /// 0.18.0, "Battles in the world" (BUG-96f02404): a ledge (a step of a metre) in the camera's lower corner is no place for the row's camera.
+    /// With a ledge in the straight row's foreground, the row turns (never moves RED) to a way that leaves the foreground clear.
+    #[test]
+    fn the_row_is_laid_where_the_cameras_foreground_has_no_ledge() {
+        let red = Vec3::new(16., 0., 9.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let way = Vec2::new(1., 0.);
+        let (straight, corner) = corner_ledge(red, local, way);
+        let ledge = move |x: f32, z: f32| if (Vec2::new(x, z) - corner).length() < 0.7 { 1.0 } else { 0. };
+        let ground = open(&|_, _| true, &|_, _| false, &ledge);
+        assert!(fits_pass(straight, false, &ground, &PASSES[0]) && !foreground_clear(straight, &ground), "the straight row fits, the ledge in its foreground");
+        let f = find(red, local, way, false, &ground, &|_| true).expect("a row stands");
+        assert!(foreground_clear(f, &ground), "the camera's foreground is clear of the ledge: {f:?}");
+        assert!((f.world(local) - red).length() < 1e-4, "RED stays where he stands");
+        // On open ground the row's own turn is unchanged: the straight one.
+        let flat = open(&|_, _| true, &|_, _| false, &|_, _| 0.);
+        let g = find(red, local, way, false, &flat, &|_| true).unwrap();
+        assert!(foreground_clear(g, &flat) && (g.yaw - straight.yaw).abs() < 1e-5, "{g:?}");
+    }
+
+    /// BUG-96f02404: the finders that lay the row by its standing places alone (`find_standing`, and `find_squeezed` at each spacing) take a
+    /// turn with a clear foreground first by the same rule, RED where he stands.
+    #[test]
+    fn the_standing_finders_turn_the_row_away_from_a_ledge_in_the_foreground_too() {
+        let red = Vec3::new(16., 0., 9.);
+        let local = Vec3::new(-0.3, 0., 3.9);
+        let way = Vec2::new(1., 0.);
+        let (straight, corner) = corner_ledge(red, local, way);
+        let ledge = move |x: f32, z: f32| if (Vec2::new(x, z) - corner).length() < 0.7 { 1.0 } else { 0. };
+        let ground = open(&|_, _| true, &|_, _| false, &ledge);
+        assert!(!foreground_clear(straight, &ground));
+        let points = [local, Vec3::new(0., 0., 2.2), Vec3::new(0., 0., -2.2)];
+        let st = Standing { points: &points, free: &[], line_end: -2.2, trainer_at: None };
+        for (name, f) in [("find_standing", find_standing(red, local, way, &ground, &st)), ("find_squeezed", find_squeezed(red, local, way, &ground, &st))] {
+            let f = f.unwrap_or_else(|| panic!("{name}: a row stands"));
+            assert!(foreground_clear(f, &ground), "{name}: the camera's foreground is clear of the ledge: {f:?}");
+            assert!((f.world(local) - red).length() < 1e-4, "{name}: RED stays where he stands");
+            assert_eq!(f.scale, 1., "{name}: a clear foreground never draws the row tighter here");
+        }
     }
 
     #[test]

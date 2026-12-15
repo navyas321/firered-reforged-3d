@@ -613,6 +613,97 @@ pub(super) fn ball_model(
     }
 }
 
+/// A mesh of the catch's ball whose material is a darkened copy (BUG-4aaecb82): the handle it had is kept here and put back when the shade
+/// is over.
+#[derive(Component)]
+pub(super) struct Shaded {
+    standard: Option<(Handle<StandardMaterial>, Handle<StandardMaterial>)>,
+    field: Option<(Handle<super::letsgo_material::FieldMaterial>, Handle<super::letsgo_material::FieldMaterial>)>,
+}
+
+/// A colour darkened as FireRed blends a palette toward black by `shade` (0 none to 1 black): each channel times `1 - shade`, alpha kept.
+pub(super) fn shaded(c: Color, shade: f32) -> Color {
+    Color::LinearRgba(dimmed(c.to_linear(), shade))
+}
+/// A linear colour (a material's glow) darkened the same way.
+fn dimmed(l: LinearRgba, shade: f32) -> LinearRgba {
+    let k = (1. - shade).clamp(0., 1.);
+    LinearRgba::new(l.red * k, l.green * k, l.blue * k, l.alpha)
+}
+
+/// The catch's ball at its click (FireRed's SpriteCB_ThrowBall_DoClick: the ball's palette blended 6/16 toward black, faded back):
+/// the meshes of the ball's model get copies of their materials darkened by `Player::ball_shade`; when it is over the very handles
+/// they had are put back and the copies dropped (the model's materials are shared, never written).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shade_ball(
+    mut c: Commands,
+    director: Res<super::battle_director::Director>,
+    balls: Query<(Entity, &BallModel)>,
+    children: Query<&Children>,
+    standard: Query<(&MeshMaterial3d<StandardMaterial>, Option<&Shaded>)>,
+    field: Query<(&MeshMaterial3d<super::letsgo_material::FieldMaterial>, Option<&Shaded>)>,
+    mut std_assets: ResMut<Assets<StandardMaterial>>,
+    mut field_assets: ResMut<Assets<super::letsgo_material::FieldMaterial>>,
+    mut last: Local<f32>,
+) {
+    let shade = director.player.ball_shade();
+    if shade == *last {
+        return;
+    }
+    *last = shade;
+    // The catch's ball is the first slot's (a double's second ball is only ever a send-out's).
+    for (root, _) in balls.iter().filter(|(_, b)| b.slot == 0) {
+        for e in children.iter_descendants(root) {
+            if let Ok((m, had)) = standard.get(e) {
+                match (shade > 0., had.and_then(|h| h.standard.clone())) {
+                    (true, Some((original, copy))) => {
+                        let src = std_assets.get(&original).map(|o| (o.base_color, o.emissive));
+                        if let (Some((colour, glow)), Some(mat)) = (src, std_assets.get_mut(&copy)) {
+                            mat.base_color = shaded(colour, shade);
+                            mat.emissive = dimmed(glow, shade);
+                        }
+                    }
+                    (true, None) => {
+                        let Some(mut copy) = std_assets.get(&m.0).cloned() else { continue };
+                        copy.base_color = shaded(copy.base_color, shade);
+                        copy.emissive = dimmed(copy.emissive, shade);
+                        let copy = std_assets.add(copy);
+                        c.entity(e).insert((Shaded { standard: Some((m.0.clone(), copy.clone())), field: None }, MeshMaterial3d(copy)));
+                    }
+                    (false, Some((original, copy))) => {
+                        c.entity(e).insert(MeshMaterial3d(original)).remove::<Shaded>();
+                        std_assets.remove(&copy);
+                    }
+                    (false, None) => {}
+                }
+            }
+            if let Ok((m, had)) = field.get(e) {
+                match (shade > 0., had.and_then(|h| h.field.clone())) {
+                    (true, Some((original, copy))) => {
+                        let src = field_assets.get(&original).map(|o| (o.base.base_color, o.base.emissive));
+                        if let (Some((colour, glow)), Some(mat)) = (src, field_assets.get_mut(&copy)) {
+                            mat.base.base_color = shaded(colour, shade);
+                            mat.base.emissive = dimmed(glow, shade);
+                        }
+                    }
+                    (true, None) => {
+                        let Some(mut copy) = field_assets.get(&m.0).cloned() else { continue };
+                        copy.base.base_color = shaded(copy.base.base_color, shade);
+                        copy.base.emissive = dimmed(copy.base.emissive, shade);
+                        let copy = field_assets.add(copy);
+                        c.entity(e).insert((Shaded { standard: None, field: Some((m.0.clone(), copy.clone())) }, MeshMaterial3d(copy)));
+                    }
+                    (false, Some((original, copy))) => {
+                        c.entity(e).insert(MeshMaterial3d(original)).remove::<Shaded>();
+                        field_assets.remove(&copy);
+                    }
+                    (false, None) => {}
+                }
+            }
+        }
+    }
+}
+
 /// Where in clip `i` (BALL_CLIP_NAMES' order) the ball is `t` seconds into the director's beat for it: the beat lasts the
 /// director's own time (battle_director's ABSORB_SECS and the rest, Let's Go's clip lengths, FireRed's pace), and a model's
 /// clip of another length (Brilliant Diamond's balls play theirs at 30 frames a second, longer) is stretched over it, so it
@@ -2649,6 +2740,58 @@ pub(super) fn hud_style(
 mod tests {
     use super::*;
     use bevy::ecs::system::RunSystemOnce;
+
+    /// BUG-4aaecb82: at the catch's click (the real beats, stepped to it) the ball model's meshes are drawn with a copy of their material
+    /// darkened 6/16 toward black, as FireRed's SpriteCB_ThrowBall_DoClick blends the ball's palette; when the shade is over each mesh has
+    /// its very own material back and the copy is gone. The model's own material is never written.
+    #[test]
+    fn the_ball_model_is_drawn_darkened_at_the_click_and_given_its_own_material_back() {
+        use super::super::battle_director::{Beat, Director, turn_beats};
+        use firered_native_prototype::show::ShowEvent;
+        let mut app = App::new();
+        app.init_resource::<Assets<StandardMaterial>>()
+            .init_resource::<Assets<super::super::letsgo_material::FieldMaterial>>()
+            .init_resource::<Director>()
+            .add_systems(Update, shade_ball);
+        let own = app.world_mut().resource_mut::<Assets<StandardMaterial>>().add(StandardMaterial { base_color: Color::WHITE, ..default() });
+        let root = app.world_mut().spawn(BallModel { key: "ball", slot: 0, ready: true, gltf: Handle::default(), lid_closed: None, lid_open_at_rest: false, stand_in_drawn: false }).id();
+        let mesh = app.world_mut().spawn((MeshMaterial3d(own.clone()), ChildOf(root))).id();
+        {
+            let mut director = app.world_mut().resource_mut::<Director>();
+            let p = &mut director.player;
+            p.begin(vec![Beat::Choose]);
+            p.step(0.01, false, false);
+            let catch = [ShowEvent::BallThrow { ball: 4 }, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallRock, ShowEvent::BallClick];
+            p.chosen(turn_beats(&catch, false, "PIDGEY", true));
+            for _ in 0..2400 {
+                if p.ball_shade() > 0. {
+                    break;
+                }
+                let press = p.waiting_for_button();
+                p.step(1. / 60., press, false);
+            }
+            assert_eq!(p.ball_shade(), 6. / 16., "the click");
+        }
+        app.update();
+        let drawn = |app: &App| app.world().get::<MeshMaterial3d<StandardMaterial>>(mesh).unwrap().0.clone();
+        let copy = drawn(&app);
+        assert_ne!(copy, own, "the mesh draws a copy");
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        let dark = materials.get(&copy).unwrap().base_color.to_linear();
+        assert!((dark.red - 10. / 16.).abs() < 1e-5 && (dark.blue - 10. / 16.).abs() < 1e-5 && dark.alpha == 1., "6/16 toward black: {dark:?}");
+        assert_eq!(materials.get(&own).unwrap().base_color, Color::WHITE, "the model's own material is never written");
+        {
+            let mut director = app.world_mut().resource_mut::<Director>();
+            let p = &mut director.player;
+            for _ in 0..120 {
+                p.step(1. / 60., false, false);
+            }
+            assert_eq!(p.ball_shade(), 0., "the shade is over");
+        }
+        app.update();
+        assert_eq!(drawn(&app), own, "its very own material back");
+        assert!(app.world().get::<Shaded>(mesh).is_none() && app.world().resource::<Assets<StandardMaterial>>().get(&copy).is_none(), "the copy is gone");
+    }
 
     /// A battle on the world hides the game's own scenery that stands in the lens, but never a part of a person (row
     /// battle-shoes-of-hidden-people-oak-lab: in the Oak's Lab battle the aides' bodies went and their shoes, under FLAT_GROUND, stayed, a pair of
