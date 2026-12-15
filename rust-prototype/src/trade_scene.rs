@@ -43,14 +43,13 @@ struct Manifest {
     cameras: HashMap<String, Cam>,
 }
 
-/// One effect model of the sequence: from the frame `start` its own clip runs (a part with no end of its own stands to the end of its
-/// part of the sequence).
+/// One effect model of the sequence: from the frame `start` its own clip runs, and it stands to the end of its part of the sequence
+/// (`part_end`). The file's `end` for it is not read.
 #[derive(Deserialize, Debug)]
 struct Part {
     name: String,
     file: String,
     start: u32,
-    end: u32,
 }
 
 #[derive(Deserialize, Debug)]
@@ -105,11 +104,13 @@ pub(super) fn mode() -> Mode {
     }
 }
 
-/// The frame a part of the sequence ends at (a model with no end of its own stands to the end of its part).
+/// The frame a model stops being drawn: the end of the part of the sequence it starts in (the scene's last frame, which it holds under
+/// FireRed's last lines, is in the third part). The record's own `end` in trade.json is not where it stops (BUG-28856212): the importer
+/// reads it from the nearest record head, and the travel's backdrop (`sd9130_p1_s02_BG`: the sky, the pipes and the balls' locators)
+/// has 351 there, 16 frames into its 270-frame clip, while the part's camera and the balls follow it to frame 625. Read as the end, the
+/// travel from frame 351 was the sky dome's flat navy alone ("trade-6"), and the arrival's backdrop (`end` 1095) was gone from the held
+/// last frame under "Take good care".
 fn part_end(m: &Part) -> u32 {
-    if m.end > m.start {
-        return m.end;
-    }
     [trade_cable::TRAVEL_AT, trade_cable::ARRIVE_AT, trade_cable::SCENE_LAST + 1].into_iter().find(|b| *b > m.start).unwrap_or(trade_cable::SCENE_LAST + 1)
 }
 
@@ -499,16 +500,51 @@ mod tests {
         assert!(!valid(&manifest_of(1000), std::path::Path::new(".")));
     }
 
-    /// A part with no end of its own stands to the end of its part of the sequence; the balls have a place all the way from the change to the opening.
+    /// A model stands to the end of its part of the sequence; the balls have a place all the way from the change to the opening.
     #[test]
     fn parts_stand_to_the_end_of_their_part_and_a_ball_is_followed_all_the_way() {
-        let part = |start: u32, end: u32| Part { name: "x".into(), file: "x".into(), start, end };
-        assert_eq!((part_end(&part(5, 5)), part_end(&part(625, 625)), part_end(&part(5, 335))), (335, 1096, 335));
+        let part = |start: u32| Part { name: "x".into(), file: "x".into(), start };
+        assert_eq!((part_end(&part(5)), part_end(&part(335)), part_end(&part(625))), (335, 625, 1096));
         for f in (TAKEN.0 as u32 + 10)..(trade_cable::TRAVEL_AT) {
             assert!(follow(f as f32, true).is_some());
         }
         for f in trade_cable::TRAVEL_AT..(OPENS.0 as u32 + 10) {
             assert!(follow(f as f32, false).is_some(), "{f}");
         }
+    }
+
+    /// The models trade.json lists as Setup makes it from Let's Go's sd9130_trade (name, start, the record's `end`; the made file of a
+    /// 0.20.4 install).
+    const MADE: [(&str, u32, u32); 10] = [
+        ("sd9130_s01_BG", 5, 335),
+        ("sd9130_p1_s01_pipe", 5, 5),
+        ("sd9130_p2_s01_pipe", 5, 5),
+        ("sd9130_p1_s01_ball", 5, 335),
+        ("sd9130_p1_s02_BG", 335, 351),
+        ("sd9130_p2_s02_BG", 335, 351),
+        ("sd9130_s03_BG", 625, 1095),
+        ("sd9130_p1_s03_pipe", 625, 625),
+        ("sd9130_p2_s03_pipe", 625, 625),
+        ("sd9130_s03_ball", 625, 1095),
+    ];
+
+    /// BUG-28856212 ("trade-6", a flat navy frame mid-trade): every frame of the scene, the held last one too, has a backdrop standing, and
+    /// a ball follows only a model that stands (its clip is set to the frame only then). On the old rule (the record's `end`) the travel's
+    /// backdrop stopped at 351 and the arrival's at 1095, and the camera saw the sky dome alone.
+    #[test]
+    fn every_frame_of_the_scene_has_its_backdrop_and_the_model_its_ball_follows() {
+        let parts: Vec<Part> = MADE.iter().map(|(name, start, _)| Part { name: (*name).into(), file: format!("models/{name}.glb"), start: *start }).collect();
+        let standing = |f: u32, name: &str| parts.iter().any(|p| p.name == name && shown(p) && p.start <= f && f < part_end(p));
+        for f in trade_cable::SCENE_FIRST..=trade_cable::SCENE_LAST {
+            assert!(parts.iter().any(|p| p.name.ends_with("_BG") && standing(f, &p.name)), "frame {f}: no backdrop");
+            for ours in [true, false] {
+                if let Some((model, _)) = follow(f as f32, ours) {
+                    assert!(standing(f, model), "frame {f}: the ball follows {model}, which is not standing");
+                }
+            }
+        }
+        // The old rule, for the record: the travel's backdrop stood 16 frames.
+        let old_end = |start: u32, end: u32| if end > start { end } else { part_end(&Part { name: String::new(), file: String::new(), start }) };
+        assert!(!MADE.iter().any(|(name, start, end)| name.ends_with("_BG") && !name.contains("_p2_") && *start <= 481 && 481 < old_end(*start, *end)), "trade-6 (frame 481): no backdrop");
     }
 }
