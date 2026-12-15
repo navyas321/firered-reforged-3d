@@ -3242,7 +3242,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # A card of a tree mesh with no trunk keeps its authored height over the ground (scenery_kinds.standing_seats): the model's own ground under
         # it, None where the model draws none (a named stop, CardNoGround).
         authored_at = (lambda x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']: (lambda a: None if a is None else a / s)(
-            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered else None
+            authored_ground(mres, g, hl, x * s + tx, z * s + tz))) if firered or (reshaped is not None and not bent) else None
+        # C39b (BUG-85342e11): on a map that keeps its own ground, where the levelling reshaped it (S-1: the model's ground is taken away and the game
+        # draws the height map), a tree, hedge or boulder whose foot stands there is set down by its foot on that ground too, not moved by the change
+        # under its part's middle (`thing_lift`): on 0.20.5's files 283 pieces stood higher over the ground than Let's Go has them, 101 by more than
+        # a tenth of a tile, up to 1.5 (Viridian, Route 6, Pewter, Fuchsia, Celadon). Elsewhere (stand None) a piece keeps Let's Go's own height over
+        # its ground, and so does one the model drew over no ground of its own; only the parts a seat moves change (seat_moves_only).
+        if not firered and reshaped is not None and not bent:
+            def stand_at(x, z, tx=tx, tz=tz, mres=md['res'], g=old, hl=md['holes']):
+                xt, zt = x * s + tx, z * s + tz
+                if not in_reshaped(xt, zt) or authored_ground(mres, g, hl, xt, zt) is None:
+                    return None
+                return terrain.sample(res, stand_grid, xt, zt) / s
         # What stands on ground reshaped beyond one level moves with it (the ground itself is taken away there).
         thing_lift = None
         if terrace is not None and bent:
@@ -3342,7 +3353,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                               open_cut=cuts, cut_ground=cut_ground,
                               band=band, band_ground=(lambda n, cave=md['cave']: ground_material(n, cave)) if band else None,
                               flat=flat, seat=seat, seat_keys=seat_keys, bridge=scenery_kinds.is_bridge, bridge_dy=bridge_dy, bridge_move=md.get('bridge_move'), soft=scenery_kinds.is_soft_card if md['cave'] else None, leave_out=gf2glb.is_edge_card if md['cave'] else None,
-                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
+                              thing_lift=thing_lift, stand=stand_at, authored=authored_at, seat_moves_only=not firered, bend=bend_fn, collapsed=collapsed_fn if bend_fn else None, floor_face=(lambda n, ny, cave=md['cave']: scenery_kinds.is_floor_face(n, ny, cave)) if bent else None,
                               is_ground=((lambda n, cave=md['cave']: scenery_kinds.is_floor_or_wall(n, cave)) if bent else
                                          (lambda n, cave=md['cave']: terrain.is_ground(n, cave))) if thing_lift else None,
                               under=under or None)

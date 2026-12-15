@@ -415,7 +415,9 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
     part's dy. A card (a tree piece of a mesh with no trunk, `card`) is not set down by its foot: it keeps its authored height over the scene's own
     ground, so its part moves by stand(x, z) less `authored(x, z)`, the height (model units) of the ground the model itself has under the card's
     lowest vertex (None where it draws none: stops with CardNoGround, and so does a call that gives no `authored`); the bottom cards of a grove land
-    on the ground the game draws and the cards above them keep their place over them."""
+    on the ground the game draws and the cards above them keep their place over them. Where stand(x, z) is None the piece is not set down: it, and
+    a crown that hangs from it, keep what the caller's other moves give their parts (C39b: on a map that keeps its own ground, only a foot on
+    ground the import reshaped is set down)."""
     owner = {}
     for ci, comp in enumerate(comps):
         for v in comp:
@@ -425,6 +427,8 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
         if p['foot'] is not None:
             x, y, z = pos[p['foot']]
             g = stand(x, z)
+            if g is None:
+                continue
             if p['card']:
                 a = None if authored is None else authored(x, z)
                 if a is None:
@@ -434,7 +438,10 @@ def standing_seats(pieces, pos, comps, stand, authored=None):
                 seat[i] = (g - y, y, g)
     dy, exact, clash = {}, {}, set()
     for i, p in enumerate(pieces):
-        d = seat[i if p['foot'] is not None else p['follows']][0]
+        own = i if p['foot'] is not None else p['follows']
+        if own not in seat:
+            continue
+        d = seat[own][0]
         for v in p['verts']:
             if dy.setdefault(owner[v], d) != d:
                 clash.add(owner[v])
