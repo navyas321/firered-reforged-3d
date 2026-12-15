@@ -13,7 +13,7 @@
 //! Beats named here are walked by the legs S01 (to the METEORITE on Two Island), S02 (to LOSTELLE at home) and S03 (back on Cinnabar Island). Not yet
 //! played: this half is written from the scripts, as the Marsh, Volcano and League halves were, and the play test is what first walks it; a beat
 //! that cannot be reached is a bug record, not a reason to change the beat.
-use super::story_smoke::{Act, Beat, all_beaten_on, has_item};
+use super::story_smoke::{Act, Beat, has_item};
 
 /// A beat that is a way into a map, walked on foot.
 macro_rules! into {
@@ -90,17 +90,22 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "one_island_harbor" || w.s.game.map == "one_island",
         acts: &[Act::Go("two_island_harbor", None), Act::Ferry("two_island_harbor", "Sailor", "One Island")],
     },
-    Beat { name: "Kindle Road walked and its trainers fought", reached: |w| all_beaten_on(w, "kindle_road"), acts: &[Act::Go("kindle_road", None), Act::Spar] },
-    into!("Into Mt. Ember's exterior", "mt_ember_exterior"),
+    // Kindle Road is crossed by sea (OneIsland_KindleRoad's layout: from One Island's edge at x 0 to 2, y 130 to 133, the sea to the beach at
+    // y 116 to 121, land to y 52 and the sea again to y 19; Mt. Ember's door is at (11, 6) and the Ember Spa's at (15, 58)). Its trainers
+    // are not the leg's (playtest-route.json S03 proofs: MOLTRES, HM06, BILL's scenes); those whose sight the way crosses fight as it goes
+    // (S03.1 on 2ce805f, BUG-09b5c65e: sparring every one, the walk stood at the islet SWIMMER Abigail (17, 132) stands on, no way on foot).
+    Beat { name: "Into Mt. Ember's exterior", reached: |w| w.s.game.map == "mt_ember_exterior", acts: &[Act::Sail("mt_ember_exterior", None)] },
+    // MtEmber_Exterior's boulders at (22, 45) and (17, 46) stand between the way in from Kindle Road and the summit path's door (14, 24);
+    // MtEmber_Summit's four at (8, 10), (8, 11), (9, 12) and (10, 12) between its door and MOLTRES (9, 6). STRENGTH pushes them aside.
     Beat {
         name: "MOLTRES fought on Mt. Ember's summit",
         reached: |w| w.session.state.events.flag_get(FLAG_FOUGHT_MOLTRES),
-        acts: &[Act::Go("mt_ember_summit", None), Act::Talk("mt_ember_summit", "Moltres")],
+        acts: &[Act::Clear("mt_ember_exterior", (14, 25)), Act::Go("mt_ember_summit", None), Act::Clear("mt_ember_summit", (9, 7)), Act::Talk("mt_ember_summit", "Moltres")],
     },
     Beat {
         name: "The Ember Spa's HM06",
         reached: |w| has_item(w.session, "ITEM_HM06"),
-        acts: &[Act::Go("kindle_road_ember_spa", None), Act::Talk("kindle_road_ember_spa", "RockSmashMan")],
+        acts: &[Act::Sail("kindle_road_ember_spa", None), Act::Talk("kindle_road_ember_spa", "RockSmashMan")],
     },
     // BILL's scene in One Island's Center (OneIsland_PokemonCenter_1F/scripts.inc 413-489): with the Center's scene at 2 (set when the
     // METEORITE is handed over, TwoIsland_JoyfulGameCorner/scripts.inc 152) each trigger at x 12, y 6 to 9 starts it. It sets the Center's
@@ -109,7 +114,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "BILL's scene in One Island's Center",
         reached: |w| w.session.state.events.var_get(VAR_MAP_SCENE_CINNABAR_ISLAND) == Ok(3),
-        acts: &[Act::Go("one_island_center", Some((12, 8)))],
+        acts: &[Act::Sail("one_island", None), Act::Go("one_island_center", Some((12, 8)))],
     },
     // The scene sails RED to Cinnabar Island and Cinnabar's return scene runs: a script carries the player, no act is needed (the leg ends there).
     Beat {

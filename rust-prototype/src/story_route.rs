@@ -599,7 +599,7 @@ mod tests {
         for beat in &chain {
             for act in beat.acts {
                 let entered = match act {
-                    Act::Go(m, _) | Act::Talk(m, _) | Act::Meet(m, _) | Act::Read(m, _) | Act::Heal(m) | Act::Sprint(m, _) | Act::Sail(m, _) | Act::Push(m) => Some(*m),
+                    Act::Go(m, _) | Act::Talk(m, _) | Act::Meet(m, _) | Act::Read(m, _) | Act::Heal(m) | Act::Sprint(m, _) | Act::Sail(m, _) | Act::Push(m) | Act::Clear(m, _) => Some(*m),
                     Act::Unlock(_, _, m, _) => Some(*m),
                     _ => None,
                 };
