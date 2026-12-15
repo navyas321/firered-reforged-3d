@@ -1310,6 +1310,38 @@ def door_key(rec, door):
     return (id(rec), door['node'], round(door['centre'][0], 3), round(door['centre'][1], 3))
 
 
+def instance_doors(models, mid, rec, log=print):
+    """BUG-268a6413: the doors Let's Go sets for the buildings of a model that have no doorway node of their own, as doors an entry may pair
+    with (world_fit.fit_moves `spare`): the zone's door instances (placement.gfpak, door_panels.instances) that no doorway frame of the model
+    holds (door_panels.pair), each with its middle and box in cells as the model is read (`rec['root']`, SCALE), opening south (a door model
+    is set unturned: door_panels.pair), no parts of its own (its building is the one whose parts its box touches: building_of), and
+    `instance`, its place in the zone's list (door_panel_entry sets that instance as its panel). A turned instance is never placed and is left
+    out. Saffron's Fighting Dojo (town011_door03) and Vermilion's houses (town006_door01, 02) have such doors. On an error (the door pictures
+    were not exported) a door step's one line, and none."""
+    def read():
+        insts = models.door_instances_of_model(rec['name'])
+        if not insts:
+            return []
+        centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
+        frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
+        _, _, without = door_panels.pair(frames, insts, centre)
+        out = []
+        for k in without:
+            i = insts[k]
+            if any(r != 0.0 for r in i['rot']):
+                continue
+            dm = models.door_model(mid, i['model'])
+            (lx, _, lz), (hx, _, hz) = dm['bounds']
+            x = rec['root'][0] + SCALE * i['x']
+            z = rec['root'][1] + SCALE * i['z']
+            box = (x + i['scale'][0] * dm['unit'] * lx, x + i['scale'][0] * dm['unit'] * hx, z + i['scale'][2] * dm['unit'] * lz, z + i['scale'][2] * dm['unit'] * hz)
+            out.append(dict(centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2), bbox=box, opening='down', found=False, node=i['model'],
+                            kind=scenery_kinds.door_kind(i['model']), parts=[], instance=k))
+        return out
+    got, _ = door_step(mid, f"the doors Let's Go sets with no doorway of {rec['name']}", read, log)
+    return got or []
+
+
 def building_area(models, rec, door):
     """The ground a drawn door's building covers, in square tiles (the box of its parts); inf for none."""
     parts = [p for p in models.boxes(rec) if p['key'] in building_of(models, rec, door)]
@@ -2402,20 +2434,25 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
         centre = {n: models.door_model(mid, n)['centre_x'] for n in sorted({i['model'] for i in insts})}
         frames = [door_panels.frame_raw(d, (rec['root'][0], rec['root'][1], SCALE)) for d in rec['doors']]
         pairs, without_instance, without_frame = door_panels.pair(frames, insts, centre)
+        # BUG-268a6413: a door Let's Go sets with no doorway of its own (instance_doors) that a building was placed by is that building's panel.
+        set_alone = {d['instance'] for _, d, *_ in items if d.get('instance') is not None}
         rep['frames_without'] += [[rec['name'], [round(c, 2) for c in rec['doors'][i]['centre']]] for i in without_instance]
-        rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame]
+        rep['instances_without'] += [[rec['name'], insts[i]['model'], round(insts[i]['x']), round(insts[i]['z'])] for i in without_frame if i not in set_alone]
         by_frame = dict(pairs)
         for _, d, groot, dy, why, cells in items:
+            alone = d.get('instance')
+            if alone is not None and (alone not in without_frame or insts[alone]['model'] != d['node']):
+                raise door_panels.DoorPanelBug('the door %s of %s at %s is no door instance without a frame of its zone' % (d['node'], rec['name'], d['centre']))
             # the door the building was fitted with is a copy of the model's own (the same node, middle and box)
-            fi = next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
-            if fi is None:
+            fi = None if alone is not None else next((i for i, dd in enumerate(rec['doors']) if dd['node'] == d['node'] and tuple(dd['centre']) == tuple(d['centre']) and tuple(dd['bbox']) == tuple(d['bbox'])), None)
+            if fi is None and alone is None:
                 raise door_panels.DoorPanelBug('the door %s of %s at %s is on none of the model\'s doorway frames' % (d['node'], rec['name'], d['centre']))
             if why:
                 rep['not_drawn'].append([rec['name'], list(d['centre']), why])
                 continue
-            if fi not in by_frame:
+            if alone is None and fi not in by_frame:
                 continue
-            inst = insts[by_frame[fi]]
+            inst = insts[alone] if alone is not None else insts[by_frame[fi]]
             # FireRed first: a panel only where FireRed draws a door, which is where it animates one (MB_WARP_DOOR with a metatile of its door
             # table: door_panels.door_sound; every warp door of the world data has one). An entrance FireRed draws open (a cave door such as
             # Cerulean's bike shop or Route 2's gates, an arrow warp such as a back door) gets no closed panel: Let's Go's doorway stays open,
@@ -2885,7 +2922,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         rec = md['rec']
         # SF-4b: each FireRed entry takes the Let's Go building nearest to it (its door within PAIR_REACH cells),
         # whatever its door node is called; only an entry with none that near gets a stand-in of its kind.
-        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave)
+        # BUG-268a6413: an entry no drawn door pairs takes a door Let's Go sets with no doorway of its own (instance_doors), within the same reach.
+        fn, fit = world_fit.fit_moves(rec['wparts'], fm, maps, mid, log, entry_list=md['entries'], limit=PAIR_REACH, cave=cave,
+                                      spare=instance_doors(models, mid, rec, log))
         md['fit'] = fit
         for d_ in list(fit['unmatched_door_list']) + [d for d, _ in fit['paired']]:
             d_['kind'] = wall_kind(d_, models.aparts(rec))      # these are doors read afresh by fit_moves
