@@ -85,7 +85,7 @@ pub fn tree_spot(m: &Map, x: i32, z: i32, centred: bool) -> Option<(f32, f32)> {
 
 /// Whether the kit pieces presentation.rs places from FireRed's cells (`spawn_map_blocks`) cover a blocked cell:
 /// a house, lab or sign over it; a tree drawn for its 2x2 block (`tree_spot`, not where a Let's Go tree stands); a
-/// stone or a fence on any other blocked cell.
+/// stone or a fence on any other blocked cell but a way out's path (`path_out`), where nothing stands.
 pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> bool {
     if prop_at(m, x, z, &["house", "lab", "sign"]).is_some() {
         return true;
@@ -94,7 +94,39 @@ pub fn kit_covers(m: &Map, x: i32, z: i32, lg_trees: &[Vec2], centred: bool) -> 
         let (ax, az) = (x - x.rem_euclid(2), z - z.rem_euclid(2));
         return tree_spot(m, ax, az, centred).is_some_and(|(tx, tz)| !lg_trees.iter().any(|t| t.distance(Vec2::new(tx, tz)) < LG_TREE_NEAR));
     }
-    true
+    !path_out(m).contains(&Cell(x, z))
+}
+
+/// Whether FireRed draws a thing of a kind on a blocked cell: a tree, a post or a railing, its own block, a round bush or a hedge, a signpost
+/// (what the kit or a filler stands there, `fillers`).
+fn of_a_kind(m: &Map, c: Cell) -> bool {
+    let mid = metatile(m, c.0, c.1);
+    is_tree(m, mid) || is_fence(m, mid) || m.stone_metatiles.contains(&mid) || m.bush_metatiles.contains(&mid) || is_signpost(m, c)
+}
+
+/// BUG-c4a18854 (look|berry_forest|trees-as-dirt-blocks): the path a way out to the open is walked out along. From each arrow warp that leads
+/// to an outdoor map (`Warp::to_indoor`), on a map that is no cave, the blocked cells straight on in the arrow's direction, up to the map's edge
+/// or the first cell of a kind (`of_a_kind`): FireRed draws its path there, blocked by the cell's collision alone (Berry Forest's and Pattern
+/// Bush's ways south to the next route, the general tileset's path 219 to 221; the Safari Zone's ways between its areas, 212 and 486). Nothing
+/// stands on it: no kit stone (a raised block across the path) and no cave mouth (`kit_pieces`).
+pub fn path_out(m: &Map) -> Vec<Cell> {
+    let mut out = Vec::new();
+    if is_cave(m) {
+        return out;
+    }
+    let on_map = |c: Cell| c.0 >= 0 && c.1 >= 0 && c.0 < m.width() as i32 && c.1 < m.height() as i32;
+    for w in m.warps.iter().filter(|w| w.to_indoor == Some(false)) {
+        let b = m.behavior(w.at);
+        let Some((_, step)) = ARROW_WARPS.iter().find(|(a, _)| *a == b) else { continue };
+        let mut c = w.at.offset(*step);
+        while on_map(c) && tile(m, c.0, c.1) == b'X' && !of_a_kind(m, c) {
+            if !out.contains(&c) {
+                out.push(c);
+            }
+            c = c.offset(*step);
+        }
+    }
+    out
 }
 
 /// The blocked cells that nothing drawn shows, and what fills each. `cover(x, z)`: how much of the cell the
@@ -605,6 +637,13 @@ pub fn kit_cave_ways(m: &Map) -> Vec<CaveWay> {
     out
 }
 
+/// BUG-c4a18854: the ways of `kit_cave_ways` the kit sets its piece at (presentation.rs spawn_kit_cave_ways): a ladder, a cave door's mouth,
+/// and a mouth in a cave's rock. A cave mouth is a cave's: on a map that is no cave an arrow warp's way out is the path walked out along
+/// (`path_out`), and no mouth is set in it (Berry Forest's way south had three, grey between the camera and the player, Pattern Bush's six).
+pub fn kit_pieces(m: &Map) -> Vec<CaveWay> {
+    kit_cave_ways(m).into_iter().filter(|w| is_cave(m) || w.kind == CaveWayKind::Ladder || m.behavior(w.warp) == MB_CAVE_DOOR).collect()
+}
+
 /// The kit's stone block on a blocked cell (presentation.rs spawn_map_blocks): the building's own height on a map
 /// dressed with the kit alone.
 pub const KIT_BLOCK_HIGH: f32 = 0.5;
@@ -974,15 +1013,76 @@ mod tests {
         for m in world.maps.iter().filter(|m| !m.indoor) {
             let f = fillers(m, &|_, _| 0., true, &[], true, 3);
             filled += f.len();
+            let path = path_out(m);
             for z in 0..m.height() as i32 {
                 for x in 0..m.width() as i32 {
                     let shown = kit_covers(m, x, z, &[], true) || f.iter().any(|(c, _)| *c == Cell(x, z));
+                    if path.contains(&Cell(x, z)) {
+                        // BUG-c4a18854: a way out's path shows FireRed's path: nothing stands on it.
+                        assert!(!shown, "{} ({x}, {z}): something stands on a way out's path", m.id);
+                        continue;
+                    }
                     assert!(tile(m, x, z) != b'X' || shown, "{} ({x}, {z}) shows nothing", m.id);
                 }
             }
             assert!(f.iter().all(|(c, _)| tile(m, c.0, c.1) == b'X'), "{}: a filler on an open cell", m.id);
         }
         assert!(filled > 0, "the kit maps have cells only a filler shows (W2 counted 122 bare ones)");
+    }
+
+    /// BUG-c4a18854 (look|berry_forest|trees-as-dirt-blocks), on the real world.json: the two forests the kit alone draws (Berry Forest,
+    /// Pattern Bush) draw their trees. Every blocked cell of theirs is a tree (their tilesets' own trees, tools/import_world.py
+    /// TREE_ANCHORS: before, none was, and the kit stood its stone on each) or on a way out's path, where nothing stands (the general
+    /// tileset's path 219 to 221 south to the next route, before a raised block each); and no cave mouth is set in those ways out (three
+    /// stood in Berry Forest's, between the camera and the player), while they are still the ways out the fillers keep clear of.
+    #[test]
+    fn the_forests_the_kit_draws_show_their_trees_and_their_paths_out() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for (id, ways, path) in [("berry_forest", 3, 15), ("pattern_bush", 6, 30)] {
+            let m = world.map(id);
+            let out = path_out(m);
+            assert_eq!(out.len(), path, "{id}: {out:?}");
+            assert!(out.iter().all(|c| [219, 220, 221].contains(&metatile(m, c.0, c.1))), "{id}: the path out is FireRed's path");
+            let mut trees = 0;
+            for z in 0..m.height() as i32 {
+                for x in 0..m.width() as i32 {
+                    if tile(m, x, z) != b'X' || out.contains(&Cell(x, z)) {
+                        continue;
+                    }
+                    assert!(is_tree(m, metatile(m, x, z)), "{id} ({x}, {z}): metatile {} is no tree: the kit's stone stands there", metatile(m, x, z));
+                    trees += 1;
+                }
+            }
+            assert!(trees > 700, "{id}: {trees} tree cells");
+            assert_eq!(kit_cave_ways(m).len(), ways, "{id}: its ways out");
+            assert!(kit_pieces(m).is_empty(), "{id}: no cave mouth in a forest's way out");
+        }
+        // Outdoors, a cave mouth only at a cave door: no map that is no cave has one in an arrow warp's way out.
+        for m in world.maps.iter().filter(|m| !m.indoor && !is_cave(m)) {
+            assert!(kit_pieces(m).iter().all(|w| m.behavior(w.warp) == MB_CAVE_DOOR || w.kind == CaveWayKind::Ladder), "{}", m.id);
+        }
+    }
+
+    /// BUG-c4a18854: a way out's path runs from an arrow warp that leads to the open, straight on, to the map's edge or the first cell of a
+    /// kind; none from a warp into a building, none in a cave.
+    #[test]
+    fn a_way_out_to_the_open_is_its_path_up_to_the_first_thing() {
+        // Warps south on row 0: (1, 0) and (2, 0) to the open, (3, 0) into a building. (1, 0)'s path stops at the tree at (1, 3); (2, 0)'s
+        // runs to the map's edge.
+        let mut m = map(&[".....", ".XXXX", ".XXXX", ".XXXX", ".XXXX"],
+                        vec![1, 1, 1, 1, 1, 1, 219, 220, 1, 1, 1, 219, 220, 1, 1, 1, 0x0e, 220, 1, 1, 1, 1, 220, 1, 1]);
+        m.tree_metatiles = Some(vec![0x0e]);
+        let south = |at: Cell, indoor: bool| firered_native_prototype::Warp { at, map: "next".into(), to: Cell(0, 0), source_index: 0, to_indoor: Some(indoor) };
+        m.warps = vec![south(Cell(1, 0), false), south(Cell(2, 0), false), south(Cell(3, 0), true)];
+        for x in [1, 2, 3] {
+            m.behaviors[x] = 0x65;
+        }
+        let mut got = path_out(&m);
+        got.sort_by_key(|c| (c.0, c.1));
+        assert_eq!(got, vec![Cell(1, 1), Cell(1, 2), Cell(2, 1), Cell(2, 2), Cell(2, 3), Cell(2, 4)]);
+        assert!(!kit_covers(&m, 2, 1, &[], true) && kit_covers(&m, 3, 1, &[], true), "nothing on the path; the kit's stone beside it");
+        m.map_type = "MAP_TYPE_UNDERGROUND".into();
+        assert!(path_out(&m).is_empty(), "a cave's way out is its mouth");
     }
 
     /// W2, WR-17 over every outdoor map: every way into a building belongs to exactly one row of the door table; each
