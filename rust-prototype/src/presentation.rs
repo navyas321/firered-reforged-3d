@@ -2126,14 +2126,9 @@ fn door_bodies(m: &firered_native_prototype::Map, world: &firered_native_prototy
 /// WR-10, WR-11 (W2): on a map dressed with kit pieces, every row of the kit's door table (world_fill::kit_doors) is
 /// drawn on the face of its entry tile the player crosses walking in: a door frame (two posts and a lintel) round a
 /// door (FireRed's MB_WARP_DOOR) or a dark opening (an open doorway), facing the tile the player comes from.
-fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, drawn: &[Cell]) {
-    use super::world_fill::BODY_HIGH;
-    /// The opening's width and height, the frame's post and lintel (tiles).
-    const WIDE: f32 = 0.8;
-    const HIGH: f32 = 1.1;
-    const POST: f32 = 0.1;
-    const DEEP: f32 = 0.16;
-    // SF-4: an entry a Let's Go building stands on has that building's own door.
+/// The rows of the kit's door table the kit draws on a map it dresses: every row no Let's Go building stands on (SF-4: an entry a Let's Go
+/// building stands on has that building's own door), and the robbed house's hole wherever it is.
+fn kit_map_doors(m: &firered_native_prototype::Map, world: &firered_native_prototype::World, drawn: &[Cell]) -> Vec<super::world_fill::KitDoor> {
     let mut doors = super::world_fill::drawn_doors(m, &|id| world.map(id).indoor, drawn);
     // #532 follow-up: the robbed house's hole is drawn even where a Let's Go house stands on its warp: that model's back wall is whole there
     // (the stills show a plain wall), so the kit's ragged hole and a dark opening are set over it.
@@ -2142,9 +2137,20 @@ fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map,
             doors.push(d);
         }
     }
+    doors
+}
+/// The kit's doors `doors` (`kit_map_doors` on a map the kit dresses, `world_fill::doorless_rows` on one drawn from Let's Go scenery) and the
+/// buildings behind them (`bodies`).
+fn spawn_kit_doors(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, world: &firered_native_prototype::World, ground: Option<&models::Heights>, doors: Vec<super::world_fill::KitDoor>, bodies: &[Cell]) {
+    use super::world_fill::BODY_HIGH;
+    /// The opening's width and height, the frame's post and lintel (tiles).
+    const WIDE: f32 = 0.8;
+    const HIGH: f32 = 1.1;
+    const POST: f32 = 0.1;
+    const DEEP: f32 = 0.16;
     // BL-3283: the building the door is in, over the blocked cells behind its face (the area's trees, which the import
     // leaves off these cells, never stand through it).
-    for cell in door_bodies(m, world, drawn) {
+    for &cell in bodies {
         let y = ground.map_or(0., |g| g.at(cell.0 as f32, cell.1 as f32));
         c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
             Transform::from_translation(Vec3::new(cell.0 as f32, y + BODY_HIGH / 2., cell.1 as f32) + origin()).with_scale(Vec3::new(1., BODY_HIGH, 1.))));
@@ -4032,7 +4038,18 @@ fn spawn_scenery(
     // W2, a map dressed with the kit alone: what blocked cells nothing shows (the same rule as below), and
     // a lip along the top of each south ledge's block (BL-3101, BL-3102).
     let scenery_doors = scenery.doors.get(id.as_str()).map_or(&[][..], |v| v.as_slice());
-    let bodies = if kit_on && (!lg || overlay) { door_bodies(map, world, scenery_doors) } else { Vec::new() };
+    // BL-3283 on a map drawn from Let's Go scenery: the doors of the entries its import found no Let's Go building for, each in a frame of
+    // the building behind it where the area draws none (world_fill::doorless_rows, door_frame, D-1128): bare ground there before.
+    let doorless = if kit_on && lg && !overlay {
+        super::world_fill::doorless_rows(map, &|m| world.map(m).indoor, scenery.no_building.get(id.as_str()).map_or(&[][..], |v| v.as_slice()))
+    } else {
+        Vec::new()
+    };
+    let bodies = if kit_on && (!lg || overlay) {
+        door_bodies(map, world, scenery_doors)
+    } else {
+        super::world_fill::door_frame(map, &doorless, ground.map_or(&[][..], |g| g.buildings.as_slice()))
+    };
     if kit_on && !lg {
         use super::world_fill::{KIT_LEDGE_FRONT, KIT_LEDGE_TOP, KIT_RIDGE_END};
         timed!(sp.scenery, spawn_fillers(c, a, map, None, true, &bodies, &[]));
@@ -4040,7 +4057,9 @@ fn spawn_scenery(
     }
     // The kit's door table, on every map dressed with kit pieces (BL-3104).
     if kit_on && (!lg || overlay) {
-        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, scenery_doors));
+        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, kit_map_doors(map, world, scenery_doors), &bodies));
+    } else if !doorless.is_empty() {
+        timed!(sp.scenery, spawn_kit_doors(c, a, map, world, ground, doorless, &bodies));
     }
     // stills11-caves-no-exits: the ways of a map the kit alone draws (a cave with no Let's Go model): a ladder, a cave mouth.
     if kit_on && !lg {
