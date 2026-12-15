@@ -2618,7 +2618,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         root = (r['root'][0], r['root'][1], SCALE)
         lane_map = dict(fm, ends=lane_fit.ends(fm, maps)) if MAPS.get(mid, {}).get('lane') else None      # R17: a lane map's model is fitted to FireRed's lane
         rec = models.get(r['area'], r['model'], root, lane=lane_map, log=log)
-        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')))
+        res, grid, holes = terrain.heightmap(rec['m'], root, w, h, holes=True, cave=r['cave'], along_rows=bool(MAPS.get(mid, {}).get('own_ground')),
+                                            walkable=(lambda x, z, fm=fm: area_rules.walkable(fm, x, z)) if r['cave'] else None)
         md_list.append(dict(row=r, area=r['area'], rec=rec, root=root, seam=seam, cave=r['cave'], res=res, grid=grid, holes=holes))
     lane = None
     if MAPS.get(mid, {}).get('lane'):

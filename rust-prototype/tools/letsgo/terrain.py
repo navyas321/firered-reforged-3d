@@ -104,10 +104,13 @@ def ground_footprint(m, root, width, height, res, where, cave=False):
     return out
 
 
-def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False):
+def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows=False, walkable=None):
     """Return (res, grid[h*res][w*res]) of ground heights in tiles; with holes=True also the samples the model has
     no ground at (rows of booleans), whose heights are copied from the nearest ground (BL-3103: the game draws ground
-    there for a map drawn by its own model). SF-5c: a prop's fill (a planter's soil, prop_fill_vertices) is not ground: the ground under it is."""
+    there for a map drawn by its own model). SF-5c: a prop's fill (a planter's soil, prop_fill_vertices) is not ground: the ground under it is.
+    `walkable(x, z)` (a cave's FireRed cell the player can stand on): a crack in the cave's floor (crack_samples: a run of hole samples
+    thinner than one sample, on cells one walks on) is no hole: each of its samples takes the highest up-facing rock face over it as its
+    ground, at that face's own height (Seafoam B2F's cliff edge, BUG-34d07d06: rock faces too steep for MC-2's floor between its floor and the rock top)."""
     tx, tz, s = root
     W, H = width * res, height * res
     grid = np.full((H, W), -1e9, dtype=np.float32)
@@ -132,6 +135,27 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows
                 for j, i, y in cover(a, b, c, res, W, H):
                     if y > grid[j, i]:
                         grid[j, i] = y
+    if cave and walkable is not None:
+        crack = crack_samples((grid < -1e8).tolist(), res, walkable)
+        up = {}
+        for grp in m['groups'] if crack else ():
+            mesh = m['meshes'][grp['mesh']]
+            n, cols = decode_vertices(mesh)
+            pts = np.array([(p[0] * s + tx, p[1] * s, p[2] * s + tz) for p in cols[0]], dtype=np.float32)
+            for poly in mesh['polys']:
+                name = m['materials'][poly['material']]['name'] or ''
+                if scenery_kinds.kind(name, cave) != 'rock' or _statue(m, grp, name):
+                    continue
+                f = poly['faces']
+                for t in range(0, len(f) - 2, 3):
+                    a, b, c = pts[f[t]], pts[f[t + 1]], pts[f[t + 2]]
+                    if signed_normal_y((a, b, c)) <= 0:
+                        continue
+                    for j, i, y in cover(a, b, c, res, W, H):
+                        if (i, j) in crack and y > up.get((i, j), -1e9):
+                            up[(i, j)] = y
+        for (i, j), y in up.items():
+            grid[j, i] = y
     # Holes (no Let's Go ground, e.g. beyond the model edge): copy the nearest sample in the column,
     # then the row, so the map edge continues level instead of dropping to zero.
     hole = grid < -1e8
@@ -161,6 +185,27 @@ def heightmap(m, root, width, height, res=4, holes=False, cave=False, along_rows
     if holes:
         return res, out, [[bool(v) for v in row] for row in missing]
     return res, out
+
+def crack_samples(holes, res, walkable):
+    """BUG-34d07d06: the samples of the cracks in a cave's floor: each connected run of hole samples (`holes`: [row][column] of booleans,
+    area_rules.hole_sample_runs) that holds no square of 2 by 2 samples is thinner than one sample: a crack between faces, never an opening (a
+    ladder's opening, the sea's, the map's edge are a tile and more across). Its samples on a cell one walks on (`walkable(x, z)`, by cell) as (i, j)."""
+    import area_rules
+    out = set()
+    for run in area_rules.hole_sample_runs(holes, res):
+        if not any((i + 1, j) in run and (i, j + 1) in run and (i + 1, j + 1) in run for i, j in run):
+            out |= {(i, j) for i, j in run if walkable(i // res, j // res)}
+    return out
+
+
+def signed_normal_y(tri):
+    """The y of a triangle's unit normal by its winding (points as (x, y, z)): positive when it faces up, negative when it faces down."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = tri
+    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5
+    return ny / length if length else 0.0
+
 
 def tri_normal_y(tri):
     """The y of a triangle's unit normal (points as (x, y, z)), from its corners: 1 flat, 0 upright."""
