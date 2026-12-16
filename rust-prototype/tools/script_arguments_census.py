@@ -6,12 +6,11 @@ scripts (test_script_coverage.coverage) and checks the argument against what the
 
 usage: python -I tools/script_arguments_census.py            (prints the census)
        python -I tools/script_arguments_census.py -v         (every finding with its maps)
-       python -I tools/script_arguments_census.py --test     (the gate: any finding fails)
+The gate is tools/letsgo/test_script_arguments_census.py, in the importer's pytest suite (any finding fails).
 """
 import json
 import re
 import sys
-import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +34,25 @@ def trainer_modes_built():
     for arm in re.findall(r'^\s{20}((?:\d+\s*\|?\s*)+)=>', body, re.M):
         modes |= {int(x) for x in re.findall(r'\d+', arm)}
     return modes
+
+
+AT_COMMANDS = {'applymovementat', 'waitmovementat', 'showobjectat', 'hideobjectat', 'removeobjectat', 'addobjectat'}
+STD_STRINGS = 29   # core.json text.std_strings
+
+
+def map_names():
+    """(group, number) -> decompilation map name, from map_groups.json (the group's index in group_order, the map's index in its group)."""
+    g = json.loads((REF / 'data/maps/map_groups.json').read_text(encoding='utf-8'))
+    return {(gi, ni): name for gi, grp in enumerate(g['group_order']) for ni, name in enumerate(g[grp])}
+
+
+def own_map(label, names):
+    """The map a script label belongs to: the longest map name the label starts with (`<Map>_EventScript_x`)."""
+    best = ''
+    for n in names:
+        if label.startswith(n + '_') and len(n) > len(best):
+            best = n
+    return best
 
 
 def var_ok(v):
@@ -73,11 +91,16 @@ def census():
     c = cov.coverage()
     modes_built = trainer_modes_built()
     core = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))
-    out = {'trainer mode': {}, 'step callback': {}, 'variable': {}, 'flag': {}, 'text': {}, 'item': {}, 'species': {}, 'trainer': {}}
+    out = {'trainer mode': {}, 'step callback': {}, 'variable': {}, 'flag': {}, 'text': {}, 'item': {}, 'species': {}, 'trainer': {}, 'off-map object': {}, 'std string': {}}
+    names = map_names()
+    in_game = {tuple(m['number']) for m in json.loads((ROOT / 'data/actors.json').read_text(encoding='utf-8'))['maps'].values()}
 
     def u(at, n):
         return int.from_bytes(bytes(code[at:at + n]), 'little')
 
+    import bisect
+    by_address = sorted((a, n) for n, a in archive['labels'].items())
+    addresses = [a for a, _ in by_address]
     seen = set()
     for map_name, label, start in c['starts']:
         origin = (map_name, label)
@@ -124,6 +147,19 @@ def census():
                 for i in SPECIES_ARGS.get(name, []):
                     if i < len(values) and values[i] and values[i] < 0x4000 and str(values[i]) not in core['species']:
                         out['species'].setdefault(f'{name} {values[i]}', set()).add(origin)
+                if name in AT_COMMANDS:
+                    grp, num = values[-1] & 0xFF, values[-1] >> 8
+                    target = names.get((grp, num), f'group {grp} map {num}')
+                    here = by_address[bisect.bisect_right(addresses, pc) - 1][1]      # the label the command stands under
+                    own = own_map(here, set(names.values()))
+                    if here.startswith('CableClub_') and (grp, num) == (0, 0):
+                        pass     # the link-made branch (hideobjectat LOCALID_PLAYER, 0): TryBattleLinkup and the rest answer LINKUP_FAILED, so it never runs
+                    elif own and target != own and map_name != '(the engine)':
+                        out['off-map object'].setdefault(f'{name} on {target}', set()).add(origin)
+                    elif (grp, num) not in in_game:
+                        out['off-map object'].setdefault(f'{name} on {target} (outside the native slice)', set()).add(origin)
+                if name == 'bufferstdstring' and len(values) > 1 and values[1] < 0x4000 and values[1] >= STD_STRINGS:
+                    out['std string'].setdefault(f'index {values[1]}', set()).add(origin)
                 if name == 'setstepcallback' and values and values[0] not in STEP_CB_BUILT:
                     out['step callback'].setdefault(f'callback {values[0]}', set()).add(origin)
                 for v in values:
@@ -141,38 +177,13 @@ def census():
     return out
 
 
-class Arguments(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.found = census()
-
-    def test_every_trainer_battle_mode_a_script_reaches_has_an_arm(self):
-        self.assertEqual(self.found['trainer mode'], {})
-
-    def test_every_step_callback_a_script_sets_is_built(self):
-        self.assertEqual(self.found['step callback'], {})
-
-    def test_every_variable_and_flag_a_script_names_is_in_the_state(self):
-        self.assertEqual((self.found['variable'], self.found['flag']), ({}, {}))
-
-    def test_every_item_species_and_trainer_a_script_names_is_in_the_data(self):
-        self.assertEqual((self.found['item'], self.found['species'], self.found['trainer']), ({}, {}, {}))
-
-    def test_every_text_a_script_shows_has_only_controls_the_field_ports(self):
-        self.assertEqual(self.found['text'], {})
-
-
 if __name__ == '__main__':
-    if '--test' in sys.argv:
-        sys.argv.remove('--test')
-        unittest.main()
-    else:
-        verbose = '-v' in sys.argv
-        for kind, items in census().items():
-            print(f'## {kind}: {len(items)} unsupported')
-            for k, origins in sorted(items.items()):
-                maps = sorted({m for m, _ in origins})
-                print(f'- {k}: {len(maps)} maps: {", ".join(maps[:8])}')
-                if verbose:
-                    for m, l in sorted(origins):
-                        print(f'    {m} {l}')
+    verbose = '-v' in sys.argv
+    for kind, items in census().items():
+        print(f'## {kind}: {len(items)} unsupported')
+        for k, origins in sorted(items.items()):
+            maps = sorted({m for m, _ in origins})
+            print(f'- {k}: {len(maps)} maps: {", ".join(maps[:8])}')
+            if verbose:
+                for m, l in sorted(origins):
+                    print(f'    {m} {l}')
