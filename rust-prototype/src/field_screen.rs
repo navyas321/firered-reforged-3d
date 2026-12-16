@@ -331,6 +331,14 @@ pub(super) struct Field {
     easy_chat_pad: firered_native_prototype::joypad::Joypad,
     easy_chat_time: f64,
     easy_chat_taps: u16,
+    /// The MAILBOX asked for a mail's card (item_pc.rs `Out::ReadMail`): mail_card.rs shows it and sets `mail_read_done` when A or B closes it.
+    pub(super) mail_read_request: Option<firered_native_prototype::mail::Mail>,
+    mail_read_open: bool,
+    pub(super) mail_read_done: bool,
+    /// The MAILBOX asked who is given the mail in this slot (`Out::GiveMail`): the POKéMON screen opens as the chooser and sets `mail_give_done` when it closes.
+    pub(super) mail_give_request: Option<usize>,
+    mail_give_open: bool,
+    pub(super) mail_give_done: bool,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -566,6 +574,12 @@ impl Field {
             easy_chat_pad: Default::default(),
             easy_chat_time: 0.,
             easy_chat_taps: 0,
+            mail_read_request: None,
+            mail_read_open: false,
+            mail_read_done: false,
+            mail_give_request: None,
+            mail_give_open: false,
+            mail_give_done: false,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -3018,7 +3032,7 @@ pub(super) struct FieldMoveFx {
 }
 
 /// The GBA keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): A, B, START, SELECT and the D-pad.
-fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
+pub(super) fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
     use firered_native_prototype::joypad::*;
     let map: [(u16, &[KeyCode]); 8] = [
         (A_BUTTON, &[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]),
@@ -3099,7 +3113,7 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
             field.choice = None;
             simulation.game.dialogue = Some((name, vec![firered_native_prototype::item_pc::Flow::ask_text(&question, n)], 0));
         }
-        Out::Done => {
+        Out::ReadMail(_) | Out::GiveMail(_) | Out::Done => {
             field.choice = None;
             simulation.game.dialogue = None;
         }
@@ -3132,6 +3146,26 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
                         page.1 = vec![line.clone()];
                     }
                 }
+            }
+        }
+        // READ (player_pc.c Task_PlayerPcReadMail): the card is shown by mail_card.rs until A or B, then the list is back.
+        Out::ReadMail(slot) => {
+            if field.mail_read_done {
+                (field.mail_read_done, field.mail_read_open) = (false, false);
+                flow.read_done();
+            } else if !field.mail_read_open {
+                field.mail_read_open = true;
+                field.mail_read_request = Some(firered_native_prototype::mail::at(state, slot));
+            }
+        }
+        // GIVE (Task_PlayerPcGiveMailToMon): the POKéMON screen chooses who gets it (team_screen.rs), then the list is back.
+        Out::GiveMail(slot) => {
+            if field.mail_give_done {
+                (field.mail_give_done, field.mail_give_open) = (false, false);
+                flow.give_done(state);
+            } else if !field.mail_give_open {
+                field.mail_give_open = true;
+                field.mail_give_request = Some(slot);
             }
         }
         Out::Message(_) => {

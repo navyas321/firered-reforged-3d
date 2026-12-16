@@ -175,6 +175,7 @@ mod league_light;
 mod town_map_screen;
 mod trainer_card;
 mod easy_chat_draw;
+mod mail_card;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -1510,6 +1511,8 @@ fn main() {
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
         .add_systems(Update, easy_chat_draw::draw)
+        .init_resource::<mail_card::MailCard>()
+        .add_systems(Update, (mail_card::update, mail_card::draw).chain())
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
