@@ -31,7 +31,7 @@ fn geo() -> (Geometry, MapPiece) {
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
 #[derive(Component)]
-pub(super) struct PlayerEmote;
+pub(super) struct PlayerEmote(u8, f32);
 
 #[derive(Component)]
 pub(super) struct NpcPart {
@@ -1205,10 +1205,13 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     if player {
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
-        // The same "!" the people have, over the player (shown while Actors::player_emote runs).
-        emote_marks(c, a, pos, &EMOTE_BANG, |c, e, offset, _| {
-            c.entity(e).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
-        });
+        // The same marks the people have, over the player (shown while Actors::player_emote runs and is of the part's kind): the "!" of a
+        // script's movement, the slot machines' smiley.
+        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
+            emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
+                c.entity(e).insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
+            });
+        }
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -1222,7 +1225,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         });
         // The three marks a person shows: "!" (a script, a trainer who saw the player, the VS SEEKER's "not fought yet"), and the
         // VS SEEKER's "!!" and "X" (vs_seeker.c 572-586). Each is its own parts, shown while the person's mark is its kind.
-        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..])] {
+        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
                 c.entity(e).insert((
                     NpcPart {
@@ -1304,6 +1307,16 @@ const EMOTE_BANGS: [(Vec3, Vec3, f32); 4] = [
 const EMOTE_CROSS: [(Vec3, Vec3, f32); 2] = [
     (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), std::f32::consts::FRAC_PI_4),
     (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), -std::f32::consts::FRAC_PI_4),
+];
+/// The smiley over a head (FLDEFF_SMILEY_FACE_ICON): two eyes and a smile of five blocks that turns up at its ends, turned to the camera.
+const EMOTE_SMILE: [(Vec3, Vec3, f32); 7] = [
+    (Vec3::new(-0.13, 1.74, 0.), Vec3::splat(0.1), 0.),
+    (Vec3::new(0.13, 1.74, 0.), Vec3::splat(0.1), 0.),
+    (Vec3::new(0., 1.46, 0.), Vec3::new(0.2, 0.08, 0.1), 0.),
+    (Vec3::new(-0.2, 1.52, 0.), Vec3::new(0.14, 0.08, 0.1), -0.6),
+    (Vec3::new(0.2, 1.52, 0.), Vec3::new(0.14, 0.08, 0.1), 0.6),
+    (Vec3::new(-0.3, 1.6, 0.), Vec3::splat(0.08), 0.),
+    (Vec3::new(0.3, 1.6, 0.), Vec3::splat(0.08), 0.),
 ];
 /// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
 pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
@@ -5303,9 +5316,9 @@ pub(super) fn animate(
     let rotation = Quat::from_rotation_y(yaw);
     for (part, mut t, mut visibility, emote) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
-        t.rotation = rotation;
+        t.rotation = rotation * Quat::from_rotation_z(emote.map_or(0., |e| e.1));
         *visibility = if emote.is_some() {
-            if field.actors.player_emote > 0 { Visibility::Inherited } else { Visibility::Hidden }
+            if field.actors.player_emote > 0 && field.actors.player_emote_kind == emote.map_or(0, |e| e.0) { Visibility::Inherited } else { Visibility::Hidden }
         } else if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
