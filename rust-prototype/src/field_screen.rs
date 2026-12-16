@@ -3220,6 +3220,8 @@ const FLDEFF_POKECENTER_HEAL: u16 = 25;
 const FLDEFF_HALL_OF_FAME_RECORD: u16 = 62;
 /// FLDEFF_PHOTO_FLASH (include/constants/field_effects.h): the Game Corner's photo printer.
 const FLDEFF_PHOTO_FLASH: u16 = 69;
+/// FLDEFF_SMILEY_FACE_ICON (include/constants/field_effects.h): the smiley over RED's head before a slot machine plays (CeladonCity_GameCorner).
+const FLDEFF_SMILEY_FACE_ICON: u16 = 64;
 /// FLDEFF_DESTROY_DEOXYS_ROCK (include/constants/field_effects.h): the bursting of the rock of Birth Island.
 const FLDEFF_DESTROY_DEOXYS_ROCK: u16 = 68;
 
@@ -4489,6 +4491,12 @@ pub(super) fn update(
                         return Ok(());
                     }
                 }
+                // The smiley is over RED's head for the emote's 60 frames (trainer_see.c): the slot machine plays when it is gone.
+                Host::WaitFieldEffect(FLDEFF_SMILEY_FACE_ICON) => {
+                    if field.actors.player_emote > 0 {
+                        return Ok(());
+                    }
+                }
                 Host::WaitState | Host::WaitFieldEffect(FLDEFF_USE_CUT_ON_TREE | FLDEFF_USE_ROCK_SMASH) => {
                     if hof_pc_waits(&mut field) || field.town_map != 0 || field.hall_of_fame != 0 || field.legend.busy() || field.fx.as_ref().is_some_and(|f| !firered_native_prototype::field_move::released(f.frames)) {
                         return Ok(());
@@ -4827,6 +4835,14 @@ pub(super) fn update(
                     Host::WaitFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK) => {
                         if field.legend.burst.is_some() {
                             field.waiting = Some(Host::WaitFieldEffect(FLDEFF_DESTROY_DEOXYS_ROCK));
+                            return Ok(());
+                        }
+                    }
+                    // The slot machine's smiley (trainer_see.c FldEff_SmileyFaceIcon): over RED (the script's argument 0 is LOCALID_PLAYER).
+                    Host::DoFieldEffect(FLDEFF_SMILEY_FACE_ICON) => field.actors.player_mark(firered_native_prototype::actors::EMOTE_SMILEY),
+                    Host::WaitFieldEffect(FLDEFF_SMILEY_FACE_ICON) => {
+                        if field.actors.player_emote > 0 {
+                            field.waiting = Some(Host::WaitFieldEffect(FLDEFF_SMILEY_FACE_ICON));
                             return Ok(());
                         }
                     }
