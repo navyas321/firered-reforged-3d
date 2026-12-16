@@ -257,6 +257,8 @@ pub(super) struct Field {
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
+    /// The diploma's picture is up (diploma_screen.rs draws it; true for the National one), until the script that opened it ends.
+    diploma: Option<bool>,
     /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
     pub(super) sighting: Option<Sighting>,
     /// The song a trainer plays now that he has spotted the player or been talked to (battle_setup.c PlayTrainerEncounterMusic,
@@ -505,6 +507,7 @@ impl Field {
             powder_box: false,
             slots: None,
             exhibit: None,
+            diploma: None,
             sighting: None,
             encounter: None,
             mon_pic: None,
@@ -624,6 +627,10 @@ impl Field {
     pub(super) fn exhibit(&self) -> Option<&str> {
         self.exhibit.as_deref().filter(|_| self.vm.is_some())
     }
+    /// Whether the diploma's picture is up and for which dex (true: the National one), while the script that opened it is still running.
+    pub(super) fn diploma(&self) -> Option<bool> {
+        self.diploma.filter(|_| self.vm.is_some())
+    }
     /// The script that took the player has not moved him: he is on the map and the cell it found him on, and it has
     /// given him no movement of his own.
     fn stands_where_he_stood(&self, game: &firered_native_prototype::Game) -> bool {
@@ -734,6 +741,7 @@ impl Field {
         self.choice_answer = None;
         // What a script opened ends with it, however it ends: a close look at a thing, and the last page it left in the box.
         self.exhibit = None;
+        self.diploma = None;
         self.last_page.clear();
         self.before = None;
         self.before_game = None;
@@ -6057,13 +6065,20 @@ pub(super) fn update(
                             let tint = session.state.events.var_get(0x8004)?;
                             session.state.events.var_set(0x4042, tint)?;
                         }
-                        // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
-                        // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
+                        // ShowDiploma (field_specials.c 90, diploma.c): the certificate's picture with its words over it (diploma_screen.rs), or the words in the box when the
+                        // player's file has no picture. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
                         "ShowDiploma" => {
                             // diploma.c tests HasAllMons for the dex it names, never the National Dex flag.
                             let all = firered_native_prototype::field::has_all_mons(|n| session.state.pokedex.caught_national(n));
-                            let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            if super::diploma_screen::has_pictures() {
+                                // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
+                                field.diploma = Some(all);
+                                sound.sounds.fanfare(340);
+                            } else {
+                                // The player's file has no picture of it (made before the pictures were): the words in the box.
+                                let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
+                                simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            }
                             field.message_ack = false;
                             field.waiting = Some(Host::WaitButton);
                             return Ok(());
