@@ -33,6 +33,15 @@ use std::time::{Duration, Instant};
 
 /// Frames with nothing changing after which a run is stuck (30 seconds at the runner's 240 frames a second).
 pub(super) const STUCK_FRAMES: u32 = 7200;
+/// The same in wall time (audit 12-16): a walker that searches for a way each frame runs at 2 to 16 frames a second, and 7200 frames
+/// then outlasted the leg's whole clock (5 rounds, 61 min, stood to the clock). Nothing changing for this long is stuck too.
+pub(super) const STUCK_SECONDS: f64 = 45.0;
+
+/// Whether a print still for `frames` frames over `seconds` of wall time is stuck: the frames' watch at the runner's speed, the wall
+/// time's at any speed (two frames at least, so one long frame, a load's, is not a stall).
+pub(super) fn stuck_now(frames: u32, seconds: f64) -> bool {
+    frames >= STUCK_FRAMES || (frames >= 2 && seconds >= STUCK_SECONDS)
+}
 /// Frames an act may go on without finishing, a battle or a timed scene, while the print still changes (a loop through maps or scripts).
 const CIRCLE_FRAMES: u32 = 36_000;
 /// A battle past this many turns never ends by itself.
@@ -218,6 +227,8 @@ pub(super) struct StoryWatch {
     map_since: Instant,
     print: Option<Print>,
     print_frames: u32,
+    /// When the print last changed (wall time): `stuck_now`'s seconds.
+    print_since: Instant,
     /// The act and beat the circling check last saw, and the frames since either changed or a battle or a timed scene was on.
     circle_key: Option<(usize, usize)>,
     circle_frames: u32,
@@ -255,6 +266,7 @@ impl StoryWatch {
             map_since: Instant::now(),
             print: None,
             print_frames: 0,
+            print_since: Instant::now(),
             circle_key: None,
             circle_frames: 0,
             spikes: HashMap::new(),
@@ -521,12 +533,12 @@ pub(super) fn watch(
         let timed = evolution.run.is_some() || evolution.hatch.is_some() || !evolution.queue.is_empty() || hall.open;
         if timed {
             w.print = Some(print);
-            w.print_frames = 0;
+            (w.print_frames, w.print_since) = (0, Instant::now());
         } else if w.print.as_ref() == Some(&print) {
             w.print_frames += 1;
         } else {
             w.print = Some(print);
-            w.print_frames = 0;
+            (w.print_frames, w.print_since) = (0, Instant::now());
         }
         // Going in circles: the print keeps changing (a script walks the player back, a map is left and entered again) but the act and the beat
         // do not move on. Battles and timed scenes are the run's work and start the count again.
@@ -552,13 +564,15 @@ pub(super) fn watch(
                 None,
             ));
         }
-        if found.is_none() && w.print_frames >= STUCK_FRAMES {
+        let still_seconds = w.print_since.elapsed().as_secs_f64();
+        if found.is_none() && stuck_now(w.print_frames, still_seconds) {
             let (act, acts) = (sm.act_text(), sm.acts_in_beat());
             found = Some((
                 "stuck",
                 format!("stuck|{map}|{}", held_by(act.clone())),
                 format!(
-                    "nothing changed in {STUCK_FRAMES} frames: map {map} {cell:?}, act {} of {acts} ({act}), script running {} [{label}], locked {}, battle {}, last line {:?}",
+                    "nothing changed in {} frames ({still_seconds:.0} s): map {map} {cell:?}, act {} of {acts} ({act}), script running {} [{label}], locked {}, battle {}, last line {:?}",
+                    w.print_frames,
                     sm.act_index() + 1,
                     field.active(),
                     s.game.script_locked,
@@ -619,6 +633,17 @@ pub(super) fn watch(
 
 #[cfg(test)]
 mod tests {
+    /// Audit 12-16: a walker searching for a way ran at 2 to 16 frames a second, and the 7200-frame watch outlasted the 840 s clock.
+    /// Nothing changing for 45 s of wall time is stuck at any speed; at the runner's 240 frames a second the frames' watch comes first.
+    #[test]
+    fn a_still_run_is_stuck_after_45_seconds_of_wall_time_at_any_frame_rate() {
+        use super::{STUCK_FRAMES, stuck_now};
+        assert!(stuck_now(45 * 4, 45.0), "4 frames a second for 45 s");
+        assert!(!stuck_now(44 * 16, 44.0), "16 frames a second, 44 s: not yet");
+        assert!(stuck_now(STUCK_FRAMES, 30.0), "240 frames a second: 7200 frames in 30 s");
+        assert!(!stuck_now(1, 60.0), "one long frame (a load) is no stall");
+    }
+
     use super::*;
 
     /// A record carries what the runner needs to make a queue file (design section 2): the kind, the signature, the leg, the beat, the last 40
