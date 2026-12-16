@@ -1381,10 +1381,14 @@ impl Vm {
                         return Ok(None);
                     }
                     // Script_UpdateTrainerFanClubGameClear: the Hall of Fame's own script calls it as the game is cleared (hall_of_fame.inc
-                    // EventScript_SetDefeatedEliteFourFlagsVars). The Fan Club is not in the game; the two tickets of the event islands
-                    // come here (AL-4a, AL-4b).
+                    // EventScript_SetDefeatedEliteFourFlagsVars): the two tickets of the event islands (AL-4a, AL-4b) and the Fan Club's first fans.
                     "Script_UpdateTrainerFanClubGameClear" => {
-                        state.give_event_tickets(core);
+                        crate::fan_club::game_clear(core, state)?;
+                        return Ok(None);
+                    }
+                    // Script_TryGainNewFanFromCounter: each League room's script, once its trainer is beaten (VAR_0x8004 the room's counter).
+                    "Script_TryGainNewFanFromCounter" => {
+                        crate::fan_club::try_gain_from_counter(state)?;
                         return Ok(None);
                     }
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.

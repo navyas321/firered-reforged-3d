@@ -10,6 +10,11 @@ pub const VAR_FAN_COUNTER: u16 = 0x4038;
 pub const VAR_LOSE_FAN_TIMER: u16 = 0x4039;
 /// NUM_TRAINER_FAN_CLUB_MEMBERS (constants/trainer_fan_club.h).
 const MEMBERS: u8 = 8;
+/// VAR_MAP_SCENE_SAFFRON_CITY_POKEMON_TRAINER_FAN_CLUB (vars.h 167): 0 before the game is cleared, 1 once the Club has its first fans, 2 once the
+/// player has been in. (The script engine knows no variable by name, so the number is here, as every other variable's is.)
+pub const VAR_MAP_SCENE_FAN_CLUB: u16 = 0x4073;
+/// FLAG_HIDE_SAFFRON_FAN_CLUB_BLACK_BELT, _ROCKER, _WOMAN and _BEAUTY (flags.h 124-127): the four members the Club shows once it has fans.
+const HIDE_FLAGS: [u16; 4] = [0x06C, 0x06D, 0x06E, 0x06F];
 const VAR_0X8004: u16 = 0x8004;
 const VAR_RESULT: u16 = 0x800D;
 
@@ -135,6 +140,28 @@ pub fn try_gain_new_fan(state: &mut State) -> Result<(), String> {
     set_timer(state, 0)
 }
 
+/// Script_UpdateTrainerFanClubGameClear (trainer_fan_club.c 54-70), as the Hall of Fame's script calls it: the two tickets of the event islands
+/// (AL-4a, AL-4b) and, the first time the game is cleared, the Club's first fans, its four members shown and its scene 1.
+pub fn game_clear(data: &crate::core::Data, state: &mut State) -> Result<(), String> {
+    state.give_event_tickets(data);
+    if first_fans(state)? {
+        for flag in HIDE_FLAGS {
+            state.events.flag_clear(flag);
+        }
+        state.events.var_set(VAR_MAP_SCENE_FAN_CLUB, 1)?;
+    }
+    Ok(())
+}
+
+/// Script_TryGainNewFanFromCounter (trainer_fan_club.c 344), called by each League room after its trainer is beaten with the room's counter in
+/// VAR_0x8004: once the Club is open (its scene is 2) the counter counts toward a new fan (`try_gain_new_fan`); before that it does nothing.
+pub fn try_gain_from_counter(state: &mut State) -> Result<(), String> {
+    if state.events.var_get(VAR_MAP_SCENE_FAN_CLUB)? == 2 {
+        try_gain_new_fan(state)?;
+    }
+    Ok(())
+}
+
 /// The fan club's specials the field answers. `strings[0]` is gStringVar1. None when `name` is another special.
 pub fn special(name: &str, destination: Option<u16>, strings: &mut [String; 3], state: &mut State) -> Option<Result<(), String>> {
     let result = destination.unwrap_or(VAR_RESULT);
@@ -202,5 +229,77 @@ mod tests {
         state.events.var_set(VAR_0X8004, 6).unwrap();
         special("Script_BufferFanClubTrainerName", None, &mut strings, &mut state).unwrap().unwrap();
         assert_eq!(strings[0], "KOGA");
+    }
+
+    /// BUG-9f3bc477: LANCE's after-battle script (PokemonLeague_LancesRoom_EventScript_DefeatedLance) ran into a special that read the Club's scene
+    /// variable by NAME, which the script engine does not know, and stopped before FLAG_DEFEATED_LANCE: the Champion's door stayed shut. Run through
+    /// to its end it sets the flag (0x4BB) and opens the door (FLAG_TEMP_4), with the Club closed (scene 0: the counter is not touched) and open
+    /// (scene 2: counter 0 adds one to the timer); and clearing the game opens the Club (its four members shown, its scene 1, three fans).
+    #[test]
+    fn lance_s_after_battle_script_runs_to_the_end_and_opens_the_champion_s_door() {
+        use crate::field::{Data as FieldData, Step, Vm};
+        let (field, core) = (FieldData::source(), crate::core::Data::source());
+        let run = |state: &mut State| {
+            let mut vm = Vm::start(&field, "PokemonLeague_LancesRoom_EventScript_DefeatedLance").unwrap();
+            for _ in 0..4096 {
+                if matches!(vm.run(&field, &core, state, 64).unwrap(), Step::End) {
+                    return;
+                }
+            }
+            panic!("LANCE's script did not end");
+        };
+        let mut state = State::new(&core, 1, 2);
+        state.events.var_set(VAR_FAN_COUNTER, 0b0000_0111 << 8 | 0x80 | 3).unwrap();
+        run(&mut state);
+        assert_eq!((state.events.flag_get(0x4BB), state.events.flag_get(0x04), state.events.var_get(VAR_FAN_COUNTER).unwrap() & 0x7F), (true, true, 3), "the Club is closed: the timer stays");
+        let mut state = State::new(&core, 1, 2);
+        state.events.var_set(VAR_FAN_COUNTER, 0b0000_0111 << 8 | 0x80 | 3).unwrap();
+        state.events.var_set(VAR_MAP_SCENE_FAN_CLUB, 2).unwrap();
+        run(&mut state);
+        assert_eq!((state.events.flag_get(0x4BB), state.events.flag_get(0x04), state.events.var_get(VAR_FAN_COUNTER).unwrap() & 0x7F), (true, true, 5), "counter 0 adds its increment, 2");
+        // clearing the game: the Club opens
+        let mut state = State::new(&core, 1, 2);
+        for flag in HIDE_FLAGS {
+            state.events.flag_set(flag);
+        }
+        game_clear(&core, &mut state).unwrap();
+        assert_eq!((HIDE_FLAGS.map(|f| state.events.flag_get(f)), state.events.var_get(VAR_MAP_SCENE_FAN_CLUB).unwrap(), fans(flags(&state).unwrap())), ([false; 4], 1, 3));
+        game_clear(&core, &mut state).unwrap();
+        assert_eq!(state.events.var_get(VAR_MAP_SCENE_FAN_CLUB).unwrap(), 1, "only the first clearing opens it");
+    }
+
+    /// BUG-9f3bc477's cause: a script special looked a variable up by NAME (`Data::id` of a VAR_MAP_SCENE name), and the real game data (data/core.json,
+    /// `ids`) holds no variable or flag names, so it stopped with "Unsupported source ID". Every name the source looks up through `Data::id` must be in
+    /// the real data: read here from the source files themselves, against `Data::source()` (the file the game reads, not a made one).
+    #[test]
+    fn every_name_the_source_looks_up_with_data_id_is_in_the_real_game_data() {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() {
+                    files(&path, out);
+                } else if path.extension().is_some_and(|x| x == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut sources = Vec::new();
+        files(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut sources);
+        let core = crate::core::Data::source();
+        let (mut looked, mut missing) = (0, Vec::new());
+        for path in sources {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (at, _) in text.match_indices(".id(\"") {
+                let rest = &text[at + 5..];
+                let name = &rest[..rest.find('"').unwrap()];
+                if (name.starts_with("VAR_") || name.starts_with("FLAG_")) && !name.contains('{') {
+                    looked += 1;
+                    if core.id(name).is_err() {
+                        missing.push(format!("{name} ({})", path.display()));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "looked up by name but not in data/core.json ({looked} lookups): {missing:?}");
     }
 }
