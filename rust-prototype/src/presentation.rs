@@ -1970,10 +1970,14 @@ fn floor_rows(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered_
             .collect::<Vec<f32>>()
     };
     let mut next = h + WIDER_OWN;
+    let fill = super::world_fill::has_border_fill(m);
     let mut upper = line(first_row);
     for z in first_row..h + WIDER_OWN {
         let lower = line(z + 1);
         for x in -WIDER_OWN..w + WIDER_OWN {
+            if !own_floor_laid(w, h, fill, &|x, z| beyond(x, z).is_some(), x, z) {
+                continue;
+            }
             let i = (x + WIDER_OWN) as usize;
             let first = pos.len() as u32;
             for (dx, dz) in [(0, 0), (0, 1), (1, 1), (1, 0)] {
@@ -2016,7 +2020,7 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
     // BUG-1a1549b5: under the map's lowest water too (`floor_level`), not its ground's alone.
     let y = g.floor_level() - DEPTH;
     let (mut points, mut idx) = (Vec::<[f32; 3]>::new(), Vec::<u32>::new());
-    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), &|x, z| beyond(x, z).is_some()) {
+    for [x0, x1, z0, z1] in floor_rects(m.width(), m.height(), floor_reach(m), &|x, z| beyond(x, z).is_some()) {
         let first = points.len() as u32;
         points.extend([[x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0]]);
         idx.extend([first, first + 1, first + 2, first, first + 2, first + 3]);
@@ -2030,17 +2034,34 @@ fn spawn_floor(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &firered
 }
 /// Tiles a map's WR-9 floor reaches past its edge: the border fill's 8, and 4 more for a slit's line of sight under it.
 const FLOOR_WIDER: i32 = 12;
+/// BUG-9880a27e, BUG-fdab5bc3: how far past its edge a map's WR-9 floor reaches (`floor_rects`). Past a map's edge the floor is laid only
+/// where something covers it: the border fill (and, on a map of its own ground, the ground past the fill), or a neighbour's ground. The flat
+/// sheet never lies under a neighbour (BUG-d0128367), so a map with no border fill (world_fill::has_border_fill: a cave, a room) has its
+/// sheet under its own cells only. Reaching past the edge, nothing covered it and it showed in plain view: the cliff picture laid flat, an
+/// orange and brown striped band 2.5 under the map's lowest floor (Mt. Ember's Summit Path 1F and 3F past the walls' tops, Icefall Cave's
+/// entrance past its south edge, the S.S. Anne's deck past its scene). The own-ground floor keeps to the same rule (`own_floor_laid`).
+fn floor_reach(m: &firered_native_prototype::Map) -> i32 {
+    if super::world_fill::has_border_fill(m) { FLOOR_WIDER } else { 0 }
+}
+/// BUG-fdab5bc3: whether the floor of a map drawn on its own ground (`floor_rows`) is laid on the tile (x, z) of its frame. Its own cells
+/// always; past its edge only where something covers the floor: the border fill and the ground past it (`fill`: the map has a border fill,
+/// world_fill::has_border_fill), or a neighbour's ground (`under`: another drawn map holds the tile's middle; the floor lies under that
+/// ground, `floor_height`). Mt. Ember's summit (its own ground, no border fill, no map beside it) had the floor 12 tiles past every edge,
+/// in plain view as the cliff picture's stripes.
+fn own_floor_laid(width: i32, height: i32, fill: bool, under: &dyn Fn(f32, f32) -> bool, x: i32, z: i32) -> bool {
+    ((0..width).contains(&x) && (0..height).contains(&z)) || fill || under(x as f32, z as f32)
+}
 /// BUG-d0128367: where a map's WR-9 floor lies, as rectangles [x0, x1, z0, z1] in the map's frame: the map's own cells, and the tiles up to
-/// `FLOOR_WIDER` past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
+/// `reach` (`floor_reach`) past its edge that no other drawn map holds (`other` at a tile's middle: true where another map is drawn). Over another
 /// map its own floor is under it, and this one, flat at this map's level, would lie over that map's ground or sea. Touching tiles are joined
 /// into rows and rows of the same span into rectangles.
-fn floor_rects(width: usize, height: usize, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
+fn floor_rects(width: usize, height: usize, reach: i32, other: &dyn Fn(f32, f32) -> bool) -> Vec<[f32; 4]> {
     let (w, h) = (width as i32, height as i32);
     let mut out: Vec<[i32; 4]> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
-    for z in -FLOOR_WIDER..h + FLOOR_WIDER {
+    for z in -reach..h + reach {
         let mut runs: Vec<[i32; 2]> = Vec::new();
-        for x in -FLOOR_WIDER..w + FLOOR_WIDER {
+        for x in -reach..w + reach {
             let own = (0..w).contains(&x) && (0..h).contains(&z);
             if !own && other(x as f32, z as f32) {
                 continue;
@@ -2127,11 +2148,12 @@ fn spawn_fillers(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, g
     }
 }
 /// stills11-caves-no-exits: on a map the kit alone draws, Let's Go's cave ladder on each of FireRed's ladder cells, and Let's Go's cave mouth
-/// set in the rock cell of each cave door and arrow-warp way out (world_fill::kit_cave_ways), its opening on the face one crosses walking in,
+/// set in the rock cell of each cave door and of each arrow-warp way out of a cave (world_fill::kit_pieces), its opening on the face one crosses walking in,
 /// facing the cell one comes from, at Let's Go's own size. An import from before the kit had them draws neither.
 fn spawn_kit_cave_ways(c: &mut Commands, a: &Art, m: &firered_native_prototype::Map, ground: Option<&models::Heights>) {
     use super::world_fill::CaveWayKind;
-    for w in super::world_fill::kit_cave_ways(m) {
+    // BUG-c4a18854: a cave mouth is a cave's; a way out of a map that is no cave is its path (world_fill::kit_pieces).
+    for w in super::world_fill::kit_pieces(m) {
         match w.kind {
             CaveWayKind::Ladder => {
                 if let Some(ladder) = &a.kit_ladder {
@@ -2621,6 +2643,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
     let beam_cells = firered_native_prototype::gym_beams::Beams::of(m).map(|b| b.marked()).unwrap_or_default();
     // A cave's stand-in floor is rock, not lawn: FireRed's own map type decides (MAP_TYPE_UNDERGROUND), never the map's name.
     let cave = !inside && m.map_type == "MAP_TYPE_UNDERGROUND";
+    // BUG-c4a18854: the path a way out to the open is walked out along: FireRed's path, nothing stands on it.
+    let path_out = if kit && !inside { super::world_fill::path_out(m) } else { Vec::new() };
     let width = m.tiles[0].len() as f32;
     let depth = m.tiles.len() as f32;
     if !terrain {
@@ -2740,6 +2764,8 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                 } else if tile == b'X' && !covered && kit && a.kit_signpost.is_some() && super::world_fill::is_signpost(m, cell) {
                     // The game's signpost stands on the ground here (spawn_fillers, Filler::Sign): the post is what blocks the cell, so
                     // no kit stone is stood under it (stills-8: signs on a raised dirt block).
+                } else if tile == b'X' && !covered && kit && path_out.contains(&cell) {
+                    // BUG-c4a18854: a way out's path (world_fill::path_out): no raised block across it (Berry Forest's way south).
                 } else if tile == b'X' && !covered && kit {
                     c.spawn((geo(), Mesh3d(a.cube.clone()), MeshMaterial3d(a.kit_stone.clone()),
                         Transform::from_translation(p + Vec3::Y * (super::world_fill::KIT_BLOCK_HIGH / 2. + lift(p.x, p.z)) + origin())
@@ -5609,7 +5635,7 @@ mod tests {
         let (w, h) = (24usize, 50usize);
         // Cinnabar below Route 21 South (x 0 to 23, z 50 to 69 here), Route 20 east of Cinnabar (x 24 on, z 50 to 69).
         let other = |x: f32, z: f32| (0. ..=143.).contains(&x) && (50. ..=69.).contains(&z);
-        let rects = floor_rects(w, h, &other);
+        let rects = floor_rects(w, h, FLOOR_WIDER, &other);
         let covers = |x: f32, z: f32| rects.iter().any(|r| r[0] <= x && x <= r[1] && r[2] <= z && z <= r[3]);
         assert!(!covers(23., 60.), "Cinnabar (23, 10): no sheet of Route 21 South's");
         assert!(!covers(26., 58.), "Route 20 by Cinnabar");
@@ -5628,7 +5654,7 @@ mod tests {
             assert!(covers(x, z), "past the edge with no map: ({x}, {z})");
         }
         let area: f32 = rects.iter().map(|r| (r[1] - r[0]) * (r[3] - r[2])).sum();
-        let none = floor_rects(w, h, &|_, _| false);
+        let none = floor_rects(w, h, FLOOR_WIDER, &|_, _| false);
         assert_eq!(none.len(), 1, "with no other map: one sheet, as today");
         assert_eq!(none[0], [-12.5, 35.5, -12.5, 61.5]);
         assert_eq!(area, 48. * 74. - 36. * 12., "less only the 36 x 12 tiles the two maps hold");
@@ -5638,6 +5664,70 @@ mod tests {
                 assert!(a[1] <= b[0] || b[1] <= a[0] || a[3] <= b[2] || b[3] <= a[2], "{a:?} {b:?}");
             }
         }
+    }
+
+    /// BUG-9880a27e: a cave's WR-9 floor lies under its own cells only. Mt. Ember's Summit Path 1F (15 x 18, a cave: no border fill, black
+    /// past its edge) had the sheet 12 tiles past every edge, and past its walls' tops it showed as the cliff picture's striped band. A map
+    /// that is no cave keeps the reach it had.
+    #[test]
+    fn a_caves_floor_lies_under_its_own_cells_only() {
+        let made = |map_type: &str| -> firered_native_prototype::Map {
+            let (tiles, n) = (vec!["X".repeat(15); 18], 15 * 18);
+            serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "T", "indoor": false, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
+                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
+                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": 15,
+                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": map_type, "border": [657, 657, 657, 657],
+            }))
+            .expect("a made-up map")
+        };
+        let cave = made("MAP_TYPE_UNDERGROUND");
+        assert_eq!(floor_reach(&cave), 0);
+        assert_eq!(floor_rects(15, 18, floor_reach(&cave), &|_, _| false), vec![[-0.5, 14.5, -0.5, 17.5]], "the cave's own cells, nothing past its edge");
+        for map_type in ["MAP_TYPE_ROUTE", "MAP_TYPE_TOWN", ""] {
+            let m = made(map_type);
+            assert_eq!(floor_reach(&m), FLOOR_WIDER, "{map_type}");
+            assert_eq!(floor_rects(15, 18, floor_reach(&m), &|_, _| false), vec![[-12.5, 26.5, -12.5, 29.5]], "{map_type}: as far as before");
+        }
+    }
+
+    /// BUG-fdab5bc3: past a map's edge the floor is laid only where a border fill or a neighbour covers it. The S.S. Anne's deck (a room
+    /// drawn as one Let's Go scene: no border fill) had the flat sheet 12 tiles past its edge; Mt. Ember's summit (19 x 22, its own ground,
+    /// a cave's type: no border fill, no map beside it) had the own-ground floor there. A map with a border fill keeps its reach.
+    #[test]
+    fn past_a_maps_edge_the_floor_is_laid_only_under_a_border_fill_or_a_neighbour() {
+        let made = |map_type: &str, indoor: bool, border: Vec<u16>| -> firered_native_prototype::Map {
+            let (tiles, n) = (vec![".".repeat(19); 22], 19 * 22);
+            serde_json::from_value(serde_json::json!({
+                "id": "t", "name": "T", "indoor": indoor, "tiles": tiles, "cells": vec![1; n], "behaviors": vec![0; n],
+                "props": [], "warps": [], "connections": [], "npcs": [], "signs": [], "spawn": [0, 0],
+                "encounter_types": vec![0; n], "allow_running": true, "source": "test", "width": 19,
+                "bush_metatiles": [], "fence_metatiles": [], "stone_metatiles": [], "map_type": map_type, "border": border,
+            }))
+            .expect("a made-up map")
+        };
+        // The flat sheet: a room with no border fill, under its own cells only.
+        let deck = made("MAP_TYPE_INDOOR", true, vec![473; 4]);
+        assert_eq!(floor_reach(&deck), 0);
+        assert_eq!(floor_rects(19, 22, floor_reach(&deck), &|_, _| false), vec![[-0.5, 18.5, -0.5, 21.5]]);
+        let route = made("MAP_TYPE_ROUTE", false, vec![1, 2, 3, 4]);
+        assert_eq!(floor_reach(&route), FLOOR_WIDER, "a map with a border fill: as far as before");
+        assert_eq!(floor_reach(&made("MAP_TYPE_ROUTE", false, vec![])), 0, "a map with no border pattern has no fill");
+        // The own-ground floor: the summit's own cells, nothing past its edge; with a neighbour west of it, the tiles that map holds.
+        let none = |_: f32, _: f32| false;
+        let laid = |fill: bool, under: &dyn Fn(f32, f32) -> bool| {
+            (-12..22 + 12).flat_map(|z| (-12..19 + 12).map(move |x| (x, z))).filter(|&(x, z)| own_floor_laid(19, 22, fill, under, x, z)).count()
+        };
+        let summit = made("MAP_TYPE_UNDERGROUND", false, vec![113; 4]);
+        let fill = super::super::world_fill::has_border_fill(&summit);
+        assert!(!fill);
+        assert_eq!(laid(fill, &none), 19 * 22, "its own cells only");
+        assert!(own_floor_laid(19, 22, fill, &none, 0, 0) && own_floor_laid(19, 22, fill, &none, 18, 21));
+        assert!(!own_floor_laid(19, 22, fill, &none, -1, 5) && !own_floor_laid(19, 22, fill, &none, 19, 5) && !own_floor_laid(19, 22, fill, &none, 5, -12));
+        let west = |x: f32, _: f32| x < -0.5;
+        assert_eq!(laid(fill, &west), 19 * 22 + 12 * 46, "and under the neighbour west of it, 12 columns of 46 rows");
+        // A map with a border fill: every tile 12 past its edge, as before.
+        assert_eq!(laid(super::super::world_fill::has_border_fill(&route), &none), 43 * 46);
     }
 
     /// RC-11b: one scale on all three axes, never more than a quarter up or down.

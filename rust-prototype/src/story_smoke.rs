@@ -100,6 +100,10 @@ pub(super) enum Act {
     /// the cell behind it and into it, by the shortest way (story_smoke_boulders.rs), until no boulder is left that a hole takes. Where no
     /// push is found from where he stands, he walks to a cell beside a boulder from which one is, through other maps if need be.
     Push(&'static str),
+    /// Push the boulders of the map aside until the way to the cell is open (S03, Mt. Ember: MtEmber_Exterior's boulders shut the summit
+    /// path's door from the way in from Kindle Road, MtEmber_Summit's shut MOLTRES from its door): the player walks to the map, then follows
+    /// `story_smoke_boulders::clear`, planned again every frame from the room as it stands; done when `route` reaches the cell.
+    Clear(&'static str, (i32, i32)),
     /// Birth Island's triangle of stones (P13), touched until DEOXYS wakes: from the cell `story_smoke_after::triangle_plan` gives for the
     /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
     /// that leaves the stage as it was, or one that sends the puzzle back (FireRed's step caps), stops the leg, named.
@@ -328,13 +332,6 @@ fn beaten(session: &persistence::Session, trainer: u16) -> bool {
 /// reached by this, never by the battle having started: a lost battle (a whiteout) is no beat.
 pub(super) fn won(session: &persistence::Session, key: &str) -> bool {
     session.data.trainers.iter().find(|(_, t)| t.key == key).and_then(|(n, _)| n.parse::<u16>().ok()).is_some_and(|n| beaten(session, n))
-}
-
-/// Every trainer of a map has been beaten (their 0x500 + number marks, set only by a win): a beat of "its trainers fought" is reached by this,
-/// never by a battle having started there and never by a count.
-pub(super) fn all_beaten_on(w: &Seen, map: &str) -> bool {
-    let trainers = w.field.stands_on(map, &w.session.state);
-    !trainers.is_empty() && trainers.iter().all(|t| w.session.state.events.flag_get(0x500 + t.trainer))
 }
 
 /// Every trainer that sees the player on the maps of the cells walked: those whose line of sight (its sight in tiles along each
@@ -753,18 +750,33 @@ fn usable_not(battle: &battle_screen::Screen, i: usize) -> bool {
     battle.battle.disabled_move[0].as_deref().is_some_and(|m| me.moves.get(i).map(String::as_str) == Some(m))
 }
 
+/// A move's power, type and effect as the battle plays it: the engine's whole data (battle_all.json, every move FireRed has: D-370), else
+/// the screen's own table. That table (battle.json) is the prototype's 52 moves and has no PSYCHIC: read from it alone, MEWTWO's
+/// PSYCHIC and FUTURE SIGHT had no power, so every battle was fought with CONFUSION, and with CONFUSION spent the wild MOLTRES was run
+/// from (S03.2 on 0ec7f14, BUG-d33f268d: PSYCHIC at 8 PP, "Got away safely!", and MOLTRES flew away).
+fn move_facts(battle: &battle_screen::Screen, id: &str) -> Option<(u32, u8, String)> {
+    if let Some(m) = firered_native_prototype::engine::active().and_then(|d| d.moves.get(id)) {
+        return Some((m.power, firered_native_prototype::battle::type_value(&m.kind).ok()?, m.effect.clone()));
+    }
+    battle.data.moves.get(id).map(|m| (u32::from(m.power), m.move_type, m.effect.clone()))
+}
+
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
-/// the foe (battle::type_matchup), the first on a tie; the first move when none has power.
+/// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
+/// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
 pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
-        let Some(mv) = me.moves.get(i).and_then(|id| battle.data.moves.get(id)) else { return 0 };
-        if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) {
+        let Some((power, move_type, effect)) = me.moves.get(i).and_then(|id| move_facts(battle, id)) else { return 0 };
+        if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) || power == 0 {
             return 0;
         }
-        let stab = if me.types.contains(&mv.move_type) { 15 } else { 10 };
-        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[1]) } else { 10 };
-        u32::from(mv.power) * stab * firered_native_prototype::battle::type_matchup(mv.move_type, foe.types[0]) * second
+        if effect == "EFFECT_FUTURE_SIGHT" {
+            return 1;
+        }
+        let stab = if me.types.contains(&move_type) { 15 } else { 10 };
+        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
+        power * stab * firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second
     };
     let slots = 0..me.moves.len().min(4);
     let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
@@ -2092,7 +2104,33 @@ pub(super) fn drive(
                             Some(d) => keys.press(arrow(d, &p)),
                             None => sm.push_to = None,
                         },
-                        None => next(sm),
+                        None => {
+                            // What the act leaves (K19.2, BUG-a8d01daf: the 3F's boulder at (33, 18) was left with no note): each boulder of the
+                            // map as the plan reads it.
+                            let m = s.world.map(map);
+                            let left: Vec<String> = m.npcs.iter().filter(|n| n.pushable()).map(|n| format!("{:?} (invisible {}, leaving {:?}, behaviour {:#x})", n.at, n.invisible, n.leaving, m.behavior(n.at))).collect();
+                            sm.note(format!("no push left on {map} from {} {:?}; its boulders: {}", at.map, at.cell, left.join(", ")));
+                            next(sm)
+                        }
+                    }
+                }
+            }
+        }
+        Act::Clear(map, (x, y)) => {
+            let target = Cell(x, y);
+            if s.game.map != map {
+                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    keys.press(arrow(d, &p));
+                }
+            } else if route(&s.world, &at, map, Some(target)).is_some() {
+                next(sm);
+            } else {
+                match super::story_smoke_boulders::clear(&s.world, map, at.cell, target) {
+                    Some(presses) => keys.press(arrow(presses[0], &p)),
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no pushes open the way from {:?} to {target:?} on {map}", at.cell));
+                        }
                     }
                 }
             }
@@ -3691,6 +3729,29 @@ mod tests {
         assert_eq!(retrain_level(100), 100);
         assert!(goal_met(100, retrain_level(100)));
     }
+    /// S03.2 (BUG-d33f268d): MEWTWO with PSYCHIC at 8 PP, PSYCH UP, FUTURE SIGHT and CONFUSION spent, against the wild MOLTRES (FIRE and
+    /// FLYING): PSYCHIC is chosen (it is in the engine's data, not in the screen's 52 moves), never RUN. With PSYCHIC spent too, FUTURE
+    /// SIGHT; with every damaging move spent, RUN.
+    #[test]
+    fn mewtwo_fights_the_wild_moltres_with_psychic() {
+        use bevy::prelude::KeyCode;
+        let mut screen = crate::battle_screen::Screen::new(true);
+        let (fire, flying, psychic) = (firered_native_prototype::battle::type_value("TYPE_FIRE").unwrap(), firered_native_prototype::battle::type_value("TYPE_FLYING").unwrap(), firered_native_prototype::battle::type_value("TYPE_PSYCHIC").unwrap());
+        assert!(screen.battle.mons.len() >= 2);
+        screen.battle.is_wild = true;
+        let me = &mut screen.battle.mons[0];
+        me.moves = ["MOVE_PSYCHIC", "MOVE_PSYCH_UP", "MOVE_FUTURE_SIGHT", "MOVE_CONFUSION"].iter().map(|m| m.to_string()).collect();
+        me.pp = vec![8, 10, 10, 0];
+        me.types = [psychic, psychic];
+        screen.battle.mons[1].types = [fire, flying];
+        assert!(!screen.data.moves.contains_key("MOVE_PSYCHIC"), "the screen's own table has no PSYCHIC (the test's ground)");
+        assert_eq!(super::best_move(&screen), KeyCode::Digit1, "PSYCHIC");
+        screen.battle.mons[0].pp = vec![0, 10, 10, 0];
+        assert_eq!(super::best_move(&screen), KeyCode::Digit3, "FUTURE SIGHT");
+        screen.battle.mons[0].pp = vec![0, 10, 0, 0];
+        assert_eq!(super::best_move(&screen), KeyCode::Digit5, "RUN");
+    }
+
     /// K17.3 (BUG-b06c852e): BLAINE's CHARIZARD Mega Evolved in a turn whose log was shorter than the turn's before. The rules clear the
     /// log at every turn and count it (`log_starts`), so each new log is read from its first line: the Mega line is said once, and a log
     /// read again adds nothing.

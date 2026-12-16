@@ -22,13 +22,6 @@ fn said(w: &Seen, words: &str) -> bool {
     w.said.iter().any(|l| l.contains(words))
 }
 
-/// A beat that is a way into a map, walked on foot.
-macro_rules! into {
-    ($name:expr, $map:expr) => {
-        Beat { name: $name, reached: |w| w.s.game.map == $map, acts: &[Act::Go($map, None)] }
-    };
-}
-
 /// A beat that is a way into a map, sailed with SURF.
 macro_rules! sail {
     ($name:expr, $map:expr) => {
@@ -54,7 +47,9 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- Viridian City and the EARTHBADGE: seven badges open the Gym; GIOVANNI's KANGASKHAN Mega Evolves (the Key Stone is held).
     // The leg starts here in a process of its own (K18): the Heal names the Center a weak player goes back to, which no later act of the leg did.
     Beat { name: "Pallet Town by sea", reached: |w| w.s.game.map == "pallet", acts: &[Act::Heal("cinnabar_center"), Act::Sail("pallet", None)] },
-    into!("Viridian City", "viridian"),
+    // "Pallet Town by sea" is reached on Pallet's water (K18.1 on b2f8131, BUG-d8e47611: at (10, 19), height 1, still surfing), where no
+    // way on foot begins: the way on to Viridian lands first.
+    sail!("Viridian City", "viridian"),
     Beat {
         name: "GIOVANNI's EARTHBADGE and TM26 (his KANGASKHAN Mega Evolves)",
         reached: |w| w.session.state.events.flag_get(super::trainer_card::FIRST_BADGE_FLAG + 7) && has_item(w.session, "ITEM_TM26"),
@@ -66,7 +61,23 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "Victory Road's 1F (the seven guards of Route 23 passed)", reached: |w| w.s.game.map == "victory_road_1f", acts: &[Act::Sail("victory_road_1f", None)] },
     Beat { name: "Victory Road's 2F (the 1F's boulder on its switch)", reached: |w| w.s.game.map == "victory_road_2f", acts: &[Act::Push("victory_road_1f"), Act::Go("victory_road_2f", None)] },
     Beat { name: "Victory Road's 3F (the 2F's boulders on their switches)", reached: |w| w.s.game.map == "victory_road_3f", acts: &[Act::Push("victory_road_2f"), Act::Go("victory_road_3f", None)] },
-    Beat { name: "The Indigo Plateau (the 3F's boulder on its switch)", reached: |w| w.s.game.map == "indigo_plateau", acts: &[Act::Push("victory_road_3f"), Act::Go("indigo_plateau", None)] },
+    // The way out is behind the 2F's second barrier (VictoryRoad_2F scripts.inc: FloorSwitch2 at (14, 19) opens (33, 16) and (33, 17)), and
+    // its boulder is the 3F's (33, 18) pushed down the hole at (34, 18): it falls to the 2F's (33, 19) (FLAG_HIDE_VICTORY_ROAD_2F_BOULDER),
+    // from where it is pushed west onto the switch. K19.2 on 7e8fc02 (BUG-a8d01daf) pushed only the 3F's (32, 5) onto its switch (7, 7),
+    // found no push of (33, 18) from there and stood at (5, 7) with no way. That boulder's part of the floor (x 19 to 34, y 16 to 19) is
+    // reached only through the 3F's own barrier at (12, 12) and (12, 13), which its switch opens (K19.3 on dc40289, BUG-be27cf00, walking
+    // there first, found no way from (34, 9)): so the 3F's switch first, then beside (33, 18), its push down the hole, then the 2F's switch.
+    Beat {
+        name: "The Indigo Plateau (the 3F's boulder on its switch)",
+        reached: |w| w.s.game.map == "indigo_plateau",
+        acts: &[
+            Act::Push("victory_road_3f"),
+            Act::Go("victory_road_3f", Some((32, 17))),
+            Act::Push("victory_road_3f"),
+            Act::Push("victory_road_2f"),
+            Act::Go("indigo_plateau", None),
+        ],
+    },
     // ---- The Plateau's Center: healed, the lead trained for the League (LANCE's highest is 60, the Champion's 63).
     Beat { name: "The Indigo Plateau's Center", reached: |w| w.s.game.map == "indigo_center" && healthy(w.session), acts: &[Act::Go("indigo_center", None), Act::Heal("indigo_center")] },
     Beat {
@@ -98,6 +109,19 @@ pub(super) const BEATS: &[Beat] = &[
 
 #[cfg(test)]
 mod tests {
+    /// K18.1 (BUG-d8e47611): "Pallet Town by sea" is reached on Pallet's water at (10, 19), height 1. From there no way on foot goes to
+    /// Viridian City and the way by sea does (it lands and walks on), so the Viridian beat sails.
+    #[test]
+    fn viridian_is_reached_from_pallet_s_water_by_the_way_by_sea() {
+        use firered_native_prototype::route::{At, route, route_surfing};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let at = At { map: "pallet".into(), cell: firered_native_prototype::Cell(10, 19), elevation: 1 };
+        assert!(route(&world, &at, "viridian", None).is_none(), "no way on foot from the water");
+        assert!(route_surfing(&world, &at, "viridian", None).is_some(), "a way by sea, landing first");
+        let src = include_str!("story_smoke_league.rs").replace("\r\n", "\n");
+        assert!(src.contains("sail!(\"Viridian City\", \"viridian\")"));
+    }
+
     /// K20 (D-1090): a beat is reached only on a frame with no line, script or fade, and the Hall of Fame's script runs on to the Plateau's door and the
     /// credits' to Pallet Town with none on those maps, so the two beats must not wait on their own map: the Hall's is FLAG_SYS_GAME_CLEAR (0x82C, set by
     /// EnterHallOfFame, field_screen.rs), the credits' is the roll's last line said. The beats are read from this file's own text (the Digit7 test of

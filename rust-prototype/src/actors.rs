@@ -31,6 +31,14 @@ impl Object {
     pub fn here(&self, state: &State) -> bool {
         (self.flag == 0 || !state.events.flag_get(self.flag)) && self.when.iter().all(|c| c.holds(state))
     }
+    /// The elevation the person has once it is made on its template's cell of map `m` (`Actor::current_elevation` before a step): the cell's,
+    /// unless the cell is 15 (or off the map), when it is the template's.
+    pub fn made_elevation(&self, m: &crate::Map) -> u8 {
+        match m.elevation(self.at) {
+            15 => self.elevation,
+            e => e,
+        }
+    }
 }
 /// RemoveObjectEventByLocalIdAndMap's flag (event_object_movement.c 1525: FlagSet(GetObjectEventFlagIdByObjectEventId)): whatever takes
 /// an object off the map (`removeobject`, a boulder down a hole) sets the object's own flag, so it is not made again until a script clears it.
@@ -329,15 +337,16 @@ pub struct Around<'a> {
 }
 
 /// What a person at `at` would meet stepping `d`: outside the range around `home`, blocked (FireRed's
-/// collision, a ledge, another map, a cell `taken` by the player or another person), or nothing.
-pub fn meets(world: &World, map: &str, object: &Object, home: Cell, at: Cell, d: Cell, taken: &dyn Fn(Cell) -> bool) -> Meets {
+/// collision, a ledge, another map, a cell `taken` by the player or another person), or nothing. `elevation` is the person's
+/// elevation now (`Actor::current_elevation`: GetCollisionAtCoords reads the object's currentElevation).
+pub fn meets(world: &World, map: &str, object: &Object, elevation: u8, home: Cell, at: Cell, d: Cell, taken: &dyn Fn(Cell) -> bool) -> Meets {
     let q = at.offset(d);
     let [rx, ry] = object.range;
     if (rx != 0 && (q.0 - home.0).abs() > i32::from(rx)) || (ry != 0 && (q.1 - home.1).abs() > i32::from(ry)) {
         return Meets::OutsideRange;
     }
     if world.destination(map, q) != Some((map.to_string(), q))
-        || crate::collision(world, map, at, object.elevation, d) != Collision::None
+        || crate::collision(world, map, at, elevation, d) != Collision::None
         || taken(q)
     {
         return Meets::Blocked;
@@ -470,11 +479,15 @@ pub struct Actor {
     /// Where the movement type's range is counted from (the object's initialCoords).
     pub home: Cell,
     pub walk: Walk,
+    /// FireRed's currentElevation as last kept (BUG-77067ad1): the template's when the person is made (InitObjectEventStateFromTemplate), then
+    /// what `current_elevation` answers, each frame (`Actors::follow_ground`). Read it through `current_elevation`.
+    elevation: u8,
 }
 impl Actor {
     fn new(object: Object, present: bool, visible: bool) -> Self {
         let face = facing(object.movement);
-        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, pressed: false, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default() }
+        let elevation = object.elevation;
+        Actor { at: object.at, home: object.at, facing: face, original: face, present, visible, object, task: None, fall: None, pressed: false, emote: 0, emote_kind: 0, waving: None, bows: 0, walk: Walk::default(), elevation }
     }
     /// Back on its own cell, facing its own way, its movement type started over.
     pub fn reset(&mut self) {
@@ -483,6 +496,25 @@ impl Actor {
         self.original = facing(self.object.movement);
         self.facing = self.original;
         self.walk = Walk::default();
+        self.elevation = self.object.elevation;
+    }
+    /// The person's elevation now on map `m` (BUG-77067ad1), FireRed's ObjectEventUpdateElevation (event_object_movement.c 8400-8412), which runs
+    /// when the person is made and as each step begins and ends: the elevation of the cell it stands on (the one it steps to), unless that cell or
+    /// the one it steps from is 15 (a bridge's, both heights at once), when it keeps the one it had. A cell of 0 gives 0, which meets every
+    /// elevation. The template's elevation is only where it starts: the Joyful Game Corner's DADDY and LOSTELLE are elevation 1 in their
+    /// template and stand on the floor's 3, and at 3 they are what the player meets there. Collision, the people's own steps and a trainer's
+    /// sight read it (`Npc::elevation` is this).
+    pub fn current_elevation(&self, m: &crate::Map) -> u8 {
+        let (from, to) = if let Some(t) = self.task.as_ref().filter(|t| t.remaining > 0) {
+            (t.from, t.to)
+        } else if let Some(s) = self.walk.step.as_ref() {
+            (s.from, s.to)
+        } else {
+            (self.at, self.at)
+        };
+        // (A cell off the map reads 15 here, Map::cell's 0xffff: the person keeps what it had, as nothing on the map can meet it there.)
+        let (now, before) = (m.elevation(to), m.elevation(from));
+        if now == 15 || before == 15 { self.elevation } else { now }
     }
     /// While stepping, the other cell this person covers: the one its own movement leaves, or the one a script
     /// walks it to (`at` changes at the end of a script's step).
@@ -800,7 +832,8 @@ impl Actors {
         let Some(map) = world.maps.iter_mut().find(|m| m.id == self.map) else {
             return;
         };
-        map.npcs = self
+        let here: &crate::Map = map;
+        let npcs = self
             .actors
             .iter()
             .filter(|a| a.present)
@@ -813,7 +846,8 @@ impl Actors {
                     .replace('_', " "),
                 lines: Vec::new(),
                 script: a.object.script.clone(),
-                elevation: a.object.elevation,
+                // The elevation the person has on its cell now (BUG-77067ad1), not its template's.
+                elevation: a.current_elevation(here),
                 movement: format!("{}", a.object.movement),
                 graphics: crate::people_models::table().resolve(&a.object.graphics, |v| state.events.var_get(v).ok()),
                 local_id: a.object.local_id,
@@ -823,6 +857,7 @@ impl Actors {
                 flag: String::new(),
             })
             .collect();
+        map.npcs = npcs;
         // The hidden items by the same rule: there while their flag is clear (field_control_avatar.c 503); underfoot
         // ones are the ITEMFINDER's (504's caller returns before them, 498).
         map.hidden = self.hidden.iter().filter(|h| !h.underfoot && !state.events.flag_get(h.flag)).cloned().collect();
@@ -1055,7 +1090,18 @@ impl Actors {
             .as_ref()
             .map(|t| display(game.position, Some(t)))
     }
+    /// Each person keeps the elevation it has now (`Actor::current_elevation`), so that one stepping onto a cell of 15 keeps the elevation it
+    /// came with, as FireRed's currentElevation does.
+    pub fn follow_ground(&mut self, world: &World) {
+        let Some(m) = world.maps.iter().find(|m| m.id == self.map) else {
+            return;
+        };
+        for a in &mut self.actors {
+            a.elevation = a.current_elevation(m);
+        }
+    }
     pub fn tick(&mut self, data: &Scripts, game: &mut Game, around: &Around) -> Result<(), String> {
+        self.follow_ground(around.world);
         self.walk(game, around);
         self.player_emote = self.player_emote.saturating_sub(1);
         if let Some(task) = &mut self.player {
@@ -1112,8 +1158,9 @@ impl Actors {
             }
             let (mut walk, mut at, mut face) = (a.walk.clone(), a.at, a.facing);
             let (home, object, others) = (a.home, &a.object, &self.actors);
+            let elevation = around.world.maps.iter().find(|m| m.id == self.map).map_or(a.elevation, |m| a.current_elevation(m));
             let taken = |c: Cell| player.contains(&c) || crate::free::body_claims(body, c) || others.iter().enumerate().any(|(j, b)| j != i && b.present && b.covers(c));
-            let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, home, at, d, &taken);
+            let look = |at: Cell, d: Cell| meets(around.world, &self.map, object, elevation, home, at, d, &taken);
             let mut rng = self.rng;
             let mut rand = || {
                 rng ^= rng << 13;
@@ -1955,6 +2002,67 @@ mod tests {
         assert!(matches!(kind(0x01), Kind::Look { delays, .. } if delays == &DELAYS_MEDIUM));
         assert!(matches!(kind(0x0f), Kind::Look { delays, .. } if delays == &DELAYS_SHORT));
         assert!(matches!(kind(0x50), Kind::Wander { frames: 32, .. }));
+    }
+
+    const GAME_CORNER: &str = "two_island_game_corner";
+    const DADDY: &str = "TwoIsland_JoyfulGameCorner_EventScript_LostellesDaddy";
+
+    /// BUG-77067ad1: after LOSTELLE's rescue the player walked into her DADDY's cell in Two Island's Joyful Game Corner, and the talk never
+    /// found him, so the METEORITE was never handed over. Their templates say elevation 1 (TwoIsland_JoyfulGameCorner/map.json) and the floor
+    /// they stand on is 3 (0x32e0): FireRed makes them at the floor's 3 (ObjectEventUpdateElevation), the field kept their template's 1, and a
+    /// player at 3 met nobody there. Now each is met at 3: the step onto them from below is theirs; the player walking north at the DADDY
+    /// stays below him, and A then starts his script.
+    #[test]
+    fn the_joyful_game_corners_daddy_stands_at_the_floors_elevation_and_is_met_there() {
+        let (data, core) = (Data::source(), crate::core::Data::source());
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = State::new(&core, 42, 1234);
+        let mut actors = Actors::default();
+        actors.load(&data, GAME_CORNER, &state, &[]).unwrap();
+        actors.sync(&mut world, &state);
+        let floor = world.map(GAME_CORNER);
+        for (script, at) in [(DADDY, Cell(5, 5)), ("TwoIsland_JoyfulGameCorner_EventScript_Lostelle", Cell(6, 5))] {
+            let a = actors.actors.iter().find(|a| a.present && a.object.script == script).unwrap_or_else(|| panic!("{script} is there"));
+            assert_eq!((a.at, a.object.elevation, floor.elevation(at)), (at, 1, 3), "{script}: the template's 1 on the floor's 3");
+            assert_eq!(floor.npcs.iter().find(|n| n.script == script).map(|n| n.elevation), Some(3), "{script}: met at the floor's elevation");
+            assert_eq!(crate::collision(&world, GAME_CORNER, Cell(at.0, at.1 + 1), 3, NORTH), Collision::Npc, "{script}: the step north onto him");
+        }
+        let mut game = Game::new(&world, GAME_CORNER);
+        (game.position, game.facing, game.elevation) = (Cell(5, 6), NORTH, 3);
+        for _ in 0..40 {
+            game.tick(&world, crate::Input { direction: Some(NORTH), run: false, interact: false });
+        }
+        assert_eq!((game.position, game.facing), (Cell(5, 6), NORTH), "he did not walk into the DADDY");
+        game.field_scripts = true;
+        game.interact(&world);
+        assert_eq!(game.pending_script.as_ref().map(|(s, _)| s.as_str()), Some(DADDY), "A on him starts his script");
+    }
+
+    /// ObjectEventUpdateElevation's own cases: on a cell of 15 (a bridge's, both heights at once) a person keeps the elevation it has, its
+    /// template's when it is made there and the one it came with after that; a cell of 0 gives 0, which meets every elevation.
+    #[test]
+    fn on_a_cell_of_15_a_person_keeps_its_elevation_and_on_a_cell_of_0_it_has_0() {
+        let (data, core) = (Data::source(), crate::core::Data::source());
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let state = State::new(&core, 42, 1234);
+        let mut actors = Actors::default();
+        actors.load(&data, GAME_CORNER, &state, &[]).unwrap();
+        let i = actors.actors.iter().position(|a| a.object.script == DADDY).unwrap();
+        let set = |world: &mut World, e: u16| {
+            let m = world.maps.iter_mut().find(|m| m.id == GAME_CORNER).unwrap();
+            let k = 5 * m.width() + 5;
+            m.cells[k] = (m.cells[k] & 0x0fff) | (e << 12);
+        };
+        set(&mut world, 15);
+        assert_eq!(actors.actors[i].current_elevation(world.map(GAME_CORNER)), 1, "made on a 15: the template's");
+        set(&mut world, 3);
+        actors.follow_ground(&world);
+        set(&mut world, 15);
+        assert_eq!(actors.actors[i].current_elevation(world.map(GAME_CORNER)), 3, "on a 15 after a 3: the 3 it had");
+        set(&mut world, 0);
+        assert_eq!(actors.actors[i].current_elevation(world.map(GAME_CORNER)), 0);
+        actors.sync(&mut world, &state);
+        assert_eq!(world.map(GAME_CORNER).npcs.iter().find(|n| n.script == DADDY).map(|n| n.elevation), Some(0));
     }
 
     /// PM-8 (BL-3109, design test 4): Viridian's transition script sets the old man's picture through
