@@ -3363,6 +3363,8 @@ pub(crate) mod tests {
             assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            // BUG-dfcffbc5: with the tickets come the ships' flags (FLAG_ENABLE_SHIP_NAVEL_ROCK, _BIRTH_ISLAND) and the received flags: without them Vermilion's sailor never offers the islands
+            assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| state.events.flag_get(*f)), "{rules:?}: the ships' flags come with the tickets");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
             assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");
