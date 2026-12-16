@@ -764,6 +764,23 @@ fn move_facts(battle: &battle_screen::Screen, id: &str) -> Option<(u32, u8, Stri
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
 /// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
+/// The key the walker presses while a battle's team chooser is open. A trainer's Pokemon that faints the player's opens the chooser
+/// behind the line "MEWTWO fainted!" (FireRed: BattleScript_HandleFaintedMon, battle_scripts_1.s 2824-2836, goes straight to
+/// openpartyscreen in a trainer battle, after the faint's line), and the chooser takes no key until that line's button is pressed (battle_screen::controls returns while
+/// the director is not choosing): A first, then a row (K20.1, LANCE's DRAGONAIR: the walker pressed only rows and stood).
+/// The chooser a BAG item opened ("Use on which POKEMON?") takes the Pokemon on the field, by its own row; a send-in tries the
+/// rows in turn (the chooser refuses one that is down or already out). None: nothing to press this frame.
+pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot: usize, frames: u32) -> Option<KeyCode> {
+    const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+    if waiting {
+        return Some(KeyCode::Space);
+    }
+    if !choosing {
+        return None;
+    }
+    Some(if item { ROWS[party_slot.min(5)] } else { ROWS[(frames / 20 % 6) as usize] })
+}
+
 pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
@@ -1718,11 +1735,9 @@ pub(super) fn drive(
                     },
                 }
             } else if let Some(pick) = &battle.team {
-                let rows = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-                match pick.item {
-                    // The chooser a BAG item opened ("Use on which POKEMON?"): the one the walker is healing, the Pokemon on the field, by its own row.
-                    Some(_) => rows[battle.party_slot],
-                    None => rows[(sm.frames / 20 % 6) as usize],
+                match chooser_key(director.waiting_for_button(), director.choosing(), pick.item.is_some(), battle.party_slot, sm.frames) {
+                    Some(k) => k,
+                    None => return,
                 }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
@@ -3058,6 +3073,18 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// K20.1 (BUG-b76a5f90): LANCE's DRAGONAIR fainted MEWTWO, and the chooser opened behind "MEWTWO fainted!", which waits for its
+    /// button. The walker pressed only rows, which the chooser does not take until the line is over, and stood for 7200 frames.
+    #[test]
+    fn a_send_in_after_a_faint_presses_the_line_s_button_before_a_row() {
+        use bevy::prelude::KeyCode;
+        assert_eq!(super::chooser_key(true, false, false, 0, 40), Some(KeyCode::Space), "the faint's line waits for A");
+        assert_eq!(super::chooser_key(false, false, false, 0, 40), None, "a line still printing: nothing");
+        assert_eq!(super::chooser_key(false, true, false, 0, 20), Some(KeyCode::Digit2), "then the rows in turn");
+        assert_eq!(super::chooser_key(false, true, false, 0, 40), Some(KeyCode::Digit3));
+        assert_eq!(super::chooser_key(false, true, true, 3, 40), Some(KeyCode::Digit4), "a BAG item's chooser: the Pokemon on the field");
+    }
+
     /// Every key the story smoke can press is released each frame (`PRESSED`) or is the one it holds on purpose (`HELD`): the keys are read from the
     /// smoke's own code, the files that drive it (story_smoke*.rs, story_buy.rs, story_heal.rs, and `smoke_key` of welcome_screen.rs), so a key added
     /// to the bot and left out of the release list fails here by name (Digit7 was: a key still held is never a new press, BUG-683c34d0).
