@@ -473,8 +473,10 @@ def fill_gap_sounds(mid, parts, length):
 # (`loadspritegfx`, move-facts.json `tags`) give it forms through move-parts.json's `tags` table (built by tools/build_move_parts.py);
 # a move FireRed has no script for takes the forms of Showdown's animation of it (move-parts.json `added`, from tools/showdown_sprites.py).
 TAGS = {}              # move-parts.json `tags`: a loaded sprite graphics tag -> a form, set by apply()
+TASK_FORMS = {}        # move-parts.json `task_forms`: a task that draws a copy of a battler -> a form, set by apply()
 NO_FORM_TAGS = set()   # move-parts.json `no_form_tags`: the tags that give no form on purpose, set by apply()
 ADDED = {}             # move-parts.json `added`: a move FireRed has no script for -> {forms, steps}, set by apply()
+SCREEN_ONLY = set()    # a move whose script draws no picture at all and plays screen tasks only (FLASH, HAZE, HARDEN, SURF's wave): set by compose()
 STEPS = {}             # a move's id -> the steps of its own body its script (or Showdown's animation) runs, set by compose()
 
 
@@ -485,6 +487,14 @@ def steps_of(mid, fact):
     names = [t for t, _ in fact['templates'] if t in mt.BODY_TEMPLATES or t in mt.BALL_TEMPLATES]
     names += [t for t, _ in fact['tasks'] if t in mt.BODY_TASKS or t in mt.HIDE_TASKS]
     return sorted(set(names))
+
+
+def screen_tasks():
+    """The tasks that change the whole screen or a battler's colour (tools/move_tasks.py's tables: shakes, washes, flashes, the overlays, the
+    metallic shine): data/move-screen-tasks.json plays them for the move, whatever pictures it has. A move whose script draws no
+    picture and runs one of them is not a plain hit: the screen task IS its animation."""
+    import move_tasks as mt
+    return set(mt.SHAKE_TASKS) | set(mt.WASH_TASKS) | set(mt.FLASH_TASKS) | set(mt.SCREEN_OVERLAYS) | {'AnimTask_MetallicShine'}
 
 
 def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=None):
@@ -529,8 +539,12 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         if unknown:
             raise SystemExit(f'{mid}: the graphics {unknown} give no form and are not in move-parts.json no_form_tags: decide them in tools/build_move_parts.py')
         names = [TAGS[t] for t in fact['tags'] if t in TAGS]
+        names += [TASK_FORMS[t] for t in sorted(fact['all_tasks']) if t in TASK_FORMS]    # a task that draws a copy of a battler
     else:
         names = []
+    SCREEN_ONLY.discard(mid)
+    if order == [('glow', '')] and not names and mid not in ADDED and set(fact['all_tasks']) & screen_tasks():
+        SCREEN_ONLY.add(mid)
     if names:
         kept = {key[0]: key for key in order if key != ('glow', '')}
         order = []
@@ -782,11 +796,14 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     form_row, forms = parts_table['templates'], parts_table['forms']
     TAGS.clear()
     TAGS.update(parts_table['tags'])
+    TASK_FORMS.clear()
+    TASK_FORMS.update(parts_table['task_forms'])
     NO_FORM_TAGS.clear()
     NO_FORM_TAGS.update(parts_table['no_form_tags'])
     ADDED.clear()
     ADDED.update(parts_table['added'])
     STEPS.clear()
+    SCREEN_ONLY.clear()
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
     # MO-6: the 182 added moves take the parts of the FireRed move nearest to them (`like`, the pairing of the sounds), in their own type's
     # language and their own step; the FireRed moves are made first, so their looks are what they were.
@@ -864,6 +881,8 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         table[mid] = {'type': m['type_name'], 'step': rows[mid]['step'], 'power': m['power'],
                       'by_damage': m['category'] != 'Status' and m['power'] == 0 and mid not in OHKO,
                       'forms': forms_of[mid], 'steps': STEPS[mid], 'settled_at': level.get(mid, 0), 'signature': digest}
+        if mid in SCREEN_ONLY:
+            table[mid]['screen'] = True
         if facts[mid].get('like'):
             table[mid]['like'] = facts[mid]['like']
     LAST_TABLE.clear()
