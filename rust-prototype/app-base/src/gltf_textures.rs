@@ -98,7 +98,7 @@ mod tests {
     /// nesting that overflowed the stack).
     #[test]
     fn many_glb_loads_at_once_never_run_one_inside_another_on_an_io_thread() {
-        let dir = std::env::temp_dir().join(format!("fr3d-gltf-nesting-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-gltf-nesting-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         let glb = two_texture_glb();
         let files = 32;
