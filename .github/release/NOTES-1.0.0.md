@@ -54,7 +54,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Battle: The Elite Four, the Champion and the trainers of islands 4 to 7 have not been fought in a test run, so a battle there may misbehave.
 - Pokémon: Breeding, the Four Island Day Care and hatching have not been played through.
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
-- Story: The diploma and the Trainer Card's stars have not been played through.
 - Pokémon: Under the Modern rules ESPEON and UMBREON evolve from EEVEE by friendship, by day and by night on the game's clock; this has not been played through yet.
 
 **Not built yet:**
