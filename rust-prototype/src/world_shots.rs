@@ -562,14 +562,16 @@ mod tests {
         assert!(files >= 3, "the three 0.19.0 look designs ship their shots files");
     }
 
-    /// The README's eight slots (`tools/readme-slots.json`): eight of them, and each slot taken by shots has at least two candidates in `shots/readme.json`
-    /// (the best-looking is chosen; the hero photo three), unless it reuses a picture we already have.
+    /// The README's slots (`tools/readme-slots.json`): the hero photo, the grid of eight and the Trainer Card and Setup pair under it (D-1149), every one
+    /// marked for a retake; each slot taken by shots has at least two candidates in `shots/readme.json` (the best-looking is chosen; the hero photo
+    /// three), unless it reuses a picture we already have.
     #[test]
     fn the_readme_slots_have_candidates() {
         let slots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tools/readme-slots.json")).unwrap()).unwrap();
         let shots: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("shots/readme.json")).unwrap()).unwrap();
         let slots = slots.as_array().unwrap();
-        assert_eq!(slots.len(), 9, "the README holds the hero photo and a grid of eight");
+        assert_eq!(slots.len(), 11, "the README holds the hero photo, a grid of eight and the Trainer Card and Setup pair");
+        assert!(slots.iter().all(|s| s["retake"].as_bool() == Some(true)), "every picture is retaken for 1.0.0, none reused from 12-08");
         for slot in slots {
             let n = slot["slot"].as_u64().unwrap();
             let have = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(n)).count();
@@ -578,8 +580,10 @@ mod tests {
                 assert!(have >= need, "slot {n} has {have} candidate(s), it needs at least {need}");
             }
         }
-        let hero: Vec<&str> = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(0)).filter_map(|s| s["follower"].as_str()).collect();
-        assert_eq!(hero, ["PIKACHU", "BULBASAUR", "CHARMANDER", "EEVEE"], "the hero photo's candidates are the owner's four followers");
+        let mut hero: Vec<&str> = shots.as_array().unwrap().iter().filter(|s| s["slot"].as_u64() == Some(0)).filter_map(|s| s["follower"].as_str()).collect();
+        hero.sort_unstable();
+        hero.dedup();
+        assert_eq!(hero, ["BULBASAUR", "CHARMANDER", "EEVEE", "PIKACHU"], "the hero photo's candidates are the owner's four followers (D-660)");
         assert!(shots.as_array().unwrap().iter().all(|s| s["window"].as_bool() == Some(true)), "every README picture keeps the HUD (the whole window, not the bare scene)");
     }
 

@@ -1,0 +1,98 @@
+[
+ {
+  "name": "pictures-oak-lab-a",
+  "map": "lab",
+  "x": 6,
+  "z": 9,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "OAK's lab at the player's camera: the shelves, the table and the three Poke Balls room; the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-oak-lab-b",
+  "map": "lab",
+  "x": 6,
+  "z": 6,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "OAK's lab from its far side: the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-pewter-gym-a",
+  "map": "pewter_gym",
+  "x": 6,
+  "z": 12,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "Pewter City's Gym: the sand floor and its two statues; the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-pewter-gym-b",
+  "map": "pewter_gym",
+  "x": 6,
+  "z": 9,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "Pewter City's Gym from the middle of the floor: the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-pewter-center-a",
+  "map": "pewter_center",
+  "x": 7,
+  "z": 5,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "Pewter City's Pokemon Center: nurse, machine and counter; the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-pewter-center-b",
+  "map": "pewter_center",
+  "x": 7,
+  "z": 7,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "Pewter City's Pokemon Center from the door side: the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-museum-a",
+  "map": "pewter_museum",
+  "x": 13,
+  "z": 5,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "The Pewter Museum's ground floor in the player's camera (not from above): the reception counter and exhibits; the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ },
+ {
+  "name": "pictures-museum-b",
+  "map": "pewter_museum",
+  "x": 6,
+  "z": 3,
+  "look": 0,
+  "pitch": 0.35,
+  "boom": 5,
+  "wait": 10,
+  "window": true,
+  "must": "The Pewter Museum from its west side: the room at the player's camera, never from above: furniture, floor and walls drawn, no black void above the walls, the HUD on, RED in view"
+ }
+]

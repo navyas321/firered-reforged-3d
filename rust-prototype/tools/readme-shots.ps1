@@ -4,7 +4,7 @@
 #   readme-shots.ps1 -Exe <game build> -Assets <import folder> [-Out <folder>]
 # Writes under -Out: pictures\<name>.png, sheets\slot-N.jpg (every candidate of the slot, named; a reused picture and a "nothing yet" note
 # included) and readme-index.json {slot, title, caption, how, candidates:[{name, picture, must}], sheet}. A slot whose `how` is not "shots"
-# (the battle, slot 4: battle-looks-smoke) is not a field still: it comes from reused_from or from its own smoke, and says so on its sheet.
+# (the battle, slot 3: battle-looks-smoke, its places and leads in readme-slots.json "battle"; the Trainer Card and Setup, slots 9 and 10: their own tools) is not a field still: it comes from reused_from or from its own smoke, and says so on its sheet.
 # ASCII only: Windows PowerShell 5.1 reads scripts as cp1252.
 param([Parameter(Mandatory)][string]$Exe, [string]$Assets, [string]$Out)
 # A script that has no -Preflight says so (the line's hand-in check, M1): a script without [CmdletBinding()] takes an unknown switch into $args and would run the whole job.
