@@ -72,8 +72,8 @@ mod tests {
         serde_json::from_slice(&std::fs::read(file.with_extension("camera.json")).unwrap()).unwrap()
     }
 
-    fn dir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("fr3d-still-camera-{name}-{}", firered_native_prototype::test_run_id()));
+    fn dir(name: &str) -> firered_native_prototype::TestPath {
+        let d = firered_native_prototype::TestPath::new(format!("fr3d-still-camera-{name}-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&d).unwrap();
         d
     }

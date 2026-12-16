@@ -759,7 +759,7 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
     #[test]
     fn ten_reports_are_kept_and_only_their_files_are_removed() {
         assert_eq!(FILES, ["picture.png", "report.txt", "state.json"]);
-        let dir = std::env::temp_dir().join(format!("fr3d-report-test-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-report-test-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         let reports = dir.join("reports");
         for i in 0..12 {
@@ -873,7 +873,7 @@ config at C:\Users\Somebody\AppData\Local\x.ini on DESKTOP-ABC123 by Somebody";
         let count = |lines: &[String]| lines.iter().filter(|l| l.starts_with(wanted)).count();
         let before = count(&game_log().lines());
         // A folder where the file should be: the write fails.
-        let dir = std::env::temp_dir().join(format!("fr3d-save-fails-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-save-fails-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         crate::Preferences::load(dir.clone()).save();
         let lines = game_log().lines();

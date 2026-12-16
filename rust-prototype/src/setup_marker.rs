@@ -101,8 +101,8 @@ fn say(line: &str) {
 mod tests {
     use super::*;
 
-    fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-marker-{name}-{}", firered_native_prototype::test_run_id()));
+    fn folder(name: &str) -> firered_native_prototype::TestPath {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-marker-{name}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
