@@ -24,7 +24,7 @@
 //! - `ride`: optional, a kind's name (ARCANINE): the party is that one Pokemon and the player rides it on land at the shot's place, as a player
 //!   who got on it there (`Game::get_on`); the place must allow riding (the map allows cycling, the tile does not forbid it);
 //! - `hour`: optional, the game's hour for this picture, 0 up to 24 (20 is eight at night): the hidden `--hour` switch (`HourPin`) for this shot
-//!   alone; a shot without one takes the run's own `--hour`, else the game's clock;
+//!   alone; a shot without one takes the run's own `--hour`, else the game's clock (a night picture does not carry into the next);
 //! - `door`: optional, `{"cell": [x, z], "step": 0 to 3}`: the panel of the door at that cell of the shot's map is held at that drawn step of
 //!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
 //! - `face`: optional, a compass direction in degrees like `look`: the player faces it instead of the way the camera looks (a picture of him
@@ -112,6 +112,8 @@ pub(super) struct WorldShots {
     /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
     /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
     last_waiting: Vec<String>,
+    /// The hour the run's own `--hour` held (None: the game's clock) when the first shot was placed; a shot with no `hour` of its own goes back to it.
+    base_hour: Option<Option<f32>>,
 }
 
 /// Everything a placed shot's picture waits on, as `drive` reads it.
@@ -345,11 +347,10 @@ pub(super) fn on_land(
     Ok(())
 }
 
-/// A shot's `hour` holds the game's clock at that hour for this picture (the hidden `--hour` switch's `HourPin`); a shot with none leaves the pin as it is.
-pub(super) fn pin_hour(pin: &mut super::daynight_scene::HourPin, shot: &Shot) {
-    if let Some(h) = shot.hour {
-        pin.0 = Some(h);
-    }
+/// A shot's `hour` holds the game's clock at that hour for this picture (the hidden `--hour` switch's `HourPin`); a shot with none takes the run's own
+/// (`base`, what the pin held before the first shot: the `--hour` of the run, or none), so a night picture never carries into the next shot.
+pub(super) fn pin_hour(pin: &mut super::daynight_scene::HourPin, base: Option<f32>, shot: &Shot) {
+    pin.0 = shot.hour.or(base);
 }
 
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
@@ -451,7 +452,8 @@ pub(super) fn drive(
                 return;
             }
         }
-        pin_hour(&mut hour, &shot);
+        let base = *w.base_hour.get_or_insert(hour.0);
+        pin_hour(&mut hour, base, &shot);
         match shot.lit {
             Some(true) => firered_native_prototype::flash::light(&mut session.state),
             Some(false) => firered_native_prototype::flash::reset(&mut session.state),
@@ -951,10 +953,14 @@ mod tests {
         assert!(parse(&shot(r#", "hour": 24"#)).unwrap_err().contains("0 up to 24"));
         assert!(parse(&shot(r#", "hour": "night""#)).unwrap_err().contains("0 up to 24"));
         let mut pin = super::super::daynight_scene::HourPin(Some(6.5));
-        pin_hour(&mut pin, &day[0]);
-        assert_eq!(pin.0, Some(6.5), "a shot with no hour leaves the run's own");
-        pin_hour(&mut pin, &night[0]);
+        pin_hour(&mut pin, Some(6.5), &day[0]);
+        assert_eq!(pin.0, Some(6.5), "a shot with no hour takes the run's own");
+        pin_hour(&mut pin, Some(6.5), &night[0]);
         assert_eq!(pin.0, Some(20.0));
+        pin_hour(&mut pin, Some(6.5), &day[0]);
+        assert_eq!(pin.0, Some(6.5), "and the next shot with none is back at it: a night picture does not carry on");
+        pin_hour(&mut pin, None, &day[0]);
+        assert_eq!(pin.0, None, "with no `--hour` it is the game's own clock again");
     }
 
     /// A shot's `door` is the door's cell and a drawn step 0 to 3; a step past the open one, or no cell, is named and ends the run.
