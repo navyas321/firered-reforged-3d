@@ -43,6 +43,11 @@ DONORS_BY_MAP = {
     # Tanoby Key (digletts_cave tileset) has a way out at [7, 14]. The tileset's donor, Diglett's Cave B1F r011d0101_00, has no
     # light card; the entrance room r011d0102_00 has the same cave look and is lit at its way out.
     'tanoby_key': ('r011d01', 'r011d0102_00'),
+    # BUG-273812b1 (D-1136): Seafoam B4F and Cerulean Cave B1F have no row (D-899, D-1010: Let's Go redrew both floors, so its floor would not match
+    # the cells one walks), and are made by the Sevii caves' rule on FireRed's layout. Their donor is the model of their own cave's sibling floor, so
+    # they wear what the rest of their cave wears: Seafoam B3F's (the row above B4F) and Cerulean Cave 1F's.
+    'seafoam_islands_b4f': ('r020d01', 'r020d0104_1_00'),
+    'cerulean_cave_b1f': ('t004d01', 't004d0101_00'),
 }
 
 # SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never

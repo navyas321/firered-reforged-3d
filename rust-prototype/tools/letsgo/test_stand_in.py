@@ -184,7 +184,7 @@ def test_no_map_with_a_row_and_no_kanto_map_is_made_by_the_sevii_rules():
     # SV-B: the 28 islands under the open sky, none with a row either, and a whole run makes both (sevii_made)
     isles = field.sevii_islands(maps)
     assert len(isles) == 28 and not set(isles) & set(field.plan()) and all(stand_in.has_sky(maps[m]) for m in isles)
-    assert field.sevii_made(maps) == made_ + isles
+    assert field.sevii_made(maps) == made_ + field.rowless_caves(maps) + isles
 
 
 def test_the_map_lies_where_the_donors_sea_covers_every_water_cell_of_it():
@@ -369,6 +369,21 @@ def test_a_cave_fireRed_switches_to_a_second_layout_is_made_in_each():
     x, z = prospector['at']
     assert first['tiles'][z][x] == 'X' and dug['tiles'][z][x] != 'X'          # rock in the first layout, the tunnel's floor in the second
     assert stand_in.warp_looks(dug) and stand_in.cave_water(dug) == stand_in.cave_water(first) == set()
+
+
+def test_the_rowless_cave_floors_are_made_by_the_cave_rule_from_their_own_caves_sibling_floor():
+    # BUG-273812b1 (D-1136): Seafoam B4F and Cerulean Cave B1F keep no Let's Go row (D-899) and were drawn as the kit's plain blocks. They are
+    # made by the Sevii caves' rule on FireRed's layout (SV-3, SV-4), and their donor is the model of a floor of their own cave that has a row.
+    import import_letsgo_field as field
+    maps = field.world()
+    rows = field.plan()
+    assert field.rowless_caves(maps) == ['cerulean_cave_b1f', 'seafoam_islands_b4f']
+    assert not set(field.rowless_caves(maps)) & set(rows) and set(field.rowless_caves(maps)) == set(field.NO_LETSGO_ROW)
+    assert not set(field.rowless_caves(maps)) & set(field.sevii_maps(maps)), 'a Kanto cave, not a Sevii one: the Sevii test sets stay as they were'
+    for floor, sibling in (('seafoam_islands_b4f', 'seafoam_islands_b3f'), ('cerulean_cave_b1f', 'cerulean_cave_1f')):
+        area, model = stand_in.donor(maps[floor])[:2]
+        assert any(r['area'] == area and r['model'] == model for r in rows[sibling]), (floor, area, model)
+        assert not stand_in.has_sky(maps[floor])
 
 if __name__ == '__main__':
     for name, f in list(globals().items()):
