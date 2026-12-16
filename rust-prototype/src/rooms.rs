@@ -4154,6 +4154,37 @@ mod tests {
         assert_eq!(on("PalletTown_RivalsHouse", Cell(6, 4), [1.6, 1.6]), ("table".into(), false));
     }
 
+    /// BUG-66a5e4aa: the cupboard kind repeats (as the shelf's Let's Go parts it wears do), and a released room's cupboard is laid as shipped:
+    /// `laid_whole` is the only place a repeating kind changes a released room's piece (its plan is kept, RC-24), and it asks for a thing of
+    /// FireRed's on the piece's cells. None of the released rooms that have a cupboard has one, so no cupboard of theirs changes.
+    #[test]
+    fn the_cupboard_repeats_and_no_released_rooms_cupboard_is_laid_whole() {
+        assert!(kinds().kinds.get("cupboard").is_some_and(|k| k.repeat), "the cupboard kind repeats");
+        let mut w = world();
+        let (data, core) = (crate::actors::Data::source(), crate::core::Data::source());
+        let state = crate::core::State::new(&core, 42, 1234);
+        let released: Vec<String> = rooms().rooms.iter().filter(|r| r.released).map(|r| r.map.clone()).collect();
+        for id in w.maps.iter().filter(|m| released.contains(&m.source)).map(|m| m.id.clone()).collect::<Vec<_>>() {
+            let mut actors = crate::actors::Actors::default();
+            actors.load(&data, &id, &state, &[]).unwrap();
+            actors.sync(&mut w, &state);
+        }
+        let people = crate::people_models::table();
+        let mut with_cupboard = 0;
+        for m in w.maps.iter().filter(|m| released.contains(&m.source)) {
+            let cupboards: Vec<_> = plan(m).pieces.into_iter().filter(|p| p.kind == "cupboard").collect();
+            if cupboards.is_empty() {
+                continue;
+            }
+            with_cupboard += 1;
+            for p in &cupboards {
+                let on: Vec<_> = m.npcs.iter().filter(|n| !n.invisible && p.cells.contains(&n.at) && !people.is_person(&n.graphics)).map(|n| n.at).collect();
+                assert!(on.is_empty(), "{}: a thing of FireRed's stands on the cupboard at {:?}: laid_whole could change it", m.source, on);
+            }
+        }
+        assert_eq!(with_cupboard, 10, "the released rooms that have a cupboard");
+    }
+
     /// Red's room, read against FireRed's own picture (research/furniture-work/rooms/PalletTown_PlayersHouse_2F.png).
     #[test]
     fn reds_room_has_its_pieces_where_firered_has_them() {

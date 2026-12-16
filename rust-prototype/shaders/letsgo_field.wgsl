@@ -166,6 +166,8 @@ const F_LEAVES: u32 = 8388608u;
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
+const KIND_WATER: u32 = 5u;
+const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const KIND_GAS: u32 = 10u;
@@ -452,7 +454,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // bounds: a piece cut here by a distance would show a hard face.)
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+    // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
+    // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;

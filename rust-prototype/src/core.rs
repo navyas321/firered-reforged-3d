@@ -2669,12 +2669,41 @@ impl State {
     /// overworld.c:DoWhiteOut regular party/money path. The host performs the
     /// source heal-location warp after confirming that map is imported.
     pub fn whiteout(&mut self, data: &Data) -> Result<u32, String> {
+        // DoWhiteOut first runs EventScript_ResetEliteFourEnd (BUG-5a83dd2c): a player who loses in the League fights all four again.
+        self.reset_elite_four();
         let loss = self.whiteout_money_loss();
         self.remove_money(loss);
-        // Overworld_ResetStateAfterWhitingOut: the light FLASH made is put out.
-        crate::flash::reset(self);
         self.heal_party(data)?;
+        self.reset_state_after_whiting_out();
         Ok(loss)
+    }
+    /// data/scripts/hall_of_fame.inc EventScript_ResetEliteFour: the Elite Four's and the Champion's defeated flags and the Champion's
+    /// trainer flags (TRAINER_CHAMPION_FIRST_* 438-440, _REMATCH_* 739-741; a trainer's flag is 0x500 + its id) are cleared and the
+    /// League's scene is back to its start.
+    pub fn reset_elite_four(&mut self) {
+        // constants/flags.h: FLAG_DEFEATED_LORELEI, _BRUNO, _AGATHA, _LANCE, _CHAMP.
+        for flag in 0x4B8..=0x4BC {
+            self.events.flag_clear(flag);
+        }
+        for trainer in (438..=440u16).chain(739..=741) {
+            self.events.flag_clear(0x500 + trainer);
+        }
+        // constants/vars.h: VAR_MAP_SCENE_POKEMON_LEAGUE.
+        let _ = self.events.var_set(0x4068, 0);
+    }
+    /// overworld.c Overworld_ResetStateAfterWhitingOut (the avatar's state is the host's): off the cycling road, the cruise, the Safari
+    /// Zone, the used STRENGTH, the light FLASH made, and the quest log's departure; the Route 16 and Safari entrance scenes and
+    /// the quest log's entrance back to their start.
+    pub fn reset_state_after_whiting_out(&mut self) {
+        // constants/flags.h (SYS_FLAGS 0x800): FLAG_SYS_ON_CYCLING_ROAD +0x30, _CRUISE_MODE +0x2, _SAFARI_MODE +0x0, _USE_STRENGTH +0x5, _QL_DEPARTED +0x8.
+        for flag in [0x830, 0x802, 0x800, 0x805, 0x808] {
+            self.events.flag_clear(flag);
+        }
+        // constants/vars.h: VAR_MAP_SCENE_ROUTE16, VAR_MAP_SCENE_FUCHSIA_CITY_SAFARI_ZONE_ENTRANCE, VAR_QL_ENTRANCE.
+        for var in [0x405E, 0x406E, 0x404D] {
+            let _ = self.events.var_set(var, 0);
+        }
+        crate::flash::reset(self);
     }
     /// script_pokemon_util.c HealPlayerParty and CalculatePPWithBonus.
     pub fn heal_party(&mut self, data: &Data) -> Result<(), String> {
@@ -3754,6 +3783,42 @@ pub(crate) mod repel_tests {
 
         state.money = 100;
         assert_eq!(state.whiteout_money_loss(), 100);
+    }
+
+    /// BUG-5a83dd2c: DoWhiteOut runs EventScript_ResetEliteFourEnd, so a white-out in the League (K20.2 lost to LANCE) leaves the Elite Four to
+    /// be fought again: their defeated flags, the Champion's, his trainer flags and the League's scene are cleared, and
+    /// Overworld_ResetStateAfterWhitingOut's flags and vars with them. Other flags and vars are not touched.
+    #[test]
+    fn a_whiteout_resets_the_elite_four_and_the_states_the_game_resets() {
+        let data = Data::source();
+        let mut state = State::new(&data, 42, 1234);
+        let mut mon = Pokemon::create(&data, &mut state.rng, data.ids["SPECIES_BULBASAUR"], 10, 31, Some(0), OtId::Player, state.trainer_id).unwrap();
+        mon.hp = 0;
+        state.party.push(mon);
+        let elite = [0x4B8, 0x4B9, 0x4BA, 0x4BB, 0x4BC, 0x500 + 438, 0x500 + 439, 0x500 + 440, 0x500 + 739, 0x500 + 740, 0x500 + 741];
+        let states = [0x830, 0x802, 0x800, 0x805, 0x808, 0x806];
+        for flag in elite.iter().chain(&states) {
+            state.events.flag_set(*flag);
+        }
+        for var in [0x4068, 0x405E, 0x406E, 0x404D] {
+            state.events.var_set(var, 3).unwrap();
+        }
+        let keep = [0x4B7, 0x4BD, 0x500 + 437, 0x500 + 438 + 3, 0x820, 0x801];
+        for flag in keep {
+            state.events.flag_set(flag);
+        }
+        state.events.var_set(0x4067, 2).unwrap();
+        state.whiteout(&data).unwrap();
+        for flag in elite.iter().chain(&states) {
+            assert!(!state.events.flag_get(*flag), "flag {flag:#x} is cleared by the white-out");
+        }
+        for var in [0x4068, 0x405E, 0x406E, 0x404D] {
+            assert_eq!(state.events.var_get(var).unwrap(), 0, "var {var:#x} is back to its start");
+        }
+        for flag in keep {
+            assert!(state.events.flag_get(flag), "flag {flag:#x} is not the white-out's to clear");
+        }
+        assert_eq!(state.events.var_get(0x4067).unwrap(), 2);
     }
 }
 

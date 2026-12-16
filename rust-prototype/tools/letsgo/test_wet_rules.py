@@ -1,6 +1,7 @@
 """The wet rules (wet_rules.py) on a small made map and made scenes, no game files."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -125,6 +126,47 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_ground(ground, {(2, 0): -0.5}), 2, "the ground's two triangles above the water's level are cut")
         self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
         self.assertEqual(len(hr.triangles_uv(boulder)), 2)
+
+    def test_a_ground_face_over_a_water_cell_and_the_land_beside_it_is_cut_at_the_cells_edge(self):
+        # BUG-28b42c09: by its middle alone, a face whose middle lay on the land kept its part over the water (0.20.5's Pallet: Let's Go's
+        # grass and path over a quarter of FireRed's pond's east column, x 10), and one whose middle lay on the water took its part over the land.
+        # One quad of ground over cells 1 and 2 (x 0.5 to 2.5), its two triangles across both; cell 2 is FireRed water at -0.5.
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'ground.glb')
+        g = gf2glb.GLB()
+        mi = g.material('grass01_com', None, False, True, color=(1.0, 1.0, 1.0, 1.0))
+        pos = [(0.5, 0.0, -0.5), (2.5, 0.0, -0.5), (2.5, 0.0, 0.5), (0.5, 0.0, 0.5)]
+        uvs = [(0.25 * x, 0.25 * z) for x, _, z in pos]
+        cols = [(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2'),
+                                    COLOR_0=g.acc(cols, 'VEC4')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='ground', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(path)
+
+        def drawn(x, z):
+            for _, t, uv in hr.triangles_uv(path):
+                (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+                d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+                l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+                if min(l1, l2, 1 - l1 - l2) >= 0:
+                    return (l1 * uv[0][0] + l2 * uv[1][0] + (1 - l1 - l2) * uv[2][0])
+            return None
+        self.assertEqual(wet_rules.cut_ground(path, {(2, 0): -0.5}), 2, 'both triangles are cut')
+        for x, z in ((0.6, -0.4), (1.0, 0.0), (1.4, 0.4), (1.4, -0.4), (1.49, 0.2)):
+            self.assertIsNotNone(drawn(x, z), 'the land, cell 1, keeps its ground: (%s, %s)' % (x, z))
+            self.assertAlmostEqual(drawn(x, z), 0.25 * x, 6, 'its pictures as they were')
+        for x, z in ((1.51, 0.2), (1.6, 0.2), (2.0, 0.0), (2.4, -0.4), (2.4, 0.4)):
+            self.assertIsNone(drawn(x, z), 'nothing of it over the water, cell 2: (%s, %s)' % (x, z))
+        j, b, start = hr._read(path)
+        p = j['meshes'][0]['primitives'][0]
+        rows = wet_rules._rows(j, b, start, p['attributes']['COLOR_0'])
+        self.assertTrue(any(abs(r[0] - 0.5) < 1e-6 and abs(r[1] - 0.5) < 1e-6 for r in rows), "a new corner at the cell's edge takes the colours between")
+        self.assertEqual(wet_rules.cut_ground(path, {(2, 0): -0.5}), 0, 'cut once: nothing over the water is left')
+        self.assertEqual(wet_rules.cut_ground(path, {(1, 0): 0.5}), 0, 'ground under the level stays whole')
 
     def test_where_the_cut_takes_the_ground_a_tree_with_none_left_at_its_foot_goes_and_one_on_land_and_a_boulder_stay(self):
         # BUG-85342e11: 0.20.5's Cinnabar Island, Vermilion and Route 20 kept 9 trees standing in the air over W2 water.
@@ -305,6 +347,42 @@ class Wet(unittest.TestCase):
         moved = [p for p in float_census.on_the_grid(feet(), drawn.at)]
         self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
         self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
+
+    def test_the_waters_top_on_each_water_cell_is_the_highest_body_the_files_draw_there_and_goes_in_the_height_file(self):
+        # BUG-6d255100: Route 23's sea is drawn at 2.75 over a bed at 1.37, and RED surfing was drawn on the bed, 1.38 under it. The import
+        # writes the water's top on each of FireRed's water cells (`water_top`); the game floats him on it (Scenery::afloat).
+        tiles = ['.WWW.W']
+        work = tempfile.mkdtemp()
+        grid = [[1.37] * 6]
+        files = [ground_scene(work, range(6), grid)]
+        foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
+        for name, cells, level, extras in (('sea', [1, 2], 2.75, SHADER), ('low', [2], 2.0, SHADER), ('foam', [1, 2, 3], 2.79, foam),
+                                           ('edge', [5.6], 2.6, SHADER)):
+            os.makedirs(os.path.join(work, name))
+            files.append(water_scene(os.path.join(work, name), cells, level, extras=extras))
+        self.assertEqual(wet_rules.water_tops(files, fm_of(tiles)), {(1, 0): 2.75, (2, 0): 2.75, (5, 0): 2.6},
+                         "the higher of two seas; never the foam over them (cell 3 has foam alone), nor a land cell; cell 5's middle is dry, "
+                         "a point a quarter in is not")
+        out = tempfile.mkdtemp()
+        names = ['t_%d.glb' % k for k in range(len(files))]
+        for f, n in zip(files, names):
+            shutil.copy(f, os.path.join(out, n))
+
+        def manifest(scenes):
+            json.dump({'t': dict(scenes=[dict(path='letsgo/' + n) for n in scenes], heights='letsgo/t_height.json')},
+                      open(os.path.join(out, 'scenery.json'), 'w'))
+        manifest(names)
+        json.dump(dict(res=1, width=6, height=1, grid=grid), open(os.path.join(out, 't_height.json'), 'w'))
+        said = []
+        self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
+        held = lambda: json.load(open(os.path.join(out, 't_height.json')))
+        self.assertEqual(held()['water_top'], [[1, 0, 2.75], [2, 0, 2.75], [5, 0, 2.6]])
+        self.assertEqual(held()['grid'], grid, 'nothing else of the file changes')
+        self.assertIn("the water's top recorded on 3 of its 4 water cell(s)", said[0])
+        self.assertFalse(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append), 'run again, it changes nothing')
+        manifest(names[:1])
+        self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
+        self.assertNotIn('water_top', held(), 'a map whose files draw no water on its water cells has none')
 
 
 if __name__ == '__main__':
