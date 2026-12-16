@@ -2014,6 +2014,30 @@ def porch_off(parts, keep, src, dst, k, ground, fm, free, door, walked_only=True
     return set(keep) - off
 
 
+def strip_off(pb, parts, entry, ground, fm, walked_only=True):
+    """BUG-268a6413 (D-1141, S-24 on a pinned map, narrowing D-595's 'never cut'): the entry's own building at its best pinned fit `pb` (`place_building`) that still
+    covers a cell one walks on: each part of it that alone covers such a cell (judged as `porch_off` does, at the fit's scale and axes) and stands wholly
+    below head height (world_fit.HEAD over the building's base: a step, a low strip) is taken off, and the building is kept only if it then covers none.
+    A part that reaches head height is a wall and is never taken off. Returns the placement (`pb` without those parts, no cell left) or None."""
+    k, (kx, kz) = pb['scale'], pb['axis']
+    kept = [p for p in parts if p['key'] in pb['keep']]
+    low = min(v[1] for p in kept for _, tri in p['tris'] for v in tri)
+    off = set()
+    for p in kept:
+        if p['kind'] != 'building':
+            continue
+        cells, _ = area_rules.placed_cells([p], pb['src'], pb['dst'], k, ground, fm, entry['cells'], low=low, kx=kx, kz=kz, walked_only=walked_only)
+        if cells:
+            if k * (max(v[1] for _, tri in p['tris'] for v in tri) - low) >= world_fit.HEAD:
+                return None
+            off.add(p['key'])
+    if not off:
+        return None
+    keep = set(pb['keep']) - off
+    cells, dy = area_rules.placed_cells([p for p in parts if p['key'] in keep], pb['src'], pb['dst'], k, ground, fm, entry['cells'], kx=kx, kz=kz, walked_only=walked_only)
+    return dict(pb, keep=keep, cells=[], dy=dy) if not cells else None
+
+
 def fence_off(parts, keep, src, dst, k, ground, fm, free, walked_only=True):
     """SF-5a for fences: a part of a placed building with fence in it that stands on a cell one walks on is dropped
     (the part, not the cell)."""
@@ -2233,6 +2257,14 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
                     return fitted      # (its own building, first: no choice)
                 fits.append(fitted_by(fitted, order_i, fitted['axis']))
                 continue
+            if own and cand is cands[0] and not base and pin_best is not None and pin_best['rec'] is rec and pin_best['door'] is d:
+                # D-1141: S-24 on a pinned map: a low step or strip of the entry's own building that alone covers the cell still under its walls is taken off
+                trimmed = strip_off(pin_best, parts, entry, ground, fm, walked_only=not r15)
+                if trimmed is not None:
+                    taken_off = sorted(p['key'] for p in parts if p['key'] in pin_best['keep'] and p['key'] not in trimmed['keep'])
+                    log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} FITTED at its best pinned fit (scale {trimmed["scale"]}, axes {trimmed["axis"]}) '
+                        f'without {len(taken_off)} low part(s) over {pin_best["cells"][:6]}: {taken_off[:6]} (D-1141)')
+                    return trimmed      # (its own building, first: no choice)
             log(f'entry {entry["at"]} ({entry["kind"]}): building of {rec["name"]} {d["node"]} covers {len((pin_best or best or {}).get("cells", [])) or "cells"} cell(s) one walks on after every uniform and pinned fit: STAND-IN for this building (D-595)'
                 f'{" " + str((pin_best or {}).get("cells", [])[:6]) if pin_best else ""}')
             continue
