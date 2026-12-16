@@ -921,7 +921,9 @@ mod tests {
             if big["moves"].get(id).is_some() {
                 own.push(name);
             } else if forms == ["splat"] || forms == ["glow"] {
-                if steps.is_empty() {
+                // a move whose script draws no picture and plays screen tasks only (FLASH, HAZE, HARDEN, SURF's wave) is not a plain hit:
+                // the screen task (data/move-screen-tasks.json) is its animation
+                if steps.is_empty() && m["screen"].as_bool() != Some(true) {
                     generic.push(name);
                 } else if by_look[&(forms, steps)] == 1 {
                     own.push(name);
@@ -940,33 +942,33 @@ mod tests {
         println!("moves: {} own, {} family, {} generic hit: {generic:?}", own.len(), family.len(), generic.len());
         println!("own: {own:?}");
         println!("family: {family:?}");
-        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form; the `glow` stand-ins are counted
-        // as generic, not hidden as family). Every move not in these two lists shares a family look.
+        // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form). The generic hit is POUND, DOUBLE SLAP
+        // and PURSUIT (FireRed's scripts for them draw only the hit splat), MIRROR MOVE (FireRed runs POUND's script for it) and DEFOG and
+        // DOUBLE HIT (no FireRed script; the splat moves they are paired with, and Showdown's wisp). Every other move draws a picture of its own
+        // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
-            "ASSIST", "AUTOTOMIZE", "BARRAGE", "BATON_PASS", "BLOCK", "BULLDOZE", "CONVERSION", "CONVERSION_2", "DEFOG", "DESTINY_BOND",
-            "DOUBLE_HIT", "DOUBLE_SLAP", "DOUBLE_TEAM", "ENDURE", "FLASH", "FOCUS_ENERGY", "FOLLOW_ME", "GRUDGE", "HAIL", "HARDEN", "HAZE",
-            "IMPRISON", "IRON_DEFENSE", "LOCK_ON", "MAGNITUDE", "MIRROR_MOVE", "MUDDY_WATER", "NIGHTMARE", "NIGHT_SHADE", "POUND",
-            "PURSUIT", "RAIN_DANCE", "ROLE_PLAY", "SKILL_SWAP", "SPITE", "SURF", "WATER_SPORT",
+            "DEFOG", "DOUBLE_HIT", "DOUBLE_SLAP", "MIRROR_MOVE", "POUND", "PURSUIT",
         ];
         let own_today = [
-            "AEROBLAST", "AROMATHERAPY", "BELCH", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE", "BRAVE_BIRD",
-            "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE", "DIVE",
-            "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DRILL_PECK", "DYNAMIC_PUNCH",
+            "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
+            "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE",
+            "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
             "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
-            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FRENZY_PLANT",
-            "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH", "HEAL_BELL", "HI_JUMP_KICK",
-            "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO", "INGRAIN", "IRON_TAIL",
-            "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE", "MEGAHORN", "MEGA_KICK",
-            "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH", "ORIGIN_PULSE", "OUTRAGE",
-            "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP", "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST",
-            "QUICK_ATTACK", "RAPID_SPIN", "REFRESH", "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT",
-            "SHEER_COLD", "SILVER_WIND", "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH",
-            "STONE_EDGE", "STRENGTH", "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH",
-            "THUNDER", "TRANSFORM", "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL",
-            "WILL_O_WISP", "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
+            "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME",
+            "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH",
+            "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO",
+            "INGRAIN", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE",
+            "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH",
+            "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
+            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
+            "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
+            "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH",
+            "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM",
+            "TWISTER", "UPROAR", "VITAL_THROW", "VOLT_TACKLE", "WATER_PULSE", "WATER_SPOUT", "WEATHER_BALL", "WILL_O_WISP",
+            "WITHDRAW", "WOOD_HAMMER", "WRAP", "ZAP_CANNON",
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (131, 368, 37));
+        assert_eq!((own.len(), family.len(), generic.len()), (136, 394, 6));
     }
 }
