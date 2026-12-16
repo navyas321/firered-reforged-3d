@@ -441,6 +441,9 @@ pub(super) struct StorySmoke {
     /// A trainer battle lost in a beat that has no Train act (KOGA's, GIOVANNI's, the League's rooms): the training the lead goes back to
     /// first, at the last training place the story named before this beat, two levels past his own; then the beat's act is played again.
     retrain: Option<Act>,
+    /// This frame's act is the League walked again after a loss in it (story_smoke_league::league_detour), not the beat's own: its end
+    /// does not move the beat on to its next act.
+    detour: bool,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
     /// For Meet: the act_t its A was pressed at, until the script it starts has run (meet_step).
@@ -761,9 +764,6 @@ fn move_facts(battle: &battle_screen::Screen, id: &str) -> Option<(u32, u8, Stri
     battle.data.moves.get(id).map(|m| (u32::from(m.power), m.move_type, m.effect.clone()))
 }
 
-/// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
-/// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
-/// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
 /// The key the walker presses while a battle's team chooser is open. A trainer's Pokemon that faints the player's opens the chooser
 /// behind the line "MEWTWO fainted!" (FireRed: BattleScript_HandleFaintedMon, battle_scripts_1.s 2824-2836, goes straight to
 /// openpartyscreen in a trainer battle, after the faint's line), and the chooser takes no key until that line's button is pressed (battle_screen::controls returns while
@@ -781,6 +781,9 @@ pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot:
     Some(if item { ROWS[party_slot.min(5)] } else { ROWS[(frames / 20 % 6) as usize] })
 }
 
+/// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
+/// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
+/// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
 pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
     let score = |i: usize| -> u32 {
@@ -1849,7 +1852,20 @@ pub(super) fn drive(
         }
     }
     // The beat's acts, one after another; when all are done, the beat waits to be reached.
-    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
+    let own = sm.retrain.or_else(|| beat.acts.get(sm.act).copied());
+    // After a loss in the League the rooms are walked again, one after another, to the room the act names (K20.2).
+    let detour = match own {
+        Some(Act::Go(m, _) | Act::Talk(m, _)) => story_smoke_league::league_detour(&s.game.map, m, |f| session.state.events.flag_get(f)),
+        _ => None,
+    };
+    if detour.is_some() != sm.detour {
+        sm.detour = detour.is_some();
+        (sm.act_t, sm.talk_spot, sm.no_way) = (0, None, None);
+        if let Some(d) = detour {
+            sm.note(format!("the League again, after a loss in it: {d:?} on the way to the act's room"));
+        }
+    }
+    let Some(act) = detour.or(own) else { return };
     sm.act_t += 1;
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     // Turned back: the last free frame asked for a step, a script ran, and the player stands where he stood. A guard's "you can't pass"
@@ -1877,7 +1893,10 @@ pub(super) fn drive(
     }
     sm.free_at = Some(at.clone());
     let next = |sm: &mut StorySmoke| {
-        sm.act += 1;
+        // A detour's act ended: the beat's own act is still the one to play once the detour is over.
+        if !sm.detour {
+            sm.act += 1;
+        }
         sm.act_t = 0;
         sm.no_way = None;
         sm.pick = None;
