@@ -786,6 +786,15 @@ pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot:
 /// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
 pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
+    // FireRed's type chart for slot `i`'s move against the foe's types (10 is x1 per type, so 100 is neutral); 0: "It doesn't affect".
+    let affects = |i: usize| -> bool {
+        me.moves.get(i).and_then(|id| move_facts(battle, id)).map_or(true, |(power, move_type, _)| {
+            power == 0 || {
+                let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
+                firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second > 0
+            }
+        })
+    };
     let score = |i: usize| -> u32 {
         let Some((power, move_type, effect)) = me.moves.get(i).and_then(|id| move_facts(battle, id)) else { return 0 };
         if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) || power == 0 {
@@ -806,12 +815,14 @@ pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let slots = 0..me.moves.len().min(4);
     let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
     if score(best) == 0 {
-        // No damaging move has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move with
-        // PP left, else 1 (with none left the battle has the Pokémon STRUGGLE).
+        // No damaging move that affects the foe has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move
+        // with PP left that is not one the foe is immune to (a move without power affects it as its effect does), else the first with PP
+        // left, else 1 (with none left the battle has the Pokémon STRUGGLE).
         if battle.battle.is_wild {
             return KeyCode::Digit5;
         }
-        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0 && !usable_not(battle, i)).unwrap_or(0);
+        let left = |i: &usize| me.pp.get(*i).copied().unwrap_or(0) > 0 && !usable_not(battle, *i);
+        let first = slots.clone().filter(left).find(|&i| affects(i)).or_else(|| slots.clone().find(left)).unwrap_or(0);
         return [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][first];
     }
     [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][best]
