@@ -385,6 +385,23 @@ def test_the_rowless_cave_floors_are_made_by_the_cave_rule_from_their_own_caves_
         assert any(r['area'] == area and r['model'] == model for r in rows[sibling]), (floor, area, model)
         assert not stand_in.has_sky(maps[floor])
 
+
+def test_each_layout_of_every_cave_the_rule_makes_has_the_water_make_sevii_checks_and_a_current_is_water():
+    # D-1136: make_sevii stops a cave whose second layout has other water cells than its first (SV-10, SV-11). Seafoam B4F's second layout
+    # (its currents stopped) has them as still water: 15 of its 322 water cells are currents there, and 173 are in the first layout, tiles that read as floor
+    # ('.', behaviours 0x50 to 0x53), which cave_water left out: 149 and 307 cells that differed, and the made cave stopped the import.
+    import import_letsgo_field as field
+    maps = field.world()
+    for m in field.sevii_maps(maps) + field.rowless_caves(maps):
+        first, *others = [stand_in.cave_water(lfm) for _, lfm in stand_in.layouts(maps[m])]
+        assert all(o == first for o in others), (m, 'other water cells than its first layout')
+    fm = maps['seafoam_islands_b4f']
+    w = len(fm['tiles'][0])
+    currents = {(i % w, i // w) for i, b in enumerate(fm['behaviors']) if b in stand_in.MB_CURRENTS}
+    assert len(currents) == 173 and currents - {tuple(x['at']) for x in fm['warps']} <= stand_in.cave_water(fm), 'a current is water in the first layout'
+    # none of the 67 Sevii caves has a current cell: the rule leaves them as they were
+    assert not [m for m in field.sevii_maps(maps) if any(b in stand_in.MB_CURRENTS for b in maps[m]['behaviors'])]
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):

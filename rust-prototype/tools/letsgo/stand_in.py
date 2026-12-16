@@ -175,13 +175,15 @@ def layouts(fm):
 
 # SV-11: the behaviours FireRed draws a cave's water with beside its water tiles (include/constants/metatile_behaviors.h:18, 34).
 MB_WATERFALL, MB_HOT_SPRINGS = 0x13, 0x28
+MB_CURRENTS = range(0x50, 0x54)     # the four sea currents (MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT): water FireRed draws on a floor tile (Seafoam B4F, D-1136)
 POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
 
 
 def cave_water(fm):
     """SV-11: the cells of a Sevii cave FireRed draws water on: its water tiles ('W': pond, fast, deep and ocean water), its hot springs
     (MB_HOT_SPRINGS, the pools one walks into and the ones one cannot: the Ember Spa's), and a waterfall's foot where no wall stands
-    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool).
+    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool), and a
+    sea current (MB_CURRENTS: Seafoam B4F's, on tiles that read as floor; no Sevii cave has one).
     A waterfall's cells in a wall stay wall. A cell of a warp is never water (its way is drawn, SV-6)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     behaviours = fm.get('behaviors') or []
@@ -194,7 +196,7 @@ def cave_water(fm):
             ch, b = fm['tiles'][z][x], behaviours[z * w + x]
             if (x, z) in warps:
                 continue
-            if ch == 'W' or b == MB_HOT_SPRINGS or (b == MB_WATERFALL and ch != 'X'):
+            if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (b == MB_WATERFALL and ch != 'X'):
                 out.add((x, z))
     return out
 
