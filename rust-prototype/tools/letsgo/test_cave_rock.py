@@ -108,6 +108,34 @@ def test_no_rock_stands_in_a_way_out_on_a_warp_or_on_a_sign():
     assert cells == {(2, 0)}, "a warp's own cell"
 
 
+def test_over_the_made_assets_no_kanto_cave_is_left_to_the_games_trees():
+    """Over a made assets folder (FIRERED_LETSGO_ASSETS holding letsgo/, FR3D_GAME_DATA the game data): in every Kanto cave drawn from its own scene the
+    walls file lists no cell and no blocked cell but a way out, a warp or a sign is under half covered, so the game stands none of its filler there.
+    Fails on 0.20.5's files (1,267 cells over 17 caves); skipped without them."""
+    import json
+    assets = os.environ.get('FIRERED_LETSGO_ASSETS')
+    data = os.environ.get('FR3D_GAME_DATA')
+    if not assets or not data or not os.path.exists(os.path.join(assets, 'letsgo', 'scenery.json')) or not os.path.exists(os.path.join(data, 'world.json')):
+        import pytest
+        pytest.skip('no made assets or game data here')
+    man = json.load(open(os.path.join(assets, 'letsgo', 'scenery.json'), encoding='utf-8'))
+    maps = {m['id']: m for m in json.load(open(os.path.join(data, 'world.json'), encoding='utf-8'))['maps']}
+    bare = {}
+    for mid, e in man.items():
+        if not e.get('cave') or 'sevii' in e:
+            continue
+        fm = maps[mid]
+        walls = json.load(open(os.path.join(assets, 'letsgo', wall_faces.walls_name(mid)), encoding='utf-8'))['cells']
+        cover = json.load(open(os.path.join(assets, e['heights']), encoding='utf-8'))['cover']
+        keep_off = {tuple(w['at']) for w in fm.get('warps', [])} | {tuple(g['at']) for g in fm.get('signs', [])}
+        low = [(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+               if ch == 'X' and cover[z][x] < 0.5 and (x, z) not in keep_off and not wall_faces.exit_cell(fm, x, z)]
+        listed = [tuple(c) for c in walls if tuple(c) not in keep_off and not wall_faces.exit_cell(fm, *c)]
+        if low or listed:
+            bare[mid] = (len(listed), len(low))
+    assert not bare, f'caves still left to the kit trees (walls cells, cells under half covered): {bare}'
+
+
 if __name__ == '__main__':
     for name, f in sorted(globals().items()):
         if name.startswith('test_'):
