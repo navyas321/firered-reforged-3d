@@ -141,9 +141,9 @@ def test_a_clip_that_ends_elsewhere_fails_and_is_named():
 
 
 def test_moving_tracks_the_game_does_not_play_are_listed():
-    d = ma.decode(clip([('a', [track('Tex01_Rotate', 3, [0.0, 1.0, 0.0], [0, 50, 99]), track('Emissive_Intensity', 3, [0.5, 1.0, 0.5], [0, 50, 99])],
+    d = ma.decode(clip([('a', [track('Tex01_Rotate', 3, [0.0, 1.0, 0.0], [0, 50, 99]), track('Emissive_Intensity', 3, [0.5, 1.0, 0.5], [0, 50, 99]), track('Transparent', 3, [0.0, 1.0, 0.0], [0, 50, 99])],
                          [track('RimColor', 3, [(0.0, 0.0, 0.0), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0)], [0, 50, 99])])]))
-    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'Emissive_Intensity'), ('a', 'RimColor')]
+    assert ma.unplayed(d) == [('a', 'Tex01_Rotate'), ('a', 'RimColor')], 'the alpha and the emissive strength are played now (scene_anim.rs)'
 
 
 def test_a_file_that_is_not_in_the_layout_is_named_and_not_decoded():
