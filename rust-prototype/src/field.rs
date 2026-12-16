@@ -193,7 +193,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 71] = [
+pub const VM_SPECIALS: [&str; 72] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -269,6 +269,8 @@ pub const VM_SPECIALS: [&str; 71] = [
     "MegaRuleOn",
     "PartyHasFullFriendship",
     "PartyHasAerodactyl",
+    // BUG-96db4d66: the ships' flags and the received flags that come with CELIO's tickets (an own script may not set FireRed's flags).
+    "SetEventTicketFlags",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1389,6 +1391,11 @@ impl Vm {
                     // Script_TryGainNewFanFromCounter: each League room's script, once its trainer is beaten (VAR_0x8004 the room's counter).
                     "Script_TryGainNewFanFromCounter" => {
                         crate::fan_club::try_gain_from_counter(state)?;
+                        return Ok(None);
+                    }
+                    // BUG-96db4d66: CELIO's tickets open the two ships as the Hall of Fame's do (State::set_event_ticket_flags).
+                    "SetEventTicketFlags" => {
+                        state.set_event_ticket_flags();
                         return Ok(None);
                     }
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.
@@ -3360,6 +3367,8 @@ pub(crate) mod tests {
             assert!(!state.bag.has(&core, mystic, 1) && !state.bag.has(&core, aurora, 1), "not before");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             assert!(state.bag.has(&core, mystic, 1) && state.bag.has(&core, aurora, 1), "{rules:?}: both after");
+            // BUG-dfcffbc5: with the tickets come the ships' flags (FLAG_ENABLE_SHIP_NAVEL_ROCK, _BIRTH_ISLAND) and the received flags: without them Vermilion's sailor never offers the islands
+            assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| state.events.flag_get(*f)), "{rules:?}: the ships' flags come with the tickets");
             run_dex_script(&field, &core, &mut state, "EventScript_SetDefeatedEliteFourFlagsVars");
             let count = |item| state.bag.pockets.iter().flatten().filter(|s| s.item == item).map(|s| s.quantity).sum::<u16>();
             assert_eq!((count(mystic), count(aurora)), (1, 1), "{rules:?}: once");
