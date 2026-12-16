@@ -309,6 +309,19 @@ def test_a_piece_clip_that_does_not_wrap_is_named_and_not_written():
     assert any('not seamless at the wrap' in x and 'Room PC' in x for x in log)
 
 
+def test_a_piece_clip_with_one_track_that_does_not_wrap_keeps_the_tracks_that_do():
+    # BUG-96368d14: the Trainer Tower lobby monitor's clip holds a UV scroll that wraps and a Transparent track that does not; the whole clip
+    # was refused, so the monitor lost its scroll too. Each track is judged on its own: the failing one is named and left out.
+    log = []
+    with tempfile.TemporaryDirectory() as t:
+        anm = wrote(os.path.join(t, 'room.gfbanm'), [('screen', SCROLL + [track('Transparent', 3, [0.0, 1.0], [0, 99])], [])])
+        glb = made_glb(os.path.join(t, 'pc.glb'), ['screen'])
+        out = ma.write_piece_sidecar(glb, [(anm, {'screen'})], log.append, 'Room PC')
+        assert out == os.path.join(t, 'pc.anim.json')
+        assert list(json.load(open(out))['materials']['screen']) == ['Tex01_Translate_U']
+    assert any('not seamless at the wrap' in x and 'Transparent' in x and 'Room PC' in x for x in log)
+
+
 def test_in_the_shared_pack_only_a_file_named_as_its_model_is_ambient_and_events_are_never_played():
     log = []
     with tempfile.TemporaryDirectory() as t:
