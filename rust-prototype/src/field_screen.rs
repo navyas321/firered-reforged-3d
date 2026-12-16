@@ -1105,6 +1105,8 @@ fn is_look_control(inner: &str) -> bool {
 /// not ported (the game does not show those).
 pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -> Result<Vec<String>, String> {
     let mut text = raw.trim_end_matches('$').replace("{PLAYER}", &names[0]).replace("{RIVAL}", &names[1]);
+    // {PLUS} is the Control Pad glyph "+" (the Joyful Game Corner man's DODRIO BERRY-PICKING card: "the + Control Pad").
+    text = text.replace("{PLUS}", "+");
     for (i, value) in strings.iter().enumerate() {
         text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
     }
@@ -7225,6 +7227,15 @@ mod text_tests {
             }
         }
         assert!(held >= 10 && shown * 2 >= held, "the census saw {held} texts, {shown} shown");
+    }
+
+    /// The census (tools/script_arguments_census.py): the Joyful Game Corner man's DODRIO BERRY-PICKING card says {PLUS} Control Pad, and a text
+    /// with a control the field does not port is not shown at all (his script ended early with "not in the game yet").
+    #[test]
+    fn the_control_pad_glyph_in_the_dodrio_berry_picking_card_is_a_plus() {
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let pages = super::decode_pages("Press right, up, or left on the\\n{PLUS} Control Pad to move the heads.$", &[], &names).unwrap();
+        assert!(pages.join(" ").contains("+ Control Pad"), "{pages:?}");
     }
 
     #[test]
