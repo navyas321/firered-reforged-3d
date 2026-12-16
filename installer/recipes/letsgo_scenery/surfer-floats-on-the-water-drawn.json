@@ -38,6 +38,7 @@
     "route25",
     "route4",
     "route6",
+    "route9",
     "ruin_valley",
     "seafoam_islands_b3f",
     "sevault_canyon",
@@ -55,7 +56,7 @@
     "water_labyrinth",
     "water_path"
   ],
-  "changes": "The height file now names the top of the water the map's own files draw on each of FireRed's water cells, and the game stands a surfer, his LAPRAS and the camera on it, and a swimmer's water line too. RED surfing was drawn on the ground under the water: on Route 23 1.4 under the sea, about 0.6 under on the Sevii seas, 1.9 on Route 19, 2.1 on Kindle Road, and on Pallet's pond on the land drawn over it, half a cell above the water",
-  "gains": "RED surfs on the water everywhere, his LAPRAS half in it as Let's Go draws it, and the swimmers on the routes swim at the water line",
+  "changes": "The wet cut takes a ground triangle over a water cell and its neighbour apart at the cells' edge (it kept land over a pond's east column or cut the land beside it), and the height file now names the top of the water the map's own files draw on each of FireRed's water cells: the game stands a surfer, his LAPRAS and the camera on it, and a swimmer's water line too. RED surfing was drawn on the ground under the water: on Route 23 1.4 under the sea, about 0.6 under on the Sevii seas, 1.9 on Route 19, 2.1 on Kindle Road, and on Pallet's pond on the land drawn over it, half a cell above the water",
+  "gains": "Pallet's pond and every pond and sea the cut touches drawn to FireRed's own water cells, and RED surfing on the water everywhere, his LAPRAS half in it as Let's Go draws it",
   "at": "1.0.0"
 }
