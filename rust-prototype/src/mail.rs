@@ -144,6 +144,72 @@ pub fn clear(state: &mut State, slot: usize) {
     }
 }
 
+/// A Pokemon of the party that holds a MAIL item with no slot for it (it came out of a box, which keeps none, or from a save of before MAIL)
+/// is given one, as GiveMailToMon makes it: a blank mail with the player's name and the Pokemon's species, the item it holds. With the
+/// party's six slots all in use it stays as it is.
+pub fn settle(data: &Data, state: &mut State) {
+    for slot in 0..state.party.len() {
+        let mon = &state.party[slot];
+        if mon.mail.is_none() && crate::held_items::is_mail(data, mon.held_item) {
+            let item = mon.held_item;
+            let _ = give_mail_to_mon(data, state, slot, item);
+        }
+    }
+}
+
+/// sInGameTradeMailMessages (trade_scene.c, src/data/ingame_trades.h): the one message FireRed's trades carry, "THAT'S A HEALTHY JYNX! BE KIND
+/// TO IT", its pokemon word the row's own kind (EC_POKEMON: group 0x15, the species).
+const TRADE_MESSAGES: [[&str; WORDS]; 1] = [["EC_WORD_THAT_S", "EC_WORD_A", "EC_WORD_HEALTHY", "", "EC_WORD_EXCL", "EC_WORD_BE", "EC_WORD_KIND", "EC_WORD_TO", "EC_WORD_IT"]];
+/// EC_GROUP_POKEMON (constants/easy_chat.h).
+const EC_GROUP_POKEMON: u16 = 0x15;
+
+/// GetInGameTradeMail (trade_scene.c 2500): the mail an in-game trade's Pokemon holds, the row's message, its trainer's name and id, its kind
+/// and the item; None for a row that holds no MAIL (mailNum 0xFF).
+pub fn in_game_trade_mail(data: &Data, row: &crate::core::InGameTrade) -> Option<Mail> {
+    let message = TRADE_MESSAGES.get(usize::from(row.mail_num))?;
+    if !crate::held_items::is_mail(data, row.held_item) {
+        return None;
+    }
+    let table = EasyChat::source();
+    let mut words = [EMPTY; WORDS];
+    for (word, name) in words.iter_mut().zip(message) {
+        *word = if name.is_empty() { (EC_GROUP_POKEMON << 9) | row.species } else { table.value(name) };
+    }
+    Some(Mail { words, player_name: row.ot_name.clone(), trainer_id: row.ot_id, species: row.species, item_id: row.held_item })
+}
+
+/// TradeMons (trade_scene.c 1054) for the party: the mail of the Pokemon sent no longer exists, the Pokemon that came takes its place, and the
+/// mail it brings (GiveMailToMon2) takes a slot of its own.
+pub fn trade_into_party(data: &Data, state: &mut State, slot: usize, mut got: crate::core::Pokemon, mail: Option<&Mail>) {
+    let Some(sent) = state.party.get(slot) else { return };
+    if let Some(id) = sent.mail {
+        clear(state, usize::from(id));
+    }
+    got.mail = None;
+    state.party[slot] = got;
+    match mail {
+        Some(mail) => {
+            let _ = give_mail_to_mon2(data, state, slot, mail);
+        }
+        None => settle(data, state),
+    }
+}
+
+/// An in-game trade of a boxed Pokemon: a box keeps no mail, so the mail the Pokemon brings goes to the MAILBOX (the Pokemon comes holding
+/// nothing); with the MAILBOX full it holds the MAIL item, and gets its slot when it leaves the box (`settle`).
+pub fn trade_into_box(state: &mut State, place: (usize, usize), got: crate::core::Pokemon, mail: Option<&Mail>) {
+    let mut got = crate::core::BoxPokemon::from(got);
+    if let Some(mail) = mail {
+        if let Some(to) = (PARTY_SIZE..COUNT).find(|i| at(state, *i).item_id == 0) {
+            table(state)[to] = mail.clone();
+            got.held_item = 0;
+        }
+    }
+    if let Some(spot) = state.storage.boxes.get_mut(place.0).and_then(|b| b.get_mut(place.1)) {
+        *spot = Some(got);
+    }
+}
+
 /// What GIVE of a MAIL from the BAG did before the Easy Chat screen opens (party_menu.c GiveItemOrMailToSelectedMon, CB2_GiveHoldItem,
 /// Task_HandleSwitchItemsFromBagYesNoInput).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -440,5 +506,54 @@ mod tests {
         let back: State = serde_json::from_str(&with).unwrap();
         assert_eq!((back.party[0].mail, back.mails.len(), back.mails[0].words[3], back.mails[0].player_name.as_str()), (Some(0), COUNT, 0x0123, "RED"));
         assert_eq!(serde_json::to_string(&back).unwrap(), with);
+    }
+
+    /// BoxPokemon keeps no mail slot (FireRed's PSS: "MAIL can't be stored!"): a Pokemon holding a MAIL is refused by DEPOSIT and by a MOVE into
+    /// a box and stays where it is; one that comes out of a box holding a MAIL item gets a slot for it, and so does one in a save of before MAIL.
+    #[test]
+    fn boxes_refuse_a_mail_holder_and_a_slotless_mail_item_gets_its_slot() {
+        let (data, mut state) = world();
+        let item = retro(&data);
+        give_mail_to_mon(&data, &mut state, 1, item).unwrap();
+        assert_eq!(state.deposit(&data, 1, 0, false).unwrap(), Err(crate::core::BoxRefusal::MailStore));
+        assert_eq!(state.swap_party_box(&data, 1, 0, 3, false).unwrap(), Err(crate::core::BoxRefusal::MailStore));
+        assert_eq!((state.party.len(), state.party[1].mail, state.storage.boxes[0][3].is_none()), (3, Some(0), true));
+        // a holder with no slot (a box's or a legacy save's): out of the box it has one
+        let mut legacy = state.party[2].clone();
+        legacy.held_item = item;
+        state.storage.boxes[0][4] = Some(legacy.into());
+        let slot = state.withdraw(&data, 0, 4, false).unwrap().unwrap();
+        assert_eq!((state.party[slot].mail, at(&state, 1).item_id, at(&state, 1).species), (Some(1), item, state.party[slot].species));
+        // a save of before MAIL: the loaded party holds a mail item with no slot
+        let mut old = state.clone();
+        old.party[0].held_item = item;
+        old.party[0].mail = None;
+        settle(&data, &mut old);
+        assert_eq!((old.party[0].mail, mon_has_mail(&data, &old, 0)), (Some(2), true));
+    }
+
+    /// GetInGameTradeMail / TradeMons: the Jynx trade's Pokemon comes holding its mail (the row's message, its trainer, kind and item) in a slot
+    /// of its own, and the mail of the Pokemon sent is gone; a row with no mail brings none.
+    #[test]
+    fn an_in_game_trades_pokemon_brings_its_mail_and_the_one_sent_loses_its() {
+        let (data, mut state) = world();
+        let jynx = data.in_game_trades.iter().position(|t| t.key == "INGAME_TRADE_JYNX").unwrap();
+        let row = &data.in_game_trades[jynx];
+        let mail = in_game_trade_mail(&data, row).expect("the Jynx trade holds a mail");
+        let table = EasyChat::source();
+        let said: Vec<String> = mail.words.iter().map(|w| table.text_of(*w)).collect();
+        assert_eq!((said[3].as_str(), mail.words[0], mail.words[3], mail.words[8]), ("JYNX", table.value("EC_WORD_THAT_S"), (EC_GROUP_POKEMON << 9) | 124, table.value("EC_WORD_IT")), "{said:?}");
+        assert_eq!((mail.player_name.as_str(), mail.trainer_id, mail.species, mail.item_id), ("DONTAE", 36728, 124, row.held_item));
+        assert!(in_game_trade_mail(&data, &data.in_game_trades[0]).is_none());
+        // the Pokemon sent holds a mail of its own: it is gone with it
+        give_mail_to_mon(&data, &mut state, 1, retro(&data)).unwrap();
+        let mut rng = crate::core::Rng { state: 3, calls: 0 };
+        let got = crate::core::Pokemon::from_in_game_trade(&data, &mut rng, jynx, 8, 1).unwrap();
+        trade_into_party(&data, &mut state, 1, got.clone(), Some(&mail));
+        assert_eq!((state.party[1].species, state.party[1].held_item, state.party[1].mail), (124, row.held_item, Some(0)));
+        assert_eq!((at(&state, 0).words, at(&state, 0).player_name.as_str()), (mail.words, "DONTAE"));
+        // a boxed Pokemon traded: the mail goes to the MAILBOX
+        trade_into_box(&mut state, (0, 5), got, Some(&mail));
+        assert_eq!((state.storage.boxes[0][5].as_ref().unwrap().held_item, at(&state, PARTY_SIZE).player_name.as_str(), count_pc_mail(&state)), (0, "DONTAE", 1));
     }
 }

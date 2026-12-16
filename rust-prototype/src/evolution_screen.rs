@@ -319,6 +319,8 @@ pub(super) struct Trade {
     pub mode: trade_cable::Mode,
     /// The sent Pokémon sits in a box (box, place) and is a copy here (D-566): it is read and replaced there, never in the party.
     pub boxed: Option<(usize, usize, firered_native_prototype::core::Pokemon)>,
+    /// The mail the Pokémon that comes holds (GetInGameTradeMail: a row with a MAIL item), given to it when it arrives.
+    pub mail: Option<firered_native_prototype::mail::Mail>,
 }
 
 /// Two trades are the same when everything but the boxed copy's body is: it is told by where it sits and its species and level.
@@ -659,23 +661,17 @@ fn trade_update(run: &mut Run, cues: &mut Cues, incoming: &mut Option<firered_na
         // changes: the script's flag is the script's to set after the scene, and the scene counts as the script running meanwhile.
         Phase::Done if ok => {
             if let Some(got) = incoming.take() {
-                let Session { state, error, .. } = session;
+                let Session { state, error, data, .. } = session;
                 if let Err(e) = state.pokedex.set_caught(got.species, got.personality) {
                     *error = e;
                 }
                 state.pokedex.set_form_seen(got.species, got.form);
+                let mail = run.trade.as_ref().and_then(|t| t.mail.clone());
                 match run.trade.as_ref().and_then(|t| t.boxed.as_ref()) {
                     // A boxed Pokémon's place in its box takes the one that came (D-566); the party is not touched.
-                    Some(&(b, i, _)) => {
-                        if let Some(place) = state.storage.boxes.get_mut(b).and_then(|bx| bx.get_mut(i)) {
-                            *place = Some(got.into());
-                        }
-                    }
-                    None => {
-                        if let Some(place) = state.party.get_mut(run.slot) {
-                            *place = got;
-                        }
-                    }
+                    Some(&(b, i, _)) => firered_native_prototype::mail::trade_into_box(state, (b, i), got, mail.as_ref()),
+                    // TradeMons: the sent one's mail is gone, the one that came brings its own.
+                    None => firered_native_prototype::mail::trade_into_party(data, state, run.slot, got, mail.as_ref()),
                 }
             }
             true

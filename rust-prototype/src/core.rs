@@ -54,7 +54,7 @@ pub fn is_shiny(ot_id: u32, personality: u32) -> bool {
 /// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
 /// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
 /// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
-/// the game has no contests and no mail, so nothing reads them yet.
+/// the game has no contests, so nothing reads those; `mail_num` picks the mail the Pokemon holds (`mail::in_game_trade_mail`).
 #[derive(Clone, Debug, Deserialize)]
 pub struct InGameTrade {
     pub key: String,
@@ -1130,6 +1130,8 @@ pub enum BoxRefusal {
     Egg,
     /// RELEASE of a Pokémon holding MAIL ("Please remove the MAIL.").
     Mail,
+    /// A Pokémon holding MAIL going into a box (Task_PrintCantStoreMail: "MAIL can't be stored!"): a box has no place for the message.
+    MailStore,
     /// RELEASE of the last Pokémon that knows SURF or DIVE: FireRed lets it go and gives it back.
     HmUser,
     PartyFull,
@@ -2928,6 +2930,9 @@ impl State {
         if !self.fighter_left(slot, None) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
+        if crate::held_items::is_mail(data, self.party[slot].held_item) {
+            return Ok(Err(BoxRefusal::MailStore));
+        }
         let Some(free) = self.storage.boxes.get(box_id).and_then(|b| b.iter().position(Option::is_none)) else {
             return Ok(Err(BoxRefusal::BoxFull));
         };
@@ -2950,6 +2955,8 @@ impl State {
         let mon = self.storage.boxes[box_id][index].clone().expect("checked").into_pokemon(data)?;
         self.storage.boxes[box_id][index] = None;
         self.party.push(mon);
+        // A box has no mail slot: a Pokémon that comes out holding a MAIL gets one (mail::settle).
+        crate::mail::settle(data, self);
         Ok(Ok(self.party.len() - 1))
     }
     /// What RELEASE checks before it asks (pokemon_storage_system_tasks.c, Task_PokeStorageMain MENU_TEXT_RELEASE): the last Pokémon that can
@@ -3034,6 +3041,9 @@ impl State {
         if !self.fighter_left(slot, incoming.as_ref().map(|m| m.hp)) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
+        if crate::held_items::is_mail(data, self.party[slot].held_item) {
+            return Ok(Err(BoxRefusal::MailStore));
+        }
         // All or nothing: the boxed copy is made before anything moves.
         let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
         match incoming {
@@ -3043,6 +3053,7 @@ impl State {
             }
         }
         self.storage.boxes[box_id][index] = Some(boxed);
+        crate::mail::settle(data, self);
         Ok(Ok(()))
     }
     /// MOVE inside the boxes: a swap of two places, or a plain move into an empty one. The same place is
@@ -3144,6 +3155,8 @@ impl State {
         state.storage.firered_box_names();
         state.restore_duel_team();
         state.validate(data)?;
+        // A Pokémon holding a MAIL with no slot for it (a save from before MAIL) gets one.
+        crate::mail::settle(data, &mut state);
         Ok(state)
     }
     /// MT-4: puts the team back when the save was made in a duel (the copy that fought is dropped, nothing of the duel is kept).
