@@ -2511,13 +2511,26 @@ impl State {
     /// Hall of Fame. Returns how many were given.
     pub fn give_event_tickets(&mut self, data: &Data) -> u16 {
         let mut given = 0;
-        for name in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+        // BUG-96db4d66: with each ticket come its ship's flag and its received flag, as FireRed's own gift sets them (post_battle_event_funcs.c 55-63);
+        // without FLAG_ENABLE_SHIP_NAVEL_ROCK and _BIRTH_ISLAND Vermilion's sailor never offered the two islands. constants/flags.h: FLAG_ENABLE_SHIP_NAVEL_ROCK
+        // (SYS_FLAGS 0x800 + 0x4A) and FLAG_RECEIVED_MYSTIC_TICKET 0x2A8; _BIRTH_ISLAND (+0x4B) and FLAG_RECEIVED_AURORA_TICKET 0x2A7.
+        for (name, ship, received) in [("ITEM_MYSTIC_TICKET", 0x84A, 0x2A8), ("ITEM_AURORA_TICKET", 0x84B, 0x2A7)] {
             let Some(item) = data.ids.get(name).copied() else { continue };
             if !self.bag.has(data, item, 1) && self.bag.add(data, &mut self.events, item, 1) {
+                self.events.flag_set(ship);
+                self.events.flag_set(received);
                 given += 1;
             }
         }
         given
+    }
+    /// BUG-96db4d66: FLAG_ENABLE_SHIP_NAVEL_ROCK and _BIRTH_ISLAND with FLAG_RECEIVED_MYSTIC_TICKET and _AURORA_TICKET, as FireRed's own gift sets them
+    /// (post_battle_event_funcs.c 55-63): Vermilion's sailor offers the two islands only with the ship's flag and the ticket.
+    pub fn set_event_ticket_flags(&mut self) {
+        // constants/flags.h: FLAG_ENABLE_SHIP_NAVEL_ROCK (SYS_FLAGS 0x800 + 0x4A), _BIRTH_ISLAND (+0x4B), FLAG_RECEIVED_AURORA_TICKET 0x2A7, _MYSTIC_TICKET 0x2A8.
+        for flag in [0x84A, 0x84B, 0x2A7, 0x2A8] {
+            self.events.flag_set(flag);
+        }
     }
     pub fn national_pokedex_enabled(&self) -> bool {
         self.pokedex.national_enabled
