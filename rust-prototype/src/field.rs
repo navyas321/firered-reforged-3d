@@ -269,6 +269,8 @@ pub const VM_SPECIALS: [&str; 71] = [
     "MegaRuleOn",
     "PartyHasFullFriendship",
     "PartyHasAerodactyl",
+    // BUG-96db4d66: the ships' flags and the received flags that come with CELIO's tickets (an own script may not set FireRed's flags).
+    "SetEventTicketFlags",
 ];
 impl Data {
     pub fn source() -> Self {
@@ -1385,6 +1387,11 @@ impl Vm {
                     // come here (AL-4a, AL-4b).
                     "Script_UpdateTrainerFanClubGameClear" => {
                         state.give_event_tickets(core);
+                        return Ok(None);
+                    }
+                    // BUG-96db4d66: CELIO's tickets open the two ships as the Hall of Fame's do (State::set_event_ticket_flags).
+                    "SetEventTicketFlags" => {
+                        state.set_event_ticket_flags();
                         return Ok(None);
                     }
                     // D-570(1): the pier sailor's answer once the S.S. ANNE has left: 1 when he lets the player onto the empty dock.

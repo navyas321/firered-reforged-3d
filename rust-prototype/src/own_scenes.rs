@@ -287,7 +287,7 @@ fn term16(name: &str, allowed: &[Access], what: &str) -> Result<u16, String> {
 /// The own specials (0.25.0 MT-4 .. MT-7): `special NAME` in an own script is the index `OWN_SPECIAL_BASE` plus the place in this list, which
 /// FireRed's gSpecials table (under 0x400) never reaches; the runner (field.rs) answers each itself.
 pub const OWN_SPECIAL_BASE: u16 = 0xF000;
-pub const OWN_SPECIALS: [&str; 12] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle", "MewDockOpen", "MegaRuleOn", "PartyHasFullFriendship", "PartyHasAerodactyl"];
+pub const OWN_SPECIALS: [&str; 13] = ["BedRestTarget", "RestAtBed", "JohtoStarterOpen", "MasterDuelCheck", "MasterShowMeCheck", "MasterGiveTitle", "MasterTitleCount", "MasterNextTitle", "MewDockOpen", "MegaRuleOn", "PartyHasFullFriendship", "PartyHasAerodactyl", "SetEventTicketFlags"];
 
 /// A person's conditions with their numbers.
 pub fn conditions(p: &Person) -> Result<Vec<Cond>, String> {
@@ -1994,6 +1994,26 @@ mod tests {
             assert!(shown.contains(&field.labels[departing]), "{shown:?}");
         }
     }
+    /// BUG-96db4d66: the tickets as the game gives them (the Hall of Fame's, Celio's) open the two islands at Vermilion's sailor: each comes with its
+    /// ship's flag, as FireRed's own gift sets them (post_battle_event_funcs.c 55-63). Before, the tickets came alone and the sailor never listed
+    /// NAVEL ROCK or BIRTH ISLAND.
+    #[test]
+    fn the_tickets_the_hall_of_fame_gives_open_the_two_islands_at_the_sailor() {
+        let (field, core) = (Scripts::source(), CoreData::source());
+        let ferry = "VermilionCity_EventScript_FerrySailor";
+        let mut state = game(&core, Rules::modern(), &[], 0, 1);
+        for (name, value) in [("VAR_MAP_SCENE_ONE_ISLAND_POKEMON_CENTER_1F", 5), ("VAR_MAP_SCENE_VERMILION_CITY", 3)] {
+            state.events.var_set(term(name).unwrap().0 as u16, value).unwrap();
+        }
+        assert_eq!(state.give_event_tickets(&core), 2);
+        for flag in [0x84A, 0x84B, 0x2A7, 0x2A8] {
+            assert!(state.events.flag_get(flag), "flag {flag:#x} comes with the tickets");
+        }
+        let (_, menus, _) = sail(&field, &core, &mut state, ferry, &[5], "vermilion", 23);
+        let rows: Vec<&String> = menus.iter().flatten().collect();
+        assert!(rows.iter().any(|r| *r == "NAVEL ROCK") && rows.iter().any(|r| *r == "BIRTH ISLAND"), "the sailor lists both islands: {menus:?}");
+    }
+
     /// NAVEL ROCK's harbour (MAP_NAVEL_ROCK_HARBOR, 8, 5) and BIRTH ISLAND's (MAP_BIRTH_ISLAND_HARBOR, 8, 5), 0.24.0.
     #[test]
     fn the_seagallop_lands_at_navel_rock_and_birth_island() {
@@ -2089,6 +2109,8 @@ mod tests {
         assert_eq!((state.events.var_get(0x40C5).unwrap(), state.events.var_get(0x40C4).unwrap()), (1, 30), "one gift, the kinds at that gift");
         assert!(state.events.flag_get(flag("FLAG_GAME_CELIO_TREECKO")));
         assert!(has(&core, &state, "ITEM_MYSTIC_TICKET") && has(&core, &state, "ITEM_AURORA_TICKET") && state.events.flag_get(flag("FLAG_GAME_EVENT_TICKETS")));
+        // BUG-96db4d66: and the ships' flags that let Vermilion's sailor offer the islands
+        assert!(state.events.flag_get(flag("FLAG_ENABLE_SHIP_NAVEL_ROCK")) && state.events.flag_get(flag("FLAG_ENABLE_SHIP_BIRTH_ISLAND")));
         // His later talk with 49 kinds: nothing; with 50 (20 more): the next, TORCHIC (TREECKO's flag is set), at level 5.
         own_kinds(&mut state, 49);
         run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
