@@ -6283,10 +6283,10 @@ pub(super) fn update(
         if let Some(position) = walking {
             // On the ground the map draws there and over a jump's arc, as when he walks himself (super::drawn_y).
             let (x, z) = (position[0] + field.slide[0], position[1] + field.slide[1]);
-            simulation.displayed = Vec3::new(x, super::drawn_y(scenery.as_deref(), prefs.letsgo_scenery, &simulation.game.map, x, z, field.actors.player_rise()), z);
+            simulation.displayed = Vec3::new(x, super::drawn_y(scenery.as_deref(), prefs.letsgo_scenery, simulation.world.map(&simulation.game.map), x, z, field.actors.player_rise(), None), z);
         } else if simulation.game.script_locked && !(simulation.free_active && field.stands_where_he_stood(&simulation.game)) {
             let (x, z) = (simulation.game.position.0 as f32 + field.slide[0], simulation.game.position.1 as f32 + field.slide[1]);
-            simulation.displayed = Vec3::new(x, super::drawn_y(scenery.as_deref(), prefs.letsgo_scenery, &simulation.game.map, x, z, 0.), z);
+            simulation.displayed = Vec3::new(x, super::drawn_y(scenery.as_deref(), prefs.letsgo_scenery, simulation.world.map(&simulation.game.map), x, z, 0., None), z);
         }
         if !field.active() {
             free_after_script(&field, &mut simulation);

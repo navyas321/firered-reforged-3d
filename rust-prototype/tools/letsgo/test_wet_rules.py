@@ -1,6 +1,7 @@
 """The wet rules (wet_rules.py) on a small made map and made scenes, no game files."""
 import json
 import os
+import shutil
 import sys
 import tempfile
 import unittest
@@ -305,6 +306,42 @@ class Wet(unittest.TestCase):
         moved = [p for p in float_census.on_the_grid(feet(), drawn.at)]
         self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
         self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
+
+    def test_the_waters_top_on_each_water_cell_is_the_highest_body_the_files_draw_there_and_goes_in_the_height_file(self):
+        # BUG-6d255100: Route 23's sea is drawn at 2.75 over a bed at 1.37, and RED surfing was drawn on the bed, 1.38 under it. The import
+        # writes the water's top on each of FireRed's water cells (`water_top`); the game floats him on it (Scenery::afloat).
+        tiles = ['.WWW.W']
+        work = tempfile.mkdtemp()
+        grid = [[1.37] * 6]
+        files = [ground_scene(work, range(6), grid)]
+        foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
+        for name, cells, level, extras in (('sea', [1, 2], 2.75, SHADER), ('low', [2], 2.0, SHADER), ('foam', [1, 2, 3], 2.79, foam),
+                                           ('edge', [5.6], 2.6, SHADER)):
+            os.makedirs(os.path.join(work, name))
+            files.append(water_scene(os.path.join(work, name), cells, level, extras=extras))
+        self.assertEqual(wet_rules.water_tops(files, fm_of(tiles)), {(1, 0): 2.75, (2, 0): 2.75, (5, 0): 2.6},
+                         "the higher of two seas; never the foam over them (cell 3 has foam alone), nor a land cell; cell 5's middle is dry, "
+                         "a point a quarter in is not")
+        out = tempfile.mkdtemp()
+        names = ['t_%d.glb' % k for k in range(len(files))]
+        for f, n in zip(files, names):
+            shutil.copy(f, os.path.join(out, n))
+
+        def manifest(scenes):
+            json.dump({'t': dict(scenes=[dict(path='letsgo/' + n) for n in scenes], heights='letsgo/t_height.json')},
+                      open(os.path.join(out, 'scenery.json'), 'w'))
+        manifest(names)
+        json.dump(dict(res=1, width=6, height=1, grid=grid), open(os.path.join(out, 't_height.json'), 'w'))
+        said = []
+        self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
+        held = lambda: json.load(open(os.path.join(out, 't_height.json')))
+        self.assertEqual(held()['water_top'], [[1, 0, 2.75], [2, 0, 2.75], [5, 0, 2.6]])
+        self.assertEqual(held()['grid'], grid, 'nothing else of the file changes')
+        self.assertIn("the water's top recorded on 3 of its 4 water cell(s)", said[0])
+        self.assertFalse(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append), 'run again, it changes nothing')
+        manifest(names[:1])
+        self.assertTrue(wet_rules.record_tops(out, 't', fm_of(tiles), log=said.append))
+        self.assertNotIn('water_top', held(), 'a map whose files draw no water on its water cells has none')
 
 
 if __name__ == '__main__':

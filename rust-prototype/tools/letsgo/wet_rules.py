@@ -520,3 +520,110 @@ def apply(out, mid, fm, log=print, maps=None):
         log('%s: wet rules W3: %d cell(s) past the edge on a connected map\'s water, %d triangle(s) cut, %d standing piece(s) taken'
             % (mid, len(past), sum(past_counts), len(past_gone)))
     return any(changed) or bool(got['raised']) or bool(water)
+
+
+# BUG-6d255100: where on a water cell the water's top is read: the cell's middle, else the highest of four points a quarter of a cell in.
+TOP_POINTS = ((0.0, 0.0), (-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25))
+
+
+def _body_triangles(path):
+    """The triangles of the water bodies a file draws, in the file's world: [((x, y, z) * 3)]. A water body is a material that is water by
+    its name (scenery_kinds) and of the water kind by its Let's Go shader (`extras.lg.kind` KIND_WATER): a sea, a pond, W2's sheet; never a
+    wave's foam (KIND_WAVE) nor a rock named for the sea. Only those primitives are read."""
+    j, b, start = harbour_rules._read(path)
+    body = {k for k, m in enumerate(j.get('materials', [])) if scenery_kinds.is_water(m.get('name', '').split('|')[0])
+            and ((m.get('extras') or {}).get('lg') or {}).get('kind') == gf2glb.KIND_WATER}
+    if not body:
+        return []
+
+    def acc(i):
+        a = j['accessors'][i]
+        v = j['bufferViews'][a['bufferView']]
+        comp = {'SCALAR': 1, 'VEC3': 3}[a['type']]
+        fmt = {5126: 'f', 5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+        stride = v.get('byteStride', struct.calcsize(fmt) * comp)
+        off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+        return [struct.unpack_from('<%d%s' % (comp, fmt), b, off + k * stride) for k in range(a['count'])]
+
+    out = []
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                if p.get('material') not in body or p.get('mode', 4) != 4:
+                    continue
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in acc(p['attributes']['POSITION'])]
+                idx = [k[0] for k in acc(p['indices'])] if 'indices' in p else list(range(len(pos)))
+                out += [(pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]) for t in range(0, len(idx) - 2, 3)]
+        stack += [(c, m) for c in nd.get('children', [])]
+    return out
+
+
+def _height_on(t, x, z):
+    """The height of triangle `t` over the point (x, z), None where the point is not on it (seen from above) or the triangle stands on edge."""
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = t
+    den = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+    if abs(den) < 1e-12:
+        return None
+    l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / den
+    l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / den
+    if min(l1, l2, 1 - l1 - l2) < -1e-9:
+        return None
+    return l1 * ay + l2 * by + (1 - l1 - l2) * cy
+
+
+def water_tops(files, fm):
+    """BUG-6d255100: {(x, z): level} for FireRed's water cells (`W`) of `fm`: the top of the water the map's own files draw there (_body_triangles),
+    the surface a surfer, his carrier and a swimmer stand on (the game's Scenery::afloat, which takes it with the map's ponds and its harbour's
+    sea). Read at the cell's middle; a cell whose middle no water covers takes the highest of the points a quarter in (TOP_POINTS); a cell the
+    files draw no water on at any of them is left out."""
+    wet = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'W'}
+    best = {}
+    for path in files:
+        if not wet or not os.path.exists(path):
+            continue
+        for t in _body_triangles(path):
+            xs, zs = [v[0] for v in t], [v[2] for v in t]
+            for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1):
+                for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1):
+                    if (cx, cz) not in wet:
+                        continue
+                    for k, (dx, dz) in enumerate(TOP_POINTS):
+                        y = _height_on(t, cx + dx, cz + dz)
+                        if y is not None and y > best.get((cx, cz, k), -math.inf):
+                            best[(cx, cz, k)] = y
+    out = {}
+    for (cx, cz, _), y in best.items():
+        middle = best.get((cx, cz, 0))
+        out[(cx, cz)] = middle if middle is not None else max(out.get((cx, cz), -math.inf), y)
+    return {c: round(y, 3) for c, y in out.items()}
+
+
+def record_tops(out, mid, fm, log=print):
+    """BUG-6d255100: the water's top at each FireRed water cell of the map (water_tops over the scenes its scenery.json entry names, after the wet
+    rules drew theirs) written in its height file as `water_top`: [[x, z, level]] by cell; none for a map whose files draw no water on its water
+    cells. Run on every map of the folder (import_letsgo_field.water_pass), frozen or not. True when the height file changed."""
+    hpath = os.path.join(out, mid + '_height.json')
+    entry = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8')).get(mid)
+    if not isinstance(entry, dict) or not os.path.exists(hpath):
+        return False
+    heights = json.load(open(hpath, encoding='utf-8'))
+    tops = water_tops([os.path.join(out, os.path.basename(e['path'])) for e in entry.get('scenes', [])], fm)
+    rows = [[x, z, lv] for (x, z), lv in sorted(tops.items())]
+    if heights.get('water_top') == (rows or None):
+        return False
+    if rows:
+        heights['water_top'] = rows
+    else:
+        heights.pop('water_top', None)
+    with open(hpath + '.part', 'w', encoding='utf-8') as f:
+        json.dump(heights, f)
+    os.replace(hpath + '.part', hpath)
+    cells = sum(row.count('W') for row in fm['tiles'])
+    log("%s: the water's top recorded on %d of its %d water cell(s) (BUG-6d255100)" % (mid, len(rows), cells))
+    return True

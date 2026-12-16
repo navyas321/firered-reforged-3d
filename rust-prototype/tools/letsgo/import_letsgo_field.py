@@ -4843,12 +4843,14 @@ def unmade_without_files(out, order, named):
 
 
 def water_pass(out, log=print):
-    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts."""
+    """The wet rules (wet_rules.py) on every map of `out` that has a height file and a scenery entry, frozen or not, after the whole run's parts;
+    then the water's top at each of its water cells, as the rules left its files (wet_rules.record_tops, BUG-6d255100)."""
     manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
     maps_ = world()
     for mid in manifest:
         if mid in maps_ and os.path.exists(os.path.join(out, mid + '_height.json')):
             wet_rules.apply(out, mid, maps_[mid], log=log, maps=maps_)
+            wet_rules.record_tops(out, mid, maps_[mid], log=log)
 
 
 def in_whole_order(out, order):
