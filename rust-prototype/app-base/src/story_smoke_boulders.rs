@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn mt_ember_s_boulders_are_pushed_aside_to_the_summit_path_and_to_moltres() {
         let world: World = serde_json::from_str(&std::fs::read_to_string(firered_native_prototype::game_data("world.json")).unwrap()).unwrap();
-        for (map, from, target) in [("mt_ember_exterior", "kindle_road", Cell(14, 25)), ("mt_ember_summit", "mt_ember_exterior", Cell(9, 7))] {
+        for (map, from, target) in [("mt_ember_exterior", "kindle_road", Cell(14, 25)), ("mt_ember_summit", "mt_ember_exterior", Cell(9, 7)), ("mt_ember_ruby_path_b3f", "mt_ember_ruby_path_b2f", Cell(5, 18))] {
             let m = world.map(map);
             let start = m.warps.iter().find(|w| w.map == from).map(|w| w.at).expect("the way in");
             let at = At { map: map.into(), cell: start, elevation: m.elevation(start) };
