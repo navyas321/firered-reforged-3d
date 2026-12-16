@@ -162,6 +162,10 @@ pub struct Part {
     /// Turns the copies make round their circle over the look (a ring of stars that orbits: 1 is one full turn).
     #[serde(default)]
     pub spin: f32,
+    /// A colour of its own (0 to 255) in place of the type's: the wave MUDDY WATER sweeps is the colour of mud (AnimTask_CreateSurfWave's argument),
+    /// not the water type's.
+    #[serde(default)]
+    pub rgb: Option<[u8; 3]>,
 }
 
 impl Part {
@@ -176,6 +180,7 @@ impl Part {
     /// The colour the part is drawn in, from the type's own colour `tint`: washed toward white by `white`, or, for a dark part,
     /// darkened to a third (it takes light away; no white).
     pub fn colour(&self, tint: [f32; 3]) -> [f32; 3] {
+        let tint = self.rgb.map_or(tint, |c| [f32::from(c[0]) / 255., f32::from(c[1]) / 255., f32::from(c[2]) / 255.]);
         if self.additive() {
             let k = self.white.clamp(0., 1.);
             [tint[0] + (1. - tint[0]) * k, tint[1] + (1. - tint[1]) * k, tint[2] + (1. - tint[2]) * k]
@@ -891,6 +896,26 @@ mod tests {
         assert!(Looks::parse(&v.to_string()).is_err());
         assert_eq!(anchor("target.center"), Some(Anchor { user: false, joint: "center".into() }));
         assert_eq!(anchor("them.center"), None);
+    }
+
+    /// BUG-6f193802: a move whose script draws no picture has no generic pieces (MO-1): FLASH, HAZE, HARDEN, IRON DEFENSE and MAGNITUDE play their
+    /// screen tasks alone, SURF and MUDDY WATER the wave their task sweeps; MUDDY WATER's wave is mud-coloured and SURF's the type's own.
+    #[test]
+    fn a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave() {
+        let looks = looks();
+        for id in ["MOVE_FLASH", "MOVE_HAZE", "MOVE_HARDEN", "MOVE_IRON_DEFENSE", "MOVE_MAGNITUDE"] {
+            assert!(looks.row(id).unwrap().parts.is_empty(), "{id}");
+        }
+        let colour = |id: &str| looks.row(id).unwrap().parts.iter().map(|p| match p {
+            Piece::Mesh(m) => m.rgb,
+            Piece::Emitter(_) => None,
+        }).collect::<Vec<_>>();
+        assert_eq!(colour("MOVE_SURF"), vec![None, None]);
+        assert_eq!(colour("MOVE_MUDDY_WATER"), vec![Some([226, 190, 96]); 2]);
+        let water = [0.25, 0.5, 1.];
+        let mud = looks.row("MOVE_MUDDY_WATER").unwrap().parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.colour(water)) } else { None }).unwrap();
+        let sea = looks.row("MOVE_SURF").unwrap().parts.iter().find_map(|p| if let Piece::Mesh(m) = p { Some(m.colour(water)) } else { None }).unwrap();
+        assert!(mud[2] < sea[2] && mud[0] > sea[0], "the mud wave is yellow-brown, the sea's is blue: {mud:?} {sea:?}");
     }
 
     /// The census of the 536 moves' looks (reports/critical-missing-0173.md item 10), from the files the game ships: a move has its OWN

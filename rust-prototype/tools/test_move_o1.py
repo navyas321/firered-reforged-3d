@@ -29,6 +29,20 @@ FACTS = load('move-facts.json')['moves']
 LOOKS = load('move-looks.json')['moves']
 O1 = load('move-o1.json')['moves']
 ALL = list(LOOKS)   # all 536 moves: FireRed's 354 and the 182 added
+BIG = load('move-big.json')['moves']
+TASKS = load('data/move-screen-tasks.json')
+TASKS = TASKS.get('moves', TASKS)
+
+
+def bare(mid):
+    """A FireRed move whose script draws no picture and plays screen tasks only (MO-1: its parts are only what its tasks draw)."""
+    return bool(O1[mid].get('screen')) and mid not in BIG and 'like' not in O1[mid]
+
+
+def screen_tasks_of(mid):
+    """The move's screen tasks as they tell it from another move's: the task, its kind, mode, arguments and frames (data/move-screen-tasks.json)."""
+    turns = TASKS.get(mid, {}).get('turns', [])
+    return [{k: t.get(k) for k in ('task', 'kind', 'mode', 'args', 'frames')} for t in (turns[0].get('tasks', []) if turns else [])]
 
 
 class Facts(unittest.TestCase):
@@ -146,6 +160,36 @@ class PlainHits(unittest.TestCase):
         self.assertEqual(sorted(plain), ['MOVE_DEFOG', 'MOVE_DOUBLE_HIT', 'MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND', 'MOVE_PURSUIT'])
 
 
+class BareMoves(unittest.TestCase):
+    """MO-1: FireRed's script decides which parts a look has. A FireRed move whose script draws no sprite has no generic pieces."""
+    BARE = ['MOVE_CONFUSION', 'MOVE_CURSE', 'MOVE_EXTRASENSORY', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE',
+            'MOVE_IRON_DEFENSE', 'MOVE_MAGNITUDE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
+
+    def test_a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave(self):
+        self.assertEqual([m for m in O1 if bare(m)], self.BARE)
+        for mid in self.BARE:
+            parts = LOOKS[mid]['parts']
+            if 'AnimTask_CreateSurfWave' in FACTS[mid]['all_tasks']:
+                self.assertEqual(len(parts), 2, mid)
+                self.assertTrue(all(p['kind'] == 'mesh' and p['from'] == 'start' and p['to'] == 'end' and p['count'] == 3 for p in parts), mid)
+            else:
+                self.assertEqual(parts, [], mid)
+
+    def test_surf_s_wave_is_the_type_s_and_muddy_water_s_is_mud(self):
+        # AnimTask_CreateSurfWave's argument: FALSE for SURF (the wave takes the type's colour), TRUE for MUDDY WATER (the colour of mud).
+        self.assertTrue(all('rgb' not in p for p in LOOKS['MOVE_SURF']['parts']))
+        self.assertTrue(all(p.get('rgb') == o1.MUDDY_RGB for p in LOOKS['MOVE_MUDDY_WATER']['parts']))
+        self.assertNotEqual(LOOKS['MOVE_SURF']['parts'], LOOKS['MOVE_MUDDY_WATER']['parts'])
+
+    def test_an_added_move_keeps_its_pair_s_tasks_and_the_signature_and_step_pieces_of_its_own(self):
+        # MO-6: no script of its own, so it is never bare; its pair's tasks are its tasks and it is changed by rule until MO-4 passes.
+        for mid, pair in (('MOVE_AUTOTOMIZE', 'MOVE_IRON_DEFENSE'), ('MOVE_BULLDOZE', 'MOVE_EARTHQUAKE')):
+            self.assertEqual(O1[mid]['like'], pair)
+            self.assertFalse(bare(mid), mid)
+            self.assertGreaterEqual(len(LOOKS[mid]['parts']), 4, mid)
+            self.assertEqual(screen_tasks_of(mid), screen_tasks_of(pair), mid)
+
+
 class Recount(unittest.TestCase):
     def test_numbers_and_file(self):
         doc = load('move-recount.json')
@@ -171,7 +215,9 @@ class NoTwins(unittest.TestCase):
         seen = {}
         for mid in ALL:
             r = LOOKS[mid]
-            key = json.dumps([r['parts'], r['hit'], r['length'], r['body'], r['view'], r['motion']], sort_keys=True)
+            # MO-4: no two moves draw the same look: parts, joints, body motion, view and screen tasks (a move whose script draws no picture
+            # is told from another by the tasks its script plays).
+            key = json.dumps([r['parts'], r['hit'], r['length'], r['body'], r['view'], r['motion'], screen_tasks_of(mid)], sort_keys=True)
             self.assertNotIn(key, seen, f'{mid} draws what {seen.get(key)} draws (MO-4)')
             seen[key] = mid
 
@@ -207,7 +253,9 @@ class Variety(unittest.TestCase):
     def test_the_floors(self):
         for mid in ALL:
             r = LOOKS[mid]
-            self.assertGreaterEqual(len(r['parts']), 4 if r['step'] == 1 else 5, mid)
+            # A FireRed move whose script draws no picture has no floor: its parts are only what its script's tasks draw (the swept wave).
+            if not bare(mid):
+                self.assertGreaterEqual(len(r['parts']), 4 if r['step'] == 1 else 5, mid)
             self.assertLessEqual(len(r['parts']), 16, mid)
 
     def test_the_size_nudge_is_never_needed(self):
@@ -373,7 +421,8 @@ class Bodies(unittest.TestCase):
                 if p['kind'] == 'emitter' and p['from'] == 'end' and p['to'] == 'end' and p['ref'] == 'target' and p['t0'] > 0.0 and not p.get('closing'):
                     if p['t0'] > hit_f - 0.125 * p['life'] + 0.002:
                         late.append(mid)
-            if row['recipe'] == 'wave':
+            # (a bare move's recipe is not its script: only a script that sweeps a surf wave draws one)
+            if row['recipe'] == 'wave' and not (bare(mid) and 'AnimTask_CreateSurfWave' not in FACTS[mid]['all_tasks']):
                 waves += 1
                 crest = [p for p in row['parts'] if p['kind'] == 'mesh' and p.get('count') == 3 and p['from'] == 'start' and p['to'] == 'end']
                 self.assertTrue(crest, mid)

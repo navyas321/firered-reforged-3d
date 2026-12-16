@@ -620,7 +620,7 @@
     "AnimTask_ScaleMonAndRestore"
    ],
    "settled_at": 1,
-   "signature": "9850909556d4",
+   "signature": "87ce26da3ca2",
    "screen": true
   },
   "MOVE_CONSTRICT": {
@@ -782,7 +782,7 @@
     "AnimTask_SwayMon"
    ],
    "settled_at": 1,
-   "signature": "e4612b14b54a",
+   "signature": "928eee8041e4",
    "screen": true
   },
   "MOVE_CUT": {
@@ -1176,7 +1176,7 @@
     "AnimTask_ExtrasensoryDistortion"
    ],
    "settled_at": 7,
-   "signature": "142a61144ee1",
+   "signature": "0c94f3c07471",
    "screen": true
   },
   "MOVE_EXTREME_SPEED": {
@@ -1239,7 +1239,7 @@
     "AnimTask_StretchTargetUp"
    ],
    "settled_at": 2,
-   "signature": "fda1f1772e1f",
+   "signature": "210d086961f8",
    "screen": true
   },
   "MOVE_FAKE_TEARS": {
@@ -1345,7 +1345,7 @@
     "AnimTask_FlailMovement"
    ],
    "settled_at": 2,
-   "signature": "b1679760220c"
+   "signature": "64d25d572a24"
   },
   "MOVE_FLAMETHROWER": {
    "type": "FIRE",
@@ -1385,7 +1385,7 @@
    ],
    "steps": [],
    "settled_at": 4,
-   "signature": "95a827edd4ac",
+   "signature": "454d95c6a9bb",
    "screen": true
   },
   "MOVE_FLATTER": {
@@ -1611,7 +1611,7 @@
     "AnimTask_ScaleMonAndRestore"
    ],
    "settled_at": 4,
-   "signature": "98774c4ed1f9",
+   "signature": "69c4f0bc7d6b",
    "screen": true
   },
   "MOVE_GRUDGE": {
@@ -1675,7 +1675,7 @@
    ],
    "steps": [],
    "settled_at": 4,
-   "signature": "069202c28d5a",
+   "signature": "b08de8dd94cf",
    "screen": true
   },
   "MOVE_HAZE": {
@@ -1688,7 +1688,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "f4668886c702",
+   "signature": "fbcdd6f8ea84",
    "screen": true
   },
   "MOVE_HEADBUTT": {
@@ -1994,7 +1994,7 @@
    ],
    "steps": [],
    "settled_at": 5,
-   "signature": "b42884a17d98",
+   "signature": "1e51721b4983",
    "screen": true
   },
   "MOVE_IRON_TAIL": {
@@ -2252,7 +2252,7 @@
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "3a6c6d4dab2e",
+   "signature": "9131af45135e",
    "screen": true
   },
   "MOVE_MEAN_LOOK": {
@@ -2456,7 +2456,7 @@
     "AnimTask_Minimize"
    ],
    "settled_at": 4,
-   "signature": "0573d88c0ad0"
+   "signature": "657db5fd7354"
   },
   "MOVE_MIRROR_COAT": {
    "type": "PSYCHIC",
@@ -2541,7 +2541,7 @@
    ],
    "steps": [],
    "settled_at": 3,
-   "signature": "a04c4daa4548",
+   "signature": "352b4cbf04f9",
    "screen": true
   },
   "MOVE_MUD_SHOT": {
@@ -2918,7 +2918,7 @@
     "AnimTask_ScaleMonAndRestore"
    ],
    "settled_at": 3,
-   "signature": "e9b69abc0806",
+   "signature": "2adc1cac2334",
    "screen": true
   },
   "MOVE_PSYCHO_BOOST": {
@@ -4085,7 +4085,7 @@
    ],
    "steps": [],
    "settled_at": 3,
-   "signature": "d5cad0310150",
+   "signature": "7e59e54ba06c",
    "screen": true
   },
   "MOVE_SWAGGER": {
@@ -4424,7 +4424,7 @@
     "AnimTask_TransformMon"
    ],
    "settled_at": 4,
-   "signature": "6d414b8df060"
+   "signature": "4c3cc9f9a31d"
   },
   "MOVE_TRICK": {
    "type": "PSYCHIC",
@@ -4948,7 +4948,7 @@
    ],
    "steps": [],
    "settled_at": 5,
-   "signature": "3f2cbfe163fc",
+   "signature": "ddab19a1134c",
    "screen": true,
    "like": "MOVE_IRON_DEFENSE"
   },
@@ -5123,7 +5123,7 @@
     "AnimTask_DefenseCurlDeformMon"
    ],
    "settled_at": 7,
-   "signature": "d23b6e32b2c8",
+   "signature": "bc09d8dfe0ea",
    "like": "MOVE_DEFENSE_CURL"
   },
   "MOVE_CHARGE_BEAM": {
@@ -5213,7 +5213,7 @@
     "AnimTask_DefenseCurlDeformMon"
    ],
    "settled_at": 7,
-   "signature": "a318a861aa0a",
+   "signature": "d23b6e32b2c8",
    "like": "MOVE_DEFENSE_CURL"
   },
   "MOVE_COTTON_GUARD": {
@@ -5323,7 +5323,7 @@
    ],
    "steps": [],
    "settled_at": 2,
-   "signature": "0abe3ca951b5",
+   "signature": "05a3739e60f2",
    "like": "MOVE_POUND"
   },
   "MOVE_DRACO_METEOR": {
@@ -6714,7 +6714,7 @@
     "AnimTask_ExtrasensoryDistortion"
    ],
    "settled_at": 7,
-   "signature": "b6bcb75f41ab",
+   "signature": "c29493574b89",
    "screen": true,
    "like": "MOVE_EXTRASENSORY"
   },
