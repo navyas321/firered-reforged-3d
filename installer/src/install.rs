@@ -625,6 +625,22 @@ fn install_game(plan: &Plan, cx: &mut Ctx, existing: bool) -> Result<(), String>
     Ok(())
 }
 
+/// BUG-edbf03ba: what went wrong with a file Setup copies or reads, said as what it was (`e`'s own cause), not as one
+/// guess for every cause. `what` names the file as the player knows it ("Your FireRed file"). Only a file that cannot be
+/// found says anything about a drive; the others say the disk is full, that access is denied, that another program holds the
+/// file, or else give the system's own words.
+fn file_failure(what: &str, e: &std::io::Error) -> String {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    // ERROR_SHARING_VIOLATION 32, ERROR_LOCK_VIOLATION 33; ERROR_HANDLE_DISK_FULL 39, ERROR_DISK_FULL 112 (std's StorageFull is newer than some toolchains)
+    match (e.kind(), e.raw_os_error()) {
+        (_, Some(39 | 112)) => format!("There isn't enough room on the disk to copy {}. Free some space and try again.", what.to_lowercase()),
+        (_, Some(32 | 33)) => format!("{what} is in use by another program. Close that program and try again."),
+        (NotFound, _) => format!("{what} can't be found. Was it moved or renamed, or is it on a drive that's no longer connected?"),
+        (PermissionDenied, _) => format!("Windows won't let Setup open {}: access is denied. Copy it to another folder and choose it again.", what.to_lowercase()),
+        _ => format!("{what} can't be read ({e}). Try copying it to another folder and choosing it again."),
+    }
+}
+
 fn cx_err(what: &str, detail: &str) -> String {
     format!("Something went wrong while {what}. Make sure the disk isn't full and try again. ({detail})")
 }
@@ -1131,7 +1147,7 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
     let roms = repo.join("rust-prototype/rom");
     std::fs::create_dir_all(&roms).map_err(|e| e.to_string())?;
     let copy = roms.join("firered_usa.gba");
-    std::fs::copy(&rom.path, &copy).map_err(|_| "Your FireRed file can't be read. Is it on a drive that's still connected?".to_string())?;
+    std::fs::copy(&rom.path, &copy).map_err(|e| file_failure("Your FireRed file", &e))?;
     let stages = crate::notes::stages_of(groups, &FIRERED_STAGES);
     let result = (|| {
         // What each script is to the player while it runs, and when it fails.
@@ -1170,7 +1186,7 @@ fn import_firered(rom: &Rom, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[cr
 }
 
 fn copy_range(nsp: &Path, offset: u64, size: u64, out: &Path, cx: &Ctx, done: &mut u64, total: u64) -> Result<(), String> {
-    let mut src = File::open(nsp).map_err(|_| "Your Let's Go file can't be read. Is it on a drive that's still connected?".to_string())?;
+    let mut src = File::open(nsp).map_err(|e| file_failure("Your Let's Go file", &e))?;
     src.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
     let mut dst = File::create(out).map_err(|e| cx_err("unpacking Let's Go", &e.to_string()))?;
     let mut left = size;
@@ -1181,7 +1197,7 @@ fn copy_range(nsp: &Path, offset: u64, size: u64, out: &Path, cx: &Ctx, done: &m
             if e.kind() == std::io::ErrorKind::UnexpectedEof {
                 "Your Let's Go file is incomplete. Copy it from your Switch again.".to_string()
             } else {
-                "Your Let's Go file can't be read any more. Is it on a drive that's still connected?".to_string()
+                file_failure("Your Let's Go file", &e)
             }
         })?;
         dst.write_all(&buf[..n]).map_err(|e| cx_err("unpacking Let's Go", &e.to_string()))?;
@@ -1256,7 +1272,7 @@ fn import_letsgo(lg: &LetsGo, dir: &Path, work: &Path, cx: &mut Ctx, groups: &[c
         // progress is the data written so far against that (held just below 100% until done).
         let expected = lg.game.program.size.max(1);
         std::fs::copy(&lg.keys.path, switch.join("prod.keys"))
-            .map_err(|_| "Your keys file can't be read. Is it on a drive that's still connected?".to_string())?;
+            .map_err(|e| file_failure("Your keys file", &e))?;
         let mut cmd = system::hidden(work.join("importer/hactool/hactool.exe"));
         cmd.args(["-k", ".switch/prod.keys", "-t", "nca", "--romfsdir=romfs"]).env("HOME", ".").env("USERPROFILE", ".");
         if lg.update.is_some() {
@@ -1755,6 +1771,25 @@ mod tests {
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
+    }
+
+    /// BUG-edbf03ba: a failed copy of the player's file says what went wrong. Before, every cause (disk full, access denied, file in use)
+    /// said "Is it on a drive that's still connected?"; now only a file that is not found does.
+    #[test]
+    fn a_file_that_cannot_be_copied_says_why() {
+        use std::io::{Error, ErrorKind};
+        let said = |e: Error| super::file_failure("Your FireRed file", &e);
+        let full = said(Error::from_raw_os_error(112));
+        assert!(full.contains("enough room") && !full.contains("connected"), "{full}");
+        assert!(said(Error::from_raw_os_error(39)).contains("enough room"));
+        let busy = said(Error::from_raw_os_error(32));
+        assert!(busy.contains("in use by another program") && !busy.contains("connected"), "{busy}");
+        let denied = said(Error::from(ErrorKind::PermissionDenied));
+        assert!(denied.contains("access is denied") && !denied.contains("connected"), "{denied}");
+        let gone = said(Error::from(ErrorKind::NotFound));
+        assert!(gone.contains("can't be found") && gone.contains("connected"), "{gone}");
+        let other = said(Error::new(ErrorKind::InvalidData, "the device is not ready"));
+        assert!(other.contains("the device is not ready") && !other.contains("connected"), "{other}");
     }
 
     /// Finding setup-replace-dir-deletes-assets-before-copy: a copy that fails half way (the file c.txt here, after the others were copied or not) leaves the game's old folder exactly as it

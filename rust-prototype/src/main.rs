@@ -317,10 +317,116 @@ fn field_free(p: &Preferences, s: &Simulation, session: &persistence::Session, f
     !field.active() && !text_box_needed(p, s, session, field)
 }
 
-/// The height the player is drawn at: the ground the map draws at his place and what lifts him there (a jump's arc,
-/// free movement's own height). The one answer for a played step, a grid step and a script's step.
-fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &str, x: f32, z: f32, rise: f32) -> f32 {
-    rise + scenery.map_or(0., |s| s.ground(on, map, x, z))
+/// The height the player is drawn at: what he stands on at his place (`Scenery::stand`: the ground the map draws, or on a water cell the
+/// water's surface, BUG-6d255100) and what lifts him there (a jump's arc, free movement's own height). The one answer for a played step, a
+/// grid step and a script's step. A step (`step`: its cells and how far it has gone) that begins or ends on water he floats on goes from the
+/// one height to the other over the step: the jump onto the water and off it, never a jump at the cell's edge.
+fn drawn_y(scenery: Option<&models::Scenery>, on: bool, map: &firered_native_prototype::Map, x: f32, z: f32, rise: f32, step: Option<(Cell, Cell, f32)>) -> f32 {
+    let Some(s) = scenery else { return rise };
+    if let Some((from, to, t)) = step {
+        let at = |c: Cell| s.afloat_on(on, map, c.0 as f32, c.1 as f32);
+        if at(from).is_some() || at(to).is_some() {
+            let (a, b) = (s.stand(on, map, from.0 as f32, from.1 as f32), s.stand(on, map, to.0 as f32, to.1 as f32));
+            return rise + a + (b - a) * t;
+        }
+    }
+    rise + s.stand(on, map, x, z)
+}
+/// The step under way on the map he is on, for `drawn_y`: its cells and how far it has gone (`t`).
+fn step_of(game: &Game, t: Option<f32>) -> Option<(Cell, Cell, f32)> {
+    game.motion.as_ref().filter(|m| m.target_map == game.map).map(|m| (m.from, m.to, t.unwrap_or_else(|| m.progress())))
+}
+#[cfg(test)]
+mod surfer_float_tests {
+    use super::*;
+
+    /// A Let's Go scenery of one map for the test: its ground flat at `ground`, the files' water drawn at `top` on every one of FireRed's
+    /// water cells, the map's scenes standing at 0.6.
+    fn scenery(world: &World, id: &str, ground: f32, top: f32) -> models::Scenery {
+        let m = world.map(id);
+        let mut h = models::Heights::new(1, m.width(), m.height(), vec![ground; m.width() * m.height()]);
+        for z in 0..m.height() as i32 {
+            for x in 0..m.width() as i32 {
+                if m.water(Cell(x, z)) {
+                    h.water_top.insert((x, z), top);
+                }
+            }
+        }
+        let mut sc = models::Scenery::default();
+        sc.heights.insert(id.into(), h);
+        sc.bases.insert(id.into(), 0.6);
+        sc
+    }
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-5
+    }
+
+    /// BUG-6d255100 (K19.1): RED surfing at Route 23 (10, 95) was drawn on the ground, the bed under the sea (1.37 in the 0.20.5 import's files,
+    /// the sea's surface 2.75), so he, his LAPRAS and the camera were 1.38 under the water; at Pallet's pond (K18.1) on the land the model draws
+    /// over its cells, 0.5 over the water. FireRed draws the surfer on the water: on a water cell he stands on the surface of the water the map
+    /// draws (Scenery::stand, the camera with him); on land on the ground; a jump onto the water or off it goes from the one to the other over
+    /// the jump, never by a jump at the cell's edge; a water cell the map draws no water on, and the scenery off, keep the ground.
+    #[test]
+    fn a_surfer_his_carrier_and_the_camera_stand_on_the_surface_of_the_water_the_map_draws() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route23");
+        assert!(m.water(Cell(10, 95)), "K19.1's place is water");
+        let sc = scenery(&world, "route23", 1.37, 2.75);
+        let y = |x: f32, z: f32, rise: f32, step| drawn_y(Some(&sc), true, m, x, z, rise, step);
+        assert!(near(y(10., 95., 0., None), 2.75 + 0.6), "on the sea's surface, not on its bed: {}", y(10., 95., 0., None));
+        let ways = [Cell(1, 0), Cell(-1, 0), Cell(0, 1), Cell(0, -1)];
+        let (land, sea) = (0..m.height() as i32)
+            .flat_map(|z| (0..m.width() as i32).map(move |x| Cell(x, z)))
+            .filter(|c| m.walkable(*c) && !m.water(*c))
+            .find_map(|c| ways.iter().map(|d| Cell(c.0 + d.0, c.1 + d.1)).find(|n| m.water(*n)).map(|n| (c, n)))
+            .expect("land beside Route 23's water");
+        assert!(near(y(land.0 as f32, land.1 as f32, 0., None), 1.37 + 0.6), "on land, on the ground");
+        let at = |t: f32| (land.0 as f32 + (sea.0 - land.0) as f32 * t, land.1 as f32 + (sea.1 - land.1) as f32 * t);
+        for t in [0., 0.25, 0.49, 0.51, 0.75, 1.] {
+            let (x, z) = at(t);
+            let rise = firered_native_prototype::jump_rise(true, t);
+            let want = rise + 1.97 + (3.35 - 1.97) * t;
+            assert!(near(y(x, z, rise, Some((land, sea, t))), want), "the jump onto the water at {t}: {} against {want}", y(x, z, rise, Some((land, sea, t))));
+            let (x, z) = at(1. - t);
+            assert!(near(y(x, z, rise, Some((sea, land, t))), rise + 3.35 + (1.97 - 3.35) * t), "the jump off it at {t}");
+        }
+        assert!(near(drawn_y(Some(&sc), false, m, 10., 95., 0., None), 0.), "the Let's Go scenery off: FireRed's own flat field, as before");
+        let mut dry = scenery(&world, "route23", 1.37, 2.75);
+        dry.heights.get_mut("route23").unwrap().water_top.remove(&(10, 95));
+        assert!(near(drawn_y(Some(&dry), true, m, 10., 95., 0., None), 1.97), "a water cell the map draws no water on: the ground");
+        // Pallet's pond: the land its model draws over the pond's cells stands 0.5 over the water; he goes down onto the water.
+        let pallet = world.map("pallet");
+        assert!(pallet.water(Cell(10, 19)), "FireRed's pond is x 7-10, rows 17-19");
+        let sc = scenery(&world, "pallet", 0.0, -0.5);
+        assert!(near(drawn_y(Some(&sc), true, pallet, 10., 19., 0., None), -0.5 + 0.6), "on Pallet's pond, not on the land over it");
+    }
+
+    /// BUG-6d255100: which water a surfer and a swimmer float on (Scenery::afloat): a pond's level on its cells (S-17, the game's own sheet); else
+    /// the higher of the files' water top (moved as the scene is, C32) and the harbour's sea; a swimmer's water line is on it too (C36).
+    #[test]
+    fn the_water_floated_on_is_the_ponds_else_the_higher_of_the_files_top_and_the_harbours_sea() {
+        let world = World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut sc = scenery(&world, "route23", 1.37, 2.75);
+        assert!(near(sc.afloat(true, "route23", 10., 95.).unwrap(), 3.35));
+        assert!(near(sc.surface(true, "route23", 10., 95.), 3.35), "a swimmer's water line is on the drawn water, not the ground less a pool's depth");
+        assert_eq!(sc.afloat(false, "route23", 10., 95.), None, "the scenery off");
+        assert_eq!(sc.afloat(true, "pallet", 10., 19.), None, "a map with no height file");
+        let h = sc.heights.get_mut("route23").unwrap();
+        h.moved = vec![0.25; h.columns() * h.rows()];
+        assert!(near(sc.afloat(true, "route23", 10., 95.).unwrap(), 3.6), "the files' water is moved with the scene");
+        sc.heights.get_mut("route23").unwrap().water = Some(3.0);
+        assert!(near(sc.afloat(true, "route23", 10., 95.).unwrap(), 3.6), "the files' water over the harbour's sea");
+        sc.heights.get_mut("route23").unwrap().water = Some(4.0);
+        assert!(near(sc.afloat(true, "route23", 10., 95.).unwrap(), 4.6), "the harbour's sea over the files' water");
+        sc.heights.get_mut("route23").unwrap().ponds = vec![(2.0, vec![(10, 95)])];
+        assert!(near(sc.afloat(true, "route23", 10., 95.).unwrap(), 2.6), "a pond's own sheet on its cells");
+        let h = sc.heights.get_mut("route23").unwrap();
+        h.ponds.clear();
+        h.water = None;
+        h.water_top.clear();
+        assert_eq!(sc.afloat(true, "route23", 10., 95.), None, "no water drawn");
+        assert!(near(sc.surface(true, "route23", 10., 95.), 1.37 + 0.6 - firered_native_prototype::swim::POOL_DEPTH), "a room's pool, as before");
+    }
 }
 /// Where a game started on Route 1 (`--route`, the field smokes) puts the player: the Pallet end of the route.
 const ROUTE1_START: Cell = Cell(12, 36);
@@ -2286,13 +2392,13 @@ fn advance(
             }
             _ => now,
         };
-        s.displayed = Vec3::new(x, drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, x, z, height), z);
+        s.displayed = Vec3::new(x, drawn_y(Some(&*scenery), p.letsgo_scenery, s.world.map(&s.game.map), x, z, height, step_of(&s.game, None)), z);
         s.moving = s.free.moving;
         return;
     }
     s.moving = s.game.busy();
     s.displayed = cell_position(s.game.position);
-    s.displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z, 0.);
+    s.displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, s.world.map(&s.game.map), s.displayed.x, s.displayed.z, 0., None);
     if let Some(m) = &s.game.motion {
         if m.target_map == s.game.map {
             let t = match between {
@@ -2304,7 +2410,7 @@ fn advance(
             } else {
                 cell_position(m.to)
             };
-            displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, &s.game.map, displayed.x, displayed.z, firered_native_prototype::jump_rise(m.jump, t));
+            displayed.y = drawn_y(Some(&*scenery), p.letsgo_scenery, s.world.map(&s.game.map), displayed.x, displayed.z, firered_native_prototype::jump_rise(m.jump, t), step_of(&s.game, Some(t)));
             s.displayed = displayed;
         }
     }

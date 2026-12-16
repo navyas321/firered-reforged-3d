@@ -354,6 +354,16 @@ const VAR_GAME_MEGA_GIFT_STEP: u16 = 0x40BD;
 /// The Hideout's five gifts in the order GIOVANNI gives them (own-scenes.json OwnScene_Hideout_Stone0 to Stone4).
 const MEGA_GIFTS: [&str; 5] = ["ITEM_KEY_STONE", "ITEM_VENUSAURITE", "ITEM_CHARIZARDITE_X", "ITEM_CHARIZARDITE_Y", "ITEM_BLASTOISINITE"];
 
+/// FireRed's FLAG_BADGE08_GET (FLAG_BADGE01_GET 0x820 + 7, flags.h): the EARTHBADGE, the last before the League.
+const FLAG_BADGE08_GET: u16 = 0x827;
+/// The machines a fast lead learns for the League, first ICE BEAM (TM13: LANCE's dragons and AERODACTYL), then THUNDERBOLT (TM24: GYARADOS).
+/// Both are the Game Corner's prizes (CeladonCity_GameCorner_PrizeRoom/scripts.inc 264-282, 4000 coins each), and MEWTWO learns both
+/// (tmhm_learnsets.h). Each goes over one of LEAGUE_MACHINES_OVER still known (an HM the lead carries keeps its slot).
+const LEAGUE_MACHINES: [(&str, &str); 2] = [("ITEM_TM13", "MOVE_ICE_BEAM"), ("ITEM_TM24", "MOVE_THUNDERBOLT")];
+/// MEWTWO's level moves that make way for them: PSYCH UP (no damage) and FUTURE SIGHT (a hit two turns later); PSYCHIC and CONFUSION stay
+/// (the League's PP, the_fast_lead_keeps_psychic_and_confusion_with_every_hm_it_can_carry).
+const LEAGUE_MACHINES_OVER: [&str; 2] = ["MOVE_PSYCH_UP", "MOVE_FUTURE_SIGHT"];
+
 /// The one rule of the recipe's steps: every row of every step goes through `apply`.
 struct Maker<'a> {
     session: &'a mut Session,
@@ -425,6 +435,47 @@ impl Maker<'_> {
             self.item(&(item.to_string(), 1))?;
         }
         self.var(&("VAR_GAME_MEGA_GIFT_STEP".to_string(), format!("{VAR_GAME_MEGA_GIFT_STEP:#X}"), 5))
+    }
+
+    /// K20.2 on f7d0450 (12-16): the fast MEWTWO came to the League knowing PSYCHIC, PSYCH UP, FUTURE SIGHT and CONFUSION, two attacks
+    /// and both Psychic. LANCE's Mega GYARADOS (Water/Dark) takes nothing from them and his dragons little, and the run lost. A player with
+    /// the eighth badge has passed Celadon's Game Corner many times: a state with the EARTHBADGE whose lead is MEWTWO has learned ICE BEAM and
+    /// THUNDERBOLT from their machines (LEAGUE_MACHINES), over PSYCH UP and FUTURE SIGHT while it knows them; the machine stays in the bag only under TMS KEPT
+    /// (a FireRed TM is spent by its use). A move already known, or a lead without the move it goes over, is left as it is.
+    fn league_machines(&mut self) -> Result<(), String> {
+        if !self.session.state.events.flag_get(FLAG_BADGE08_GET) {
+            return Ok(());
+        }
+        let mut kept = Vec::new();
+        {
+            let Session { data, state, .. } = &mut *self.session;
+            let tms_kept = state.rules().tms_kept();
+            let first_machine = data.id("ITEM_TM01")?;
+            let Some(lead) = state.party.first_mut() else { return Ok(()) };
+            if data.species_id_name(lead.species) != "MEWTWO" {
+                return Ok(());
+            }
+            let over_ids = LEAGUE_MACHINES_OVER.iter().map(|m| data.id(m)).collect::<Result<Vec<_>, _>>()?;
+            for (machine, learn) in LEAGUE_MACHINES {
+                let (item, learn_id) = (data.id(machine)?, data.id(learn)?);
+                let Some(slot) = lead.moves.iter().position(|m| over_ids.contains(m)).filter(|_| !lead.moves.contains(&learn_id)) else { continue };
+                let over = data.ids.iter().filter(|(n, v)| **v == lead.moves[slot] && n.starts_with("MOVE_")).map(|(n, _)| n.clone()).min().unwrap_or_default();
+                if !data.can_learn_tmhm(lead.species, usize::from(item - first_machine)) {
+                    return Err(format!("MEWTWO cannot learn {learn} from {machine}: the game's TM/HM table refuses it"));
+                }
+                let mut moves = lead.moves;
+                moves[slot] = learn_id;
+                lead.set_moves(data, moves);
+                self.changes.push(format!("MEWTWO learns {learn} from {machine}, over {over}"));
+                if tms_kept {
+                    kept.push(machine);
+                }
+            }
+        }
+        for machine in kept {
+            self.item(&(machine.to_string(), 1))?;
+        }
+        Ok(())
     }
 
     /// FireRed's trainer flag of trainer number `n`: FLAG_TRAINER_FLAGS_START (0x500) + n, the one the game reads for "beaten".
@@ -756,6 +807,8 @@ fn make(from: &str, recipe_spec: &str, out: &Path, skipped: Option<&str>, bug: O
     }
     // A state past the Hideout holds its gifts under the mega rule, as GIOVANNI's talk leaves it.
     maker.mega_gifts()?;
+    // A state with the eighth badge: the lead has learned the League's machines.
+    maker.league_machines()?;
     let changes = std::mem::take(&mut maker.changes);
     session.state.play = Some(Play::Story);
     // Where the player stands: a cell the game's own terrain lets him stand on (the load asks the same).
@@ -1046,6 +1099,49 @@ mod tests {
     /// (battle_moves.h: 50 power, 25 PP), over AMNESIA; the taught move counts as one of the lead's field moves, so carrying STRENGTH and FLASH
     /// it keeps PSYCHIC and CONFUSION. The longest stretch with no Center is the League: 26 Pokemon (trainer_parties.h sParty_EliteFourLorelei,
     /// _Bruno, _Agatha, _Lance five each, sParty_ChampionFirstSquirtle six, Lv51 to 63).
+    /// K20.2 (12-16): the fast MEWTWO lost the League with two Psychic attacks. The K20 seed (eight badges) carries STRENGTH where FUTURE SIGHT
+    /// was, so it is made with ICE BEAM over PSYCH UP (PSYCHIC, STRENGTH and CONFUSION kept, the PP of each move its own); a MEWTWO that still
+    /// knows both level moves learns both machines; the K13 seed (five badges) keeps its level moves.
+    #[test]
+    fn a_fast_lead_with_the_eighth_badge_knows_the_league_s_machines() {
+        let (world, intro) = (world(), intro());
+        let dir = folder("league-machines");
+        let lead_moves = |seed: &str| {
+            let out = dir.join(format!("{seed}.json"));
+            make("new", &route_spec(seed), &out, None, None, Some("fast"), &world, &intro).unwrap_or_else(|e| panic!("{seed}: {e}"));
+            let mut game = Game::new(&world, "pallet");
+            let session = Session::open(out, true, &mut game, &world);
+            assert!(session.error.is_empty(), "{seed}: {}", session.error);
+            let data = &session.data;
+            let lead = session.state.party[0].clone();
+            assert_eq!(data.species_id_name(lead.species), "MEWTWO", "{seed}");
+            let names: Vec<String> = lead.moves.iter().map(|id| data.ids.iter().filter(|(n, v)| **v == *id && n.starts_with("MOVE_")).map(|(n, _)| n.clone()).min().unwrap_or_default()).collect();
+            let pp: Vec<(String, u8)> = names.iter().cloned().zip(lead.pp).collect();
+            (names, pp, (0..4).map(|s| data.max_pp(lead.moves[s], lead.pp_bonuses, s)).collect::<Vec<_>>())
+        };
+        let (k20, pp, max) = lead_moves("K20");
+        for mv in ["MOVE_PSYCHIC", "MOVE_CONFUSION", "MOVE_ICE_BEAM", "MOVE_STRENGTH"] {
+            assert!(k20.iter().any(|m| m == mv), "K20's lead knows {mv}: {k20:?}");
+        }
+        assert_eq!(pp.iter().map(|(_, p)| *p).collect::<Vec<_>>(), max, "each move's PP is its own: {pp:?}");
+        let (k13, _, _) = lead_moves("K13");
+        assert!(!k13.iter().any(|m| m == "MOVE_ICE_BEAM" || m == "MOVE_THUNDERBOLT"), "K13 has five badges: {k13:?}");
+        // K19's real end (K20's start on 12-16): MEWTWO Lv100 with its level's moves and CONFUSION, no HM: both machines.
+        let mut game = Game::new_game(&world, &intro);
+        let mut session = Session::open(Default::default(), false, &mut game, &world);
+        let ids = |s: &Session, names: [&str; 4]| names.map(|n| s.data.ids[n]);
+        let mewtwo = session.data.ids["SPECIES_MEWTWO"];
+        let Session { data, state, .. } = &mut session;
+        let mut mon = Pokemon::create(data, &mut state.rng, mewtwo, 100, 32, None, OtId::Player, state.trainer_id).unwrap();
+        mon.set_moves(data, ["MOVE_PSYCHIC", "MOVE_PSYCH_UP", "MOVE_FUTURE_SIGHT", "MOVE_CONFUSION"].map(|n| data.ids[n]));
+        state.give_mon(data, mon).unwrap();
+        state.events.flag_set(FLAG_BADGE08_GET);
+        let mut maker = Maker { session: &mut session, world: &world, actors: actors::Data::source(), scripts: field::Data::source(), changes: Vec::new() };
+        maker.league_machines().unwrap();
+        let want = ids(&session, ["MOVE_PSYCHIC", "MOVE_ICE_BEAM", "MOVE_THUNDERBOLT", "MOVE_CONFUSION"]);
+        assert_eq!(session.state.party[0].moves, want, "both machines over PSYCH UP and FUTURE SIGHT");
+    }
+
     #[test]
     fn the_fast_lead_keeps_psychic_and_confusion_with_every_hm_it_can_carry() {
         let (world, intro) = (world(), intro());

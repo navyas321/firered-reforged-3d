@@ -110,6 +110,21 @@ def bare_cells(fm, samples):
     return sorted({(x, z) for x, z, _, _, c in sides(fm, samples) if c < FACE_SHOWN})
 
 
+def bare_rock(fm, samples, cover):
+    """BUG-eb1fffef: the blocked cells of a cave the game would stand its own filler on (world_fill.rs fillers: a cell under half
+    covered, `cover[z][x] < 0.5`, or one the walls file lists, a side met from a cell one walks on that shows nothing: `sides`),
+    for the importer to draw the cave's own rock on. Never a way out (`exit_cell`: the cave's mouth stands there), a warp's cell
+    or a sign's. Returns (cells, {cell: [(dx, dz) of its sides that show nothing]}, the cells of them under half covered)."""
+    open_sides = {}
+    for x, z, dx, dz, c in sides(fm, samples):
+        if c < FACE_SHOWN:
+            open_sides.setdefault((x, z), []).append((dx, dz))
+    low = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row) if ch == 'X' and cover[z][x] < 0.5}
+    keep_off = {tuple(w['at']) for w in fm.get('warps', [])} | {tuple(s['at']) for s in fm.get('signs', [])}
+    cells = {c for c in set(open_sides) | low if c not in keep_off and not exit_cell(fm, *c)}
+    return cells, {c: v for c, v in open_sides.items() if c in cells}, low & cells
+
+
 def map_samples(out, entry, fm, ground, bridge_cover):
     """Everything an area draws, from the scenes the importer wrote (the area's models, its fills): the cover samples, and
     the cells a fence, a sign or a building shows whole."""

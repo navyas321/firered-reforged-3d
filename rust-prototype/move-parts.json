@@ -224,6 +224,52 @@
    "white": 0.7,
    "pulse": true
   },
+  "paw": {
+   "kind": "mesh",
+   "shape": "sphere",
+   "path": "at_target",
+   "r": 0.1,
+   "life": 10,
+   "white": 0.3,
+   "count": 4
+  },
+  "cross": {
+   "kind": "mesh",
+   "shape": "slash",
+   "path": "at_target",
+   "r": 0.4,
+   "life": 18,
+   "white": 0.5,
+   "count": 2
+  },
+  "finger": {
+   "kind": "mesh",
+   "shape": "cone",
+   "path": "at_user",
+   "r": 0.14,
+   "life": 20,
+   "white": 0.3,
+   "pulse": true
+  },
+  "afterimage": {
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "at_user",
+   "r": 0.28,
+   "life": 24,
+   "white": 0.2,
+   "count": 4
+  },
+  "shade": {
+   "kind": "mesh",
+   "shape": "glow",
+   "path": "at_target",
+   "r": 0.35,
+   "life": 20,
+   "white": 0.1,
+   "count": 2,
+   "pulse": true
+  },
   "flame": {
    "kind": "emitter",
    "picture": "puff",
@@ -566,6 +612,34 @@
    "gravity": 1.5,
    "count": 3
   },
+  "rain": {
+   "kind": "emitter",
+   "picture": "drop",
+   "path": "fall",
+   "size": [
+    0.05,
+    0.04
+   ],
+   "life": 0.5,
+   "speed": 1.0,
+   "spread": 10,
+   "gravity": 2.2,
+   "count": 4
+  },
+  "hail": {
+   "kind": "emitter",
+   "picture": "shard",
+   "path": "fall",
+   "size": [
+    0.08,
+    0.06
+   ],
+   "life": 0.5,
+   "speed": 0.9,
+   "spread": 14,
+   "gravity": 2.0,
+   "count": 3
+  },
   "tint": {
    "kind": "emitter",
    "picture": "soft",
@@ -592,24 +666,31 @@
   "ANIM_TAG_RAPID_SPIN": "whirl",
   "ANIM_TAG_ROCKS": "rocks",
   "ANIM_TAG_MUD_SAND": "dust",
-  "ANIM_TAG_SWEAT_DROP": "drops"
+  "ANIM_TAG_SWEAT_DROP": "drops",
+  "ANIM_TAG_RAIN_DROPS": "rain",
+  "ANIM_TAG_HAIL": "hail",
+  "ANIM_TAG_ICE_CRYSTALS": "shards",
+  "ANIM_TAG_GLOWY_BLUE_ORB": "bubbles",
+  "ANIM_TAG_RED_BALL": "orb_arc",
+  "ANIM_TAG_WHITE_SHADOW": "shade",
+  "ANIM_TAG_PURPLE_FLAME": "flame",
+  "ANIM_TAG_BLUEGREEN_ORB": "orb_homing"
+ },
+ "task_forms": {
+  "AnimTask_DoubleTeam": "afterimage",
+  "AnimTask_RolePlaySilhouette": "afterimage",
+  "AnimTask_NightmareClone": "shade",
+  "AnimTask_NightShadeClone": "shade",
+  "AnimTask_SpiteTargetShadow": "shade"
  },
  "no_form_tags": [
   "ANIM_TAG_IMPACT",
   "ANIM_TAG_ROUND_SHADOW",
-  "ANIM_TAG_ICE_CRYSTALS",
-  "ANIM_TAG_GLOWY_BLUE_ORB",
   "ANIM_TAG_HORN_HIT",
   "ANIM_TAG_HORN_HIT_2",
-  "ANIM_TAG_RED_BALL",
   "ANIM_TAG_GHOSTLY_SPIRIT",
   "ANIM_TAG_NAIL",
-  "ANIM_TAG_WHITE_SHADOW",
-  "ANIM_TAG_RAIN_DROPS",
   "ANIM_TAG_SPEED_DUST",
-  "ANIM_TAG_HAIL",
-  "ANIM_TAG_BLUEGREEN_ORB",
-  "ANIM_TAG_PURPLE_FLAME",
   "ANIM_TAG_ICE_CHUNK",
   "ANIM_TAG_SPARKLE_6",
   "ANIM_TAG_WATER_IMPACT",
@@ -848,14 +929,14 @@
    "count": 3
   },
   "gAssistPawprintSpriteTemplate": {
-   "form": "glow",
+   "form": "paw",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "sphere",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.1,
+   "life": 10,
+   "white": 0.3,
+   "count": 4
   },
   "gAuroraBeamRingSpriteTemplate": {
    "form": "beam",
@@ -891,14 +972,13 @@
    ]
   },
   "gBatonPassPokeballSpriteTemplate": {
-   "form": "glow",
+   "form": "orb_arc",
    "kind": "mesh",
-   "shape": "glow",
-   "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "shape": "sphere",
+   "path": "arc",
+   "r": 0.16,
+   "life": 22,
+   "white": 0.3
   },
   "gBellSpriteTemplate": {
    "form": "notes",
@@ -931,12 +1011,12 @@
    "count": 2
   },
   "gBentSpoonSpriteTemplate": {
-   "form": "glow",
+   "form": "glow_user",
    "kind": "mesh",
    "shape": "glow",
-   "path": "at_target",
+   "path": "at_user",
    "r": 0.3,
-   "life": 14,
+   "life": 16,
    "white": 0.4,
    "pulse": true
   },
@@ -994,14 +1074,14 @@
    "count": 4
   },
   "gBlockXSpriteTemplate": {
-   "form": "glow",
+   "form": "cross",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "slash",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.4,
+   "life": 18,
+   "white": 0.5,
+   "count": 2
   },
   "gBonemerangSpriteTemplate": {
    "form": "fist",
@@ -1021,12 +1101,12 @@
    "kind": "body"
   },
   "gBowMonSpriteTemplate": {
-   "form": "glow",
+   "form": "glow_user",
    "kind": "mesh",
    "shape": "glow",
-   "path": "at_target",
+   "path": "at_user",
    "r": 0.3,
-   "life": 14,
+   "life": 16,
    "white": 0.4,
    "pulse": true
   },
@@ -1186,22 +1266,25 @@
    "trail": true
   },
   "gConversion2SpriteTemplate": {
-   "form": "glow",
+   "form": "ring_in",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "ring",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.5,
+   "life": 16,
+   "white": 0.2,
+   "grow": [
+    1.7,
+    0.3
+   ]
   },
   "gConversionSpriteTemplate": {
-   "form": "glow",
+   "form": "glow_user",
    "kind": "mesh",
    "shape": "glow",
-   "path": "at_target",
+   "path": "at_user",
    "r": 0.3,
-   "life": 14,
+   "life": 16,
    "white": 0.4,
    "pulse": true
   },
@@ -1230,13 +1313,14 @@
    "count": 4
   },
   "gCurseGhostSpriteTemplate": {
-   "form": "glow",
+   "form": "shade",
    "kind": "mesh",
    "shape": "glow",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
+   "r": 0.35,
+   "life": 20,
+   "white": 0.1,
+   "count": 2,
    "pulse": true
   },
   "gCurseNailSpriteTemplate": {
@@ -1259,13 +1343,14 @@
    "white": 0.5
   },
   "gDevilSpriteTemplate": {
-   "form": "glow",
+   "form": "shade",
    "kind": "mesh",
    "shape": "glow",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
+   "r": 0.35,
+   "life": 20,
+   "white": 0.1,
+   "count": 2,
    "pulse": true
   },
   "gDirtMoundSpriteTemplate": {
@@ -1466,14 +1551,13 @@
    "count": 3
   },
   "gEndureEnergySpriteTemplate": {
-   "form": "glow",
+   "form": "charge_orb",
    "kind": "mesh",
    "shape": "glow",
-   "path": "at_target",
+   "path": "inward",
    "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "life": 20,
+   "white": 0.5
   },
   "gEruptionFallingRockSpriteTemplate": {
    "form": "rocks",
@@ -1914,13 +1998,13 @@
    "white": 0.3
   },
   "gFollowMeFingerSpriteTemplate": {
-   "form": "glow",
+   "form": "finger",
    "kind": "mesh",
-   "shape": "glow",
-   "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
+   "shape": "cone",
+   "path": "at_user",
+   "r": 0.14,
+   "life": 20,
+   "white": 0.3,
    "pulse": true
   },
   "gForesightMagnifyingGlassSpriteTemplate": {
@@ -2637,24 +2721,30 @@
    "tail": 0.3
   },
   "gLockOnMoveTargetSpriteTemplate": {
-   "form": "glow",
+   "form": "ring_in",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "ring",
    "path": "homing",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.5,
+   "life": 16,
+   "white": 0.2,
+   "grow": [
+    1.7,
+    0.3
+   ]
   },
   "gLockOnTargetSpriteTemplate": {
-   "form": "glow",
+   "form": "ring_in",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "ring",
    "path": "homing",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.5,
+   "life": 16,
+   "white": 0.2,
+   "grow": [
+    1.7,
+    0.3
+   ]
   },
   "gLusterPurgeCircleSpriteTemplate": {
    "form": "ring",
@@ -3280,14 +3370,17 @@
    "pulse": true
   },
   "gPsychUpSpiralSpriteTemplate": {
-   "form": "glow",
+   "form": "ring_user",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "ring",
    "path": "orbit",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.35,
+   "life": 18,
+   "white": 0.2,
+   "grow": [
+    0.4,
+    1.6
+   ]
   },
   "gPsychoBoostOrbSpriteTemplate": {
    "form": "orb_homing",
@@ -3454,14 +3547,14 @@
    "count": 2
   },
   "gRedXSpriteTemplate": {
-   "form": "glow",
+   "form": "cross",
    "kind": "mesh",
-   "shape": "glow",
+   "shape": "slash",
    "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
-   "pulse": true
+   "r": 0.4,
+   "life": 18,
+   "white": 0.5,
+   "count": 2
   },
   "gReflectSparkleSpriteTemplate": {
    "form": "wall",
@@ -4530,13 +4623,13 @@
    "white": 0.5
   },
   "gTauntFingerSpriteTemplate": {
-   "form": "glow",
+   "form": "finger",
    "kind": "mesh",
-   "shape": "glow",
-   "path": "at_target",
-   "r": 0.3,
-   "life": 14,
-   "white": 0.4,
+   "shape": "cone",
+   "path": "at_user",
+   "r": 0.14,
+   "life": 20,
+   "white": 0.3,
    "pulse": true
   },
   "gTealAlertSpriteTemplate": {

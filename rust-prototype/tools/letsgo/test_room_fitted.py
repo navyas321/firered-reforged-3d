@@ -14,6 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROTO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
 import room_cover  # noqa: E402
 
 
@@ -91,8 +92,17 @@ class Fitted(unittest.TestCase):
             for v in phone["fitted"]:
                 self.assertTrue(os.path.exists(os.path.join(tmp, "out", v["path"][len("letsgo/"):])), v["path"])
                 self.assertLessEqual(max(abs(v["size"][0] - v["want"][0]), abs(v["size"][2] - v["want"][1])), 0.05, v)
-        # the warehouse's cupboard stays left out: its runs reach eight cells, which no cut of a Let's Go cupboard covers half of
-        self.assertIn(("FiveIsland_RocketWarehouse", "cupboard"), made["unbound"])
+        # BUG-66a5e4aa: the warehouse's cupboard repeats (RC-19 i) as a shelf does: whole pieces along its runs of up to eight cells, none left out
+        self.assertNotIn(("FiveIsland_RocketWarehouse", "cupboard"), made["unbound"])
+        self.assertIn("cupboard", made["rooms"]["FiveIsland_RocketWarehouse"]["pieces"])
+
+    def test_the_cupboard_kind_repeats_as_the_shelf_it_wears_does(self):
+        # BUG-66a5e4aa: a cupboard run of eight cells has no cut of a 2.95 long piece that covers half of it, so the kind is laid as N whole pieces
+        kinds = json.load(open(os.path.join(PROTO, "room-kinds.json"), encoding="utf-8"))["kinds"]
+        self.assertTrue(kinds["cupboard"].get("repeat"), "cupboard repeats")
+        self.assertEqual(kinds["cupboard"]["letsgo"], kinds["shelf"]["letsgo"])
+        self.assertTrue(kinds["shelf"].get("repeat"))
+        self.assertIn("cupboard", __import__("importlib").import_module("make_room_kinds").REPEAT)
 
 
 if __name__ == "__main__":
