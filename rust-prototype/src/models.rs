@@ -4138,8 +4138,8 @@ mod tests {
             p.ends_with("lapras.glb")
         };
         for _ in 0..5 {
-            assert!(cached_is_file(&cache, "models/lapras/lapras.glb", &exists));
-            assert!(!cached_is_file(&cache, "models/missing/missing.glb", &exists));
+            assert!(super::cached_is_file(&cache, "models/lapras/lapras.glb", &exists));
+            assert!(!super::cached_is_file(&cache, "models/missing/missing.glb", &exists));
         }
         assert_eq!(asked.load(Ordering::SeqCst), 2, "one question for each of the two paths, not ten");
     }
