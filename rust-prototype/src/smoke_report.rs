@@ -124,7 +124,7 @@ mod tests {
 
     #[test]
     fn starting_a_smoke_deletes_its_own_result_file_only() {
-        let dir = std::env::temp_dir().join(format!("fr3d-smoke-report-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-smoke-report-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         for f in ["team-smoke-result.json", "pad-smoke-result.json"] {
             std::fs::write(dir.join(f), r#"{"passed":true}"#).unwrap();

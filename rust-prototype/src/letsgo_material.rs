@@ -1768,7 +1768,7 @@ mod texture_count_tests {
     #[test]
     fn a_file_held_again_is_not_read_again_and_a_changed_file_is() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let path = std::env::temp_dir().join(format!("fr3d_glb_infos_test_{}.glb", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d_glb_infos_test_{}.glb", firered_native_prototype::test_run_id()));
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
         let mut infos = super::GlbInfos::default();
         assert_eq!(infos.get("letsgo/a.glb", &path), None, "the first ask starts the read");
@@ -1788,7 +1788,7 @@ mod texture_count_tests {
         let _ = std::fs::remove_file(&path);
         // A file that does not read (no glb header) is not taken and not read again while it stays as it is; let go and held anew
         // (`forget_failed`, the live sweep), it is read again.
-        let bad = std::env::temp_dir().join(format!("fr3d_glb_infos_bad_{}.glb", std::process::id()));
+        let bad = std::env::temp_dir().join(format!("fr3d_glb_infos_bad_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&bad, b"not a glb file at all").unwrap();
         assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
         assert_eq!(infos.reads, 3);
@@ -1822,7 +1822,7 @@ mod texture_count_tests {
         use super::Tex;
         use std::collections::HashSet;
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let dir = std::env::temp_dir().join(format!("fr3d_hold_new_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d_hold_new_test_{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{}],"materials":[{"extras":{"lg":{"kind":8,"tex":[0,1,-1,-1,-1,-1]}}}]}  "#, &dir.join("geodude.glb"));
         let mut held = super::GlbTextures::default();
@@ -1853,7 +1853,7 @@ mod texture_count_tests {
     #[test]
     fn a_read_under_way_is_polled_without_asking_the_file_system() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let path = std::env::temp_dir().join(format!("fr3d_glb_poll_test_{}.glb", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d_glb_poll_test_{}.glb", firered_native_prototype::test_run_id()));
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{}]}"#, &path);
         let mut infos = super::GlbInfos::default();
         assert_eq!(infos.get("models/a.glb", &path), None, "the first ask starts the read");
@@ -2057,7 +2057,7 @@ mod chain_tests {
     fn tree_app(how: &str, images_on: bool) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
         let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
-        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", std::process::id(), how.trim_start_matches('-'), who));
+        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", firered_native_prototype::test_run_id(), how.trim_start_matches('-'), who));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
         let made = std::process::Command::new("python")

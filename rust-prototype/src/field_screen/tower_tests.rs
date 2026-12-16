@@ -66,10 +66,8 @@ pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) ->
     prefs.actor_scenes = true;
     prefs.battle_slice = true;
     prefs.music = false;
-    // One folder per rig: tests that share a map and a scope run side by side in one process, so the folder is told apart by a counter too
-    // (the name and the pid alone were one folder for them, and create_dir_all failed "Cannot create a file when that file already exists").
-    static RIGS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let dir = std::env::temp_dir().join(format!("fr3d-tower-{}-{}-{}-{}", map, scope, std::process::id(), RIGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    // One folder per rig: tests that share a map and a scope run side by side in one process (test_run_id tells them apart).
+    let dir = std::env::temp_dir().join(format!("fr3d-tower-{}-{}-{}", map, scope, firered_native_prototype::test_run_id()));
     std::fs::create_dir_all(dir.join("music")).unwrap();
     game.position = at;
     // The Tower's floors are at height 3 (its coordinate events and its people say so).

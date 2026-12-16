@@ -90,6 +90,25 @@ pub mod door_anim;
 pub mod doors;
 pub mod engine;
 pub mod engine_items;
+/// A name part for a test's own folder or file in the temp folder: the process id and a number that counts up in the process. Tests run side
+/// by side in one process, so a name made from the pid alone is one folder for every test that picks it (two tests of one map made one, and
+/// create_dir_all failed now and then); this is one per call. Call it once per test and keep the path.
+pub fn test_run_id() -> String {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("{}-{}", std::process::id(), RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod test_run_id_tests {
+    /// Two calls (two tests of one process) never name the same folder, and each name still carries the pid (a leftover is traced to its run).
+    #[test]
+    fn every_call_names_its_own_folder() {
+        let (a, b) = (super::test_run_id(), super::test_run_id());
+        assert_ne!(a, b);
+        assert!(a.starts_with(&format!("{}-", std::process::id())) && b.starts_with(&format!("{}-", std::process::id())));
+    }
+}
+
 #[cfg(test)]
 mod hm_census;
 #[cfg(test)]
@@ -5234,7 +5253,7 @@ mod data_file_tests {
     /// there; unset (a player's game) it reads the copy beside its exe, else the working folder's.
     #[test]
     fn the_running_game_reads_the_one_data_set_when_it_is_named() {
-        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", crate::test_run_id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(dir.join("data").join("world.json"), "{}").unwrap();
         let made = Path::new("made-folder");

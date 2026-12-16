@@ -705,7 +705,7 @@ mod real_path_tests {
         app.world().resource::<Music>().wanted
     }
     fn dir(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("fr3d-music-{name}-{}", std::process::id()))
+        std::env::temp_dir().join(format!("fr3d-music-{name}-{}", firered_native_prototype::test_run_id()))
     }
 
     /// While surfing MUS_SURF plays (the file Setup made), the map's own song returns on land, and Victory Road keeps its own.
