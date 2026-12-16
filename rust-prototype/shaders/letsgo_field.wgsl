@@ -471,7 +471,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
         // D-862 (#828): leaves (F_LEAVES) are cleared so at any height: a hedge row or plant below the eye still fills the lens as the camera nears it.
         let leaves = (lg.flags & F_LEAVES) != 0u;
-        if ((in.world_position.y > eye.y - 0.5 || leaves) && !building) {
+        // D-1146: with the eye inside the building the player has just come out of (letsgo_material::fade sets f.y), its pieces here clear as leaves do.
+        if ((in.world_position.y > eye.y - 0.5 || leaves) && (!building || fade_data.f.y > 0.5)) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }

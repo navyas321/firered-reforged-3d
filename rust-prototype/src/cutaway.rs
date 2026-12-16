@@ -25,6 +25,13 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
 /// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
 pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
+    amount_with(eye, head, p, strength, building, leaves, false)
+}
+
+/// `amount`, with D-1146 (BUG-5f1eae2c): `lens_building` is set only while the eye is inside the building the player has just come out of
+/// (below its roof): that building's pieces near the eye are then cleared as leaves are (whole within 1.6 of the eye, none from 3.2), so the
+/// camera behind him is not inside its roof. A house he walks past never has it (C41).
+pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool, lens_building: bool) -> f32 {
     let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
     let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -39,7 +46,7 @@ pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, buildin
     let mut amount = strength * above * near * between * most;
     // Level with or above the camera and close to it (a bush over the lens, the camera in a crown): cleared whole, never a building.
     // D-862 (#828): leaves are cleared so at any height, a hedge row below the eye included.
-    if (p[1] > eye[1] - 0.5 || leaves) && !building {
+    if (p[1] > eye[1] - 0.5 || leaves) && (!building || lens_building) {
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
     }
@@ -87,6 +94,11 @@ mod tests {
         let near_eye = [EYE[0] + 1.5, EYE[1], EYE[2]];
         assert!(amount(EYE, HEAD, near_eye, 1., false, false) > 0.9);
         assert_eq!(amount(EYE, HEAD, near_eye, 1., true, false), 0., "a building is never cleared whole");
+        // D-1146: the building he has just come out of, with the eye inside it, is cleared near the eye as leaves are; a leaf's answer is the same.
+        assert!(amount_with(EYE, HEAD, near_eye, 1., true, false, true) > 0.99, "the came-out building's piece at the lens is cleared whole");
+        assert!(amount_with(EYE, HEAD, on_line(0.5, 0., 2.6), 1., true, false, false) <= BUILDING_MOST, "without the flag a building thins at most 0.6");
+        assert!(amount_with(EYE, HEAD, [EYE[0], EYE[1], EYE[2] - 4.], 1., true, false, true) < 0.01, "4 m from the eye it stays");
+        assert_eq!(amount_with(EYE, HEAD, near_eye, 1., false, true, true), amount(EYE, HEAD, near_eye, 1., false, true), "leaves are unchanged by the flag");
         // Indoors the fade is off.
         assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true, false), 0.);
     }
