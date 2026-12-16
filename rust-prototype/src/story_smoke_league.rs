@@ -37,7 +37,7 @@ pub(super) fn league_detour(here: &str, act_map: &str, defeated: impl Fn(u16) ->
         None if here == CHAMPION_ROOM => return None,
         None => 0,
     };
-    (next < target).then_some(Act::Go(ROOMS[next].0, None))
+    (next < target).then(|| Act::Go(ROOMS[next].0, None))
 }
 
 /// A line the game (or a battle) said, lower case, a line break a space.

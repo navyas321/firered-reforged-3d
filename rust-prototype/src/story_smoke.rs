@@ -791,12 +791,17 @@ pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
         if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) || power == 0 {
             return 0;
         }
+        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
+        let matchup = firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second;
+        // "It doesn't affect" the foe (K20.2: PSYCHIC and FUTURE SIGHT on LANCE's Mega GYARADOS, Water/Dark): never chosen while another move hits.
+        if matchup == 0 {
+            return 0;
+        }
         if effect == "EFFECT_FUTURE_SIGHT" {
             return 1;
         }
         let stab = if me.types.contains(&move_type) { 15 } else { 10 };
-        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
-        power * stab * firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second
+        power * stab * matchup
     };
     let slots = 0..me.moves.len().min(4);
     let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
