@@ -109,8 +109,10 @@ $RunsDir = Join-Path $PT 'runs'
 $BriefsDir = Join-Path $PT 'briefs'
 $WaitingDir = Join-Path $PT 'waiting'
 $Folders = @('open', 'taken', 'fixed', 'closed')
-$LegSeconds = 840
-$RunTimeout = 1140
+# The leg clock (audit 12-16): 1500 s once the stall watch reads wall time (story_watch STUCK_SECONDS, story_smoke BEAT_SECONDS), so a
+# stalled walker stops in under 5 min and a whole League fits one run; the run timeout stays 300 s past it.
+$LegSeconds = 1500
+$RunTimeout = 1800
 $MaxLegRuns = 12
 # No default assets folder (find picture-tools-silent-fallback-to-output-smoke, 12-10): the old default, tail-wt's output-smoke, has building boxes without a roof height,
 # so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.

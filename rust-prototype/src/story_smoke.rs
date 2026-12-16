@@ -287,6 +287,17 @@ pub(super) struct Fault {
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
+/// The same in wall time (audit 12-16): at 2 to 16 frames a second the frames' four minutes outlasted the leg's clock.
+const BEAT_SECONDS: f64 = 240.0;
+
+/// Whether a beat with no progress for `frames` frames over `seconds` of wall time stops the run.
+fn beat_timed_out(frames: u32, seconds: f64) -> bool {
+    frames > BEAT_FRAMES || (frames > 1 && seconds >= BEAT_SECONDS)
+}
+
+/// "No way to the goal and no sign to read" said this many times in one act stops the run at once (audit 12-16): nothing the walker
+/// does next changes it, and the run stood to the clock.
+const NO_SIGN_REPEATS: u32 = 2;
 /// The story's moments the smoke pictures (the README's set, 0.10.0), and the frames each must have stood on screen
 /// first (the run is at 240 a second): a welcome page shows 12 frames between presses; the choosing panel slides in
 /// over a quarter of a second (mon_pic::SLIDE_SECONDS); a trainer's "!" shows while it turns.
@@ -421,6 +432,10 @@ pub(super) struct StorySmoke {
     beat: usize,
     act: usize,
     beat_t: u32,
+    /// When `beat_t` last started from 0 (wall time): `beat_timed_out`'s seconds.
+    beat_since: Option<std::time::Instant>,
+    /// "No way and no sign to read" said in this act (NO_SIGN_REPEATS).
+    no_sign: u32,
     act_t: u32,
     /// Where a `Go` found no way: (map, cell, act_t of the first search, act_t of the last). From the same cell the search is not run again for
     /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
@@ -1563,6 +1578,9 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
+    if sm.beat_t == 1 || sm.beat_since.is_none() {
+        sm.beat_since = Some(std::time::Instant::now());
+    }
     let began = *sm.started.get_or_insert_with(std::time::Instant::now);
     if let Some(limit) = std::env::var("FR3D_STORY_LEG_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()) {
         let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0. && a_save_here_loads(&s.game, &s.world);
@@ -1683,13 +1701,14 @@ pub(super) fn drive(
         }
         return;
     }
-    if sm.beat_t > BEAT_FRAMES {
+    let beat_seconds = sm.beat_since.map_or(0.0, |t| t.elapsed().as_secs_f64());
+    if beat_timed_out(sm.beat_t, beat_seconds) {
         // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
         let here = field.stands_on(&s.game.map, &session.state);
         let act = beat.acts.get(sm.act).map(|a| format!("{a:?}")).unwrap_or_else(|| "none (all done, the beat is not seen)".into());
         let why = format!(
-            "not reached in {} frames: map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
-            BEAT_FRAMES,
+            "not reached in {} frames ({beat_seconds:.0} s): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
+            sm.beat_t,
             s.game.map,
             s.game.position,
             sm.act + 1,
@@ -1920,6 +1939,7 @@ pub(super) fn drive(
         sm.talk_spot = None;
         sm.met = None;
         sm.goal_level = None;
+        sm.no_sign = 0;
         sm.take_map = None;
         sm.spent.clear();
         sm.read_cells = None;
@@ -2231,6 +2251,16 @@ pub(super) fn drive(
                         sm.talk_spot = None;
                         if sm.statue.is_none() && sm.act_t % 600 == 1 {
                             sm.note(format!("no way to {target} and no {marker} sign to read from {} {:?}", at.map, at.cell));
+                            sm.no_sign += 1;
+                            if sm.no_sign >= NO_SIGN_REPEATS && !sm.faulted {
+                                let text = format!("no way to {target} and no {marker} sign to read from {} {:?}, said {} times in this act", at.map, at.cell, sm.no_sign);
+                                sm.note(format!("STOPPED: {text}"));
+                                sm.raise("no-way", format!("no-way|{}|{target}", at.map), text, true);
+                                crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
+                                sm.shots.push("story-stopped.png".into());
+                                sm.finish_at = Some(sm.frames + 30);
+                                return;
+                            }
                         }
                     }
                     if let Some((mp, c)) = sm.statue.clone() {
@@ -3108,6 +3138,17 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// Audit 12-16: a beat with no progress stops the run after 240 s of wall time at any frame rate (the frames' four minutes at 240 a second
+    /// outlasted the leg's clock at 2 to 16), and "no way and no sign to read" stops it the second time it is said in an act.
+    #[test]
+    fn a_beat_with_no_progress_stops_after_240_seconds_of_wall_time() {
+        assert!(super::beat_timed_out(240 * 10, 240.0), "10 frames a second for 240 s");
+        assert!(!super::beat_timed_out(239 * 16, 239.0), "16 frames a second, 239 s: not yet");
+        assert!(super::beat_timed_out(super::BEAT_FRAMES + 1, 100.0), "the frames' watch still holds at full speed");
+        assert!(!super::beat_timed_out(1, 300.0), "the first frame of a beat");
+        assert_eq!(super::NO_SIGN_REPEATS, 2);
+    }
+
     /// K20.1 (BUG-b76a5f90): LANCE's DRAGONAIR fainted MEWTWO, and the chooser opened behind "MEWTWO fainted!", which waits for its
     /// button. The walker pressed only rows, which the chooser does not take until the line is over, and stood for 7200 frames.
     #[test]
