@@ -142,6 +142,7 @@ pub mod game_flags;
 pub mod gym_beams;
 pub mod gym_gates;
 pub mod held_items;
+pub mod mail;
 pub mod item_picture;
 pub mod intro;
 pub mod item_use;

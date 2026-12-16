@@ -786,7 +786,9 @@ pub(super) fn controls(
                         break;
                     }
                     match firered_native_prototype::held_items::offer(&session.data, id) {
-                        firered_native_prototype::held_items::Offer::Hold => {
+                        // A MAIL is given as any item is: the Easy Chat screen writes it once the Pokemon is chosen (item_menu.c
+                        // Task_ItemMenuAction_Give lets it through; only a link or the Union Room refuses it, IsWritingMailAllowed).
+                        firered_native_prototype::held_items::Offer::Hold | firered_native_prototype::held_items::Offer::Mail => {
                             bag.open = false;
                             bag.give = None;
                             bag.mode = Mode::List;
@@ -799,10 +801,7 @@ pub(super) fn controls(
                         firered_native_prototype::held_items::Offer::CantBeHeld => {
                             bag.mode = Mode::Message(firered_native_prototype::held_items::cant_be_held_line(&name));
                         }
-                        firered_native_prototype::held_items::Offer::Mail => {
-                            bag.mode = Mode::Message(firered_native_prototype::held_items::MAIL_LINE.to_string());
-                        }
-                    }
+                                            }
                 }
                 break;
             } else if press == Press::Confirm {
@@ -810,14 +809,13 @@ pub(super) fn controls(
             }
         }
         let effect = bag.press(press, list.len(), current.map(|(_, q)| (name.as_str(), q)), &says);
-        // GIVE (item_menu.c Task_ItemMenuAction_Give): mail needs the easy-chat screen (not built here), a key item or an item that has
-        // no holding use is refused, and with no Pokemon there is nobody to give it to; else the POKéMON screen opens to choose.
+        // GIVE (item_menu.c Task_ItemMenuAction_Give): a key item or an item that has no holding use is refused (a MAIL is written on the
+        // Easy Chat screen once the Pokemon is chosen), and with no Pokemon there is nobody to give it to; else the POKéMON screen opens to choose.
         if let (Effect::Give, Some((id, _))) = (effect.clone(), current) {
             let refusal = match firered_native_prototype::held_items::offer(&session.data, id) {
-                firered_native_prototype::held_items::Offer::Mail => Some(firered_native_prototype::held_items::MAIL_LINE.to_string()),
                 firered_native_prototype::held_items::Offer::CantBeHeld => Some(firered_native_prototype::held_items::cant_be_held_line(&name)),
-                firered_native_prototype::held_items::Offer::Hold if session.state.party.is_empty() => Some(firered_native_prototype::held_items::NO_POKEMON_LINE.to_string()),
-                firered_native_prototype::held_items::Offer::Hold => None,
+                firered_native_prototype::held_items::Offer::Hold | firered_native_prototype::held_items::Offer::Mail if session.state.party.is_empty() => Some(firered_native_prototype::held_items::NO_POKEMON_LINE.to_string()),
+                firered_native_prototype::held_items::Offer::Hold | firered_native_prototype::held_items::Offer::Mail => None,
             };
             match refusal {
                 Some(line) => {
