@@ -111,6 +111,38 @@ class DeckGround(unittest.TestCase):
         self.assertEqual(low["beam"], ([(1, 0)], 1.2, 1.6))
         self.assertEqual(low["tall"], ([(4, 0)], 1.0, 5.0))
 
+    def test_the_walk_band_over_walkable_cells_is_cut_out_of_the_scene(self):
+        """BUG-53dbaa31: today deck rule 4 only lists what stands lower than the clearance over a walkable cell (a wall the player walks through);
+        now those triangles are cut, what is under the floor, the floor itself, what hangs above the clearance and what stands over other cells stay."""
+        import os
+        import tempfile
+        import gf2glb
+        import scene_ground
+        g = gf2glb.GLB()
+        g.j["materials"].append(dict(name="m"))
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1, 2, 3, 4, 5]), dict(name="floor", mesh=0), dict(name="beam", mesh=1), dict(name="hull", mesh=2),
+                         dict(name="tall", mesh=3), dict(name="wall", mesh=4)]
+        def quad(y0, y1, x):
+            pos = [(x * 100.0 - 20, y0, 0.0), (x * 100.0 + 20, y0, 0.0), (x * 100.0 + 20, y1, 0.0), (x * 100.0 - 20, y1, 0.0)]
+            return pos, [0, 1, 2, 0, 2, 3]
+        for name, (pos, idx) in (("floor", ([(-50.0, 0.0, -50.0), (-50.0, 0.0, 450.0), (450.0, 0.0, 450.0), (450.0, 0.0, -50.0)], [0, 1, 2, 0, 2, 3])),
+                                 ("beam", quad(120.0, 160.0, 1)), ("hull", quad(-300.0, -10.0, 3)), ("tall", quad(100.0, 500.0, 4)),
+                                 ("wall", quad(50.0, 150.0, 7))):
+            g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", 5125, 34963))]))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "s.glb")
+        g.save(path)
+        walk = {(x, 0) for x in range(5)}
+        self.assertEqual(sorted(S.under_clearance(path, walk, 0, (0, 0), 0.0, 0.25, 2.0)), ["beam", "tall"], "listed today")
+        cut = scene_ground.cut_walk_band(path, walk, 0, (0, 0), 0.0, 0.25, 2.0)
+        self.assertEqual(cut, {"beam": 2, "tall": 2}, "the two triangles of each wall over a walkable cell are cut; the hull, the floor and the wall over cell 7 (not walkable) stay")
+        self.assertEqual(S.under_clearance(path, walk, 0, (0, 0), 0.0, 0.25, 2.0), {}, "nothing stands in the walk band over a walkable cell any more")
+        self.assertEqual(sorted(S.ground_parts(path, -1e9, 1e9, up=False)).__len__(), 3, "the hull, the floor and the far wall still draw")
+        self.assertEqual(scene_ground.cut_walk_band(path, walk, 0, (0, 0), 0.0, 0.25, 2.0), {}, "cutting twice cuts nothing more")
+
     def test_a_scene_with_no_ground_under_the_walkable_cells_stops(self):
         path = made_scene({(50, 50)})
         with self.assertRaisesRegex(SystemExit, "no part of the scene's ground covers a walkable cell: no part to take the ground from"):

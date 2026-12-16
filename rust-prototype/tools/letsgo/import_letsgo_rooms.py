@@ -2746,6 +2746,11 @@ def scene_room(romfs, room, fr, dest, work, log=print, plan=None, table=None, co
         # The census is read back from the written glb: its ground now, not the fill's own list.
         after, _ = scene_fit.ground_cells(dst)
         without = len(walk - {(x + round(at[0]), z + round(at[2])) for x, z in scene_fit.turned(after, turn)})
+        # Rule 4 (BUG-53dbaa31): what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell is cut out of the scene
+        # (the player never walks through a drawn wall; the cabin wall over the door cells opens); the census below reads the file back.
+        cut = scene_ground.cut_walk_band(dst, walk, turn, (round(at[0]), round(at[2])), floor_y, world_fit.HIGH, world_fit.CLEARANCE)
+        for part, n in sorted(cut.items()):
+            log(f"rooms: {room['map']}: CUT: {n} triangle(s) of {part} stood lower than {world_fit.CLEARANCE} cells over a walkable cell")
         # Rule 4: what stands lower than the player's clearance (world_fit.CLEARANCE) over a walkable cell, part by part, with its cells.
         low = scene_fit.under_clearance(dst, walk, turn, (round(at[0]), round(at[2])), floor_y, world_fit.HIGH, world_fit.CLEARANCE)
         for part, (cs, bottom, top) in sorted(low.items()):

@@ -99,3 +99,41 @@ def fill(path, parts, runs, turn, slide):
         j["nodes"][root].setdefault("children", []).append(len(j["nodes"]) - 1)
     _write(path, j, blob)
     return sorted(listing)
+
+
+def cut_walk_band(path, walk, turn, slide, floor_y, head, clearance):
+    """BUG-53dbaa31, deck rule 4: no triangle of the scene stands in the walk band over a walkable cell. FireRed's grid says where the player walks;
+    a part of the scene that stands lower than the player's clearance there (the hull's bulwark along the bow, the cabin wall on the east
+    walkway, a lamp, the wall over a door cell) is a wall the player would walk through. Every triangle any part of whose height lies from `head`
+    over the floor to `clearance` over it (the same test as `scene_fit.under_clearance`) and whose samples (`scene_fit._triangle_cells`) touch a
+    walkable cell is dropped from its mesh; what is at or under the ground, and what hangs wholly above the clearance, stays. The scene is laid
+    on the map as the fit laid it (`turn`, `slide`). Returns {part name: triangles dropped}."""
+    j, blob = _read(path)
+    ax, az = slide
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    low, high = floor_y + head * UNIT, floor_y + clearance * UNIT
+    dropped = {}
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        for prim in mesh["primitives"]:
+            pos = scene_fit._accessor(j, bytes(blob), prim["attributes"]["POSITION"])
+            idx = [i[0] for i in scene_fit._accessor(j, bytes(blob), prim["indices"])] if "indices" in prim else list(range(len(pos)))
+            keep = []
+            for t in range(0, len(idx) - 2, 3):
+                a, b, c = pos[idx[t]], pos[idx[t + 1]], pos[idx[t + 2]]
+                ys = (a[1], b[1], c[1])
+                if min(ys) < high and max(ys) >= low:
+                    cells = {(x + ax, z + az) for x, z in scene_fit.turned(scene_fit._triangle_cells(a, b, c), turn)}
+                    if cells & walk:
+                        name = mesh.get("name") or f"mesh{mi}"
+                        dropped[name] = dropped.get(name, 0) + 1
+                        continue
+                keep += idx[t:t + 3]
+            if len(keep) != len(idx):
+                raw = struct.pack("<%dI" % len(keep), *keep)
+                prim["indices"] = _add(j, blob, raw, "SCALAR", 5125, 34963, len(keep))
+    if dropped:
+        _write(path, j, blob)
+    return dropped
+
