@@ -12242,7 +12242,7 @@ mod gym_leader_text_tests {
         assert!(said.is_err(), "a song inside a text that is not split first stays an error: {said:?}");
         let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PAUSE 0xFE}{PAUSE 0x56}{RESUME_MUSIC}$", &[], &names).unwrap();
         assert_eq!(said, ["RED!"]);
-        assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
+        assert!(decode_pages("A {CIRCLE_1} B$", &[], &names).is_err());
     }
 
     /// Every gym leader built so far (BROCK, MISTY, LT. SURGE, ERIKA) is fought through the real path: A on the leader, his intro read,
