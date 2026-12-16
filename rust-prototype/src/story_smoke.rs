@@ -287,6 +287,17 @@ pub(super) struct Fault {
 
 /// A beat not reached in this many frames stops the run (four minutes at the runner's 240 frames a second).
 const BEAT_FRAMES: u32 = 240 * 240;
+/// The same in wall time (audit 12-16): at 2 to 16 frames a second the frames' four minutes outlasted the leg's clock.
+const BEAT_SECONDS: f64 = 240.0;
+
+/// Whether a beat with no progress for `frames` frames over `seconds` of wall time stops the run.
+fn beat_timed_out(frames: u32, seconds: f64) -> bool {
+    frames > BEAT_FRAMES || (frames > 1 && seconds >= BEAT_SECONDS)
+}
+
+/// "No way to the goal and no sign to read" said this many times in one act stops the run at once (audit 12-16): nothing the walker
+/// does next changes it, and the run stood to the clock.
+const NO_SIGN_REPEATS: u32 = 2;
 /// The story's moments the smoke pictures (the README's set, 0.10.0), and the frames each must have stood on screen
 /// first (the run is at 240 a second): a welcome page shows 12 frames between presses; the choosing panel slides in
 /// over a quarter of a second (mon_pic::SLIDE_SECONDS); a trainer's "!" shows while it turns.
@@ -421,6 +432,10 @@ pub(super) struct StorySmoke {
     beat: usize,
     act: usize,
     beat_t: u32,
+    /// When `beat_t` last started from 0 (wall time): `beat_timed_out`'s seconds.
+    beat_since: Option<std::time::Instant>,
+    /// "No way and no sign to read" said in this act (NO_SIGN_REPEATS).
+    no_sign: u32,
     act_t: u32,
     /// Where a `Go` found no way: (map, cell, act_t of the first search, act_t of the last). From the same cell the search is not run again for
     /// 240 frames: it covers the whole world, and run on every frame for a player who has nowhere to go it made the run crawl at about two frames
@@ -441,6 +456,9 @@ pub(super) struct StorySmoke {
     /// A trainer battle lost in a beat that has no Train act (KOGA's, GIOVANNI's, the League's rooms): the training the lead goes back to
     /// first, at the last training place the story named before this beat, two levels past his own; then the beat's act is played again.
     retrain: Option<Act>,
+    /// This frame's act is the League walked again after a loss in it (story_smoke_league::league_detour), not the beat's own: its end
+    /// does not move the beat on to its next act.
+    detour: bool,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
     /// For Meet: the act_t its A was pressed at, until the script it starts has run (meet_step).
@@ -761,32 +779,65 @@ fn move_facts(battle: &battle_screen::Screen, id: &str) -> Option<(u32, u8, Stri
     battle.data.moves.get(id).map(|m| (u32::from(m.power), m.move_type, m.effect.clone()))
 }
 
+/// The key the walker presses while a battle's team chooser is open. A trainer's Pokemon that faints the player's opens the chooser
+/// behind the line "MEWTWO fainted!" (FireRed: BattleScript_HandleFaintedMon, battle_scripts_1.s 2824-2836, goes straight to
+/// openpartyscreen in a trainer battle, after the faint's line), and the chooser takes no key until that line's button is pressed (battle_screen::controls returns while
+/// the director is not choosing): A first, then a row (K20.1, LANCE's DRAGONAIR: the walker pressed only rows and stood).
+/// The chooser a BAG item opened ("Use on which POKEMON?") takes the Pokemon on the field, by its own row; a send-in tries the
+/// rows in turn (the chooser refuses one that is down or already out). None: nothing to press this frame.
+pub(super) fn chooser_key(waiting: bool, choosing: bool, item: bool, party_slot: usize, frames: u32) -> Option<KeyCode> {
+    const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
+    if waiting {
+        return Some(KeyCode::Space);
+    }
+    if !choosing {
+        return None;
+    }
+    Some(if item { ROWS[party_slot.min(5)] } else { ROWS[(frames / 20 % 6) as usize] })
+}
+
 /// The move a player would choose: the usable one with the most power times STAB times FireRed's type chart against
 /// the foe (battle::type_matchup), the first on a tie; the first move when none has power. A move that strikes two turns
 /// later (EFFECT_FUTURE_SIGHT: FUTURE SIGHT, DOOM DESIRE) and fails while one is on its way is the last damaging one chosen.
 pub(super) fn best_move(battle: &battle_screen::Screen) -> KeyCode {
     let (me, foe) = (&battle.battle.mons[0], &battle.battle.mons[1]);
+    // FireRed's type chart for slot `i`'s move against the foe's types (10 is x1 per type, so 100 is neutral); 0: "It doesn't affect".
+    let affects = |i: usize| -> bool {
+        me.moves.get(i).and_then(|id| move_facts(battle, id)).map_or(true, |(power, move_type, _)| {
+            power == 0 || {
+                let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
+                firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second > 0
+            }
+        })
+    };
     let score = |i: usize| -> u32 {
         let Some((power, move_type, effect)) = me.moves.get(i).and_then(|id| move_facts(battle, id)) else { return 0 };
         if me.pp.get(i).copied().unwrap_or(0) == 0 || usable_not(battle, i) || power == 0 {
+            return 0;
+        }
+        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
+        let matchup = firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second;
+        // "It doesn't affect" the foe (K20.2: PSYCHIC and FUTURE SIGHT on LANCE's Mega GYARADOS, Water/Dark): never chosen while another move hits.
+        if matchup == 0 {
             return 0;
         }
         if effect == "EFFECT_FUTURE_SIGHT" {
             return 1;
         }
         let stab = if me.types.contains(&move_type) { 15 } else { 10 };
-        let second = if foe.types[1] != foe.types[0] { firered_native_prototype::battle::type_matchup(move_type, foe.types[1]) } else { 10 };
-        power * stab * firered_native_prototype::battle::type_matchup(move_type, foe.types[0]) * second
+        power * stab * matchup
     };
     let slots = 0..me.moves.len().min(4);
     let best = slots.clone().max_by_key(|&i| (score(i), std::cmp::Reverse(i))).unwrap_or(0);
     if score(best) == 0 {
-        // No damaging move has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move with
-        // PP left, else 1 (with none left the battle has the Pokémon STRUGGLE).
+        // No damaging move that affects the foe has PP left: a player runs from a wild battle (5: RUN); in a trainer's, the first move
+        // with PP left that is not one the foe is immune to (a move without power affects it as its effect does), else the first with PP
+        // left, else 1 (with none left the battle has the Pokémon STRUGGLE).
         if battle.battle.is_wild {
             return KeyCode::Digit5;
         }
-        let first = slots.clone().find(|&i| me.pp.get(i).copied().unwrap_or(0) > 0 && !usable_not(battle, i)).unwrap_or(0);
+        let left = |i: &usize| me.pp.get(*i).copied().unwrap_or(0) > 0 && !usable_not(battle, *i);
+        let first = slots.clone().filter(left).find(|&i| affects(i)).or_else(|| slots.clone().find(left)).unwrap_or(0);
         return [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][first];
     }
     [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4][best]
@@ -1527,6 +1578,14 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
+    // The beat's wall time counts only while the walker is on its own (no battle, no script, as story_watch's): a League battle at 16 frames
+    // a second lasts longer than 240 s (K20.4, BUG-52f2e75f).
+    if battle.active || field.active() {
+        sm.beat_since = None;
+    }
+    if sm.beat_t == 1 || sm.beat_since.is_none() {
+        sm.beat_since = Some(std::time::Instant::now());
+    }
     let began = *sm.started.get_or_insert_with(std::time::Instant::now);
     if let Some(limit) = std::env::var("FR3D_STORY_LEG_SECONDS").ok().and_then(|v| v.parse::<u64>().ok()) {
         let calm = !battle.active && s.game.dialogue.is_none() && !field.active() && !s.game.busy() && fade.alpha() == 0. && a_save_here_loads(&s.game, &s.world);
@@ -1647,13 +1706,14 @@ pub(super) fn drive(
         }
         return;
     }
-    if sm.beat_t > BEAT_FRAMES {
+    let beat_seconds = sm.beat_since.map_or(0.0, |t| t.elapsed().as_secs_f64());
+    if beat_timed_out(sm.beat_t, beat_seconds) {
         // What holds it, part by part, so a stop says why (the field's wait, a script, the lock, a step, a battle).
         let here = field.stands_on(&s.game.map, &session.state);
         let act = beat.acts.get(sm.act).map(|a| format!("{a:?}")).unwrap_or_else(|| "none (all done, the beat is not seen)".into());
         let why = format!(
-            "not reached in {} frames: map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
-            BEAT_FRAMES,
+            "not reached in {} frames ({beat_seconds:.0} s): map {} {:?}, act {} of {} ({act}), busy {busy} (field waits {}, script running {} [{}], locked {}, stepping {}, battle {}, pending {:?}, menus open {menus}), trainers on this map {} (beaten {}), last line {:?}",
+            sm.beat_t,
             s.game.map,
             s.game.position,
             sm.act + 1,
@@ -1718,11 +1778,9 @@ pub(super) fn drive(
                     },
                 }
             } else if let Some(pick) = &battle.team {
-                let rows = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
-                match pick.item {
-                    // The chooser a BAG item opened ("Use on which POKEMON?"): the one the walker is healing, the Pokemon on the field, by its own row.
-                    Some(_) => rows[battle.party_slot],
-                    None => rows[(sm.frames / 20 % 6) as usize],
+                match chooser_key(director.waiting_for_button(), director.choosing(), pick.item.is_some(), battle.party_slot, sm.frames) {
+                    Some(k) => k,
+                    None => return,
                 }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
@@ -1834,7 +1892,20 @@ pub(super) fn drive(
         }
     }
     // The beat's acts, one after another; when all are done, the beat waits to be reached.
-    let Some(act) = sm.retrain.or_else(|| beat.acts.get(sm.act).copied()) else { return };
+    let own = sm.retrain.or_else(|| beat.acts.get(sm.act).copied());
+    // After a loss in the League the rooms are walked again, one after another, to the room the act names (K20.2).
+    let detour = match own {
+        Some(Act::Go(m, _) | Act::Talk(m, _)) => story_smoke_league::league_detour(&s.game.map, m, |f| session.state.events.flag_get(f)),
+        _ => None,
+    };
+    if detour.is_some() != sm.detour {
+        sm.detour = detour.is_some();
+        (sm.act_t, sm.talk_spot, sm.no_way) = (0, None, None);
+        if let Some(d) = detour {
+            sm.note(format!("the League again, after a loss in it: {d:?} on the way to the act's room"));
+        }
+    }
+    let Some(act) = detour.or(own) else { return };
     sm.act_t += 1;
     let at = At { map: s.game.map.clone(), cell: s.game.position, elevation: s.game.elevation };
     // Turned back: the last free frame asked for a step, a script ran, and the player stands where he stood. A guard's "you can't pass"
@@ -1862,7 +1933,10 @@ pub(super) fn drive(
     }
     sm.free_at = Some(at.clone());
     let next = |sm: &mut StorySmoke| {
-        sm.act += 1;
+        // A detour's act ended: the beat's own act is still the one to play once the detour is over.
+        if !sm.detour {
+            sm.act += 1;
+        }
         sm.act_t = 0;
         sm.no_way = None;
         sm.pick = None;
@@ -1870,6 +1944,7 @@ pub(super) fn drive(
         sm.talk_spot = None;
         sm.met = None;
         sm.goal_level = None;
+        sm.no_sign = 0;
         sm.take_map = None;
         sm.spent.clear();
         sm.read_cells = None;
@@ -2181,6 +2256,16 @@ pub(super) fn drive(
                         sm.talk_spot = None;
                         if sm.statue.is_none() && sm.act_t % 600 == 1 {
                             sm.note(format!("no way to {target} and no {marker} sign to read from {} {:?}", at.map, at.cell));
+                            sm.no_sign += 1;
+                            if sm.no_sign >= NO_SIGN_REPEATS && !sm.faulted {
+                                let text = format!("no way to {target} and no {marker} sign to read from {} {:?}, said {} times in this act", at.map, at.cell, sm.no_sign);
+                                sm.note(format!("STOPPED: {text}"));
+                                sm.raise("no-way", format!("no-way|{}|{target}", at.map), text, true);
+                                crate::flat_check::shoot(&mut c, path.with_file_name("story-stopped.png"));
+                                sm.shots.push("story-stopped.png".into());
+                                sm.finish_at = Some(sm.frames + 30);
+                                return;
+                            }
                         }
                     }
                     if let Some((mp, c)) = sm.statue.clone() {
@@ -3058,6 +3143,29 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// Audit 12-16: a beat with no progress stops the run after 240 s of wall time at any frame rate (the frames' four minutes at 240 a second
+    /// outlasted the leg's clock at 2 to 16), and "no way and no sign to read" stops it the second time it is said in an act.
+    #[test]
+    fn a_beat_with_no_progress_stops_after_240_seconds_of_wall_time() {
+        assert!(super::beat_timed_out(240 * 10, 240.0), "10 frames a second for 240 s");
+        assert!(!super::beat_timed_out(239 * 16, 239.0), "16 frames a second, 239 s: not yet");
+        assert!(super::beat_timed_out(super::BEAT_FRAMES + 1, 100.0), "the frames' watch still holds at full speed");
+        assert!(!super::beat_timed_out(1, 300.0), "the first frame of a beat");
+        assert_eq!(super::NO_SIGN_REPEATS, 2);
+    }
+
+    /// K20.1 (BUG-b76a5f90): LANCE's DRAGONAIR fainted MEWTWO, and the chooser opened behind "MEWTWO fainted!", which waits for its
+    /// button. The walker pressed only rows, which the chooser does not take until the line is over, and stood for 7200 frames.
+    #[test]
+    fn a_send_in_after_a_faint_presses_the_line_s_button_before_a_row() {
+        use bevy::prelude::KeyCode;
+        assert_eq!(super::chooser_key(true, false, false, 0, 40), Some(KeyCode::Space), "the faint's line waits for A");
+        assert_eq!(super::chooser_key(false, false, false, 0, 40), None, "a line still printing: nothing");
+        assert_eq!(super::chooser_key(false, true, false, 0, 20), Some(KeyCode::Digit2), "then the rows in turn");
+        assert_eq!(super::chooser_key(false, true, false, 0, 40), Some(KeyCode::Digit3));
+        assert_eq!(super::chooser_key(false, true, true, 3, 40), Some(KeyCode::Digit4), "a BAG item's chooser: the Pokemon on the field");
+    }
+
     /// Every key the story smoke can press is released each frame (`PRESSED`) or is the one it holds on purpose (`HELD`): the keys are read from the
     /// smoke's own code, the files that drive it (story_smoke*.rs, story_buy.rs, story_heal.rs, and `smoke_key` of welcome_screen.rs), so a key added
     /// to the bot and left out of the release list fails here by name (Digit7 was: a key still held is never a new press, BUG-683c34d0).
@@ -3450,7 +3558,7 @@ mod tests {
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
         let pages = vec!["A line that prints a letter at a time.".to_string()];
         game.dialogue = Some(("TEST".to_string(), pages.clone(), 0));
-        let dir = std::env::temp_dir().join(format!("fr3d-take-still-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-take-still-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
         sm.still_due = Some(0);
@@ -3525,7 +3633,7 @@ mod tests {
     /// by `forget_due_still`, which main.rs runs before `drive`, so `take_still` has nothing due on it.
     #[test]
     fn a_frame_drive_leaves_early_has_no_due_still() {
-        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-forget-still-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut sm = StorySmoke::new(true, dir.join("story-smoke-result.json"), dir.join("saves"));
         sm.still_due = Some(3);

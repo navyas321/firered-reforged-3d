@@ -422,7 +422,7 @@ mod tests {
         let wanted = "Cannot save prototype settings: ";
         let count = || game_log().lines().iter().filter(|l| l.starts_with(wanted)).count();
         let before = count();
-        let dir = std::env::temp_dir().join(format!("fr3d-app-base-save-fails-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-app-base-save-fails-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         Preferences::load(dir).save();
         assert!(count() > before, "the failed save wrote no line to the log");

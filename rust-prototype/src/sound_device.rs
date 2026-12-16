@@ -226,7 +226,7 @@ mod tests {
     #[test]
     fn a_hidden_or_test_run_opens_no_sound_device() {
         let real_before = OPENED.load(Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("fr3d-device-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-device-{}", firered_native_prototype::test_run_id()));
         for (silent, visible, focused) in [(true, true, true), (true, false, false), (false, false, true), (false, true, false), (false, false, false)] {
             let mut sound = SoundPlayer::new(dir.clone(), silent);
             sound.opener = counting_opener;

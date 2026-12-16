@@ -111,6 +111,78 @@ class DeckGround(unittest.TestCase):
         self.assertEqual(low["beam"], ([(1, 0)], 1.2, 1.6))
         self.assertEqual(low["tall"], ([(4, 0)], 1.0, 5.0))
 
+    def test_the_walk_band_over_walkable_cells_is_cut_out_of_the_scene_and_the_cut_is_closed(self):
+        """BUG-53dbaa31: deck rule 4 listed what stands lower than the clearance over a walkable cell (a wall the player walks through). Now it is cut: each
+        triangle is split on the cell borders and at the head and clearance heights, and only the pieces in the walk band over a walkable cell are dropped
+        (not whole triangles). One tall wall triangle pair over a walkable cell (2) and a blocked one (3): what is above the clearance and what is over the
+        blocked cell stays, the cut is closed against the blocked cell, the floor and the hull under it are untouched."""
+        import os
+        import tempfile
+        import gf2glb
+        import scene_ground
+        g = gf2glb.GLB()
+        g.j["materials"].append(dict(name="m"))
+        g.j["nodes"] += [dict(name="letsgo_root", children=[1, 2, 3]), dict(name="floor", mesh=0), dict(name="hull", mesh=1), dict(name="wall", mesh=2)]
+        wall = [(150.0, 0.0, 0.0), (350.0, 0.0, 0.0), (350.0, 300.0, 0.0), (150.0, 300.0, 0.0)]
+        for name, (pos, idx) in (("floor", ([(-50.0, 0.0, -50.0), (-50.0, 0.0, 450.0), (450.0, 0.0, 450.0), (450.0, 0.0, -50.0)], [0, 1, 2, 0, 2, 3])),
+                                 ("hull", ([(0.0, -300.0, 0.0), (100.0, -300.0, 0.0), (100.0, -10.0, 0.0), (0.0, -10.0, 0.0)], [0, 1, 2, 0, 2, 3])),
+                                 ("wall", (wall, [0, 1, 2, 0, 2, 3]))):
+            g.j["meshes"].append(dict(name=name, primitives=[dict(attributes=dict(POSITION=g.acc(pos, "VEC3", minmax=True)), indices=g.acc(idx, "SCALAR", 5125, 34963))]))
+        g.j["scenes"][0]["nodes"] = [0]
+        for k in ("textures", "images"):
+            if not g.j[k]:
+                del g.j[k]
+        path = os.path.join(tempfile.mkdtemp(), "s.glb")
+        g.save(path)
+
+        def tris_of(mesh):
+            j, blob = S._glb(path)
+            prim = j["meshes"][mesh]["primitives"][0]
+            pos = S._accessor(j, blob, prim["attributes"]["POSITION"])
+            idx = [i[0] for i in S._accessor(j, blob, prim["indices"])]
+            return [[pos[idx[t + k]] for k in range(3)] for t in range(0, len(idx), 3)]
+        walk = {(0, 0), (1, 0), (2, 0)}
+        blocked = {(3, 0), (4, 0)}
+        self.assertEqual(sorted(S.under_clearance(path, walk, 0, (0, 0), 0.0, 0.25, 2.0)), ["wall"], "listed today")
+        cut, closed = scene_ground.cut_walk_band(path, walk, blocked, 0, (0, 0), 0.0, 0.25, 2.0)
+        self.assertEqual(sorted(cut), ["wall"], "only the wall is cut: the floor and the hull under it are not")
+        self.assertEqual(closed, {"wall": 1}, "the cut is closed against the blocked cell with one quad")
+        self.assertEqual(S.under_clearance(path, walk, 0, (0, 0), 0.0, 0.25, 2.0), {}, "nothing stands in the walk band over a walkable cell any more")
+        wall_tris = tris_of(2)
+        over_walk = [t for t in wall_tris if all(v[0] <= 250.0 + 1e-6 for v in t) and not all(abs(v[0] - 250.0) < 1e-6 for v in t)]
+        self.assertTrue(over_walk and all(min(v[1] for v in t) >= 200.0 - 1e-6 or max(v[1] for v in t) <= 25.0 + 1e-6 for t in over_walk),
+                        "over the walkable cell only what is above the clearance (2.0) or under the head height (0.25: the ground itself) is left")
+        self.assertEqual(max(v[1] for t in over_walk for v in t), 300.0, "the wall's top above the clearance stays: a doorway under it")
+        over_rock = [t for t in wall_tris if all(v[0] >= 250.0 - 1e-6 for v in t) and not all(abs(v[0] - 250.0) < 1e-6 for v in t)]
+        self.assertAlmostEqual(sum(abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])) / 2 for t in over_rock), 100.0 * 300.0, 3,
+                               "the wall over the blocked cell is whole")
+        closing = [t for t in wall_tris if all(abs(v[0] - 250.0) < 1e-6 for v in t) and any(abs(v[2]) > 1.0 for v in t)]
+        self.assertEqual(len(closing), 2, "a quad on the border between cell 2 and cell 3")
+        zs = [v[2] for t in closing for v in t]
+        ys = [v[1] for t in closing for v in t]
+        self.assertEqual((min(zs), max(zs), min(ys), max(ys)), (-50.0, 50.0, 0.0, 200.0), "from the floor to the clearance, over the cell's width")
+        for t in closing:
+            n = ((t[1][1] - t[0][1]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][1] - t[0][1]), 0, 0)
+            self.assertLess(n[0], 0, "it faces the walkable cell (west)")
+        self.assertEqual(len(tris_of(0)), 2, "the floor is as it was")
+        self.assertEqual(len(tris_of(1)), 2, "the hull under the floor is as it was")
+        self.assertEqual(scene_ground.cut_walk_band(path, walk, blocked, 0, (0, 0), 0.0, 0.25, 2.0), ({}, {}), "cutting twice cuts nothing more")
+
+    def test_the_last_imports_deck_scene_has_no_part_under_the_clearance_over_a_walkable_cell(self):
+        """BUG-53dbaa31: the deck's census over the last room import (ROOMS_MANIFEST, else this clone's assets): parts under clearance over walkable
+        cells 0, and no cell without ground. Skipped without a room import."""
+        import json
+        import os
+        proto = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        manifest = next((p for p in (os.environ.get("ROOMS_MANIFEST"), os.path.join(proto, "assets", "letsgo", "rooms", "rooms.json")) if p and os.path.exists(p)), None)
+        if manifest is None:
+            self.skipTest("no room import here")
+        deck = json.load(open(manifest, encoding="utf-8"))["rooms"].get("SSAnne_Deck")
+        if not deck or "scene" not in deck:
+            self.skipTest("the import has no S.S. Anne deck scene")
+        self.assertEqual(deck["scene"]["under_clearance"], {}, "a part of the deck scene still stands lower than the clearance over a walkable cell")
+        self.assertEqual(deck["scene"]["without_ground"], 0)
+
     def test_a_scene_with_no_ground_under_the_walkable_cells_stops(self):
         path = made_scene({(50, 50)})
         with self.assertRaisesRegex(SystemExit, "no part of the scene's ground covers a walkable cell: no part to take the ground from"):

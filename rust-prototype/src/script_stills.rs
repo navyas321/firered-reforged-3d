@@ -530,7 +530,8 @@ pub(super) fn capture(
     let eye = cam_at.translation();
     let red = s.displayed + Vec3::Y * 1.15;
     let boom = eye.distance(red);
-    let ground = scenery.as_ref().map_or(0., |g| g.ground(p.letsgo_scenery, &s.game.map, s.displayed.x, s.displayed.z));
+    // What he stands on: the ground, or on water the water's surface (BUG-6d255100, Scenery::stand).
+    let ground = scenery.as_ref().map_or(0., |g| g.stand(p.letsgo_scenery, s.world.map(&s.game.map), s.displayed.x, s.displayed.z));
     let box_up = super::text_box_needed(&p, &s, &session, &field);
     let Some(dir) = st.dir.clone() else { return };
     let _ = std::fs::create_dir_all(&dir);

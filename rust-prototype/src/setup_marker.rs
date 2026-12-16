@@ -102,7 +102,7 @@ mod tests {
     use super::*;
 
     fn folder(name: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-marker-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-marker-{name}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
