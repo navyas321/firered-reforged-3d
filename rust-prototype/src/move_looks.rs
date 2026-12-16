@@ -794,8 +794,12 @@ mod tests {
             assert!(["soft", "spark", "ring", "puff", "streak", "drop", "shard", "leaf"].contains(&m.picture.as_str()), "{t}");
         }
         assert_eq!(looks.types.len(), 18);
+        // (A FireRed move whose script draws no picture has no parts but the wave its task sweeps: MO-1, move-o1.json `screen`.)
+        let o1: serde_json::Value = serde_json::from_str(include_str!("../move-o1.json")).unwrap();
+        let big: serde_json::Value = serde_json::from_str(include_str!("../move-big.json")).unwrap();
         for (id, row) in &looks.moves {
-            assert!(!row.parts.is_empty(), "{id}");
+            let bare = o1["moves"][id.as_str()]["screen"].as_bool() == Some(true) && big["moves"].get(id.as_str()).is_none() && o1["moves"][id.as_str().to_owned()]["like"].is_null();
+            assert!(!row.parts.is_empty() || bare, "{id}");
         }
         // Three steps of strength make three different looks: the stronger, the larger its biggest part (and the strongest the most particles), and
         // its step is the one its power gives (MO-14 to MO-17).
