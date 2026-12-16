@@ -127,6 +127,47 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
         self.assertEqual(len(hr.triangles_uv(boulder)), 2)
 
+    def test_a_ground_face_over_a_water_cell_and_the_land_beside_it_is_cut_at_the_cells_edge(self):
+        # BUG-28b42c09: by its middle alone, a face whose middle lay on the land kept its part over the water (0.20.5's Pallet: Let's Go's
+        # grass and path over a quarter of FireRed's pond's east column, x 10), and one whose middle lay on the water took its part over the land.
+        # One quad of ground over cells 1 and 2 (x 0.5 to 2.5), its two triangles across both; cell 2 is FireRed water at -0.5.
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'ground.glb')
+        g = gf2glb.GLB()
+        mi = g.material('grass01_com', None, False, True, color=(1.0, 1.0, 1.0, 1.0))
+        pos = [(0.5, 0.0, -0.5), (2.5, 0.0, -0.5), (2.5, 0.0, 0.5), (0.5, 0.0, 0.5)]
+        uvs = [(0.25 * x, 0.25 * z) for x, _, z in pos]
+        cols = [(1.0, 0.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (0.0, 1.0, 0.0, 1.0), (1.0, 0.0, 0.0, 1.0)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 4, 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2'),
+                                    COLOR_0=g.acc(cols, 'VEC4')),
+                    indices=g.acc([0, 2, 1, 0, 3, 2], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='ground', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(path)
+
+        def drawn(x, z):
+            for _, t, uv in hr.triangles_uv(path):
+                (ax, _, az), (bx, _, bz), (cx, _, cz) = t
+                d = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz)
+                l1 = ((bz - cz) * (x - cx) + (cx - bx) * (z - cz)) / d
+                l2 = ((cz - az) * (x - cx) + (ax - cx) * (z - cz)) / d
+                if min(l1, l2, 1 - l1 - l2) >= 0:
+                    return (l1 * uv[0][0] + l2 * uv[1][0] + (1 - l1 - l2) * uv[2][0])
+            return None
+        self.assertEqual(wet_rules.cut_ground(path, {(2, 0): -0.5}), 2, 'both triangles are cut')
+        for x, z in ((0.6, -0.4), (1.0, 0.0), (1.4, 0.4), (1.4, -0.4), (1.49, 0.2)):
+            self.assertIsNotNone(drawn(x, z), 'the land, cell 1, keeps its ground: (%s, %s)' % (x, z))
+            self.assertAlmostEqual(drawn(x, z), 0.25 * x, 6, 'its pictures as they were')
+        for x, z in ((1.51, 0.2), (1.6, 0.2), (2.0, 0.0), (2.4, -0.4), (2.4, 0.4)):
+            self.assertIsNone(drawn(x, z), 'nothing of it over the water, cell 2: (%s, %s)' % (x, z))
+        j, b, start = hr._read(path)
+        p = j['meshes'][0]['primitives'][0]
+        rows = wet_rules._rows(j, b, start, p['attributes']['COLOR_0'])
+        self.assertTrue(any(abs(r[0] - 0.5) < 1e-6 and abs(r[1] - 0.5) < 1e-6 for r in rows), "a new corner at the cell's edge takes the colours between")
+        self.assertEqual(wet_rules.cut_ground(path, {(2, 0): -0.5}), 0, 'cut once: nothing over the water is left')
+        self.assertEqual(wet_rules.cut_ground(path, {(1, 0): 0.5}), 0, 'ground under the level stays whole')
+
     def test_where_the_cut_takes_the_ground_a_tree_with_none_left_at_its_foot_goes_and_one_on_land_and_a_boulder_stay(self):
         # BUG-85342e11: 0.20.5's Cinnabar Island, Vermilion and Route 20 kept 9 trees standing in the air over W2 water.
         import struct
