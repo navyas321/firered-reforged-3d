@@ -2110,7 +2110,7 @@ mod tests {
         assert!(state.events.flag_get(flag("FLAG_GAME_CELIO_TREECKO")));
         assert!(has(&core, &state, "ITEM_MYSTIC_TICKET") && has(&core, &state, "ITEM_AURORA_TICKET") && state.events.flag_get(flag("FLAG_GAME_EVENT_TICKETS")));
         // BUG-96db4d66: and the ships' flags that let Vermilion's sailor offer the islands
-        assert!(state.events.flag_get(flag("FLAG_ENABLE_SHIP_NAVEL_ROCK")) && state.events.flag_get(flag("FLAG_ENABLE_SHIP_BIRTH_ISLAND")));
+        assert!([0x84A, 0x84B, 0x2A7, 0x2A8].iter().all(|f| state.events.flag_get(*f)), "FLAG_ENABLE_SHIP_NAVEL_ROCK, _BIRTH_ISLAND, FLAG_RECEIVED_MYSTIC_TICKET and _AURORA_TICKET");
         // His later talk with 49 kinds: nothing; with 50 (20 more): the next, TORCHIC (TREECKO's flag is set), at level 5.
         own_kinds(&mut state, 49);
         run_script(&field, &core, &mut state, CELIO_TALK, &[true, false]);
