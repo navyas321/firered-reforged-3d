@@ -776,6 +776,9 @@ pub(super) struct Heights {
     pub grass_missing: Option<Vec<(i32, i32)>>,
     /// S-17: FireRed's water cells the game draws itself, one entry per pond: its water level and its cells.
     pub ponds: Vec<(f32, Vec<(i32, i32)>)>,
+    /// BUG-6d255100: the top of the water the map's own files draw on each of FireRed's water cells (the import's `water_top`, wet_rules.record_tops),
+    /// in the files' frame: what a surfer and a swimmer float on (`Scenery::afloat`). Empty for an older import and a map that draws none.
+    pub water_top: HashMap<(i32, i32), f32>,
     /// S-16: the importer that made this file lays the ground picture on every walkable quad (field `walked_ground`); a file
     /// made before it (the released maps) is drawn by the old rules.
     pub walked_ground: bool,
@@ -791,7 +794,7 @@ impl Heights {
     /// A height map from its parts (tests).
     #[cfg(test)]
     pub fn new(res: usize, width: usize, height: usize, grid: Vec<f32>) -> Self {
-        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
+        Self { res: res as f32, width, height, grid, trees: vec![], holes: vec![], cover: vec![], edge_tints: HashMap::new(), floor_tint: None, ground_tint: None, water: None, water_floor: None, neighbour: Default::default(), buildings: vec![], fills: None, grass_missing: None, ponds: vec![], water_top: HashMap::new(), walked_ground: false, lift: 0., moved: vec![], tops: vec![] }
     }
     /// Samples along z (the grid's rows).
     pub fn rows(&self) -> usize {
@@ -1027,21 +1030,39 @@ impl Heights {
     }
 }
 impl Scenery {
-    /// The water's surface at a map-local position (C36: where a swimmer's water line is): the pond or sea level where the map has one,
-    /// else the pool of a room, which lies below its walkways.
+    /// The water's surface at a map-local position (C36: where a swimmer's water line is): the water the map draws there (`afloat`), else the
+    /// pool of a room, which lies below its walkways.
     pub fn surface(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
-        let cell = (x.round() as i32, z.round() as i32);
-        if enabled {
-            if let Some(h) = self.heights.get(map) {
-                if let Some((level, _)) = h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
-                    return level + self.scene_level(map);
-                }
-                if let Some(w) = h.water {
-                    return w + self.scene_level(map);
-                }
-            }
+        self.afloat(enabled, map, x, z).unwrap_or_else(|| self.ground(enabled, map, x, z) - firered_native_prototype::swim::POOL_DEPTH)
+    }
+    /// BUG-6d255100: the surface of the water the map draws at a map-local position, on the level its scene stands at: its pond's (S-17, the
+    /// game's own sheet on that cell); else the higher of the top of the water its own files draw on the cell (`Heights::water_top`, moved as
+    /// the scene is, C32) and its harbour's sea (`Heights::water`, the sea the game draws where the model's ground leaves a water cell bare).
+    /// None where it draws no water it knows of, or the Let's Go scenery is off: what stands there stands on the ground.
+    pub fn afloat(&self, enabled: bool, map: &str, x: f32, z: f32) -> Option<f32> {
+        if !enabled {
+            return None;
         }
-        self.ground(enabled, map, x, z) - firered_native_prototype::swim::POOL_DEPTH
+        let h = self.heights.get(map)?;
+        let cell = (x.round() as i32, z.round() as i32);
+        let level = match h.ponds.iter().find(|(_, cells)| cells.contains(&cell)) {
+            Some((pond, _)) => *pond,
+            None => [h.water_top.get(&cell).map(|top| top + h.moved_at(x, z)), h.water].into_iter().flatten().reduce(f32::max)?,
+        };
+        Some(level + self.scene_level(map))
+    }
+    /// BUG-6d255100: what the player stands on (and a cast rod's bobber floats on) at a map-local position of `map`: on a water cell of
+    /// FireRed's (he surfs there), the surface of the water the map draws (`afloat`): he, his carrier and the camera stand on it, as FireRed
+    /// draws the surfer on the water. Let's Go
+    /// makes its water riders' ride motions with the waterline at their root (Lapras's RideIdle: its flippers paddle under it to 0.35 m, its
+    /// shell's rim is at it; Gyarados's coils go 0.91 m under it; a land rider's feet are on it), so the root stands on the surface, no
+    /// draught under it. Anywhere else, and on a water cell the map draws no water on, the ground (`ground`).
+    pub fn stand(&self, enabled: bool, map: &firered_native_prototype::Map, x: f32, z: f32) -> f32 {
+        self.afloat_on(enabled, map, x, z).unwrap_or_else(|| self.ground(enabled, &map.id, x, z))
+    }
+    /// The water's surface a player stands on at a map-local position (`stand`): `afloat` on a water cell of FireRed's, else None.
+    pub fn afloat_on(&self, enabled: bool, map: &firered_native_prototype::Map, x: f32, z: f32) -> Option<f32> {
+        map.water(firered_native_prototype::Cell(x.round() as i32, z.round() as i32)).then(|| self.afloat(enabled, &map.id, x, z)).flatten()
     }
     /// Ground height under a map-local position (0 when the map has no Let's Go terrain or it is off).
     pub fn ground(&self, enabled: bool, map: &str, x: f32, z: f32) -> f32 {
@@ -2162,6 +2183,9 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
             .filter_map(|p| Some((p["level"].as_f64()? as f32, p["cells"].as_array()?.iter()
                 .filter_map(|c| Some((c[0].as_i64()? as i32, c[1].as_i64()? as i32))).collect::<Vec<_>>())))
             .collect();
+        let water_top = h["water_top"].as_array().into_iter().flatten()
+            .filter_map(|r| Some(((r[0].as_i64()? as i32, r[1].as_i64()? as i32), r[2].as_f64()? as f32)))
+            .collect();
         let boxes: Vec<[f32; 5]> = h["buildings"].as_array().into_iter().flatten()
             .map(|b| {
                 let v = |i: usize| b[i].as_f64().map(|v| v as f32);
@@ -2193,6 +2217,7 @@ fn heights_of(map: &str, root: &std::path::Path, entry: &serde_json::Value) -> O
                 fills,
                 grass_missing,
                 ponds,
+                water_top,
                 walked_ground: h["walked_ground"].as_bool() == Some(true),
                 lift: 0.,
                 moved: vec![],
