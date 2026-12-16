@@ -348,6 +348,84 @@ class Wet(unittest.TestCase):
         self.assertEqual(float_census.on_the_grid(feet(), now.at), [], "every foot on the ground the game draws now: W1's over the bed")
         self.assertEqual(len(moved), 2, 'the tree and the boulder over cell 2 moved; the tree over cell 3 did not')
 
+    def foam_file(self, folder, quads, name='foam.glb'):
+        """A foam file the way Let's Go's is: quads (x0, x1, z0, z1) at -0.47 in a material of the wave kind."""
+        g = gf2glb.GLB()
+        foam = dict(kind=6, shader='FieldWaterShader02', tex=[], cloud=-1)
+        mi = g.material('wave_com', None, False, True, color=(1, 1, 1, 1.0), extras=foam)
+        pos, uvs, idx = [], [], []
+        for x0, x1, z0, z1 in quads:
+            base = len(pos)
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
+                pos.append((x, -0.47, z))
+                uvs.append((x, z))
+            idx += [base, base + 2, base + 1, base, base + 3, base + 2]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='foam', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, name)
+        g.save(path)
+        return path
+
+    POND = ['.......', '.WWWWW.', '.WWWWW.', '.WWWWW.', '.......']
+
+    def test_shore_foam_stays_in_the_shore_half_of_a_shore_cell_and_a_ribbon_in_open_water_is_cut_away(self):
+        # BUG-1f182ae4 (W5): Pallet's pond has a ribbon of Let's Go's foam standing across it (the model's own east shore: x 8.7 to 8.9, up to
+        # 0.22 over the water, in a pond FireRed runs on to x 10.5). Foam runs along a shore, in the shore half of a shore cell only.
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(3.0, 3.2, 0.7, 3.3),      # a ribbon across the pond, from one shore half to the other: a stub at each end
+                                       (1.0, 5.0, 0.55, 0.9),     # a strip along the north shore, in its shore half
+                                       (2.0, 4.0, 1.9, 2.4),      # foam lying in the middle of the pond, along nothing
+                                       (0.2, 0.4, 2.0, 2.4)])     # foam on a land cell: not the rule's
+        taken, area = wet_rules.take_foam(path, self.POND)
+        self.assertEqual(taken, 4, "the ribbon's two triangles (it runs across the shore: the stub goes whole) and the mid-pond foam's two")
+        self.assertGreater(area, 0.5)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertFalse([t for t in tris if all(2.9 < v[0] < 3.3 for v in t)], "no ribbon or stub left")
+        self.assertEqual(sum(1 for t in tris if all(0.5 < v[2] < 0.95 and 0.9 < v[0] < 5.1 for v in t)), 2, "the strip along the shore is whole")
+        self.assertEqual(sum(1 for t in tris if all(v[0] < 0.5 for v in t)), 2, "foam on a land cell is left alone")
+        self.assertEqual(wet_rules.take_foam(path, self.POND)[0], 0, "run again, nothing more to take")
+
+    def test_foam_over_the_shore_half_and_the_open_water_is_cut_at_the_quarter_cells_edge(self):
+        # A strip that runs along the shore and out past its shore half (z 0.6 to 1.8, wide, not a ribbon) is cut where the shore half ends (z 1.0).
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(1.0, 5.0, 0.6, 1.8)])
+        wet_rules.take_foam(path, self.POND)
+        zs = [v[2] for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True) for v in t]
+        self.assertTrue(zs and max(zs) <= 1.0 + 1e-6 and min(zs) >= 0.6 - 1e-6, "what stays lies in the shore half: z %s to %s" % (min(zs), max(zs)))
+
+    def test_a_shore_edge_that_had_foam_and_has_none_after_gets_a_strip_along_it_in_the_models_foam(self):
+        # BUG-1f182ae4 (W6): the foam the model had 0.5 to 1.5 cells off FireRed's shore is taken off (it floats in open water); the shore edge it
+        # stood by gets foam of its own again: a strip along the edge on the water side, in the same material and at the same heights.
+        folder = tempfile.mkdtemp()
+        path = self.foam_file(folder, [(1.0, 5.0, 1.15, 1.45)])      # along the north shore, but 0.65 off it: in the middle of cell row 1
+        before = wet_rules.foam_triangles([path])
+        self.assertTrue(before)
+        wet_rules.take_foam(path, self.POND)
+        after = wet_rules.foam_triangles([path])
+        self.assertEqual(after, [], "all of it was off the shore half")
+        strips = wet_rules.shore_strips(self.POND, before, after)
+        north = sorted(st[:4] for st in strips if st[9] == (0, 1))
+        self.assertEqual(north, [(x - 0.5, 0.5, x + 0.5, 0.5) for x in (2, 3, 4)], "one strip along each north shore edge that had foam (a triangle's middle) within 1.5 cells: the quad's two triangles' middles are 2.3 and 3.7")
+        self.assertTrue(all(abs(st[5] + 0.47) < 1e-6 for st in strips), "at the foam's own height over the water")
+        self.assertFalse([st for st in strips if st[9] == (0, -1)], "the south shore had none near")
+        # An edge whose foam is still there after W5 is not given another.
+        kept = self.foam_file(tempfile.mkdtemp(), [(1.0, 5.0, 0.55, 0.9)])
+        b2 = wet_rules.foam_triangles([kept])
+        wet_rules.take_foam(kept, self.POND)
+        self.assertEqual(wet_rules.shore_strips(self.POND, b2, wet_rules.foam_triangles([kept])), [])
+        # The strips are written as a file of their own in the foam's material, facing up.
+        out = os.path.join(folder, 'strips.glb')
+        wet_rules.write_foam(out, strips, {})
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(out, materials=True)]
+        self.assertEqual(len(tris), 2 * len(strips))
+        for (ax, ay, az), (bx, by, bz), (cx, cy, cz) in tris:
+            self.assertGreater((bz - az) * (cx - ax) - (bx - ax) * (cz - az), 0, "a strip faces up")
+        j = wet_rules.harbour_rules._read(out)[0]
+        self.assertEqual([m['extras']['lg']['kind'] for m in j['materials']], [6], "in the model's own foam material")
+
     def test_the_waters_top_on_each_water_cell_is_the_highest_body_the_files_draw_there_and_goes_in_the_height_file(self):
         # BUG-6d255100: Route 23's sea is drawn at 2.75 over a bed at 1.37, and RED surfing was drawn on the bed, 1.38 under it. The import
         # writes the water's top on each of FireRed's water cells (`water_top`); the game floats him on it (Scenery::afloat).
