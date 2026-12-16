@@ -120,6 +120,32 @@ class PartsTable(unittest.TestCase):
                 self.assertLessEqual(row.get('count', 1), 40, t)
 
 
+class PlainHits(unittest.TestCase):
+    """BUG-6f193802: a move plays a plain hit only when FireRed's own script for it is only a hit splat."""
+    def test_no_picture_of_a_script_is_the_glow_stand_in(self):
+        table = load('move-parts.json')
+        self.assertEqual(sorted(t for t, row in table['templates'].items() if row['form'] == 'glow'), [])
+        for t in table['templates']:      # every template matches a rule of RULES: none is left to the default
+            self.assertIsNotNone(bp.form_of(bp.clean(t.partition('/')[0]))[1] or (t.partition('/')[2] and bp.form_of(t.partition('/')[2])[1]), t)
+
+    def test_a_move_is_a_plain_hit_only_when_its_script_draws_only_the_splat(self):
+        plain, big = [], load('move-big.json')['moves']
+        for mid, row in O1.items():
+            if mid in big:
+                continue          # a signature move has its own staged look (move-big.json), whatever its forms
+            if row['forms'] in (['splat'], ['glow']) and not row['steps'] and not row.get('screen'):
+                plain.append(mid)
+                fact = FACTS[row.get('like', mid)]
+                if mid in load('move-parts.json')['added']:
+                    continue          # Showdown's own animation of an added move (DOUBLE HIT's wisp) decides, not a FireRed script
+                self.assertEqual(set(fact['all_templates']) - {'gBasicHitSplatSpriteTemplate'}, set(), f'{mid} draws more than the splat')
+                self.assertFalse(set(fact['all_tasks']) & set(bp.TASK_FORMS), mid)
+                self.assertFalse(set(fact['tags']) & set(bp.TAG_FORMS), mid)
+        # POUND (MIRROR MOVE runs POUND's script), DOUBLE SLAP and PURSUIT are splat scripts; DEFOG and DOUBLE HIT take theirs from the
+        # splat moves they are paired with (no FireRed script: tools/gen_move_o3.py pairs)
+        self.assertEqual(sorted(plain), ['MOVE_DEFOG', 'MOVE_DOUBLE_HIT', 'MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND', 'MOVE_PURSUIT'])
+
+
 class Recount(unittest.TestCase):
     def test_numbers_and_file(self):
         doc = load('move-recount.json')
