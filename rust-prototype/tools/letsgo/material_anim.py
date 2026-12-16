@@ -24,11 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbanm  # noqa: E402
 from gfbmdl import T  # noqa: E402
 
-# Track names the game plays: the UV translate of texture slot 1 only (LOOK-scenery-animations rule 3 also listed the alpha and the emissive
-# strength; the game plays neither). Every other track (other slots, rotate, scale, colour, alpha, emissive) is decoded and listed when it
-# moves, but the game plays none of them.
+# Track names the game plays: the UV translate of texture slot 1, the alpha (`Transparent`) and the emissive strength (`Emissive_Intensity`)
+# (LOOK-scenery-animations rule 3; scene_anim.rs, BUG-96368d14). Every other track (other slots, rotate, scale, colour) is decoded and listed
+# when it moves, but the game plays none of them.
 UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
-PLAYED = (re.compile(r'^[Tt]ex0*1_(?:Translate_)?[UV]$'),)
+PLAYED = (re.compile(r'^[Tt]ex0*1_(?:Translate_)?[UV]$'), re.compile(r'^(?:Transparent|Emissive_Intensity)$'))
 
 
 def f32(x):
