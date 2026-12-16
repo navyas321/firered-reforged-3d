@@ -564,6 +564,12 @@ pub(super) fn watch(
                 None,
             ));
         }
+        // The wall time counts only while the walker is on its own (no battle, no script): a battle's turn or a scene moves on by frames,
+        // and at 16 frames a second one turn outlasted 45 s (K20.4 on e2a8ebf, BUG-52f2e75f, LORELEI's first turn). A walker that searches
+        // for a way, the stall the seconds are for, runs neither.
+        if battle.active || field.active() {
+            w.print_since = Instant::now();
+        }
         let still_seconds = w.print_since.elapsed().as_secs_f64();
         if found.is_none() && stuck_now(w.print_frames, still_seconds) {
             let (act, acts) = (sm.act_text(), sm.acts_in_beat());
