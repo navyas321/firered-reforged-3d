@@ -51,6 +51,14 @@ FORMS = {
     'splat':     dict(kind='mesh', shape='ring', path='at_target', r=0.25, life=8, white=0.6, grow=[0.2, 1.4]),
     'star':      dict(kind='mesh', shape='glow', path='orbit', r=0.1, life=14, white=0.7, count=3),
     'eye':       dict(kind='mesh', shape='glow', path='at_user', r=0.12, life=20, white=0.7, pulse=True),
+    # pictures FireRed draws that no earlier row stood for (they used to fall to `glow`, the stand-in, and the moves that draw only these
+    # were counted as plain hits): a paw print, a cross (the X sign), a pointing finger, a copy of the battler (an after-image on the
+    # user, a shade on the target), falling rain and falling hail.
+    'paw':       dict(kind='mesh', shape='sphere', path='at_target', r=0.1, life=10, white=0.3, count=4),
+    'cross':     dict(kind='mesh', shape='slash', path='at_target', r=0.4, life=18, white=0.5, count=2),
+    'finger':    dict(kind='mesh', shape='cone', path='at_user', r=0.14, life=20, white=0.3, pulse=True),
+    'afterimage': dict(kind='mesh', shape='glow', path='at_user', r=0.28, life=24, white=0.2, count=4),
+    'shade':     dict(kind='mesh', shape='glow', path='at_target', r=0.35, life=20, white=0.1, count=2, pulse=True),
     # emitters (a kit picture)
     'flame':     dict(kind='emitter', picture='puff', path='travel', size=[0.1, 0.2], life=0.3, speed=0.4, spread=14, gravity=-0.6, count=3),
     'flame_burst': dict(kind='emitter', picture='puff', path='scatter', size=[0.12, 0.05], life=0.35, speed=1.4, spread=170, gravity=-0.9, count=4),
@@ -76,6 +84,8 @@ FORMS = {
     'mist':      dict(kind='emitter', picture='soft', path='at_target', size=[0.15, 0.35], life=0.8, speed=0.2, spread=180, gravity=0.0, count=3, blend='alpha'),
     'whirl':     dict(kind='emitter', picture='streak', path='orbit', size=[0.08, 0.04], life=0.6, speed=0.8, spread=180, gravity=0.0, count=3, trail=True),
     'fall_stuff': dict(kind='emitter', picture='soft', path='fall', size=[0.08, 0.06], life=0.5, speed=0.6, spread=40, gravity=1.5, count=3),
+    'rain':      dict(kind='emitter', picture='drop', path='fall', size=[0.05, 0.04], life=0.5, speed=1.0, spread=10, gravity=2.2, count=4),
+    'hail':      dict(kind='emitter', picture='shard', path='fall', size=[0.08, 0.06], life=0.5, speed=0.9, spread=14, gravity=2.0, count=3),
     'tint':      dict(kind='emitter', picture='soft', path='at_target', size=[0.2, 0.3], life=0.5, speed=0.1, spread=180, gravity=0.0, count=2),
     # not parts
     'stage':     dict(kind='stage'),
@@ -85,6 +95,18 @@ FORMS = {
 # First match wins. A name is matched without its "gSpriteTemplate" or "SpriteTemplate" decoration, case as written.
 RULES = [
     (r'PaletteBlend|ShakeMonOrTerrain', 'stage'),
+    # the pictures that used to fall to `glow` (every sprite template of a script now matches a rule: the build stops at one that does not)
+    (r'AssistPawprint', 'paw'),
+    (r'BatonPassPokeball', 'orb_arc'),
+    (r'BlockX|RedX', 'cross'),
+    (r'^Conversion2', 'ring_in'),
+    (r'^Conversion', 'glow_user'),
+    (r'EndureEnergy', 'charge_orb'),
+    (r'FollowMeFinger|TauntFinger', 'finger'),
+    (r'LockOn', 'ring_in'),
+    (r'BentSpoon|BowMon', 'glow_user'),
+    (r'CurseGhost|Devil', 'shade'),
+    (r'PsychUpSpiral', 'ring_user'),
     # gSlidingKickSpriteTemplate draws the HANDS_AND_FEET sprite (battle_anim_fight.c:143-152) and gRapidSpinSpriteTemplate the RAPID_SPIN sprite
     # (battle_anim_effects_3.c:412-421): each is a picture, not a task of the body, so each has its own form.
     (r'^SlidingKick', 'foot'),
@@ -139,7 +161,7 @@ RULES = [
     (r'Water|Rain|Drop', 'drops'),
     (r'Impact|Cross|Blast|Burst|Scatter|Random', 'flame_burst'),
 ]
-DEFAULT = 'glow'
+DEFAULT = 'glow'      # the stand-in: no template of a script may fall to it (build() stops at one that does)
 
 # Modifiers a name carries: they change the form's numbers (multiplier of the radius or size, of the life, a path word).
 MODIFIERS = [
@@ -207,6 +229,16 @@ def row_of(template):
 TAG_FORMS = {
     'ANIM_TAG_HANDS_AND_FEET': 'foot', 'ANIM_TAG_RAPID_SPIN': 'whirl', 'ANIM_TAG_ROCKS': 'rocks', 'ANIM_TAG_MUD_SAND': 'dust',
     'ANIM_TAG_SWEAT_DROP': 'drops',
+    # drawn by the tasks of RAIN DANCE and HAIL (CreateRaindrops, Hail), WATER SPORT (WaterSport), BARRAGE (BarrageBall), DESTINY BOND
+    # (DestinyBondWhiteShadow), GRUDGE (GrudgeFlames) and SKILL SWAP (SkillSwap)
+    'ANIM_TAG_RAIN_DROPS': 'rain', 'ANIM_TAG_HAIL': 'hail', 'ANIM_TAG_ICE_CRYSTALS': 'shards', 'ANIM_TAG_GLOWY_BLUE_ORB': 'bubbles',
+    'ANIM_TAG_RED_BALL': 'orb_arc', 'ANIM_TAG_WHITE_SHADOW': 'shade', 'ANIM_TAG_PURPLE_FLAME': 'flame', 'ANIM_TAG_BLUEGREEN_ORB': 'orb_homing',
+}
+# The tasks that draw a copy of a battler, with no graphics tag of their own to take a form from (DOUBLE TEAM's after-images, ROLE PLAY's
+# silhouette, NIGHTMARE's, NIGHT SHADE's and SPITE's shades): a plain move whose script runs one takes its form.
+TASK_FORMS = {
+    'AnimTask_DoubleTeam': 'afterimage', 'AnimTask_RolePlaySilhouette': 'afterimage', 'AnimTask_NightmareClone': 'shade',
+    'AnimTask_NightShadeClone': 'shade', 'AnimTask_SpiteTargetShadow': 'shade',
 }
 # Every other tag a plain move can load, said out loud: it gives no form, and the move keeps what its script draws (its splat and its body
 # steps). A tag in neither table stops the build (gen_move_o1.py), so a new one is a decision, never a silent skip.
@@ -215,10 +247,8 @@ TAG_FORMS = {
 #   the rest are drawn by tasks and templates that have no form in our kit yet: the census counts those moves as generic.
 NO_FORM_TAGS = [
     'ANIM_TAG_IMPACT', 'ANIM_TAG_ROUND_SHADOW',
-    'ANIM_TAG_ICE_CRYSTALS', 'ANIM_TAG_GLOWY_BLUE_ORB', 'ANIM_TAG_HORN_HIT', 'ANIM_TAG_HORN_HIT_2', 'ANIM_TAG_RED_BALL',
-    'ANIM_TAG_GHOSTLY_SPIRIT', 'ANIM_TAG_NAIL', 'ANIM_TAG_WHITE_SHADOW', 'ANIM_TAG_RAIN_DROPS', 'ANIM_TAG_SPEED_DUST', 'ANIM_TAG_HAIL',
-    'ANIM_TAG_BLUEGREEN_ORB', 'ANIM_TAG_PURPLE_FLAME', 'ANIM_TAG_ICE_CHUNK', 'ANIM_TAG_SPARKLE_6', 'ANIM_TAG_WATER_IMPACT',
-    'ANIM_TAG_ICE_CUBE',
+    'ANIM_TAG_HORN_HIT', 'ANIM_TAG_HORN_HIT_2', 'ANIM_TAG_GHOSTLY_SPIRIT', 'ANIM_TAG_NAIL', 'ANIM_TAG_SPEED_DUST',
+    'ANIM_TAG_ICE_CHUNK', 'ANIM_TAG_SPARKLE_6', 'ANIM_TAG_WATER_IMPACT', 'ANIM_TAG_ICE_CUBE',
 ]
 # The same for the effect sprites Pokemon Showdown's battle animation names (tools/showdown_sprites.py): the parts of the moves FireRed
 # has no script for.
@@ -241,6 +271,10 @@ def added_of(path):
 
 
 def build(template_names):
+    for t in sorted(template_names):
+        template, _, anim = t.partition('/')
+        if form_of(clean(template))[1] is None and not (anim and form_of(re.sub(r'^s(Anim_)?', '', anim))[1]):
+            raise SystemExit(f'{t}: no rule of RULES gives this picture a form (it would fall to the glow stand-in): add one in tools/build_move_parts.py')
     return {t: row_of(t) for t in sorted(template_names)}
 
 
@@ -259,6 +293,7 @@ def main(argv):
                  "forms of the moves FireRed has no script for, from Showdown's animation of them.",
         'forms': FORMS,
         'tags': TAG_FORMS,
+        'task_forms': TASK_FORMS,
         'no_form_tags': NO_FORM_TAGS,
         'added': added_of(ROOT / 'move-showdown.json'),
         'templates': table,
