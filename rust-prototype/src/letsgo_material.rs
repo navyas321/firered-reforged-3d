@@ -938,6 +938,7 @@ pub(super) fn fade(
     s: Res<Simulation>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
+    scenery: Res<super::models::Scenery>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -974,7 +975,9 @@ pub(super) fn fade(
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
     let most = fade_most(s.world.map(&s.game.map).closed_over());
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, 0., 0., 0.) };
+    // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
+    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
         return;
     }
@@ -1636,6 +1639,7 @@ mod tests {
             .init_resource::<super::FadeLine>()
             .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
             .init_resource::<super::FadeBuffer>()
+            .init_resource::<crate::models::Scenery>()
             .add_systems(Update, super::fade);
             app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(at.0, 3.2, at.1 + 4.))));
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
@@ -1683,6 +1687,7 @@ mod tests {
         .init_resource::<super::FadeLine>()
         .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
         .init_resource::<super::FadeBuffer>()
+        .init_resource::<crate::models::Scenery>()
         .add_systems(Update, (super::fade, super::clear_near_eye).chain());
         // The camera behind and above RED; a tree between them; another tree far to the side.
         app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.))));
