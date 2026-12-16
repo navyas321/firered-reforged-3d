@@ -5356,10 +5356,14 @@ pub(super) fn update(
                         // IsPlayerNotInTrainerTowerLobby (field_specials.c): FALSE in the Tower's lobby, TRUE anywhere else.
                         // ShowBattleRecords (battle_records.c 83-87, 129-137): the lobby's board (TrainerTower_Lobby_EventScript_ShowRecords sets
                         // VAR_0x8004 to 1) is the TIME BOARD, a row for each mode's best time (PrintTrainerTowerRecords); the script's waitstate
-                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are not in the game.
+                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are the board of a game that never linked (link_answers::battle_records).
                         "ShowBattleRecords" => {
                             if session.state.events.var_get(0x8004)? == 0 {
-                                return Err("The battle records of the cable club are not in the game".into());
+                                // PrintBattleRecords (battle_records.c 541): the board of a game with no link battles (link play is not in the game).
+                                let text = firered_native_prototype::link_answers::battle_records(session.state.player_name());
+                                simulation.game.dialogue = Some(("BATTLE RECORDS".into(), vec![text], 0));
+                                field.waiting = Some(Host::WaitButton);
+                                return Ok(());
                             }
                             let rows = session.state.tower.board(firered_native_prototype::trainer_tower::sets());
                             let page = format!("TIME BOARD\n{}", firered_native_prototype::trainer_tower::board_text(&rows));
@@ -9816,6 +9820,17 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
         assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// The Cable Club's records panel (MB_BATTLE_RECORDS, CableClub_EventScript_ShowBattleRecords, VAR_0x8004 0) shows FireRed's board of a game
+    /// that never linked (battle_records.c PrintBattleRecords: the player's results, the total W / L / D of 0, five empty rows) and waits for a
+    /// button; it used to end the script early with an error.
+    #[test]
+    pub(crate) fn the_cable_club_records_panel_shows_the_board_of_a_game_that_never_linked() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "CableClub_EventScript_ShowBattleRecords", &[], Pick::Cancel).said;
+        assert!(said.iter().any(|l| l.contains("BATTLE RESULTS") && l.contains("TOTAL RECORD W:0")), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
     }
 
     /// BRAILLE READING (core::Rules::braille_reading, follows the preset): the Dotted Hole's UP sign keeps the words it was written with
