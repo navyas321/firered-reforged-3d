@@ -108,6 +108,10 @@ pub(super) enum Act {
     /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
     /// that leaves the stage as it was, or one that sends the puzzle back (FireRed's step caps), stops the leg, named.
     Triangle,
+    /// CUT on the Dotted Hole's door (P04, Ruin Valley): walk to the cell (the door is the cell above it), face north, and use CUT from the party card as
+    /// a player does: START, POKEMON, the card of a Pokemon that knows CUT, its HM button, CUT. Done when the door's flag is set (the scene played) and
+    /// every menu is shut. No tree stands there, so `way_opener` (which knows the Cut trees) never opens it.
+    CutDoor(&'static str, (i32, i32)),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -2258,6 +2262,61 @@ pub(super) fn drive(
                 next(sm);
             }
         }
+        Act::CutDoor(map, (x, y)) => {
+            let shut = !menu.open && !bag.open && !team.open;
+            let opened = session.state.events.flag_get(firered_native_prototype::field_move::FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE);
+            let stand = Cell(x, y);
+            if sm.teach.wait > 0 {
+                sm.teach.wait -= 1;
+            } else if opened && shut {
+                next(sm);
+            } else if shut && !opened && s.game.script_locked {
+            } else if shut && !opened && (s.game.map != map || s.game.position != stand) {
+                match route(&s.world, &at, map, Some(stand)) {
+                    Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way from {} {:?} to {map} {:?}", at.map, at.cell, stand));
+                        }
+                    }
+                }
+            } else if shut && !opened && s.game.facing != firered_native_prototype::NORTH {
+                // The door's cell is a wall: the arrow only turns the player to face it.
+                keys.press(arrow(firered_native_prototype::NORTH, &p));
+                sm.teach.wait = 8;
+            } else {
+                if let Some(note) = &team.note {
+                    if *note != sm.teach.note {
+                        sm.teach.note = note.clone();
+                        sm.note(format!("CUT on the door: the party card says {note:?}"));
+                    }
+                }
+                let rules_cut = firered_native_prototype::field_move::CUT;
+                let cutters: Vec<bool> = session.state.party.iter().map(|m| super::team_screen::card_moves(&session.data, m).contains(&rules_cut)).collect();
+                let screen = DoorScreen {
+                    menu: menu.open,
+                    on_pokemon: menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) == Some(super::start_menu::Entry::Pokemon),
+                    bag: bag.open,
+                    team: team.open,
+                    card: match team.mode {
+                        super::team_screen::Mode::List => DoorCard::List,
+                        super::team_screen::Mode::Actions(i) => DoorCard::Actions(i),
+                        super::team_screen::Mode::HmMenu(i) => DoorCard::Hm(i),
+                        _ => DoorCard::Other,
+                    },
+                    cursor: team.cursor,
+                    cutter: cutters.iter().position(|c| *c),
+                    hm_button: team.actions.iter().position(|a| *a == super::team_screen::Action::Hm),
+                    cut_row: team.hm_moves.iter().position(|k| *k == rules_cut),
+                    opened,
+                };
+                if let Some(key) = door_key(&screen) {
+                    keys.press(key);
+                    sm.teach.wait = 14;
+                }
+            }
+        }
         Act::Ferry(map, script, row) => {
             sm.pick = Some(row);
             if talk(sm, &s, &at, map, script, &mut keys, &p) {
@@ -2651,6 +2710,63 @@ fn able_card(verdicts: &[Option<&str>]) -> Option<usize> {
 /// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first card the chooser marks
 /// ABLE, D-1029), and A goes on through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT
 /// and every menu is shut.
+/// What the party card shows to `door_key`, as plain values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DoorCard {
+    List,
+    Actions(usize),
+    Hm(usize),
+    Other,
+}
+
+/// The screens `door_key` reads (Act::CutDoor): which are up, the card's mode and cursor, the first card that lists CUT, the place of the HM
+/// button among the highlighted card's buttons and of CUT among its HM rows.
+#[derive(Clone, Copy, Debug)]
+struct DoorScreen {
+    menu: bool,
+    on_pokemon: bool,
+    bag: bool,
+    team: bool,
+    card: DoorCard,
+    cursor: usize,
+    cutter: Option<usize>,
+    hm_button: Option<usize>,
+    cut_row: Option<usize>,
+    opened: bool,
+}
+
+/// The key a player presses next to use CUT on the door from the party card, or none: START, POKEMON, the cursor to a Pokemon that knows CUT and
+/// A, the row of the buttons to HM and A, the HM list to CUT and A; every menu shut with B once the door is open, and when no card lists CUT.
+fn door_key(d: &DoorScreen) -> Option<KeyCode> {
+    let toward = |at: usize, want: usize, less: KeyCode, more: KeyCode| match at.cmp(&want) {
+        std::cmp::Ordering::Less => less,
+        std::cmp::Ordering::Greater => more,
+        std::cmp::Ordering::Equal => KeyCode::Space,
+    };
+    if d.opened || d.bag {
+        return Some(KeyCode::Escape);
+    }
+    if d.team {
+        let Some(cutter) = d.cutter else { return Some(KeyCode::Escape) };
+        return Some(match d.card {
+            DoorCard::List => toward(d.cursor, cutter, KeyCode::ArrowDown, KeyCode::ArrowUp),
+            DoorCard::Actions(i) => match d.hm_button {
+                Some(hm) => toward(i, hm, KeyCode::ArrowRight, KeyCode::ArrowLeft),
+                None => KeyCode::Escape,
+            },
+            DoorCard::Hm(i) => match d.cut_row {
+                Some(row) => toward(i, row, KeyCode::ArrowDown, KeyCode::ArrowUp),
+                None => KeyCode::Escape,
+            },
+            DoorCard::Other => KeyCode::Escape,
+        });
+    }
+    if d.menu {
+        return Some(if d.on_pokemon { KeyCode::Space } else { KeyCode::ArrowDown });
+    }
+    Some(KeyCode::Enter)
+}
+
 fn teach(
     sm: &mut StorySmoke,
     session: &persistence::Session,
@@ -3073,6 +3189,30 @@ struct Covers {
 
 #[cfg(test)]
 mod tests {
+    /// P04 (Ruin Valley): the keys that use CUT on the door from the party card, one press at a time from a closed field to the move: START, down to
+    /// POKEMON, A, the cursor to the first card that lists CUT, A, the row of buttons to HM, A, the HM list to CUT, A; B out of everything once the
+    /// door is open, and out of the card when no card lists CUT.
+    #[test]
+    fn the_door_is_cut_by_the_party_card_s_keys() {
+        use bevy::prelude::KeyCode::*;
+        let shut = DoorScreen { menu: false, on_pokemon: false, bag: false, team: false, card: DoorCard::List, cursor: 0, cutter: Some(2), hm_button: Some(1), cut_row: Some(1), opened: false };
+        let key = |d: DoorScreen| door_key(&d);
+        assert_eq!(key(shut), Some(Enter), "START");
+        assert_eq!(key(DoorScreen { menu: true, ..shut }), Some(ArrowDown), "down to POKEMON");
+        assert_eq!(key(DoorScreen { menu: true, on_pokemon: true, ..shut }), Some(Space));
+        let card = |card, cursor, cut_row| DoorScreen { menu: true, on_pokemon: true, team: true, card, cursor, cut_row, ..shut };
+        assert_eq!(key(card(DoorCard::List, 0, None)), Some(ArrowDown), "to the cutter's card");
+        assert_eq!(key(card(DoorCard::List, 3, None)), Some(ArrowUp));
+        assert_eq!(key(card(DoorCard::List, 2, None)), Some(Space), "A on it");
+        assert_eq!(key(card(DoorCard::Actions(0), 2, None)), Some(ArrowRight), "SUMMARY to HM");
+        assert_eq!(key(card(DoorCard::Actions(1), 2, None)), Some(Space), "A on HM");
+        assert_eq!(key(card(DoorCard::Hm(0), 2, Some(1))), Some(ArrowDown), "to CUT");
+        assert_eq!(key(card(DoorCard::Hm(1), 2, Some(1))), Some(Space), "A on CUT");
+        assert_eq!(key(card(DoorCard::Other, 2, None)), Some(Escape), "a screen the act does not use is left");
+        assert_eq!(key(DoorScreen { cutter: None, ..card(DoorCard::List, 0, None) }), Some(Escape), "no card lists CUT: out");
+        assert_eq!(key(DoorScreen { opened: true, ..card(DoorCard::List, 0, None) }), Some(Escape), "the door is open: menus shut");
+    }
+
     /// K20.1 (BUG-b76a5f90): LANCE's DRAGONAIR fainted MEWTWO, and the chooser opened behind "MEWTWO fainted!", which waits for its
     /// button. The walker pressed only rows, which the chooser does not take until the line is over, and stood for 7200 frames.
     #[test]
