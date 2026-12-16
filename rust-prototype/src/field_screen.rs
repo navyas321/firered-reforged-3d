@@ -331,6 +331,14 @@ pub(super) struct Field {
     easy_chat_pad: firered_native_prototype::joypad::Joypad,
     easy_chat_time: f64,
     easy_chat_taps: u16,
+    /// The MAILBOX asked for a mail's card (item_pc.rs `Out::ReadMail`): mail_card.rs shows it and sets `mail_read_done` when A or B closes it.
+    pub(super) mail_read_request: Option<firered_native_prototype::mail::Mail>,
+    mail_read_open: bool,
+    pub(super) mail_read_done: bool,
+    /// The MAILBOX asked who is given the mail in this slot (`Out::GiveMail`): the POKéMON screen opens as the chooser and sets `mail_give_done` when it closes.
+    pub(super) mail_give_request: Option<usize>,
+    mail_give_open: bool,
+    pub(super) mail_give_done: bool,
     /// The screen's fade a script asked for (script_music.rs); it ends with the script, in `stop`, as everything a script lit.
     pub(super) fade: super::script_music::ScriptFade,
     /// A script opened the party chooser while its fade held the screen black: FireRed's field comes back from the menu with
@@ -566,6 +574,12 @@ impl Field {
             easy_chat_pad: Default::default(),
             easy_chat_time: 0.,
             easy_chat_taps: 0,
+            mail_read_request: None,
+            mail_read_open: false,
+            mail_read_done: false,
+            mail_give_request: None,
+            mail_give_open: false,
+            mail_give_done: false,
             fade: Default::default(),
             fade_in_after_choice: false,
             day_care_walk: None,
@@ -3020,7 +3034,7 @@ pub(super) struct FieldMoveFx {
 }
 
 /// The GBA keys of the Easy Chat screen from the keyboard (the controller's buttons arrive as these keys): A, B, START, SELECT and the D-pad.
-fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
+pub(super) fn easy_chat_input(keys: &ButtonInput<KeyCode>, down: impl Fn(&ButtonInput<KeyCode>, KeyCode) -> bool) -> u16 {
     use firered_native_prototype::joypad::*;
     let map: [(u16, &[KeyCode]); 8] = [
         (A_BUTTON, &[KeyCode::Space, KeyCode::Enter, KeyCode::KeyZ]),
@@ -3101,7 +3115,7 @@ fn item_pc_show(field: &mut Field, simulation: &mut Simulation, session: &Sessio
             field.choice = None;
             simulation.game.dialogue = Some((name, vec![firered_native_prototype::item_pc::Flow::ask_text(&question, n)], 0));
         }
-        Out::Done => {
+        Out::ReadMail(_) | Out::GiveMail(_) | Out::Done => {
             field.choice = None;
             simulation.game.dialogue = None;
         }
@@ -3134,6 +3148,26 @@ fn item_pc_step(field: &mut Field, simulation: &mut Simulation, session: &mut Se
                         page.1 = vec![line.clone()];
                     }
                 }
+            }
+        }
+        // READ (player_pc.c Task_PlayerPcReadMail): the card is shown by mail_card.rs until A or B, then the list is back.
+        Out::ReadMail(slot) => {
+            if field.mail_read_done {
+                (field.mail_read_done, field.mail_read_open) = (false, false);
+                flow.read_done();
+            } else if !field.mail_read_open {
+                field.mail_read_open = true;
+                field.mail_read_request = Some(firered_native_prototype::mail::at(state, slot));
+            }
+        }
+        // GIVE (Task_PlayerPcGiveMailToMon): the POKéMON screen chooses who gets it (team_screen.rs), then the list is back.
+        Out::GiveMail(slot) => {
+            if field.mail_give_done {
+                (field.mail_give_done, field.mail_give_open) = (false, false);
+                flow.give_done(state);
+            } else if !field.mail_give_open {
+                field.mail_give_open = true;
+                field.mail_give_request = Some(slot);
             }
         }
         Out::Message(_) => {
@@ -5693,7 +5727,7 @@ pub(super) fn update(
                                 name,
                                 into: mon.species,
                                 phase: super::evolution_screen::Phase::Hold(0.),
-                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, boxed: field.trade_from.map(|(b, i)| (b, i, sent.clone())), mode: super::trade_scene::mode() }),
+                                trade: Some(super::evolution_screen::Trade { ot_name: row.ot_name.clone(), new_name: row.nickname.clone(), balls: [sent.poke_ball, ball_poke], into_form: mon.form, boxed: field.trade_from.map(|(b, i)| (b, i, sent.clone())), mode: super::trade_scene::mode(), mail: firered_native_prototype::mail::in_game_trade_mail(&session.data, row) }),
                             });
                             evolution.incoming = Some(mon);
                             return Ok(());
@@ -6133,7 +6167,7 @@ pub(super) fn update(
                         }
                         // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one
                         // page each, and then SetWarpsToRollCredits: the Plateau's scene is 1 and the player is warped to its door (the own script
-                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC and the screen's own picture are not in the game.
+                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC is the HALL OF FAME row (HallOfFamePCBeginFade).
                         "EnterHallOfFame" => {
                             session.state.events.flag_set(0x82c);
                             session.state.events.var_set(0x4085, 1)?;
@@ -11993,6 +12027,52 @@ mod pc_back_out_tests {
         assert_eq!(app.world().resource::<Simulation>().game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![prompt]));
         assert!(app.world().resource::<Field>().fade.active(), "the screen fades in from black");
         // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
+
+    /// The PC's HALL OF FAME row with teams recorded (hof_pc.c, hall_of_fame.c Task_HofPC_*): the newest team is shown first, left turns to the
+    /// older one and right back, neither goes past the first or the last, B leaves, and the PC's list is asked again.
+    #[test]
+    fn the_hall_of_fame_row_shows_the_saved_teams_newest_first_and_turns_between_them() {
+        use firered_native_prototype::core::HofRecord;
+        const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+        let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
+        {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            let team = session.state.party.clone();
+            session.state.hall_of_fame = vec![HofRecord { play_seconds: 3600, team: team.clone() }, HofRecord { play_seconds: 7200, team }];
+        }
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 5);
+        until(&mut app, "the PC's list", menu_up);
+        for _ in 0..3 {
+            frame(&mut app, &[KeyCode::ArrowDown]);
+            frame(&mut app, &[]);
+        }
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        let shown = |a: &App| {
+            let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
+            (s.open, s.corrupted, s.pc, s.index)
+        };
+        until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
+        assert_eq!(shown(&app), (true, false, true, 1), "two teams saved: not the corrupted line, the newest (the last) first");
+        let press = |app: &mut App, k: KeyCode| {
+            frame(app, &[k]);
+            frame(app, &[]);
+        };
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(shown(&app).3, 1, "right past the newest stays");
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(shown(&app).3, 0, "left turns to the older team");
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(shown(&app).3, 0, "left past the oldest stays");
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(shown(&app).3, 1, "right turns back");
+        assert!(shown(&app).0, "turning does not leave");
+        press(&mut app, KeyCode::Escape);
+        assert!(!shown(&app).0, "B leaves");
+        assert!(menu_up(&app), "the PC's list is asked again");
         pad(&mut app, Gb::East);
         until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
     }

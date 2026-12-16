@@ -156,6 +156,7 @@ pub(super) fn refusal_line(r: BoxRefusal) -> &'static str {
         BoxRefusal::LastFighter => "That's your last POKéMON!",
         BoxRefusal::Egg => "You can't release an EGG.",
         BoxRefusal::Mail => "Please remove the MAIL.",
+        BoxRefusal::MailStore => "MAIL can't be stored!",
         BoxRefusal::HmUser => "",
         BoxRefusal::PartyFull => "Your party's full!",
         BoxRefusal::BoxFull => "The BOX is full.",
@@ -826,6 +827,7 @@ pub(crate) mod tests {
         assert_eq!(step(Place::Box(2), Up), Place::Box(26));
         assert_eq!(step(Place::Box(27), Down), Place::Box(3));
         assert_eq!(refusal_line(BoxRefusal::LastFighter), "That's your last POKéMON!");
+        assert_eq!(refusal_line(BoxRefusal::MailStore), "MAIL can't be stored!");
     }
     fn total(st: &State) -> usize {
         st.party.len() + st.storage.boxes.iter().flatten().flatten().count()
@@ -1120,8 +1122,10 @@ pub(crate) mod tests {
         .init_resource::<super::super::pokedex_screen::PokedexScreen>()
         .init_resource::<super::super::launcher::Launcher>()
         .init_resource::<super::super::gamepad::Pad>()
+        .init_resource::<super::super::mail_card::MailCard>()
         .init_resource::<super::super::menu_repeat::MenuRepeat>()
         .insert_resource(Time::<bevy::time::Real>::default())
+        .init_resource::<Time>()
         .insert_resource(super::super::shop_screen::ShopScreen::new(firered_native_prototype::shops::Shops::default()))
         .insert_resource(SoundPlayer::new(std::path::PathBuf::from("no-such-folder"), true))
         .insert_resource(super::super::roaming::Roamers::new(1))

@@ -4,8 +4,10 @@
 //! quantity asked when there is more than one: "Withdraw how many POTION(s)?", up and down by one round, right and left by ten) and
 //! the BAG's ITEMS list to deposit from (the same ask). The rules are this file; every list it asks is the field's own list part
 //! (choice_list.rs, drawn and read by choice_screen.rs: the arrows, a held key's repeat, the mouse), its lines are the field's text
-//! box, and the quantity is the text box too. The store is `State::pc_items` (30 slots, in the save). The mailbox answers
-//! "There's no MAIL here.": the game has no mail.
+//! box, and the quantity is the text box too. The store is `State::pc_items` (30 slots, in the save). The MAILBOX lists the mails the PC
+//! holds (`State::mails` 6 to 15, mail.rs; player_pc.c 227-253, 453-720): an empty one answers "There's no MAIL here.", a mail picked asks
+//! "What would you like to do with X's MAIL?" with READ, MOVE TO BAG, GIVE and EXIT. READ and GIVE leave the PC for the mail's card and the
+//! POKéMON screen, which the screen that hosts this asks (`Out::ReadMail`, `Out::GiveMail`) and answers (`read_done`, `give_done`).
 //!
 //! What the deposit lists: FireRed opens the BAG at OPEN_BAG_ITEMS with `pocketSwitchMode = 1` (item_menu.c 327-328), which takes
 //! pocket switching away (775 draws no arrows, 1127 reads no L, R or left and right): only the ITEMS pocket is there to deposit from.
@@ -33,6 +35,8 @@ pub enum Next {
     Storage(usize),
     Withdraw(usize),
     Deposit(usize),
+    /// Back to the mailbox's list at that row.
+    Mailbox(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +58,16 @@ pub enum Phase {
     Ask { way: Way, from: usize, item: u16, n: u16, max: u16 },
     /// The BAG's ITEMS list, the cursor's row (the last row is CANCEL).
     Deposit(usize),
+    /// The MAILBOX's list, the cursor's row (the last row is CANCEL).
+    Mailbox(usize),
+    /// The mailbox's mail at that row was picked: READ, MOVE TO BAG, GIVE, EXIT.
+    MailMenu(usize),
+    /// MOVE TO BAG: "The message will be lost. Is that okay?" YES or NO.
+    MailMove(usize),
+    /// READ: the mail's card is up (the host reads it and answers `read_done`).
+    MailRead(usize),
+    /// GIVE: the POKéMON screen is up to choose who gets it (the host answers `give_done`).
+    MailGive(usize),
     /// TURN OFF (or B on the top menu): the screen is left.
     Done,
 }
@@ -110,6 +124,10 @@ pub enum Out {
     Message(String),
     /// The quantity box: its question and the amount (the text box says both).
     Ask { question: String, n: u16 },
+    /// The mail in this slot of `State::mails` is read on its card (ReadMail, mail.c): the host shows it and answers `read_done`.
+    ReadMail(usize),
+    /// The POKéMON screen chooses who is given the mail in this slot (ChooseMonToGiveMailFromMailbox): the host answers `give_done`.
+    GiveMail(usize),
     Done,
 }
 
@@ -168,7 +186,44 @@ impl Flow {
                 Out::Ask { question, n: *n }
             }
             Phase::Deposit(c) => items(&Self::bag_list(state), *c, "Choose an item to store."),
+            Phase::Mailbox(c) => {
+                // The list prints each mail's writer (MailboxPC ItemPrintFunc), and ends with CANCEL.
+                let mut rows: Vec<Row> = Self::pc_mails(state).iter().map(|slot| Row { left: crate::mail::at(state, *slot).player_name, right: String::new() }).collect();
+                rows.push(row("CANCEL"));
+                let back = rows.len() as u16 - 1;
+                Out::List(Listing { rows, start: *c, scrolls: true, back: Some(back), lines: vec![String::new()] })
+            }
+            Phase::MailMenu(i) => {
+                let name = Self::pc_mails(state).get(*i).map_or(String::new(), |slot| crate::mail::at(state, *slot).player_name);
+                menu(&["READ", "MOVE TO BAG", "GIVE", "EXIT"], 0, 3, vec![crate::mail::what_to_do_line(&name)])
+            }
+            Phase::MailMove(_) => menu(&["YES", "NO"], 0, 1, vec![crate::mail::MESSAGE_WILL_BE_LOST_LINE.into()]),
+            Phase::MailRead(i) => Self::pc_mails(state).get(*i).map_or(Out::Done, |slot| Out::ReadMail(*slot)),
+            Phase::MailGive(i) => Self::pc_mails(state).get(*i).map_or(Out::Done, |slot| Out::GiveMail(*slot)),
             Phase::Done => Out::Done,
+        }
+    }
+
+    /// The slots of the MAILBOX that hold a mail, in order (the list; PCMailCompaction keeps them together at the front).
+    pub fn pc_mails(state: &State) -> Vec<usize> {
+        (crate::mail::PARTY_SIZE..crate::mail::COUNT).filter(|i| crate::mail::at(state, *i).item_id != 0).collect()
+    }
+
+    /// READ is over (the card was closed): the mailbox's list is back at that mail.
+    pub fn read_done(&mut self) {
+        if let Phase::MailRead(i) = self.phase {
+            self.phase = Phase::Mailbox(i);
+        }
+    }
+
+    /// GIVE is over (CB2_ReturnToMailboxPc_UpdateScrollVariables): the mails are counted again and compacted; when one went to a Pokemon the
+    /// cursor moves up a row (if it is not at the top).
+    pub fn give_done(&mut self, state: &mut State) {
+        if let Phase::MailGive(i) = self.phase {
+            let before = Self::pc_mails(state).len();
+            crate::mail::pc_mail_compaction(state);
+            let after = Self::pc_mails(state).len();
+            self.phase = Phase::Mailbox(if after != before { i.saturating_sub(1) } else { i }.min(after));
         }
     }
 
@@ -179,7 +234,11 @@ impl Flow {
             Phase::Top => {
                 self.phase = match row {
                     0 => Phase::Storage(0),
-                    1 => Phase::Message("There's no MAIL here.".into(), Next::Top),
+                    1 if crate::mail::count_pc_mail(state) == 0 => Phase::Message(crate::mail::NO_MAIL_LINE.into(), Next::Top),
+                    1 => {
+                        crate::mail::pc_mail_compaction(state);
+                        Phase::Mailbox(0)
+                    }
                     _ => Phase::Done,
                 }
             }
@@ -220,6 +279,41 @@ impl Flow {
                     self.phase = Phase::Ask { way: Way::Deposit, from: row, item: slot.item, n: 1, max: slot.quantity };
                 }
             }
+            Phase::Mailbox(_) => {
+                let len = Self::pc_mails(state).len();
+                self.phase = if row < len { Phase::MailMenu(row) } else { Phase::Top };
+            }
+            Phase::MailMenu(i) => {
+                self.phase = match row {
+                    0 => Phase::MailRead(i),
+                    1 => Phase::MailMove(i),
+                    // Task_PlayerPcGiveMailToMon: no Pokemon, no one to give it to.
+                    2 if state.party.is_empty() => Phase::Message("There is no\nPOK\u{e9}MON.".into(), Next::Mailbox(i)),
+                    2 => Phase::MailGive(i),
+                    _ => Phase::Mailbox(i),
+                };
+            }
+            Phase::MailMove(i) => {
+                if row != 0 {
+                    self.phase = Phase::Mailbox(i);
+                    return;
+                }
+                // Task_TryPutMailInBag_DestroyMsgIfSuccessful: the item goes into the BAG and the message is erased.
+                let Some(slot) = Self::pc_mails(state).get(i).copied() else { return };
+                let item = crate::mail::at(state, slot).item_id;
+                let added = {
+                    let State { bag, events, .. } = &mut *state;
+                    bag.add(data, events, item, 1)
+                };
+                if !added {
+                    self.phase = Phase::Message(crate::mail::BAG_FULL_LINE.into(), Next::Mailbox(i));
+                    return;
+                }
+                crate::mail::clear(state, slot);
+                crate::mail::pc_mail_compaction(state);
+                let left = Self::pc_mails(state).len();
+                self.phase = Phase::Message(crate::mail::RETURNED_TO_BAG_LINE.into(), Next::Mailbox(i.saturating_sub(1).min(left)));
+            }
             _ => {}
         }
     }
@@ -232,6 +326,7 @@ impl Flow {
                 Next::Storage(c) => Phase::Storage(c),
                 Next::Withdraw(c) => Phase::Withdraw(c.min(Self::pc_list(state).len())),
                 Next::Deposit(c) => Phase::Deposit(c.min(Self::bag_list(state).len())),
+                Next::Mailbox(c) => Phase::Mailbox(c.min(Self::pc_mails(state).len())),
             };
         }
     }
@@ -498,5 +593,69 @@ mod tests {
         assert!(!flow.phase.prints_at_once());
         assert_eq!(Flow::ask_text("Withdraw how many\nPOTION(s)?", 7), "Withdraw how many\nPOTION(s)?  \u{d7}007");
         assert_eq!(Flow::ask_text("Q", 123), "Q  \u{d7}123");
+    }
+
+    /// The MAILBOX (player_pc.c 227-253, 453-720): no mail says so; a list of the writers' names with CANCEL; a mail picked asks what to do
+    /// with it (READ, MOVE TO BAG, GIVE, EXIT); MOVE TO BAG asks, then puts the item in the BAG and erases the message; READ and GIVE are the
+    /// host's to do and come back to the list.
+    #[test]
+    fn the_mailbox_lists_reads_gives_and_returns_mail_to_the_bag() {
+        let data = CoreData::source();
+        let mut state = State::new(&data, 42, 1234);
+        state.player_name = Some("RED".into());
+        let mut rng = crate::core::Rng { state: 9, calls: 0 };
+        state.party = vec![crate::core::Pokemon::create(&data, &mut rng, data.ids["SPECIES_CHARMANDER"], 8, 15, Some(0x2222), crate::core::OtId::Player, 1).unwrap()];
+        let mut flow = Flow::new(true);
+        answer(&mut flow, 1, &data, &mut state);
+        assert_eq!(flow.phase, Phase::Message("There's no MAIL here.".into(), Next::Top));
+        flow.ack(&state);
+        // two mails in the MAILBOX, the first from "BLUE"
+        let item = data.ids["ITEM_RETRO_MAIL"];
+        for (n, name) in ["BLUE", "GARY"].iter().enumerate() {
+            crate::mail::give_mail_to_mon(&data, &mut state, 0, item).unwrap();
+            state.mails[0].player_name = (*name).into();
+            state.mails[0].words[0] = n as u16;
+            crate::mail::take_mail_from_mon2(&mut state, 0).unwrap();
+        }
+        answer(&mut flow, 1, &data, &mut state);
+        assert_eq!(flow.phase, Phase::Mailbox(0));
+        let Out::List(l) = flow.out(&data, &state) else { panic!("a list") };
+        assert_eq!(l.rows.iter().map(|r| r.left.as_str()).collect::<Vec<_>>(), ["BLUE", "GARY", "CANCEL"]);
+        // GARY: the question and the four rows
+        answer(&mut flow, 1, &data, &mut state);
+        let Out::List(l) = flow.out(&data, &state) else { panic!("a list") };
+        assert_eq!((l.rows.iter().map(|r| r.left.as_str()).collect::<Vec<_>>(), l.lines[0].as_str()), (vec!["READ", "MOVE TO BAG", "GIVE", "EXIT"], "What would you like to do with\nGARY's MAIL?"));
+        // READ: the host shows the card of mailbox slot 7, then the list is back
+        answer(&mut flow, 0, &data, &mut state);
+        assert!(matches!(flow.out(&data, &state), Out::ReadMail(7)));
+        flow.read_done();
+        assert_eq!(flow.phase, Phase::Mailbox(1));
+        // EXIT goes back to the list; GIVE with the party goes to the host and back with the mail still there when nobody got it
+        answer(&mut flow, 1, &data, &mut state);
+        answer(&mut flow, 3, &data, &mut state);
+        assert_eq!(flow.phase, Phase::Mailbox(1));
+        answer(&mut flow, 1, &data, &mut state);
+        answer(&mut flow, 2, &data, &mut state);
+        assert!(matches!(flow.out(&data, &state), Out::GiveMail(7)));
+        flow.give_done(&mut state);
+        assert_eq!(flow.phase, Phase::Mailbox(1));
+        // MOVE TO BAG: NO keeps it; YES erases the message and the item is in the BAG
+        answer(&mut flow, 1, &data, &mut state);
+        answer(&mut flow, 1, &data, &mut state);
+        assert_eq!(flow.phase, Phase::MailMove(1));
+        answer(&mut flow, 1, &data, &mut state);
+        assert_eq!((flow.phase.clone(), crate::mail::count_pc_mail(&state)), (Phase::Mailbox(1), 2));
+        answer(&mut flow, 1, &data, &mut state);
+        answer(&mut flow, 1, &data, &mut state);
+        answer(&mut flow, 0, &data, &mut state);
+        assert_eq!(flow.phase, Phase::Message(crate::mail::RETURNED_TO_BAG_LINE.into(), Next::Mailbox(0)));
+        assert_eq!((state.bag.has(&data, item, 1), crate::mail::count_pc_mail(&state), crate::mail::at(&state, 7).item_id), (true, 1, 0));
+        flow.ack(&state);
+        assert_eq!(flow.phase, Phase::Mailbox(0));
+        let Out::List(l) = flow.out(&data, &state) else { panic!("a list") };
+        assert_eq!(l.rows.iter().map(|r| r.left.as_str()).collect::<Vec<_>>(), ["BLUE", "CANCEL"]);
+        // CANCEL goes back to the PC's top menu
+        answer(&mut flow, 1, &data, &mut state);
+        assert_eq!(flow.phase, Phase::Top);
     }
 }

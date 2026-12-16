@@ -25,6 +25,9 @@ pub(super) enum Action {
     Summary,
     /// ITEM: its small menu GIVE, TAKE, CANCEL (party_menu.c CursorCB_Item).
     Item,
+    /// MAIL (party_menu.c SetPartyMonFieldSelectionActions, CURSOR_OPTION_MAIL): ITEM's place on a Pokemon that holds a MAIL; its small
+    /// menu is READ, TAKE, CANCEL (`MAIL_MENU`).
+    Mail,
     /// RIDE (R6): in the list of a Pokemon that may carry him here, before CANCEL; GET OFF in its place while he rides that one.
     Ride,
     GetOff,
@@ -49,6 +52,8 @@ pub(super) const ACTIONS_RIDE: [Action; 3] = [Action::Summary, Action::Item, Act
 pub(super) const ACTIONS_GET_OFF: [Action; 3] = [Action::Summary, Action::Item, Action::GetOff];
 /// The ITEM menu's choices, in order (party_menu.c sItemMenuActions).
 pub(super) const ITEM_MENU: [&str; 3] = ["GIVE", "TAKE", "CANCEL"];
+/// The MAIL menu's choices (party_menu.c sPartyMenuActions ACTIONS_MAIL: READ, TAKE MAIL, CANCEL).
+pub(super) const MAIL_MENU: [&str; 3] = ["READ", "TAKE", "CANCEL"];
 /// The actions of the highlighted Pokemon's panel.
 pub(super) fn actions(entry: super::ride_field::Entry) -> &'static [Action] {
     match entry {
@@ -62,6 +67,7 @@ impl Action {
         match self {
             Action::Summary => "SUMMARY",
             Action::Item => "ITEM",
+            Action::Mail => "MAIL",
             Action::Ride => "RIDE",
             Action::GetOff => "GET OFF",
             Action::Follow => "FOLLOW",
@@ -88,6 +94,14 @@ pub(super) enum Mode {
     Actions(usize),
     /// ITEM's small menu (`ITEM_MENU`), with the highlighted row.
     ItemMenu(usize),
+    /// MAIL's small menu (`MAIL_MENU`), with the highlighted row.
+    MailMenu(usize),
+    /// "Send the removed MAIL to your PC?" (YES highlighted when true).
+    MailSend(bool),
+    /// "If the MAIL is removed, the message will be lost. Okay?" (YES highlighted when true).
+    MailLose(bool),
+    /// The Easy Chat screen is up to write the mail just given (`Team::mail_job`): the screen waits under it.
+    MailWriting,
     /// HM's small list (D-588): the highlighted Pokemon's usable field moves (`Team::hm_moves`), with the highlighted row.
     HmMenu(usize),
     /// "{mon} is already holding one {item}. Would you like to switch the two items?" (YES highlighted when true).
@@ -122,6 +136,15 @@ pub(super) enum Mode {
     TeachStop(bool),
 }
 
+/// A mail being written (party_menu.c CB2_WriteMailToGiveMon and its returns): the Pokemon that holds it (its party slot), the MAIL item, the
+/// item it held before (back in the BAG until the mail is written) and the Easy Chat screen that writes it.
+pub(super) struct MailJob {
+    pub mon: usize,
+    pub item: u16,
+    pub old: Option<u16>,
+    pub flow: firered_native_prototype::easy_chat_flow::Flow,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Team {
     pub open: bool,
@@ -138,6 +161,20 @@ pub(super) struct Team {
     pub move_cursor: usize,
     /// SELECT on the MOVES page picked this move (a place in the list of known moves) up to be switched with another (SwapMonMoveSlots).
     pub swapping: Option<usize>,
+    /// The mail being written on the Easy Chat screen (item_flow.rs `start_mail_write`): who holds it, what it is and what to put back.
+    pub mail_job: Option<MailJob>,
+    /// The mail flow of the card's MAIL menu is TAKE (the screen is the item flow's, with the mail's item): the questions of party_menu.c
+    /// CursorCB_TakeMail.
+    pub mail_take: bool,
+    /// The keys of the Easy Chat screen that writes a mail, as the field keeps them for its own (`easy_chat_pad`, `easy_chat_time`, `easy_chat_taps`).
+    pub mail_pad: firered_native_prototype::joypad::Joypad,
+    pub mail_time: f64,
+    pub mail_taps: u16,
+    /// The POKéMON screen is the MAILBOX's chooser (player_pc.c Task_PlayerPcGiveMailToMon, PARTY_ACTION_GIVE_MAILBOX_MAIL): the slot of the mail
+    /// in `State::mails` that the Pokemon chosen is given.
+    pub pc_mail: Option<usize>,
+    /// READ on a card: the party slot whose mail is read (the card of the mail is shown over the screen until A or B).
+    pub read_mail: Option<usize>,
     /// Opened by X / T (D-40). A on a card opens its actions as everywhere (the owner, 2026-12-04); only the BOXES key reads it.
     pub order: bool,
     /// Closed this frame: the key that closed it (Esc, B, T) must not also act on the field.
@@ -227,9 +264,9 @@ impl Mode {
     /// How the choices of this mode are laid out: drawn (pokemon_screen.rs) and moved from this one value.
     pub(super) fn shape(&self) -> Option<Shape> {
         match self {
-            Mode::Actions(_) | Mode::ItemMenu(_) => Some(ACTIONS_SHAPE),
+            Mode::Actions(_) | Mode::ItemMenu(_) | Mode::MailMenu(_) => Some(ACTIONS_SHAPE),
             Mode::HmMenu(_) => Some(Shape::Column),
-            Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_) => Some(YES_NO),
+            Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_) | Mode::MailSend(_) | Mode::MailLose(_) => Some(YES_NO),
             Mode::List | Mode::Choose => Some(Shape::Column),
             _ => None,
         }
@@ -287,6 +324,10 @@ pub(super) enum Effect {
     GiveFromBag(usize),
     /// ITEM, TAKE on this card.
     Take(usize),
+    /// MAIL, READ on this card: the mail's card is shown over the screen.
+    ReadMail(usize),
+    /// MAIL, TAKE on this card: "Send the removed MAIL to your PC?"
+    TakeMail(usize),
     /// FOLLOW or WALK ALONE on this card (FP-1): `controls` says what the world answers.
     Follow(usize),
 }
@@ -504,6 +545,7 @@ impl Team {
                     self.move_cursor = 0;
                 }
                 Some(Action::Item) => self.mode = Mode::ItemMenu(0),
+                Some(Action::Mail) => self.mode = Mode::MailMenu(0),
                 Some(Action::Ride | Action::GetOff) => {
                     let slot = self.cursor;
                     self.close();
@@ -537,6 +579,28 @@ impl Team {
             }
             (Mode::ItemMenu(_), Press::Back) => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Item).unwrap_or(0)),
             (Mode::ItemMenu(_), _) => {}
+            // MAIL's menu: READ, TAKE, CANCEL side by side; B goes back to the actions, on MAIL.
+            (Mode::MailMenu(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
+                if let (Some(d), Some(shape)) = (press.dir(), shape) {
+                    *i = shape.step(*i, MAIL_MENU.len(), d, Wrap::Stops);
+                }
+            }
+            (Mode::MailMenu(i), Press::Confirm) => {
+                let (choice, slot) = (*i, self.cursor);
+                match choice {
+                    0 => {
+                        self.mode = Mode::List;
+                        return Effect::ReadMail(slot);
+                    }
+                    1 => {
+                        self.mode = Mode::List;
+                        return Effect::TakeMail(slot);
+                    }
+                    _ => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Mail).unwrap_or(0)),
+                }
+            }
+            (Mode::MailMenu(_), Press::Back) => self.mode = Mode::Actions(actions.iter().position(|a| *a == Action::Mail).unwrap_or(0)),
+            (Mode::MailMenu(_), _) => {}
             // HM's list (D-588): a column of the usable field moves; A uses the highlighted one through the one path, B goes back to HM.
             (Mode::HmMenu(i), Press::Up | Press::Down | Press::Left | Press::Right) => {
                 if let (Some(d), Some(shape)) = (press.dir(), shape) {
@@ -573,7 +637,7 @@ impl Team {
             // The keys of the small menu, REMEMBER A MOVE and FORGET A MOVE need the Pokemon's moves: `menu_press`, `remember_press`.
             (Mode::MovesMenu(_) | Mode::Forget(..) | Mode::ForgetAsk(..) | Mode::Remember(_) | Mode::RememberForget(..), _) => {}
             // An item's chooser has its own keys (item_flow::press).
-            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_), _) => {}
+            (Mode::Choose | Mode::UseItem | Mode::UseMove(_) | Mode::Teach(..) | Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::SwitchAsk(_) | Mode::MailSend(_) | Mode::MailLose(_) | Mode::MailWriting, _) => {}
             (_, Press::Close) => {}
         }
         Effect::None
@@ -637,6 +701,10 @@ impl Team {
         if std::mem::take(&mut self.script_name) {
             self.close();
         }
+    }
+    /// The Easy Chat screen that writes a mail, as it is drawn (easy_chat_draw.rs), while it is up.
+    pub fn mail_view(&self) -> Option<firered_native_prototype::easy_chat_flow::View> {
+        self.mail_job.as_ref().map(|j| j.flow.view())
     }
     /// The screen is open, or closed this frame: the field leaves the keys alone. Keys are not reset
     /// here, as the controller layer presses a held button's key again when it goes missing.
@@ -753,6 +821,32 @@ pub(super) fn boxes_key_opens(mode: &Mode, picked: Option<usize>, pressed: bool,
     pressed && rule && matches!(mode, Mode::List) && picked.is_none()
 }
 
+/// The Easy Chat screen that writes a mail, a game frame at a time at the game's speed as the field runs its own (field_screen.rs
+/// `easy_chat_step`): the keys held this frame and any press that came and went since the last game frame. None while it is up; Some(whether a mail was
+/// written: VAR_RESULT) when it has been left.
+fn step_mail_write(team: &mut Team, session: &mut persistence::Session, keys: &ButtonInput<KeyCode>, delta: f64) -> Option<bool> {
+    let mut job = team.mail_job.take()?;
+    let persistence::Session { data, state, .. } = &mut *session;
+    team.mail_taps |= super::field_screen::easy_chat_input(keys, |k, c| k.just_pressed(c));
+    team.mail_time += delta;
+    while team.mail_time >= 1. / firered_native_prototype::TICK_HZ && !job.flow.done() {
+        team.mail_time -= 1. / firered_native_prototype::TICK_HZ;
+        let input = super::field_screen::easy_chat_input(keys, |k, c| k.pressed(c)) | std::mem::take(&mut team.mail_taps);
+        team.mail_pad.read(input);
+        for _ in job.flow.frame(&team.mail_pad, data, state) {
+            super::sound_device::ask("menu.cursor");
+        }
+    }
+    if job.flow.done() {
+        team.mail_time = 0.;
+        let wrote = job.flow.result != 0;
+        team.mail_job = Some(job);
+        return Some(wrote);
+    }
+    team.mail_job = Some(job);
+    None
+}
+
 /// Before the input system: opens and closes the screen, moves the cursor, swaps slots and renames.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn controls(
@@ -769,7 +863,7 @@ pub(super) fn controls(
     mut bag: ResMut<super::bag_screen::BagScreen>,
     mut evolution: ResMut<super::evolution_screen::Evolution>,
     mut hand: ResMut<super::hand_back::HandBack>,
-    (catalog, mut ride, bars): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>, Option<Res<super::pokemon_screen::PokemonScreen>>),
+    (catalog, mut ride, bars, time): (Option<Res<super::models::Catalog>>, ResMut<super::ride_field::RideAsk>, Option<Res<super::pokemon_screen::PokemonScreen>>, Res<Time>),
     hits: Query<(&Interaction, &Hit), Changed<Interaction>>,
 ) {
     let typed: Vec<KeyboardInput> = typed.read().cloned().collect();
@@ -781,6 +875,36 @@ pub(super) fn controls(
     }
     // The boxes have the keys while they are open; the POKéMON screen waits under them.
     if team.open && boxes.blocks_field() && !boxes.viewing() {
+        return;
+    }
+    // The MAILBOX's GIVE (item_pc.rs `Out::GiveMail`): the screen opens as the chooser of who is given that mail.
+    if let Some(slot) = field.mail_give_request.take() {
+        let item = firered_native_prototype::mail::at(&session.state, slot).item_id;
+        if !session.state.party.is_empty() && item != 0 {
+            team.open_for_item(item);
+            team.give = true;
+            team.pc_mail = Some(slot);
+            if let Some(first) = session.state.party.iter().position(|m| m.species != 0) {
+                team.cursor = first;
+            }
+        } else {
+            field.mail_give_done = true;
+        }
+    }
+    // A mail is read on its card over the screen (mail_card.rs): the keys are the card's until A or B.
+    if team.open && team.read_mail.is_some() {
+        return;
+    }
+    // The Easy Chat screen writes a mail (item_flow.rs `start_mail_write`): its keys are its own, the screen waits under it.
+    if team.open && team.mail_job.is_some() {
+        if let Some(wrote) = step_mail_write(&mut team, &mut session, &keys, time.delta_secs_f64()) {
+            let persistence::Session { data, state, .. } = &mut *session;
+            if let super::item_flow::Then::Left = super::item_flow::mail_written(&mut team, state, data, wrote) {
+                bag.hidden = false;
+                hand.by_key();
+            }
+            team.just_closed = !team.open;
+        }
         return;
     }
     // D-566: the boxes took a Pokemon for a trade's chooser: the answer is the party slot, or (a boxed one) the first slot with the
@@ -826,11 +950,16 @@ pub(super) fn controls(
             }
             let press = if auto { Press::Confirm } else { press };
             let persistence::Session { data, state, .. } = &mut *session;
+            let from_mailbox = team.pc_mail.is_some();
             match super::item_flow::press(&mut team, press, state, data, &runnable) {
                 super::item_flow::Then::Stay => {}
                 super::item_flow::Then::Left => {
                     bag.hidden = false;
                     hand.by_key();
+                    // The MAILBOX's chooser is over: its list is back (CB2_ReturnToMailboxPc_UpdateScrollVariables).
+                    if from_mailbox {
+                        field.mail_give_done = true;
+                    }
                 }
                 super::item_flow::Then::Evolve(slot, into) => {
                     bag.hidden = false;
@@ -917,7 +1046,7 @@ That is a truly impeccable name!"));
             continue;
         }
         match &mut team.mode {
-            Mode::Actions(i) | Mode::ItemMenu(i) | Mode::HmMenu(i) => *i = hit.0,
+            Mode::Actions(i) | Mode::ItemMenu(i) | Mode::MailMenu(i) | Mode::HmMenu(i) => *i = hit.0,
             _ => continue,
         }
         if *interaction == Interaction::Pressed {
@@ -954,6 +1083,13 @@ That is a truly impeccable name!"));
                     }
                     firered_native_prototype::held_items::Take::Took(item) => firered_native_prototype::held_items::took_line(&name, &firered_native_prototype::held_items::item_name(data, item)),
                 });
+            }
+            // MAIL, READ (CursorCB_Read, CB2_ReadHeldMail): the mail's card shows over the screen until A or B.
+            Effect::ReadMail(slot) => team.read_mail = Some(slot),
+            // MAIL, TAKE (CursorCB_TakeMail): the item flow's chooser asks the questions.
+            Effect::TakeMail(slot) => {
+                let persistence::Session { data, state, .. } = &mut *session;
+                super::item_flow::mail_take_begin(&mut team, state, data, slot);
             }
             effect @ (Effect::Chosen(_) | Effect::Cancelled) => {
                 answer_choice(&mut session.state, &effect);
@@ -1019,7 +1155,8 @@ pub(super) fn card_actions(data: &firered_native_prototype::core::Data, m: &Poke
     if !card_moves(data, m).is_empty() {
         list.push(Action::Hm);
     }
-    list.push(Action::Item);
+    // SetPartyMonFieldSelectionActions: the MAIL option stands in ITEM's place for a Pokemon holding a MAIL.
+    list.push(if firered_native_prototype::held_items::is_mail(data, m.held_item) { Action::Mail } else { Action::Item });
     // FP-1: FOLLOW, or WALK ALONE on the one that follows (None: the rules have no follower).
     match follow {
         Some(false) => list.push(Action::Follow),
@@ -1652,6 +1789,46 @@ mod tests {
         assert_eq!(hit(&mut t, KeyCode::ArrowRight), Mode::Actions(ACTIONS.len() - 1));
     }
 
+    /// MAIL (party_menu.c SetPartyMonFieldSelectionActions 2983): a Pokemon holding a MAIL has MAIL where ITEM was, and its menu is READ, TAKE,
+    /// CANCEL side by side; A on READ is the effect that shows the card, on TAKE the one that asks to send it to the PC, on CANCEL the actions again.
+    #[test]
+    fn a_pokemon_holding_mail_has_a_mail_button_that_reads_or_takes_it() {
+        use firered_native_prototype::core;
+        let d = core::Data::source();
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mut m = Pokemon::create(&d, &mut rng, d.ids["SPECIES_BULBASAUR"], 20, 31, Some(0), core::OtId::Player, 1).unwrap();
+        let entry = super::super::ride_field::Entry::None;
+        assert_eq!(card_actions(&d, &m, entry, None), vec![Action::Summary, Action::Item]);
+        m.held_item = d.ids["ITEM_RETRO_MAIL"];
+        let row = card_actions(&d, &m, entry, None);
+        assert_eq!(row, vec![Action::Summary, Action::Mail]);
+        assert_eq!((Action::Mail.label(), MAIL_MENU), ("MAIL", ["READ", "TAKE", "CANCEL"]));
+        let mut t = Team::default();
+        t.open_at(false);
+        t.actions = row;
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::MailMenu(0));
+        assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::ReadMail(0));
+        assert_eq!(t.mode, Mode::List);
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        assert_eq!(t.press(Press::Confirm, 3, "SKE"), Effect::TakeMail(0));
+        // CANCEL goes back to the actions, on MAIL; B there goes back to the cards.
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Right, 3, "SKE");
+        t.press(Press::Confirm, 3, "SKE");
+        assert_eq!(t.mode, Mode::Actions(1));
+        t.press(Press::Back, 3, "SKE");
+        assert_eq!(t.mode, Mode::List);
+    }
+
     /// The card's entry for a field move (T-3): a Pokemon that knows CUT lists it after SUMMARY and before SWITCH, as
     /// FireRed's party menu does; A on it is the effect that runs the tree's script.
     #[test]
@@ -1926,7 +2103,7 @@ mod tests {
             assert!(!bar.is_empty(), "{why}: no prompt bar in {:?}", team.mode);
             if team.note.is_some() {
                 assert_eq!(bar.len(), 1, "{why}: a line waits, the bar is A OK: {bar:?}");
-            } else if matches!(team.mode, Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_)) {
+            } else if matches!(team.mode, Mode::TeachAsk(_) | Mode::TeachStop(_) | Mode::ForgetAsk(..) | Mode::SwitchAsk(_) | Mode::MailSend(_) | Mode::MailLose(_)) {
                 assert_eq!(team.mode.shape(), Some(YES_NO), "{why}");
                 assert!(bar.iter().any(|(_, w)| w == "CHOOSE"), "{why}: {bar:?}");
             }

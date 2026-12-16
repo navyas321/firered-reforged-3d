@@ -7,8 +7,8 @@
 //! What FireRed does and this keeps: a Pokemon holds one item; GIVE on a holder asks to switch the two (the item given is taken from
 //! the BAG first, the old one put back; a BAG with no room for the old one keeps everything as it was); TAKE puts the item back in
 //! the BAG (its own pocket full: "The BAG is full. The POKéMON's item could not be removed."); a key item cannot be held (item_menu.c
-//! 1624: ItemId_GetImportance != 0). Not built: MAIL, which is written on the easy-chat screen, that FireRed's GIVE opens (a MAIL
-//! is refused with FireRed's "You can't write MAIL here." until it is).
+//! 1624: ItemId_GetImportance != 0). A MAIL is given as an item is, then written on the Easy Chat screen (mail.rs; item_flow.rs); only the
+//! PC boxes' GIVE refuses it with FireRed's "You can't write MAIL here." (item_menu.c 1744-1750 Task_ItemContext_PcBoxGive).
 use crate::core::{Data, State};
 
 /// What the BAG's GIVE (or choosing an item for a Pokemon) does with an item before any Pokemon is asked.
@@ -18,7 +18,7 @@ pub enum Offer {
     Hold,
     /// A key item: "The X can't be held." (gText_ItemCantBeHeld)
     CantBeHeld,
-    /// A MAIL: its message is written first, which is not built (gText_CantWriteMailHere stands in).
+    /// A MAIL: its message is written on the Easy Chat screen once a Pokemon is chosen (the PC boxes' GIVE says `MAIL_LINE` instead).
     Mail,
 }
 
@@ -92,8 +92,8 @@ pub fn mark(data: &Data, item: u16) -> Mark {
     }
 }
 
-/// What may be done with an item that is offered to a Pokemon: item_menu.c 1612-1626 (Task_ItemMenuAction_Give): a MAIL cannot be written
-/// here, a key item (importance not 0) cannot be held, any other can.
+/// What may be done with an item that is offered to a Pokemon: item_menu.c 1612-1626 (Task_ItemMenuAction_Give): a MAIL is written first
+/// (IsWritingMailAllowed refuses it only in a link or the Union Room), a key item (importance not 0) cannot be held, any other can.
 pub fn offer(data: &Data, item: u16) -> Offer {
     if is_mail(data, item) {
         return Offer::Mail;
