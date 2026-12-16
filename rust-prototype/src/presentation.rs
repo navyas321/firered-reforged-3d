@@ -7109,7 +7109,7 @@ mod keep_scenes_tests {
         let (into_home, into_bedroom, down_to_home, out_to_pallet) = (door("pallet", "home"), door("home", "bedroom"), door("bedroom", "home"), door("home", "pallet"));
         let viridian_spawn = world.map("viridian").spawn;
 
-        let dir = std::env::temp_dir().join("fr3d-keep-scenes-test");
+        let dir = std::env::temp_dir().join(format!("fr3d-keep-scenes-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))

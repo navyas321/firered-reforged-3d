@@ -1871,7 +1871,7 @@ mod texture_count_tests {
         glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
         glb.extend_from_slice(b"JSON");
         glb.extend_from_slice(json);
-        let path = std::env::temp_dir().join("fr3d_texture_count_test.glb");
+        let path = std::env::temp_dir().join(format!("fr3d_texture_count_test_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&path, &glb).unwrap();
         assert_eq!(super::glb_texture_count(&path), 3);
         assert_eq!(super::glb_texture_count(&path.with_extension("missing")), 0);
@@ -1890,7 +1890,7 @@ mod texture_count_tests {
         glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
         glb.extend_from_slice(b"JSON");
         glb.extend_from_slice(json);
-        let path = std::env::temp_dir().join("fr3d_texture_info_test.glb");
+        let path = std::env::temp_dir().join(format!("fr3d_texture_info_test_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&path, &glb).unwrap();
         let info = super::glb_info(&path).expect("the file reads");
         let (mut named, mut ramps) = (info.named.clone(), info.ramps.clone());
