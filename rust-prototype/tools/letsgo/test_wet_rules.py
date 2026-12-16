@@ -127,6 +127,28 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_ground(boulder, {(2, 0): -0.5}), 0, "the boulder's are not")
         self.assertEqual(len(hr.triangles_uv(boulder)), 2)
 
+    def test_a_ground_face_whose_middle_is_at_the_water_but_whose_top_stands_over_it_is_cut_at_the_surface(self):
+        # BUG-5286d55d: Cerulean Cave 1F's greenblend01_com bank (a wall of ground rising from -1.5 to 1.0 across 0.2 of a water cell's edge) has its
+        # middle at the water; the cut kept it by the middle, so 14 samples of 6 water cells showed ground over the water. The part over the
+        # water's surface goes, the part under it stays.
+        folder = tempfile.mkdtemp()
+        g = gf2glb.GLB()
+        mi = g.material('grass01_com', None, False, True, color=(0.4, 0.8, 0.3, 1.0), extras=dict(kind=1, shader='FieldGroundShader', tex=[], cloud=-1))
+        pos = [(1.6, -1.3, 0.3), (2.4, -1.3, 0.3), (2.0, 1.0, 0.4)]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * 3, 'VEC3'), TEXCOORD_0=g.acc([(0.0, 0.0)] * 3, 'VEC2')),
+                    indices=g.acc([0, 2, 1], 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='bank', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        path = os.path.join(folder, 'bank.glb')
+        g.save(path)
+        self.assertGreater(wet_rules.cut_ground(path, {(2, 0): -0.5}), 0)
+        tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
+        self.assertTrue(tris, "the part under the water stays")
+        self.assertLessEqual(max(v[1] for t in tris for v in t), -0.5 + 1e-6, "nothing of the bank stands over the water")
+        self.assertAlmostEqual(min(v[1] for t in tris for v in t), -1.3, places=3)
+        self.assertEqual(wet_rules.cut_ground(path, {(2, 0): -0.5}), 0, "cut once, nothing more")
+
     def test_a_ground_face_over_a_water_cell_and_the_land_beside_it_is_cut_at_the_cells_edge(self):
         # BUG-28b42c09: by its middle alone, a face whose middle lay on the land kept its part over the water (0.20.5's Pallet: Let's Go's
         # grass and path over a quarter of FireRed's pond's east column, x 10), and one whose middle lay on the water took its part over the land.
@@ -378,9 +400,10 @@ class Wet(unittest.TestCase):
         path = self.foam_file(folder, [(3.0, 3.2, 0.7, 3.3),      # a ribbon across the pond, from one shore half to the other: a stub at each end
                                        (1.0, 5.0, 0.55, 0.9),     # a strip along the north shore, in its shore half
                                        (2.0, 4.0, 1.9, 2.4),      # foam lying in the middle of the pond, along nothing
-                                       (0.2, 0.4, 2.0, 2.4)])     # foam on a land cell: not the rule's
+                                       (0.2, 0.4, 2.0, 2.4),      # foam on a land cell: not the rule's
+                                       (2.0, 2.2, 2.0, 2.0)])     # a curtain with no area over the ground: it draws nothing
         taken, area = wet_rules.take_foam(path, self.POND)
-        self.assertEqual(taken, 4, "the ribbon's two triangles (it runs across the shore: the stub goes whole) and the mid-pond foam's two")
+        self.assertEqual(taken, 6, "the ribbon's two triangles (it runs across the shore: the stub goes whole), the mid-pond foam's two and the curtain's two")
         self.assertGreater(area, 0.5)
         tris = [t for _, _, t in wet_rules.world_fit.glb_triangles(path, materials=True)]
         self.assertFalse([t for t in tris if all(2.9 < v[0] < 3.3 for v in t)], "no ribbon or stub left")

@@ -315,6 +315,25 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
+ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
+
+
+def clip_below(poly, ys, level):
+    """The part of a polygon (a list of barycentric weight triples, `ys` the height of each corner) at or under `level`: a list of weights (the
+    polygon cut at the water's surface), [] when none of it is. Sutherland-Hodgman on the one plane, the new corners' weights mixed linearly."""
+    out = []
+    n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        yp, yq = ys[i], ys[(i + 1) % n]
+        if yp <= level + 1e-9:
+            out.append((p, yp))
+        if (yp < level - 1e-9 and yq > level + 1e-9) or (yp > level + 1e-9 and yq < level - 1e-9):
+            t = (level - yp) / (yq - yp)
+            out.append((tuple(p[k] + t * (q[k] - p[k]) for k in range(3)), level))
+    return [w for w, _ in out] if len(out) >= 3 else []
+
+
 def cut_ground(path, level_of, which=GROUND, edges=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
@@ -378,6 +397,15 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         cell = area_rules.cell_of(cx, cz)
                         if cell in level_of and cy > level_of[cell]:
                             dropped += 1
+                        elif cell in level_of and max(pos[k][1] for k in ks) > level_of[cell] + ABOVE and uses.get(nd['mesh'], 0) <= 1:
+                            # the middle is at the water but a corner stands over it (a bank's wall on the cell's edge): the part above goes
+                            one = clip_below([(1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)], [pos[k][1] for k in ks], level_of[cell])
+                            dropped += 1
+                            split += 1
+                            if one:
+                                ids = [vertex(ks, w) for w in one]
+                                for k in range(1, len(ids) - 1):
+                                    keep += [ids[0], ids[k], ids[k + 1]]
                         else:
                             keep += ks
                         continue
@@ -389,6 +417,11 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         cell = area_rules.cell_of(x, z)
                         if cell in level_of and y > level_of[cell]:
                             gone += 1
+                        elif cell in level_of and any(sum(w[q] * pos[ks[q]][1] for q in range(3)) > level_of[cell] + ABOVE for w in poly):
+                            below = clip_below(poly, [sum(w[q] * pos[ks[q]][1] for q in range(3)) for w in poly], level_of[cell])
+                            gone += 1
+                            if below:
+                                pieces.append(below)
                         else:
                             pieces.append(poly)
                     if not gone:
@@ -538,6 +571,11 @@ def take_foam(path, tiles):
                 changed = False
                 for t in range(0, len(idx) - 2, 3):
                     ks = idx[t:t + 3]
+                    if _flat_area([pos[k] for k in ks]) < 1e-9:
+                        # no area over the ground (a curtain standing on a line): it draws nothing, and on a quarter's edge no side is its own
+                        changed = True
+                        dropped += 1
+                        continue
                     if runs_across(tiles, [pos[k] for k in ks]):
                         changed = True
                         dropped += 1

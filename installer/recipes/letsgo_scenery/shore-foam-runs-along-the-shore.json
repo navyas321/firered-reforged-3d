@@ -24,11 +24,12 @@
     "route25",
     "route4",
     "route6",
+    "route9",
     "seafoam_islands_b3f",
     "vermilion",
     "viridian"
   ],
-  "changes": "Let's Go's shore foam stood in the middle of FireRed's water wherever the water is wider than Let's Go's (Pallet's pond had a ribbon of it standing across it, up to 0.2 over the water; the cut of the land beside it left it in open water on 26 maps). Foam now stays in the shore half of a shore cell, a ribbon or stub that runs across a shore goes, and each FireRed shore edge that had foam near it has a strip of the model's own foam laid along it again",
+  "changes": "Let's Go's shore foam stood in the middle of FireRed's water wherever the water is wider than Let's Go's (Pallet's pond had a ribbon of it standing across it, up to 0.2 over the water; the cut of the land beside it left it in open water on 26 maps). Foam now stays in the shore half of a shore cell, a ribbon or stub that runs across a shore goes, and each FireRed shore edge that had foam near it has a strip of the model's own foam laid along it again. The wet cut also takes the part of a bank's ground that stands over a water cell's surface (Cerulean Cave 1F's, Seafoam B3F's)",
   "gains": "the shore foam along FireRed's water edges and none standing in open water, Pallet's pond clear of the foam wall",
   "at": "1.0.0"
 }
