@@ -62,7 +62,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| landed(w, "six_island"),
         acts: &[Act::Sail("four_island_harbor", None), Act::Ferry("four_island_harbor", "Sailor", "Six Island")],
     },
-    Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
+    Beat { name: "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)", reached: |w| said(w, "i knew that there was a sapphire"), acts: &[Act::Go("ruin_valley", None), Act::CutDoor("ruin_valley", (24, 25)), Act::Go("dotted_hole_sapphire_room", None), Act::Take("Sapphire")] },
     // ---- P05: Five Island: the Rocket Warehouse (its door opened with the password), its Rockets beaten, the SAPPHIRE taken back.
     Beat {
         name: "The ferry from Six Island to Five Island",
@@ -124,5 +124,22 @@ mod tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let door = world.map("five_isle_meadow").signs.iter().find(|g| g.script.ends_with("WarehouseDoor")).expect("the door's sign");
         assert_eq!(door.at, firered_native_prototype::Cell(12, 21));
+    }
+
+    /// P04 opens the Dotted Hole's door with CUT from the party card before it goes down (no walker act used CUT there: a tree was all `way_opener`
+    /// knew, and the door has none): the act stands where the game's own rule cuts the door (CutMoveRuinValleyCheck: (24, 25) facing north), and
+    /// comes after the walk to the valley and before the walk to the Sapphire Room.
+    #[test]
+    fn the_dotted_hole_s_door_is_cut_open_before_the_sapphire_room_is_gone_to() {
+        use firered_native_prototype::{Cell, NORTH, core::{Data, State}, field_move as fm};
+        let beat = BEATS.iter().find(|b| b.name == "The Dotted Hole's Sapphire Room (the SAPPHIRE snatched)").expect("the P04 beat");
+        let at = |want: &dyn Fn(&Act) -> bool| beat.acts.iter().position(want);
+        let valley = at(&|a| matches!(a, Act::Go("ruin_valley", None))).expect("the valley is gone to");
+        let cut = at(&|a| matches!(a, Act::CutDoor("ruin_valley", _))).expect("the door is cut open");
+        let room = at(&|a| matches!(a, Act::Go("dotted_hole_sapphire_room", None))).expect("the Sapphire Room is gone to");
+        assert!(valley < cut && cut < room);
+        let Some(Act::CutDoor(_, (x, y))) = beat.acts.get(cut) else { unreachable!() };
+        let state = State::new(&Data::source(), 1, 2);
+        assert!(fm::cuts_the_dotted_hole_door(&state, "SixIsland_RuinValley", Cell(*x, *y), NORTH), "the act stands where CUT opens the door");
     }
 }
