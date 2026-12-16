@@ -118,7 +118,11 @@ pub(super) const BEATS: &[Beat] = &[
     enter!("LANCE's room", "league_lance"),
     beaten!("LANCE beaten (one of his three Megas)", "league_lance", "Lance", "TRAINER_ELITE_FOUR_LANCE"),
     // ---- The Champion: the room's scene walks the player in and the rival fights at once; OAK comes in, and the way goes on to the Hall of Fame.
-    Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER"), acts: &[Act::Go("league_champion", None)] },
+    // The rival's win is read with the game-clear flag too: EnterHallOfFame's EventScript_SetDefeatedEliteFourFlagsVars calls
+    // EventScript_ResetEliteFour (hall_of_fame.inc 1-3, 24-36), which clears TRAINER_CHAMPION_FIRST_*, and the HALL OF FAME's script runs on to
+    // Pallet Town with no free frame between, so the trainer flag alone was never seen (K20.5 on 7b2f8a9: the Champion beaten, the credits rolled,
+    // and the run stood at Pallet Town on this beat).
+    Beat { name: "The Champion's room, the rival fought", reached: |w| won(w.session, "TRAINER_CHAMPION_FIRST_CHARMANDER") || w.session.state.events.flag_get(0x82c), acts: &[Act::Go("league_champion", None)] },
     // A beat is reached only on a frame with no line, script or fade (`story_smoke::beat_is_reached`), and EnterHallOfFame's script runs on through the
     // HALL OF FAME's pages and the warp to the Plateau's door, and DoCredits' through the roll and the warp to Pallet Town, with no such frame on the Hall's
     // or the Plateau's map: so these two beats name what the game keeps, FLAG_SYS_GAME_CLEAR (0x82C, set by EnterHallOfFame) and the credits' last line
@@ -135,6 +139,15 @@ mod tests {
     /// K20.2 on f7d0450: LANCE won, the player woke at the Plateau's Center with the act still LANCE's Talk, and no way led to his room at
     /// once. The rooms are walked again in order: each one's trainer fought while his defeat flag is clear (FireRed's white-out clears them),
     /// a room whose trainer is beaten walked through; the act's own room plays the act as written, and outside the League nothing changes.
+    /// K20.5 (BUG-a6694cc2 again): the Hall of Fame clears the Champion's trainer flag before the next free frame, so the rival's beat also
+    /// holds on FLAG_SYS_GAME_CLEAR (0x82C), which the same script sets. Read from this file's own text, as the Hall's test does.
+    #[test]
+    fn the_champion_s_beat_holds_after_the_hall_of_fame_clears_his_trainer_flag() {
+        let src = include_str!("story_smoke_league.rs").replace("\r\n", "\n");
+        let beat = src.lines().find(|l| l.contains("name: \"The Champion's room, the rival fought\"")).expect("the Champion's beat");
+        assert!(beat.contains("won(w.session, \"TRAINER_CHAMPION_FIRST_CHARMANDER\")") && beat.contains("flag_get(0x82c)"), "{beat}");
+    }
+
     #[test]
     fn after_a_loss_in_the_league_its_rooms_are_walked_again_in_order() {
         use super::{Act, league_detour};
