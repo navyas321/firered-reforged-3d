@@ -6165,7 +6165,7 @@ pub(super) fn update(
                         }
                         // EnterHallOfFame (hall_of_fame.c): the game is cleared (FLAG_SYS_GAME_CLEAR), the team's six are shown in the HALL OF FAME, one
                         // page each, and then SetWarpsToRollCredits: the Plateau's scene is 1 and the player is warped to its door (the own script
-                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC and the screen's own picture are not in the game.
+                        // OwnScene_HallOfFame_Warp), where the credits' scene runs. The record in the PC is the HALL OF FAME row (HallOfFamePCBeginFade).
                         "EnterHallOfFame" => {
                             session.state.events.flag_set(0x82c);
                             session.state.events.var_set(0x4085, 1)?;
@@ -12016,6 +12016,52 @@ mod pc_back_out_tests {
         assert_eq!(app.world().resource::<Simulation>().game.dialogue.as_ref().map(|d| d.1.clone()), Some(vec![prompt]));
         assert!(app.world().resource::<Field>().fade.active(), "the screen fades in from black");
         // The list's B is LOG OFF: the visit ends.
+        pad(&mut app, Gb::East);
+        until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
+    }
+
+    /// The PC's HALL OF FAME row with teams recorded (hof_pc.c, hall_of_fame.c Task_HofPC_*): the newest team is shown first, left turns to the
+    /// older one and right back, neither goes past the first or the last, B leaves, and the PC's list is asked again.
+    #[test]
+    fn the_hall_of_fame_row_shows_the_saved_teams_newest_first_and_turns_between_them() {
+        use firered_native_prototype::core::HofRecord;
+        const FLAG_SYS_GAME_CLEAR: u16 = 0x82c;
+        let mut app = pc_app(&[FLAG_SYS_GAME_CLEAR]);
+        {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            let team = session.state.party.clone();
+            session.state.hall_of_fame = vec![HofRecord { play_seconds: 3600, team: team.clone() }, HofRecord { play_seconds: 7200, team }];
+        }
+        let menu_up = |a: &App| a.world().resource::<Field>().wants_choice() && a.world().resource::<Field>().choice().is_some_and(|l| l.rows.len() == 5);
+        until(&mut app, "the PC's list", menu_up);
+        for _ in 0..3 {
+            frame(&mut app, &[KeyCode::ArrowDown]);
+            frame(&mut app, &[]);
+        }
+        frame(&mut app, &[KeyCode::Space]);
+        frame(&mut app, &[]);
+        let shown = |a: &App| {
+            let s = a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>();
+            (s.open, s.corrupted, s.pc, s.index)
+        };
+        until(&mut app, "the HALL OF FAME's screen", |a| a.world().resource::<super::super::hall_of_fame_screen::HallOfFameScreen>().open);
+        assert_eq!(shown(&app), (true, false, true, 1), "two teams saved: not the corrupted line, the newest (the last) first");
+        let press = |app: &mut App, k: KeyCode| {
+            frame(app, &[k]);
+            frame(app, &[]);
+        };
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(shown(&app).3, 1, "right past the newest stays");
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(shown(&app).3, 0, "left turns to the older team");
+        press(&mut app, KeyCode::ArrowLeft);
+        assert_eq!(shown(&app).3, 0, "left past the oldest stays");
+        press(&mut app, KeyCode::ArrowRight);
+        assert_eq!(shown(&app).3, 1, "right turns back");
+        assert!(shown(&app).0, "turning does not leave");
+        press(&mut app, KeyCode::Escape);
+        assert!(!shown(&app).0, "B leaves");
+        assert!(menu_up(&app), "the PC's list is asked again");
         pad(&mut app, Gb::East);
         until(&mut app, "the visit ends", |a| !a.world().resource::<Field>().active() && a.world().resource::<Simulation>().game.dialogue.is_none());
     }
