@@ -1578,6 +1578,11 @@ pub(super) fn drive(
         sm.note(format!("script error: {e}"));
     }
     sm.beat_t += 1;
+    // The beat's wall time counts only while the walker is on its own (no battle, no script, as story_watch's): a League battle at 16 frames
+    // a second lasts longer than 240 s (K20.4, BUG-52f2e75f).
+    if battle.active || field.active() {
+        sm.beat_since = None;
+    }
     if sm.beat_t == 1 || sm.beat_since.is_none() {
         sm.beat_since = Some(std::time::Instant::now());
     }

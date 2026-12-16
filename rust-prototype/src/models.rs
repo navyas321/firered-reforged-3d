@@ -722,6 +722,10 @@ pub(super) struct Scenery {
     /// Set each frame by ss_anne_screen: the berth's ship is not drawn (her hide flag is set after she sails, or the scenery is off), so
     /// her hull stops the camera's boom no more (presentation::clear_boom_up_to).
     pub hull_gone: std::sync::atomic::AtomicBool,
+    /// D-1146 (BUG-5f1eae2c): the Let's Go building the player last came out of by a door (its map and its number in `Heights::buildings`): no
+    /// wall for the camera's boom, and the fade clears its pieces near the eye while the eye is inside it. Set on arrival at a warp cell in or
+    /// touching a box (`presentation::came_out_of`), ended when the boom at his pitch no longer meets it or at the next warp.
+    pub came_out: std::sync::Mutex<Option<(String, usize)>>,
     /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
     pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.

@@ -186,7 +186,7 @@ def step_pieces(names, hit_f, typ, lang, windup_f, length):
     return out
 
 
-def wave_pieces(hit_f, typ, lang, k):
+def wave_pieces(hit_f, typ, lang, k, rgb=None):
     """THE WAVE RULE: every move that is a wave (the `wave` recipe: it hits every foe or the whole field; and every move whose script
     sweeps a surf wave over the stage) draws a wave that CROSSES the stage from the user to the target: crests (the kit's crescent,
     facing the camera) and rings on the ground, a few copies one after another, run from the user's feet to the target's over the run
@@ -200,6 +200,8 @@ def wave_pieces(hit_f, typ, lang, k):
                   white=0.0 if dark else 0.1, count=3, lag=0.1)
     out = []
     for q in (crest, roll):
+        if rgb:
+            q['rgb'] = list(rgb)     # muddy water's wave is the colour of mud, not of its type (AnimTask_CreateSurfWave's argument is TRUE)
         q['path'], q['bend'], q['blend'] = 'straight', 0.0, blend
         q['min_screen'] = g.min_screen(q, 'strike')
         out.append(q)
@@ -476,6 +478,7 @@ TAGS = {}              # move-parts.json `tags`: a loaded sprite graphics tag ->
 TASK_FORMS = {}        # move-parts.json `task_forms`: a task that draws a copy of a battler -> a form, set by apply()
 NO_FORM_TAGS = set()   # move-parts.json `no_form_tags`: the tags that give no form on purpose, set by apply()
 ADDED = {}             # move-parts.json `added`: a move FireRed has no script for -> {forms, steps}, set by apply()
+SCREEN_SCRIPT = set()  # a move whose script (or, for an added move, its pair's) draws no picture and plays screen tasks: not a plain hit
 SCREEN_ONLY = set()    # a move whose script draws no picture at all and plays screen tasks only (FLASH, HAZE, HARDEN, SURF's wave): set by compose()
 STEPS = {}             # a move's id -> the steps of its own body its script (or Showdown's animation) runs, set by compose()
 
@@ -487,6 +490,19 @@ def steps_of(mid, fact):
     names = [t for t, _ in fact['templates'] if t in mt.BODY_TEMPLATES or t in mt.BALL_TEMPLATES]
     names += [t for t, _ in fact['tasks'] if t in mt.BODY_TASKS or t in mt.HIDE_TASKS]
     return sorted(set(names))
+
+
+MUDDY_RGB = [226, 190, 96]     # the ground type's own colour (move-languages.json GROUND): MUDDY WATER's wave
+
+
+def surf_wave_is_muddy(mid):
+    """AnimTask_CreateSurfWave's argument (data/move-screen-tasks.json `args`): TRUE for MUDDY WATER (the wave is mud), FALSE for SURF."""
+    doc = json.loads((ROOT / 'data' / 'move-screen-tasks.json').read_text(encoding='utf-8'))
+    for turn in doc.get('moves', doc)[mid].get('turns', [])[:1]:
+        for t in turn.get('tasks', []):
+            if t.get('task') == 'AnimTask_CreateSurfWave':
+                return bool(t.get('args') and t['args'][0])
+    return False
 
 
 def screen_tasks():
@@ -543,8 +559,15 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
     else:
         names = []
     SCREEN_ONLY.discard(mid)
+    # MO-1: FireRed's script decides which parts a look has. A FireRed move whose script draws no picture and plays screen tasks has no
+    # parts of its own: its look is those tasks (data/move-screen-tasks.json), and the wave a surf-wave task sweeps. A move with a staged look
+    # of its own (move-big.json) keeps it; an added move (no script: MO-6) keeps its pair's tasks AND the type's signature and its step's
+    # pieces, changed by rule until MO-4 passes.
+    SCREEN_SCRIPT.discard(mid)
     if order == [('glow', '')] and not names and mid not in ADDED and set(fact['all_tasks']) & screen_tasks():
-        SCREEN_ONLY.add(mid)
+        SCREEN_SCRIPT.add(mid)      # its script (or its pair's) draws no picture: not a plain hit
+        if mid not in BIG and not fact.get('like'):
+            SCREEN_ONLY.add(mid)
     if names:
         kept = {key[0]: key for key in order if key != ('glow', '')}
         order = []
@@ -561,9 +584,13 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
         if mid not in ADDED:       # what the script draws of its own (its splat) stays, after the forms of its graphics
             order += [key for key in kept.values() if key not in order]
     extras = step_pieces(step_row['pieces'], hit_f, typ, lang, windup_f, length)
-    if (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
+    if mid in SCREEN_ONLY:
+        extras = []
+        if 'AnimTask_CreateSurfWave' in fact['all_tasks']:
+            extras = wave_pieces(hit_f, typ, lang, k, MUDDY_RGB if surf_wave_is_muddy(mid) else None)
+    elif (own_recipe or row['recipe']) == 'wave' or 'AnimTask_CreateSurfWave' in fact['all_tasks']:
         extras += wave_pieces(hit_f, typ, lang, k)
-    sigs = [signature_piece(s, typ, lang, hit_f, length, k) for s in lang['signature']]
+    sigs = [] if mid in SCREEN_ONLY else [signature_piece(s, typ, lang, hit_f, length, k) for s in lang['signature']]
     room = MAX_PIECES - len(extras) - len(sigs)
     parts, first_mesh = [], True
     for key in order[:max(room, 1)]:
@@ -583,8 +610,11 @@ def compose(mid, fact, row, step_row, typ, lang, form_row, forms, own_recipe=Non
             q['lag'] = round(gaps[len(gaps) // 2] / length, 4) if gaps else 0.05
             q.setdefault('spread', 0.0)
         parts.append(q)
+    if mid in SCREEN_ONLY:
+        parts[:] = []          # no stand-in glow: the script draws nothing but what its tasks draw
     parts += sigs + extras
-    fillers(parts, 4 if step_row['step'] == 1 else 5, hit_f, typ, lang, k)
+    if mid not in SCREEN_ONLY:
+        fillers(parts, 4 if step_row['step'] == 1 else 5, hit_f, typ, lang, k)
     for p in parts:
         top = 0.97 if p['kind'] == 'emitter' else 1.0     # an emitter's particles are all gone before the look ends
         p['t0'] = round(min(p['t0'], top - 0.04), 3)
@@ -804,6 +834,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
     ADDED.update(parts_table['added'])
     STEPS.clear()
     SCREEN_ONLY.clear()
+    SCREEN_SCRIPT.clear()
     rung_rows, forms_of, made, bases = {}, {}, {}, {}
     # MO-6: the 182 added moves take the parts of the FireRed move nearest to them (`like`, the pairing of the sounds), in their own type's
     # language and their own step; the FireRed moves are made first, so their looks are what they were.
@@ -819,7 +850,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         n = step_of(mid, m['power'], m['category'], steps)
         step_row = steps['steps'][n - 1]
         made[mid] = (n, step_row) + compose(mid, fact, bases[like] if like else row, step_row, typ, lang, form_row, forms, row['recipe'])
-        if row['recipe'] in CONTACT and row['end'].startswith('target.'):
+        if row['recipe'] in CONTACT and row['end'].startswith('target.') and mid not in SCREEN_ONLY:
             contact_hit(made[mid][2], made[mid][3] / made[mid][4], typ, lang, row['size'], n)
             # the star replaces what landed on the target: the floor of parts is made up again (a split script has fewer left to keep)
             fillers(made[mid][2], 4 if n == 1 else 5, made[mid][3] / made[mid][4], typ, lang, step_row['scale'])
@@ -833,7 +864,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         n, step_row, parts, hit, length, used = made[mid]
         recipe = rows[mid]['recipe']
         if not (recipe in CONTACT and rows[mid]['end'].startswith('target.')):
-            if rows[mid]['end'].startswith('target.'):
+            if rows[mid]['end'].startswith('target.') and mid not in SCREEN_ONLY:
                 hit_flash(parts, hit / length, languages['types'][m['type_name']])
             if recipe == 'bolt':
                 jag_bolt(parts, hit / length)
@@ -881,7 +912,7 @@ def apply(rows, modern, facts, parts_table, steps, languages):
         table[mid] = {'type': m['type_name'], 'step': rows[mid]['step'], 'power': m['power'],
                       'by_damage': m['category'] != 'Status' and m['power'] == 0 and mid not in OHKO,
                       'forms': forms_of[mid], 'steps': STEPS[mid], 'settled_at': level.get(mid, 0), 'signature': digest}
-        if mid in SCREEN_ONLY:
+        if mid in SCREEN_SCRIPT:
             table[mid]['screen'] = True
         if facts[mid].get('like'):
             table[mid]['like'] = facts[mid]['like']
