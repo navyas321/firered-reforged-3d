@@ -4502,9 +4502,9 @@ def make_sevii(mid, fm, models, out, log=print):
         rec = models.get(area, name, (0.0, 0.0, SCALE))
         gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
     faces = stand_in.glb_faces(donor_glb)
-    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces])
+    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces], cliffs=True)     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns
     pictures, rates = {}, {}
-    for kind in ('floor', 'wall'):
+    for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
         rates[kind] = stand_in.picture_rate(faces, looks[kind])
     h, w = len(fm['tiles']), len(fm['tiles'][0])

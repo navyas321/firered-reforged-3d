@@ -402,6 +402,29 @@ def test_each_layout_of_every_cave_the_rule_makes_has_the_water_make_sevii_check
     # none of the 67 Sevii caves has a current cell: the rule leaves them as they were
     assert not [m for m in field.sevii_maps(maps) if any(b in stand_in.MB_CURRENTS for b in maps[m]['behaviors'])]
 
+
+def test_a_caves_wall_is_the_donors_cliff_never_its_columns_or_ground_and_its_top_is_a_cliff_top():
+    # BUG-9880a27e (D-1136): the wall picture was the material with the most steep area of any kind: Victory Road's column block (284 against the
+    # best cliff's 51), Cerulean's a ground picture. SV-4 says the donor's largest rock/cliff material, its rock top on the wall's top.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    wall = lambda x, z, h: [((x - .5, 0, z), (x + .5, 0, z), (x + .5, h, z)), ((x - .5, 0, z), (x + .5, h, z), (x - .5, h, z))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff01_com_rock', t) for t in flat(5, 5, 1.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0) + flat(7, 5, 1.0)]
+    tris += [('column01_01', t) for x in range(6) for t in wall(x, 3, 4.0)] + [('cliff01_com_rock', t) for x in range(2) for t in wall(x, 8, 1.0)]
+    assert stand_in.donor_looks(tris)['wall'] == 'column01_01', 'the outdoor reading is unchanged'
+    looks = stand_in.donor_looks(tris, cliffs=True)
+    assert looks['wall'] == 'cliff01_com_rock' and looks['wall_height'] == 1.0 and looks['top'] == 'cliff02_top'
+    try:
+        stand_in.donor_looks([t for t in tris if not t[0].startswith('cliff')], cliffs=True)
+    except stand_in.SeviiError as e:
+        assert 'cliff' in str(e)
+    else:
+        raise AssertionError('a donor with no cliff material must stop the import')
+    # the made faces: the wall runs' tops are their own kind, the sides stay the wall's
+    fm = made(['XX.', 'XXX'], 'secondary/cave')
+    faces = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0, top='t'), lambda x, z: fm['tiles'][z][x] == 'X')
+    plain = stand_in.made_faces(fm, lambda x, z: 0.0, dict(wall_height=1.0), lambda x, z: fm['tiles'][z][x] == 'X')
+    assert len(faces['top']) == 5 and len(faces['wall']) == len(plain['wall']) - 5 and faces['floor'] == plain['floor'] and 'top' not in plain
+
 if __name__ == '__main__':
     for name, f in list(globals().items()):
         if name.startswith('test_'):

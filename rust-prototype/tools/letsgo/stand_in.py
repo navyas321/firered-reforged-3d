@@ -434,24 +434,34 @@ def _normal_y(t):
     return abs(ny) / n if n else 0.0
 
 
-def donor_looks(mat_tris):
+def donor_looks(mat_tris, cliffs=False):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
-    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed."""
-    floor, wall, cells = {}, {}, {}
+    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed.
+    `cliffs` (a Sevii cave, D-1136, BUG-9880a27e): the wall is the largest steep material that is a cliff (SV-4: the donor's largest
+    rock/cliff material; cliff followed by a digit, as area_rules.is_cliff_face reads it), the height is measured on the faces of cliff
+    materials only, and `top` is the largest up-facing cliff material (the wall's own when the donor has none): the donor's columns and
+    ground pictures are no rock wall. A donor with no cliff material stops the import (SeviiError). The outdoor caller keeps today's reading."""
+    floor, wall, cells, top = {}, {}, {}, {}
     for mat, t in mat_tris:
         ny, a = _normal_y(t), _area(t)
+        is_cliff = bool(re.match(r'cliff\d', mat or ''))
         if ny >= FLOOR_NORMAL:
             floor[mat] = floor.get(mat, 0.0) + a
-        elif ny < 1.0 - FLOOR_NORMAL:
+            if is_cliff:
+                top[mat] = top.get(mat, 0.0) + a
+        elif ny < 1.0 - FLOOR_NORMAL and (is_cliff or not cliffs):
             wall[mat] = wall.get(mat, 0.0) + a
             c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
     if not floor or not wall:
-        raise SeviiError(f"the donor has no {'floor' if not floor else 'wall'} faces")
-    return dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
-                wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+        raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
+    looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
+                 wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+    if cliffs:
+        looks['top'] = max(top, key=top.get) if top else looks['wall']
+    return looks
 
 
 def wall_runs(fm, is_wall):
@@ -558,7 +568,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
     `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
-    floor, wall = [], []
+    floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
             if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes:
@@ -567,14 +577,14 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     for x, z, side in wall_runs(fm, is_wall):
         top = ground(x, z) + looks['wall_height']
         if side is None:
-            wall.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+            (tops if 'top' in looks else wall).append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
             continue
         sx, sz = side
         # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
         a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
         b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
         wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
-    return dict(floor=floor, wall=wall)
+    return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
 
 
 def write_faces(path, faces, pictures, rates):
@@ -593,7 +603,7 @@ def write_faces(path, faces, pictures, rates):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind == 'wall' and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'top') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):
