@@ -4,7 +4,9 @@
 
 It is still being made. The game is built from Pallet Town to Vermilion City as the table below shows it, and the story is written from Professor Oak's welcome on through KOGA's SOULBADGE, the League, the Sevii Islands and MEWTWO; the table below says where the automatic play test has played it through, so expect faults past that. Let's Go's scenery and rooms are being fitted area by area: see [how far you can go today](#how-far-you-can-go-today). No game files come with it: setup uses your own copies of the games (see [your game files](#your-game-files)).
 
-<img src="docs/screenshots/reforged-hero.jpg" width="100%" alt="Pallet Town by day: the player and a following CHARMANDER beside the town sign, the two houses and Oak's lab around them">
+<img src="docs/screenshots/readme-hero.jpg" width="100%" alt="Cerulean City by day: the player and a following Pokémon in front of the Pokémon Center, the houses and the town behind them">
+
+<sub>Cerulean City, your Pokémon beside you</sub>
 
 [![Latest release](https://img.shields.io/github/v/release/navyas321/firered-reforged-3d?label=download)](https://github.com/navyas321/firered-reforged-3d/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-blue)
@@ -40,11 +42,14 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 ## A look at the game
 
 <table>
-<tr><td width="50%"><img src="docs/screenshots/reforged-viridian-city.jpg" width="100%" alt="Viridian City in Let's Go's scenery"><br><sub>Viridian City in Let's Go's scenery</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Route 1: a wild PIDGEY and RATTATA in the tall grass"><br><sub>Route 1: a wild PIDGEY and RATTATA in the tall grass</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="Viridian Forest: tall grass between the trees, the gatehouse behind"><br><sub>Viridian Forest: tall grass between the trees, the gatehouse behind</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="A battle in the field: CHARIZARD against ONIX, with the move's own look"><br><sub>A battle in the field: CHARIZARD against ONIX, with the move's own look</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="A LAPRAS at Pallet Town's pond, ready to carry you across the water"><br><sub>A LAPRAS at Pallet Town's pond, ready to carry you across the water</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="A flying Pokemon follows you through Route 1's grass"><br><sub>A flying Pokemon follows you through Route 1's grass</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/reforged-center.jpg" width="100%" alt="Healing at a Pokémon Center"><br><sub>Healing at a Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/reforged-mart-room.jpg" width="100%" alt="Viridian City's Mart, from Let's Go's furniture"><br><sub>Viridian City's Mart, from Let's Go's furniture</sub></td></tr>
-<tr><td width="50%"><img src="docs/screenshots/trainer-card.jpg" width="100%" alt="The Trainer Card: name, trainer number, money, Pokédex count and play time, with the eight badge discs"><br><sub>Your Trainer Card: name, money, Pokédex and play time</sub></td><td width="50%"><img src="docs/screenshots/reforged-setup-welcome.jpg" width="100%" alt="Setup's welcome page"><br><sub>Setup: point it at your own games and click Install</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-1.jpg" width="100%" alt="Route 1: wild Pokémon in the tall grass, seen from beside RED"><br><sub>Wild Pokémon out in Route 1's grass</sub></td><td width="50%"><img src="docs/screenshots/readme-2.jpg" width="100%" alt="Viridian Forest: light through the trunks and canopy"><br><sub>Light through Viridian Forest's trees</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-3.jpg" width="100%" alt="A battle on Route 24's Nugget Bridge, the trainers watching"><br><sub>A battle on the spot, people watching</sub></td><td width="50%"><img src="docs/screenshots/readme-4.jpg" width="100%" alt="RED surfing on LAPRAS across the open sea"><br><sub>Surfing LAPRAS across the open sea</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-5.jpg" width="100%" alt="RED riding ARCANINE along Route 4"><br><sub>Riding ARCANINE along Route 4</sub></td><td width="50%"><img src="docs/screenshots/readme-6.jpg" width="100%" alt="Route 4 at night"><br><sub>Night falls on Route 4</sub></td></tr>
+<tr><td width="50%"><img src="docs/screenshots/readme-7.jpg" width="100%" alt="Inside Viridian City's Pokémon Center: the nurse, the machine, the counter"><br><sub>Inside Viridian City's Pokémon Center</sub></td><td width="50%"><img src="docs/screenshots/readme-8.jpg" width="100%" alt="The S.S. ANNE at Vermilion's pier"><br><sub>The S.S. ANNE at Vermilion's pier</sub></td></tr>
+</table>
+
+<table>
+<tr><td width="50%"><img src="docs/screenshots/trainer-card.jpg" width="100%" alt="The Trainer Card with its badges"><br><sub>Your Trainer Card, with its badges</sub></td><td width="50%"><img src="docs/screenshots/reforged-setup-welcome.jpg" width="100%" alt="Setup's welcome page"><br><sub>Setup: point it at your own games</sub></td></tr>
 </table>
 
 **[More pictures](docs/PICTURES.md):** the opening, more routes and rooms, battles and every screen.
@@ -175,7 +180,6 @@ Battle music and the fixed Let's Go models are made from your own files during s
 **What doesn't work yet?**
 
 - Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- The S.S. ANNE's deck is Let's Go's own and does not quite fit FireRed's: in places its rails, stairs and cabin walls are a cell off FireRed's, the east walkway and the tip of the bow go past the deck it draws, and the way in to the ship's third floor has no door. The hull, the gangway and the ways in and out line up.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 

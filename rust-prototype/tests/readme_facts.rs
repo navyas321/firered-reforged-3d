@@ -481,14 +481,21 @@ fn every_readme_picture_but_the_hero_is_in_the_grid_two_to_a_row() {
     let first_heading = readme.find("\n## ").expect("the README has headings");
     let top = &readme[..first_heading];
     assert_eq!(pictures(top), 1, "the README's top should hold the hero picture and no other");
-    assert!(top.contains("docs/screenshots/reforged-hero.jpg"), "the picture at the README's top should be the hero, docs/screenshots/reforged-hero.jpg");
+    assert!(top.contains("docs/screenshots/readme-hero.jpg"), "the picture at the README's top should be the hero, docs/screenshots/readme-hero.jpg");
     let heading = readme.find("## A look at the game").expect("the README has \"## A look at the game\"");
     let start = heading + readme[heading..].find("<table>").expect("\"A look at the game\" is a table");
     let len = readme[start..].find("</table>").expect("\"A look at the game\"'s table is closed");
     let grid = &readme[start..start + len];
     let in_grid = pictures(grid);
-    assert_eq!(pictures(&readme) - 1, in_grid, "every picture but the hero should be in the \"A look at the game\" table");
-    assert!(in_grid > 0 && in_grid % 2 == 0, "the \"A look at the game\" table should hold an even number of pictures, not {in_grid}");
+    assert_eq!(in_grid, 8, "the \"A look at the game\" grid holds the eight pictures (D-1149)");
+    // The Trainer Card and Setup's welcome stand as a pair under the grid, outside the eight (D-1149).
+    let after = &readme[start + len + "</table>".len()..];
+    let pair_start = after.find("<table>").expect("the Trainer Card and Setup pair stands under the grid");
+    let pair_len = after[pair_start..].find("</table>").expect("the pair's table is closed");
+    let pair = &after[pair_start..pair_start + pair_len];
+    assert_eq!(pictures(pair), 2, "the pair under the grid holds the Trainer Card and Setup");
+    assert!(pair.contains("trainer-card.jpg") && pair.contains("setup-welcome.jpg"), "the pair is the Trainer Card and Setup's welcome");
+    assert_eq!(pictures(&readme) - 1, in_grid + 2, "every picture but the hero should be in the grid or the pair under it");
     for row in grid.split("<tr>").skip(1) {
         assert_eq!(pictures(row), 2, "each row of \"A look at the game\" should hold two pictures: {row}");
     }
