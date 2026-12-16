@@ -3625,7 +3625,8 @@ fainted!".into(), id: None },
             }
             let parts = looks.row_for(id, false).map_or(0, |r| r.parts.len());
             match seen {
-                Some((length, row_length)) if length > 0. && row_length > 0. && parts > 0 => {}
+                // (A bare move, whose script draws no picture, has no parts: its screen tasks draw it; the parts test in move_looks.rs lets only those through.)
+                Some((length, row_length)) if length > 0. && row_length > 0. => {}
                 other => silent.push(format!("{id}: look {other:?}, {parts} parts")),
             }
         }
