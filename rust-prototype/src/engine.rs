@@ -1159,6 +1159,10 @@ fn compare(op: &str, x: usize, y: usize) -> Option<bool> {
 struct Run {
     /// MA-3 part 1: an added trapping move's place in gTrappingMoves (Modern's table), so its own line is chosen.
     trap_chooser: Option<usize>,
+    /// PSYCHO SHIFT: the status script SetMoveEffect chose for the target (its line and icon), run by `modernpsychoshift CALL` after the move's own lines, and
+    /// whether the user's status was cured (its "returned to normal" line follows).
+    psycho_call: Option<&'static str>,
+    psycho_cured: bool,
     /// GRAVITY: the battlers brought down from FLY or BOUNCE, each told after the move's own line (Showdown's -activate).
     fell: Vec<usize>,
     /// MA-3 part 2b: an added move's drain and recoil shares where they are not FireRed's (its row).
@@ -3506,6 +3510,8 @@ fn new_run(pc: usize, actor: usize, move_id: String, mv: battle::Move, foe_moves
         chooser: 0,
         foe_moves_later,
         trap_chooser: None,
+        psycho_call: None,
+        psycho_cured: false,
         drain_share: None,
         recoil_share: None,
         stat: (0, 0),
@@ -7305,6 +7311,59 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                                 true
                             }
                         }
+                        // moves.ts gastroacid: the target's ability is suppressed (the volatile; Pokemon.ignoringAbility) until it leaves the field. The
+                        // engine takes it off the battler (ability 0); the party's own comes back with the switch (`Mon::left_field`). It fails on a
+                        // target with none (suppressed already) and on an ability flagged cantsuppress: none of the game's abilities (FireRed's 77 and
+                        // the 19 added) is one of those (abilities.ts: Multitype, Disguise, Schooling, Comatose ... are all outside the game).
+                        "gastro_acid" => {
+                            if b.mons[target].ability == 0 {
+                                false
+                            } else {
+                                b.mons[target].ability = 0;
+                                true
+                            }
+                        }
+                        // moves.ts psychoshift: fails without a status on the user; the target takes that status (trySetStatus: SetMoveEffect's rules for
+                        // each: types, abilities, terrains, an existing status), and when it does the user is cured (`self.onHit`). Safeguard on the target's
+                        // side stops it (Showdown's onSetStatus for a status from another side's move). An ability or terrain that stops it says so and the
+                        // user keeps its status.
+                        "psycho_shift" => {
+                            let status = b.mons[user].status;
+                            let effect: u8 = if status & 7 != 0 {
+                                1
+                            } else if status & 8 != 0 {
+                                2
+                            } else if status & 16 != 0 {
+                                3
+                            } else if status & 32 != 0 {
+                                4
+                            } else if status & 64 != 0 {
+                                5
+                            } else if status & 128 != 0 {
+                                6
+                            } else {
+                                0
+                            };
+                            if effect == 0 || user == target || b.safeguard_turns[battle::side_of(target)] != 0 {
+                                false
+                            } else {
+                                r.effect = effect.into();
+                                match set_move_effect(b, &mut r, true, false)? {
+                                    Then::Call(script) => {
+                                        let applied = script.starts_with("BattleScript_MoveEffect");
+                                        r.psycho_call = Some(script);
+                                        r.psycho_cured = applied;
+                                        if applied {
+                                            b.mons[user].status = 0;
+                                            b.mons[user].status2 &= !(1 << 27);
+                                        }
+                                        jump(&mut r, "BattleScript_ModernPsychoShift")?;
+                                        true
+                                    }
+                                    _ => false,
+                                }
+                            }
+                        }
                         // powertrick: the user's ATTACK and DEFENSE swapped, and swapped back by a second use.
                         "power_trick" => {
                             b.mons[user].stats.swap(1, 2);
@@ -7521,6 +7580,17 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 }
                 if !success {
                     jump(&mut r, arg(1))?;
+                }
+            }
+            // PSYCHO SHIFT's tail (BattleScript_ModernPsychoShift): CALL runs the status script `modernown` chose for the target; CURED says the user's
+            // status returned to normal when it was cured.
+            "modernpsychoshift" => {
+                if arg(0) == "CALL" {
+                    if let Some(script) = r.psycho_call.take() {
+                        then(&mut r, Then::Call(script))?;
+                    }
+                } else if r.psycho_cured {
+                    say(b, data, "STRINGID_PKMNSTATUSNORMAL", &r)?;
                 }
             }
             // FLOWER SHIELD (BattleScript_ModernFlowerShield): TARGETS fails (arg 1) with no GRASS battler in play; RAISE gives each its own raise, in
@@ -7743,7 +7813,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
 
 /// Every command the engine has built (a command built only in part also needs `args_built`).
 const BUILT: &[&str] = &[
-    "goto", "call", "return", "end", "end2", "end3", "modernown", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
+    "goto", "call", "return", "end", "end2", "end3", "modernown", "modernpsychoshift", "trycopycat", "modernfixed", "moderndefog", "moderndefogsubstitute", "modernflowershield", "modernonhit", "moveendall", "jumpifnotmove", "jumpifnostatus3", "orword", "orbyte", "setbyte",
     "attackcanceler", "accuracycheck", "attackstring", "ppreduce", "critcalc", "damagecalc", "typecalc", "adjustnormaldamage",
     "attackanimation", "waitanimation", "effectivenesssound", "hitanimation", "waitstate", "healthbarupdate", "waitmessage", "pause",
     "playanimation", "datahpupdate", "critmessage", "resultmessage", "seteffectwithchance", "tryfaintmon",
@@ -11104,7 +11174,7 @@ pub(crate) mod tests {
     /// shrink (a claimed move is removed here); a move outside it that stops being claimed fails the test. Each is the engine's work to build,
     /// from Showdown's rule (showdown-src), and until then plays as "But it failed!" (run_move_or_fail) where the game reaches it.
     const ADDED_NOT_ON_ENGINE: &[&str] = &[
-        "MOVE_ALLY_SWITCH", "MOVE_GASTRO_ACID", "MOVE_PSYCHO_SHIFT",
+        "MOVE_ALLY_SWITCH",
     ];
 
 
@@ -13405,6 +13475,73 @@ pub(crate) mod tests {
             assert_eq!(b.mons[1].ability, if works { mine } else { theirs }, "{mine} {theirs}: {:?}", b.log);
             assert_eq!(b.log.iter().any(|l| l == "But it failed!"), !works, "{mine} {theirs}: {:?}", b.log);
         }
+    }
+
+    /// BUG-a4e7c3d1: GASTRO ACID (moves.ts gastroacid) suppresses the target's ability: it has none while it stays in, the line says so, a second use
+    /// fails (the volatile is on), a SUBSTITUTE stops it, and the party's own ability is back when the Pokemon leaves the field.
+    #[test]
+    fn gastro_acid_suppresses_the_targets_ability_until_it_leaves() {
+        let (mut b, all) = own_battle(&["MOVE_GASTRO_ACID"], "Pidgey");
+        assert!(runs_today(&all, "MOVE_GASTRO_ACID"), "{:?}", missing(&all, "MOVE_GASTRO_ACID", BUILT));
+        let party = b.mons[1].clone();
+        b.mons[1].ability = 51; // KEEN EYE
+        let kept = b.mons[1].clone();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 0, "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l == "Foe PIDGEY's ability was suppressed!"), "{:?}", b.log);
+        assert_eq!(b.mons[1].left_field(&party).ability, party.ability, "the party's own ability comes back on leaving");
+        let _ = kept;
+        b.log.clear();
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert!(b.log.iter().any(|l| l == "But it failed!"), "a second use: {:?}", b.log);
+        // Behind a SUBSTITUTE it does not reach the ability.
+        let (mut b, all) = own_battle(&["MOVE_GASTRO_ACID"], "Pidgey");
+        b.mons[1].ability = 51;
+        b.mons[1].status2 |= 1 << 24;
+        run_move(&mut b, &all, 0, 0).unwrap();
+        assert_eq!(b.mons[1].ability, 51, "{:?}", b.log);
+    }
+
+    /// BUG-a4e7c3d1: PSYCHO SHIFT (moves.ts psychoshift) gives the target the user's status and cures the user, with the status's own lines; it fails
+    /// when the user has no status or the target cannot take it (a status already, a type or an ability that is immune), and then the user keeps its own.
+    #[test]
+    fn psycho_shift_passes_the_users_status_to_the_target() {
+        let go = |user_status: u32, target: &str, target_status: u32| {
+            let (mut b, all) = own_battle(&["MOVE_PSYCHO_SHIFT"], target);
+            assert!(runs_today(&all, "MOVE_PSYCHO_SHIFT"), "{:?}", missing(&all, "MOVE_PSYCHO_SHIFT", BUILT));
+            b.mons[0].status = user_status;
+            b.mons[1].status = target_status;
+            b.mons[1].ability = 0;
+            run_move(&mut b, &all, 0, 0).unwrap();
+            b
+        };
+        let said = |b: &Battle, line: &str| b.log.iter().any(|l| l == line);
+        // POISON, BURN and PARALYSIS (FireRed's bits 3, 4 and 6) pass over, with the lines of each and the user's own "returned to normal".
+        let b = go(1 << 3, "Pidgey", 0);
+        assert_eq!((b.mons[0].status, b.mons[1].status), (0, 1 << 3), "{:?}", b.log);
+        assert!(said(&b, "Foe PIDGEY\nwas poisoned!") || b.log.iter().any(|l| l.contains("was poisoned")), "{:?}", b.log);
+        assert!(b.log.iter().any(|l| l.contains("status returned to normal")), "{:?}", b.log);
+        let b = go(1 << 4, "Pidgey", 0);
+        assert_eq!((b.mons[0].status, b.mons[1].status), (0, 1 << 4), "{:?}", b.log);
+        let b = go(1 << 6, "Pidgey", 0);
+        // (A paralysed user may be fully paralysed this turn and not move at all.)
+        if !b.log.iter().any(|l| l.contains("can't move")) {
+            assert_eq!((b.mons[0].status, b.mons[1].status), (0, 1 << 6), "{:?}", b.log);
+        }
+        // Badly poisoned stays badly poisoned (bit 7).
+        let b = go(1 << 7, "Pidgey", 0);
+        assert_eq!((b.mons[0].status, b.mons[1].status & 0xFF), (0, 1 << 7), "{:?}", b.log);
+        // No status on the user: it fails.
+        let b = go(0, "Pidgey", 0);
+        assert!(said(&b, "But it failed!") && b.mons[1].status == 0, "{:?}", b.log);
+        // A target with a status already, or a POISON type (Bulbasaur) that cannot be poisoned: it fails and the user keeps its status.
+        let b = go(1 << 3, "Pidgey", 1 << 4);
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 1 << 4), "{:?}", b.log);
+        assert!(said(&b, "But it failed!"), "{:?}", b.log);
+        let b = go(1 << 3, "Bulbasaur", 0);
+        assert_eq!((b.mons[0].status, b.mons[1].status), (1 << 3, 0), "{:?}", b.log);
+        assert!(said(&b, "But it failed!"), "{:?}", b.log);
+        // (A sleeping user cannot use the move, so sleep is passed on only by a way the engine's own sleep test covers: set_move_effect's.)
     }
 
     /// SIMPLE (ability 86) doubles its holder's stat changes under Modern's abilities, and its name is the line's: ENTRAINMENT passing it on says
