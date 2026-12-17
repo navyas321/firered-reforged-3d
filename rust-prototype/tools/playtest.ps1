@@ -118,7 +118,7 @@ $MaxLegRuns = 12
 # so the game panicked at models.rs:1968 on an outdoor map, after a PC slot was spent. A run that names no -Assets stops here, before any game starts, and says what to name.
 function Get-AssetsDir {
     if (-not $Assets) {
-        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the v0.19.4 install copy, FB\pt1\install-copy-0.19.4\FireRed Reforged 3D, read only, or the import output of the PR that ships new importer data). ' +
+        throw ('playtest.ps1: no assets folder named: pass -Assets <folder> (a folder that holds assets\ with the field import and roof heights: the install named by PLAY_INSTALL in FB\playtest\current.env, read only, or the import output of the PR that ships new importer data). ' +
             'There is no default: the old one, tail-wt\rust-prototype\output-smoke, has no roof heights and the game panics at models.rs:1968 on an outdoor map.')
     }
     $Assets
