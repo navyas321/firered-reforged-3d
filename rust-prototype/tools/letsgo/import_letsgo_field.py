@@ -258,107 +258,7 @@ def same_frame(maps, root, frm, to):
     return (r[0], r[1], s)
 
 
-def edge_level(fm, grid, res, maps, made, log=print, later=()):
-    """WR-7: how much to raise a map's own ground (made with base 0) so it meets the maps already made beside it:
-    along each shared edge, the neighbour's height at the edge minus this map's, over the cells open in both maps
-    (all the edge's cells if none is open). Several neighbours: the mean, weighted by their cells. Returns
-    (offset, [(connection, [(edge cell's coordinate along the edge, residual)])]): what is left after the offset,
-    cell by cell along every shared edge (blend_edges takes it out near the edge, so no step is left at any cell)."""
-    measured = []
-    for c in fm['connections']:
-        nb = made.get(c['map'])
-        if nb is None:
-            # S-1: a neighbour that is not made (a kit map, or one made later) stands at the mean height of this
-            # edge (models.spread_bases): this edge takes its own mean, so no step is left whatever the edge's slope.
-            if c['map'] not in maps or c['map'] in later:
-                continue                    # a map of the table made after this one is levelled to this one
-            edge = world_fit.shared_edge(fm, maps[c['map']], c)
-            ins = 0.5 / res
-            ia = {'up': (0, ins), 'down': (0, -ins), 'left': (ins, 0), 'right': (-ins, 0)}[c['direction']]
-            own = []
-            for a, b, _ in edge:
-                ax, az = world_fit.edge_point(fm, a, c['direction'])
-                own.append((a[0] if c['direction'] in ('up', 'down') else a[1], terrain.sample(res, grid, ax + ia[0], az + ia[1])))
-            if own:
-                mean = sum(v for _, v in own) / len(own)
-                log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): not made, the edge takes its mean {mean:.3f}")
-                measured.append((c, 0.0, 0, [(k, mean - v) for k, v in own], False))
-            continue
-        edge = world_fit.shared_edge(fm, maps[c['map']], c)
-        cells = [(a, b) for a, b, both in edge if both] or [(a, b) for a, b, _ in edge]
-        opposite = world_fit.OPPOSITE[c['direction']]
-        diffs = []
-        along = []
-        for a, b in [(a, b) for a, b, _ in edge]:
-            ax, az = world_fit.edge_point(fm, a, c['direction'])
-            bx, bz = world_fit.edge_point(maps[c['map']], b, opposite)
-            # Just inside each map's edge (a sample at the edge itself would read the other side's slope).
-            ins = 0.5 / res
-            ia = {'up': (0, ins), 'down': (0, -ins), 'left': (ins, 0), 'right': (-ins, 0)}[c['direction']]
-            ib = {'up': (0, -ins), 'down': (0, ins), 'left': (-ins, 0), 'right': (ins, 0)}[c['direction']]
-            own = terrain.sample(res, grid, ax + ia[0], az + ia[1])
-            theirs = terrain.sample(nb['res'], nb['grid'], bx + ib[0], bz + ib[1])
-            along.append((a[0] if c['direction'] in ('up', 'down') else a[1], theirs - own))
-            if (a, b) in cells:
-                diffs.append(theirs - own)
-        if diffs:
-            measured.append((c, sum(diffs) / len(diffs), len(diffs), along, True))
-            log(f"{fm['id']}: edge with {c['map']} ({c['direction']}): {len(diffs)} cell(s), the neighbour {sum(diffs) / len(diffs):+.3f} higher")
-    if not measured:
-        return 0.0, []
-    total = sum(n for _, _, n, _, _ in measured)
-    offset = sum(d * n for _, d, n, _, _ in measured) / total if total else 0.0
-    # What is left after the offset: a made neighbour's difference less the offset; an unmade one's mean less the cell.
-    left = [(c, [(k, r - (offset if rel else 0.0)) for k, r in along]) for c, _, _, along, rel in measured]
-    return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
-
-
-# The height map's first sample row stands half a sample step inside a map's edge (blend_edges: (j + 0.5) / res - 0.5, res 4 here): the fall-off starts there, so that row, the
-# nearest ground to the neighbour, takes the whole residual. Starting it at the edge itself left 0.125 / rows of the residual as a step at every seam
-# whose residual is large (Lavender to Route 12: 0.22).
-BLEND_INSET = 0.125
-
-
-def blend_at(fm, residuals, x, z, rows=3):
-    """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
-    residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
-    from that edge in tiles; nothing at d >= rows. A point past the edge (d < 0: a piece that runs on beyond the map) takes d = 0, the
-    edge's own full residual, so the blend is continuous across the edge. blend_edges adds this to every sample of the height map; D-1016:
-    a ground piece's vertex in the band gets the same number."""
-    total = 0.0
-    for c, cells in residuals:
-        cells = sorted(cells)
-        d = {'up': z + 0.5, 'down': len(fm['tiles']) - 0.5 - z, 'left': x + 0.5, 'right': len(fm['tiles'][0]) - 0.5 - x}[c['direction']]
-        if d >= rows:
-            continue
-        k = x if c['direction'] in ('up', 'down') else z
-        # The residual along the edge, between the cells' middles. Past the connection's own cells (a neighbour that meets only part of the
-        # edge) there is nothing to meet: the end cell's residual falls to nothing over as many tiles as the blend is deep, counted from the end cell's outer edge (BUG-ddda6afb: it
-        # used to stand there in full, and a second neighbour on the same edge, Water Path's three, was met over the first one's cells with
-        # the sum of all three residuals: a step of 2.6 at Green Path).
-        if k <= cells[0][0]:
-            r = cells[0][1] * max(0.0, 1 - max(0.0, cells[0][0] - 0.5 - k) / rows)
-        else:
-            r = cells[-1][1] * max(0.0, 1 - max(0.0, k - cells[-1][0] - 0.5) / rows)
-            for (k0, r0), (k1, r1) in zip(cells, cells[1:]):
-                if k <= k1:
-                    r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
-                    break
-        total += r * (1 - max(d - BLEND_INSET, 0.0) / (rows - BLEND_INSET))
-    return total
-
-
-def blend_edges(fm, grid, res, residuals, rows=3):
-    """WR-7: where two neighbours disagree, the ground is blended toward each edge's own height over the three rows
-    nearest it, so no step is left at any seam (blend_at, one connection after the other, each rounded as it is added)."""
-    H, W = len(grid), len(grid[0])
-    for c, cells in residuals:
-        for j in range(H):
-            for i in range(W):
-                x, z = (i + 0.5) / res - 0.5, (j + 0.5) / res - 0.5
-                add = blend_at(fm, [(c, cells)], x, z, rows)
-                if add:
-                    grid[j][i] = round(grid[j][i] + add, 3)
+from seam_blend import along_samples, edge_level, BLEND_INSET, blend_at, blend_edges
 
 
 def ground_material(name, cave=False):
@@ -1240,7 +1140,8 @@ def fill_triangles(sources, cave):
         if tmp not in _THING_TRIS:
             _THING_TRIS[tmp] = [t for _, m_, t in world_fit.glb_triangles(tmp, materials=True) if scenery_kinds.is_standing(m_, cave)]
         for x, y, z, k in places:
-            out += [((round(x), round(z)), [(v[0] * k + x, v[1] * k + y, v[2] * k + z) for v in tri]) for tri in _THING_TRIS[tmp]]
+            kx, ky, kz = k if isinstance(k, (tuple, list)) else (k, k, k)
+            out += [((round(x), round(z)), [(v[0] * kx + x, v[1] * ky + y, v[2] * kz + z) for v in tri]) for tri in _THING_TRIS[tmp]]
     return out
 
 
@@ -2327,7 +2228,7 @@ def place_building(models, cands, entry, fm, ground, log=print, pinned=False, ta
     return None
 
 
-def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy):
+def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, trim=None):
     """SF-15: a tree standing on a cell FireRed blocks whose crown or branches below head height cover a cell one walks on is
     centred on its cell and scaled down by up to 15% (area_rules.tree_fit); one that no such scale clears is left and logged
     for a decision, never cut. Returns the parts with the fitted trees moved (md['shift'] carries the move to the scene)."""
@@ -2351,6 +2252,15 @@ def tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy):
             continue
         where = f'tree at ({tx:.1f}, {tz:.1f})'
         if f['after'] > 0:
+            if trim is not None:
+                # The owner's word (BUG-f7011e49, option A): the crown triangles below head height over a cell one walks on are cut away.
+                tx0, tz0 = md['root'][0], md['root'][1]
+                gone = area_rules.low_crown_cut(t['parts'], fm, lambda x, z, dy=dy: ground_final(x, z) - dy)
+                for tri in gone:
+                    trim.add(area_rules.tri_key(sum(v[0] - tx0 for v in tri) / 3 / SCALE, sum(v[2] - tz0 for v in tri) / 3 / SCALE, max(v[1] for v in tri) / SCALE))
+                log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
+                    f'(best leaves {f["after"]}): {len(gone)} crown triangle(s) below head height over those cells cut away (SF-15 option A)')
+                continue
             log(f'{mid}: {where} has {f["before"]} cell(s) one walks on under its crown below head height and no scale down to 85% clears them '
                 f'(best leaves {f["after"]}): left as it is, for a decision (SF-15)')
             continue
@@ -2502,6 +2412,34 @@ FIT_FIELDS = ('cx', 'cz', 'kx', 'kz', 'dx', 'dz')      # area_rules.moved_part's
 
 def kept_path(out, mid):
     return os.path.join(out, mid + '_kept.json')
+
+
+EDGE_EARLY_ENV = 'FR3D_FIELD_EDGE_EARLY'      # '0' switches the early start off (the old rule: a part waits for the whole part before it); on by default
+
+
+def edge_early_on():
+    return os.environ.get(EDGE_EARLY_ENV, '1') != '0'
+
+
+def edge_paths(out, mid):
+    """The two files a part leaves for the maps that wait for it: what they read of its height file, and the marker that says it is whole."""
+    return os.path.join(out, mid + '_edge.json'), os.path.join(out, mid + '_edge.done')
+
+
+def write_edge(out, mid, heights):
+    """EDGE-EARLY: a part of a whole run (field_parts.run_parts sets FR3D_LETSGO_FIELD_BASE) says, once its edge data is final, that a map beside it may
+    start: `<mid>_edge.json` holds exactly the keys of the height file the maps beside it read (HEIGHT_READS: res, grid, holes), written whole (a temporary
+    name, then renamed), then `<mid>_edge.done` is made. It is called after the map's grid and holes are last written (the pond beds, the stood-on cells and
+    the holes, all before the `scenes` step ends) and after `write_kept`; the final height file, written at the end of import_map, is unchanged. The
+    parent (run_parts) takes both files from the running part's folder."""
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is None or not edge_early_on():
+        return
+    doc = {k: heights[k] for k in HEIGHT_READS if k in heights}
+    path, marker = edge_paths(out, mid)
+    with open(path + '.part', 'w') as f:
+        json.dump(doc, f)
+    os.replace(path + '.part', path)
+    open(marker, 'w').close()
 
 
 def write_kept(out, mid, kept_models):
@@ -3677,7 +3615,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
-            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy)
+            md['trim'] = set()
+            aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy, md['trim'])
         ladder_keep = set()
         if cave:
             # MC-3 under D-899: each FireRed ladder warp to another floor of the cave is paired with the one Let's Go ladder on or within one cell of it and that
@@ -3760,7 +3699,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     return False
             return True
         sky_ground_max = (max(max(row) for row in old) if old else 0.0) + md['offset'] + map_offset
-        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes):
+        trim = md.get('trim') or set()
+        def drop(name, c, seam=md['seam'], tx=tx, tz=tz, cave=md['cave'], fountain_boxes=fountain_boxes, trim=trim):
             x, z = c[0] * s + tx, c[1] * s + tz
             # C39 (Q1, 12-08): a tree, hedge or boulder is judged at a seam by its foot (gf2glb.tri_info's last): the model on the foot's side
             # draws it whole, the other none; anything else by the triangle's middle.
@@ -3769,6 +3709,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 return True
             kind = scenery_kinds.kind(name, cave)
             cell = area_rules.cell_of(x, z)
+            if kind == 'tree' and area_rules.tri_key(c[0], c[1], c[2]) in trim:
+                return True                                                  # SF-15 option A: a crown triangle below head height over a cell one walks on
             if area_rules.in_the_sky(kind, c[2] * s + md['offset'] + map_offset, sky_ground_max):
                 return True                                                  # R-15b: a ground or border triangle above the horizon band
             if scenery_kinds.is_encounter_grass(name) and (cell not in g_cells or cell in kit_grass):
@@ -4077,6 +4019,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
     write_kept(out, mid, kept_models)
+    write_edge(out, mid, heights)      # EDGE-EARLY: the maps beside this one may start now (grid and holes are final; no step after this one writes them)
     near = {}
     for src in fill_sources(mid, maps):
         if not os.path.exists(kept_path(out, src)):
@@ -4099,9 +4042,19 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f"{mid}: a cell no thing of the map or of its neighbours fills: the other models of its area are read ({len(names)}: {', '.join(names) or 'none'})")
         return [(n, v[0]) for n, v in got], [(n, v[1]) for n, v in got]
     clock.mark('fill_pool')
+    # BUG-b63569f9 (D-1174, M-1): an outdoor stone cell Let's Go leaves bare takes a mound (a whole rock stretched up to MOUND_HIGH); a cave's cells, and a
+    # cell D-260 lowered (it already holds a Let's Go thing), keep today's fill.
+    mound_cells = set()
+    if not cave and not fm.get('indoor'):
+        stone = set(fm.get('stone_metatiles') or [])
+        mound_cells = {(x, z) for z, row in enumerate(fm['tiles']) for x, ch in enumerate(row)
+                       if ch == 'X' and (fm['cells'][z * w + x] & 0x3ff) in stone and (x, z) not in lowered}
     heights['fill'] = area_rules.fill(fm, heights['cover'], things_by_model, rocks_by_model,
                                       ground=lambda x, z: terrain.sample(res, grid, x, z), min_rock=area_rules.ROCK_WHOLE if north else 0.0, strict=map_generation(mid) >= 4,
-                                      more=rest_of_the_area)
+                                      more=rest_of_the_area, mound=mound_cells)
+    if mound_cells:
+        mf = [f for f in heights['fill'] if f.get('mound')]
+        log(f"{mid}: stone cells: {len(mound_cells)} mound candidates, {len(mf)} mounds, {sum(1 for f in heights['fill'] if f.get('mound_fallback'))} fall back to today's fill")
     heights['fill_from'] = fill_sources(mid, maps)
     heights['grass_missing'] = [[x, z] for x, z in sorted(kit_grass)]
     # BUG-247379e8: the ledge cells a Let's Go cliff piece lies over: the game draws no cliff face of its own there (the piece is the cliff).
@@ -4134,7 +4087,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             src = f['source']
             if src is None or src['model'] not in rows_by_model or tuple(f['cell']) in skip_cells:
                 continue
-            key = (src['model'], tuple(tuple(k) for k in src['parts']))
+            key = (src['model'], tuple(tuple(k) for k in src['parts']), bool(f.get('mound')) and src['model'] not in mine)
             if key not in placed_at:
                 if key not in made_things:
                     row = rows_by_model[src['model']]
@@ -4147,23 +4100,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     # keeps its height over the thing's lowest vertex instead); the rest keeps its height over the thing's lowest ground.
                     gf2glb.convert(rec['tmp'], rec['texdir'], tmp, root=froot, skip_parts=skip,
                                    lift=lambda x, z, low=src['low']: -low / SCALE, stand=lambda x, z: 0.0,
-                                   authored=lambda x, z, low=src['low']: low / SCALE)      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
+                                   authored=lambda x, z, low=src['low']: low / SCALE, rock_all=key[2])      # a card keeps its height over the thing's lowest vertex (area_rules `low`, of every part): it stands on the ground only if it holds that vertex
                     made_things[key] = tmp
                 placed_at[key] = []
                 sources.append((made_things[key], placed_at[key]))
             x, z = f['cell']
             k = f.get('scale', 1.0)
+            ky = f.get('stretch', 1.0)      # M-3: a mound is stretched upward about its foot
             # C39: placed so that each piece's foot stands on the ground under it (standing_glb.seat_fill: the thing is placed at its first
             # piece's ground, and a copy of it moves any other piece whose ground differs; a card keeps its height over the ground instead).
-            at = (made_things[key], float(x), float(z), k)
+            at = (made_things[key], float(x), float(z), k, ky)
             if at not in seated:
-                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k), fill_ground,
+                seated[at] = standing_glb.seat_fill(made_things[key], (float(x), float(z), k, ky), fill_ground,
                                                     os.path.join(models.work, 'fill_%s_%d_at_%d_%d.glb' % (mid, list(made_things).index(key), x, z)))
             path, y = seated[at]
+            kk = k if ky == 1.0 else (k, k * ky, k)
             if path == made_things[key]:
-                placed_at[key].append((float(x), y, float(z), k))
+                placed_at[key].append((float(x), y, float(z), kk))
             else:
-                sources.append((path, [(float(x), y, float(z), k)]))
+                sources.append((path, [(float(x), y, float(z), kk)]))
             f['drawn'] = True
         return [(p, pts) for p, pts in sources if pts]      # (a thing every placement of which is a moved copy is not written itself)
 
@@ -4318,6 +4273,11 @@ def sevii_sea(mid, fm, models, area):
     return (area, name), (float(-off[0]), float(-off[1]), SCALE)
 
 
+def sevii_wall_cell(fm, x, z, built=()):
+    """SV-3: a blocked cell of a Sevii map that is a cliff wall: one area_rules.fill_kind calls rock (a tree, a sign, a fence, a building's cell is ground)."""
+    return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -4329,7 +4289,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
     picture_of = lambda m_: stand_in.pictures_in(m_, names)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    rock = lambda x, z: fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+    rock = lambda x, z: sevii_wall_cell(fm, x, z, built)
     quads = stand_in.class_quads(fm, ground)
     for z in range(h):
         for x in range(w):
@@ -5277,7 +5237,7 @@ def hand_over_doors(romfs, work, log=print):
     k = None
     if cache:
         keys = sorted((r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows)
-        k = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(romfs), keys)
+        k = import_cache.key('door-table', import_cache.door_table_digest(), import_cache.romfs_identity(romfs), keys)
         if import_cache.get_file(cache, 'door-table', k, path):
             os.environ[DOOR_TABLE_ENV] = path
             log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
@@ -5287,6 +5247,7 @@ def hand_over_doors(romfs, work, log=print):
     door_table_file.write(path, table)
     if cache:
         import_cache.put_file(cache, 'door-table', k, path)
+        import_cache.prune(cache, 'door-table')
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
     log(step_clock.startup_line())
@@ -5306,7 +5267,7 @@ def released_cache_key(romfs, named):
     the world table both read, the maps that are released, and whether the run is an update (a manifest held) or a whole one."""
     tree_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')      # the released importer reads its own tree's world table
     worlds = sorted({os.path.abspath(register_areas.world_path()), os.path.abspath(os.path.join(tree_data, 'world' + '.json'))})
-    return import_cache.key('released', import_cache.code_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
+    return import_cache.key('released', import_cache.released_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
                             sorted(m for m, v in MAPS.items() if v.get('released')), bool(named))
 
 
@@ -5346,6 +5307,7 @@ def released_cache_store(cache, k, out, before, named):
         shutil.copyfile(os.path.join(out, 'scenery.json'), os.path.join(tmp, 'scenery.json'))
     try:
         os.rename(tmp, dest)
+        import_cache.prune(cache, 'released')
     except OSError:
         shutil.rmtree(tmp, ignore_errors=True)      # another run stored it first: the same bytes
 
