@@ -257,6 +257,28 @@ mod tests {
         assert!(faults.is_empty(), "{}", faults.join("\n"));
     }
 
+    /// BUG-07c6b16b (P15, round 132): `Take("PowerPlantMeltan")` looked for a person whose script ENDS so; the Meltan ball's script is OwnScene_PowerPlant_Meltan, so
+    /// the walker stood at the Power Plant's door for 45 s. EVERY Take of EVERY beat of the chain (not only the post-game ones) must name a script some map has by the
+    /// ending the walker matches (`ends_with`), looked up where the game keeps its things: the world's copy, the game's object data and the own scenes' people
+    /// (`names_on`; the first version searched the world's copy alone and stopped at the fossils and balls it drops).
+    #[test]
+    fn every_take_names_a_script_the_walker_can_match() {
+        let world = world();
+        // Every script the game has, once (names_on reads the own scenes' file each call).
+        let all: Vec<String> = world.maps.iter().flat_map(|m| names_on(&world, &m.id)).collect();
+        let mut faults = Vec::new();
+        for beat in chain() {
+            for act in beat.acts {
+                if let Act::Take(script) = *act {
+                    if !all.iter().any(|s| s.ends_with(script)) {
+                        faults.push(format!("{}: Take({script}) resolves against no map's person, object or own scene", beat.name));
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
     /// (c) Every town an Act::Fly names is a place on the town map (the walker's own `can_fly` asks the map section; a town with none is never a fly spot and
     /// the act falls to the walk for ever). The visited flags and HM02 of the start are the state-maker's (state_maker tests, check-start).
     #[test]

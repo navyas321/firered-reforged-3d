@@ -3598,6 +3598,10 @@ fn fly_by_map(sm: &mut StorySmoke, session: &persistence::Session, s: &Simulatio
     }
     if menu.open {
         let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        // BUG-ba10f72c (P12, round 136): the cursor stayed on POKEDEX for 3546 frames after a ferry landing. Say where it is every 120 frames (the proof run's key trace).
+        if sm.act_t % 120 == 1 {
+            sm.note(format!("FLY menu open: the walker reads the cursor on {:?} (has_dex {has_dex}), wait {}, script_locked {}, pending script {:?}", menu.current(!session.state.party.is_empty(), has_dex), sm.teach.wait, s.game.script_locked, s.game.pending_script));
+        }
         if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::TownMap) {
             keys.press(KeyCode::Space);
             sm.teach.wait = 30;
