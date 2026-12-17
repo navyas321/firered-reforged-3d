@@ -246,11 +246,11 @@ mod tests {
         let names: Vec<&str> = BEATS.iter().map(|b| b.name).collect();
         let (hm07, fall, ferry) = (
             names.iter().position(|n| *n == "LORELEI's HM07 (WATERFALL)").expect("HM07"),
-            names.iter().position(|n| n.starts_with("The Icefall Cave's waterfall climbed")).expect("the waterfall beat"),
+            names.iter().position(|n| n.starts_with("The Icefall Cave's HM07 taken over the ice")).expect("the waterfall beat"),
             names.iter().position(|n| *n == "The ferry from Four Island to Six Island").expect("the ferry"),
         );
         assert!(fall < hm07 && hm07 < ferry, "the climb comes before the back room (P03), the ferry after");
-        assert!(matches!(BEATS[fall].acts, [Act::Grant("ITEM_HM07"), Act::Waterfall("icefall_cave_entrance")]));
+        assert!(matches!(BEATS[fall].acts, [.., Act::Take("ItemHM07"), Act::Waterfall("icefall_cave_entrance")]), "HM07 is taken over the ice, then the climb");
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let map = world.map("icefall_cave_entrance");
         let feet = waterfall_feet(map);
