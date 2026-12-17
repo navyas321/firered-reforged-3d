@@ -1718,7 +1718,7 @@ function Wait-FirstLifeSign($Job, [string]$Dir, [datetime]$Since) {
 # state-maker fix: the game's own code is the same, so the state is still what the game makes); any other changed file voids it, as before (12-10).
 $script:PlaytestOnlyFiles = @(
     '^rust-prototype/src/story_smoke[^/]*\.rs$', '^rust-prototype/app-base/src/story_smoke[^/]*\.rs$',
-    '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static)\.rs$',
+    '^rust-prototype/src/(story_watch|state_maker|story_route|story_legs_static|route)\.rs$',
     '^rust-prototype/playtest-[^/]*$', '^rust-prototype/tools/(test-)?playtest[^/]*\.ps1$'
 )
 function Test-PlaytestOnlyDiff([string]$From, [string]$To) {
