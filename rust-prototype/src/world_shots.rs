@@ -293,6 +293,13 @@ pub(super) fn people_loading<'a>(people: impl Iterator<Item = (&'a super::models
     people.filter(|(c, at)| c.pictured_pending() && (indoors || at.xz().distance(s.displayed.xz()) <= super::fade::VIEW_CELLS)).count()
 }
 
+/// A shot stands on foot unless it asks for a mount or the water: what the last shot's `surf` or `ride` left on the game is taken off at each shot's
+/// placement (a ride shot taken after a surf shot of the same run was refused, "no place to ride", and ended the run: `Game::can_ride_here` wants no surf).
+pub(super) fn clear_mounts(game: &mut firered_native_prototype::Game) {
+    game.surf = None;
+    game.mount = None;
+}
+
 /// A shot's `surf`: `kind` is the party's one Pokemon and the player rides it on the water he stands on (surf.rs: a player standing on surfable
 /// water is surfing, on the party Pokemon that carries him). An error, and nothing changed, when the place is not surfable water.
 pub(super) fn on_water(
@@ -407,6 +414,7 @@ pub(super) fn drive(
         // positions and left the rest of the last shot's state standing.)
         let new_map = s.game.map != map;
         s.place(&map, Cell(x.round() as i32, z.round() as i32), Some(Cell(0, -1)));
+        clear_mounts(&mut s.game);
         if new_map && shot.through {
             s.went_through = true;
             s.game.warps = s.game.warps.wrapping_add(1);
@@ -941,6 +949,26 @@ mod tests {
         assert_eq!(session.data.species_id_name(party[0].species), "ARCANINE");
         let mount = game.mount.expect("he rides on land");
         assert_eq!((mount.species, mount.slot, mount.pid), (party[0].species, 0, party[0].personality));
+    }
+
+    /// A ride shot taken after a surf shot of the same run is accepted: each shot's placement takes the last one's water and mount off.
+    #[test]
+    fn a_ride_shot_after_a_surf_shot_is_accepted() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-shot-surf-ride-{}.json", firered_native_prototype::test_run_id()));
+        let mut game = firered_native_prototype::Game::new(&world, "route19");
+        let mut session = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
+        game.position = Cell(12, 20);
+        on_water(&mut session, "LAPRAS", &mut game, &world).unwrap();
+        assert!(game.surf.is_some());
+        // The next shot stands on land that allows riding, the game as the last shot left it.
+        let land = firered_native_prototype::Game::new(&world, "route1");
+        game.map = land.map.clone();
+        game.position = land.position;
+        assert!(on_land(&mut session, "ARCANINE", &mut game, &world).is_err(), "with the last shot's water still on him he cannot ride");
+        clear_mounts(&mut game);
+        on_land(&mut session, "ARCANINE", &mut game, &world).unwrap();
+        assert!(game.mount.is_some() && game.surf.is_none());
     }
 
     /// A shot's `hour` is a number from 0 up to 24, and holds the game's clock at it for that picture; a shot without one leaves the run's pin.
