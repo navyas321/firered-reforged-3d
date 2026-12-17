@@ -626,7 +626,7 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
-BED_DEPTH = 0.5   # W7e: the flat bed under a pond lies this far under its water
+BED_DEPTH = 0.3   # W7e: the flat bed under a pond lies this far under its water: exactly where the bank faces (W8, SHORE_DOWN) end, so no slit stands between a bank's foot and the bed
 BED_FILE = '%s_bed.glb'
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
 ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
@@ -1381,15 +1381,22 @@ def apply(out, mid, fm, log=print, maps=None):
             bed_levels.setdefault(c, y)
         land = got.get('land') or {}
         quads, flat = [], {}
-        for c in sorted(c for c in bed_levels if inmap(c)):
+        # Only under FireRed's water cells (never under the land beside the pond), in the pond's own bed material: the bank material Let's Go draws the
+        # pond's walls and floor with (never the grass of the shore).
+        wet = lambda c: fm['tiles'][c[1]][c[0]] == 'W'
+        own_bed = bank_material(files, max(bed_levels.values())) if bed_levels else None
+        rates_bed = dict(got['rates'])
+        if own_bed:
+            rates_bed[own_bed[1]] = ((1.0, 0.0, 0.0, 1.0), own_bed[0])
+        for c in sorted(c for c in bed_levels if inmap(c) and wet(c)):
             near = [k for k in land if land[k] in got['rates']]
-            if not near:
+            if not own_bed and not near:
                 break
-            k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q))
-            quads.append((c, land[k]))
+            k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q)) if near else None
+            quads.append((c, own_bed[1] if own_bed else land[k]))
             flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
         dst = os.path.join(out, BED_FILE % mid)
-        info = harbour_rules.write_walk(dst, quads, got['rates'], files, heights['grid'], res, flat=flat)
+        info = harbour_rules.write_walk(dst, quads, rates_bed, files, heights['grid'], res, flat=flat)
         if info:
             entry['scenes'].append(dict(path='letsgo/%s' % (BED_FILE % mid),
                                         source="the wet rules (W7e): a flat bed under every cell of a pond, in the shore's ground, so the cut-out water shows one tone",

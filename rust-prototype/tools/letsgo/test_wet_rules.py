@@ -151,7 +151,29 @@ class Wet(unittest.TestCase):
         floor = os.path.join(folder, 't_bed.glb')
         self.assertTrue(os.path.exists(floor), "a pond with a cut bed gets a bed of its own")
         ys = {round(v[1], 2) for _, tri, _ in hr.triangles_uv(floor) for v in tri}
-        self.assertEqual(ys, {-1.0}, "flat, 0.5 under the water at -0.5")
+        self.assertEqual(ys, {-0.8}, "flat, 0.3 under the water at -0.5: where the bank faces end (SHORE_DOWN), so no slit stands between a bank's foot and the bed")
+
+    def test_the_bed_is_only_under_water_cells_and_in_the_banks_own_material_never_grass(self):
+        # Pallet's pond (owner: grass floor under the water; a thin dark line at the bank's foot): the bed lay under the land row beside the pond as
+        # well (W7c cells), in the shore's grass, 0.2 under the bank faces' foot.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        wall = os.path.join(folder, 'wall.glb')
+        soil = os.path.join(folder, 'soil.glb')
+        hr.write_walk(soil, [((0, 0), 'soil05_com')], {}, [], [[0.0] * 8], 1)
+        wet_rules.write_bank(wall, [((1.5, -0.5), (1.5, 0.5), 0.0, 0.0, -0.8, (1, 0))], soil, 'soil05_com')
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com'), ((1, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, wall, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None)
+        floor = os.path.join(folder, 't_bed.glb')
+        xs = [v[0] for _, tri, _ in hr.triangles_uv(floor) for v in tri]
+        self.assertTrue(xs)
+        self.assertGreaterEqual(min(xs), 1.5 - 1e-6, "no bed under the land cell beside the pond")
+        self.assertEqual({m.split('|')[0] for m, _, _ in hr.triangles_uv(floor)}, {'soil05_com'}, "the bank's own material, not the shore's grass")
 
     def test_ground_over_the_water_on_a_cell_the_sheet_covers_is_cut_in_a_pond_with_added_water(self):
         # v3 (count 2, Pallet cells (9,19) and (10,19)): the sheet covers cells 2 and 3, the added quad is cell 4. A ground triangle over the
