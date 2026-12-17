@@ -59,8 +59,8 @@ pub(super) const BEATS: &[Beat] = &[
     // (BUG-e63c5df0: the sailing walk went north through the fall without the move and the current pushed it back south, 60000 frames).
     Beat { name: "The Icefall Cave's waterfall climbed to the pond (HM07 given: the ice is not walked)", reached: |w| said(w, "used waterfall"), acts: &[Act::Grant("ITEM_HM07"), Act::Waterfall("icefall_cave_entrance")] },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
-    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. From the pond the way goes by the ladder and the 1F on foot (Sail walks too).
-    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Spar] },
+    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. From the pond the way goes by the ladder and the 1F on foot (Sail walks too). The Rockets are no sight trainers and stand hidden until the scene: its triggers are the cells (11..13, 18) (coord events, VAR_MAP_SCENE_ICEFALL_CAVE_BACK 0), so the beat walks up the room to (12, 17), where the scene fights them (BUG-fabf2efb, round 98: Spar found nobody and the run stood at the door).
+    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Go("icefall_cave_back", Some((12, 17)))] },
     Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| w.session.state.events.var_get(0x4080) == Ok(1), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
