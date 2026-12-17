@@ -748,8 +748,8 @@ def canopy_normals(pos, nrm, verts, radius=150.0, blend=0.85):
         out[v] = (b[0] / l, b[1] / l, b[2] / l)
     return out
 
-def choose(shader, mat, m, tri_n, tri_c):
-    """Return (sampler, uvset) for one triangle."""
+def choose(shader, mat, m, tri_n, tri_c, rock_all=False):
+    """Return (sampler, uvset) for one triangle. rock_all (BUG-b63569f9, M-6): a rock or cliff face that faces up wears its side picture too, not the ground's soil."""
     names = [s for s, _ in mat['maps']]
     if shader == 'FieldWaterShader01':
         return None, 3   # the net/caustic maps are overlays; flat Base_Color reads correctly
@@ -760,7 +760,7 @@ def choose(shader, mat, m, tri_n, tri_c):
         return ('GroundTex01', 3) if tri_c > 0.5 else ('GrassTex01', 3)
     if shader.startswith('FieldCliffShader') or shader.startswith('FieldRockShader'):
         side = 'CliffTex01' if 'CliffTex01' in names else 'Rock_tex'
-        return ('GroundTex01', 3) if tri_n > 0.65 else (side, 4 if mat['values'].get('Tex01_UV', 0) == 1 else 3)
+        return ('GroundTex01', 3) if tri_n > 0.65 and not rock_all else (side, 4 if mat['values'].get('Tex01_UV', 0) == 1 else 3)
     for s in BASE_SAMPLERS:
         if s in names and tex_name(m, mat, s):
             return s, 3
@@ -1151,10 +1151,11 @@ def two_sided(mat, mask):
 
 def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves=(), root=None, clip=None, drop=None, lift=None, water_lift=None, shift=None,
             skip_parts=None, thing_lift=None, is_ground=None, flat=None, bridge=None, bridge_dy=None, seat=None, seat_keys=None, soft=None, leave_out=None, bend=None, floor_face=None, collapsed=None, place=None, bridge_move=None, building=False, open_cut=None, cut_ground=None, stand=None, authored=None, cut=None, band=None, band_ground=None, crowns=True,
-            under=None, bridge_band=None, seat_moves_only=False):
+            under=None, bridge_band=None, seat_moves_only=False, rock_all=False):
     """cut(material, ((x, z) of the three corners in model units)) -> None (the face is drawn whole) or the polygons of it to draw, each a list of
     barycentric weights of the corners ([] draws none): the face is replaced by those pieces, their vertices made between the corners' own
     (position, normal, pictures, colour). The face is asked only when `drop` has kept it (vermilion-canal-over-land-row14: tile_clip.clip_to_cells).
+    rock_all: every rock and cliff face wears its side picture (a foreign rock stood on a stone cell, M-6).
     moves: [(xmin, xmax, zmin, zmax, dx, dz)] in model units, applied to building-material
     vertices inside the rectangle (aligns each building to its FireRed footprint).
     skip_parts: {(group index, lowest vertex of a connected part)}: those parts are not drawn (SF-4, SF-5: a building
@@ -1197,6 +1198,7 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
     then moved there, inside `root` (V-1: the S.S. ANNE's model, made in a frame of its own, stands at Vermilion's pier).
     under: [(x0, x1, z0, z1)] in model units, the boxes of the things SF-5 took away that lay over the ground (SF-5b, area_rules.covered_ground):
     the ground faces' vertices under them are repainted as the ground round them where `repaint_under` says (before any cut reads a colour)."""
+    choose_ = (lambda *a: choose(*a, rock_all=True)) if rock_all else choose
     m = load_model(mdl_path)
     g = GLB()
     bones = m['bones']
@@ -1592,22 +1594,22 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 if (pi, t) in opened:
                     for (oa, ob, oc) in opened[(pi, t)]:
                         tn = (nrm[oa][1] + nrm[ob][1] + nrm[oc][1]) / 3
-                        s, uvt = choose(shader, mat, m, tn, (colr[oa] + colr[ob] + colr[oc]) / 3)
+                        s, uvt = choose_(shader, mat, m, tn, (colr[oa] + colr[ob] + colr[oc]) / 3)
                         if SMOOTH_GROUND and shader.startswith('FieldGroundShader'):
-                            s, uvt = choose(shader, mat, m, tn, 0.0)
+                            s, uvt = choose_(shader, mat, m, tn, 0.0)
                             if max(colr[oa], colr[ob], colr[oc]) > 0.02:
-                                soil_layer.setdefault((poly['material'], choose(shader, mat, m, tn, 1.0)), []).extend((oa, ob, oc))
+                                soil_layer.setdefault((poly['material'], choose_(shader, mat, m, tn, 1.0)), []).extend((oa, ob, oc))
                         prims.setdefault((poly['material'], s, uvt), []).extend((oa, ob, oc))
                     continue
                 mi_t, mat_t, shader_t, near = poly['material'], mat, shader, None
                 if (pi, t) in face_cuts:
-                    s, uvt = choose(shader_t, mat_t, m, (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3, (colr[a] + colr[b2] + colr[c]) / 3)
+                    s, uvt = choose_(shader_t, mat_t, m, (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3, (colr[a] + colr[b2] + colr[c]) / 3)
                     for piece in face_cuts[(pi, t)]:
                         prims.setdefault((mi_t, s, uvt), []).extend(piece)
                     continue
                 if (pi, t) in cuts:
                     for (ca_, cb_, cc_), side in cuts[(pi, t)]:
-                        s, uvt = choose(shader_t, mat_t, m, 1.0, side)
+                        s, uvt = choose_(shader_t, mat_t, m, 1.0, side)
                         prims.setdefault((mi_t, s, uvt), []).extend((ca_, cb_, cc_))
                     continue
                 drawn = [(a, b2, c)]
@@ -1622,11 +1624,11 @@ def convert(mdl_path, texdir, out, sky=False, flipv=False, soil_channel=0, moves
                 for a, b2, c in drawn:
                     tn = (nrm[a][1] + nrm[b2][1] + nrm[c][1]) / 3
                     tc = near[1] if near else (colr[a] + colr[b2] + colr[c]) / 3
-                    s, uvt = choose(shader_t, mat_t, m, tn, tc)
+                    s, uvt = choose_(shader_t, mat_t, m, tn, tc)
                     if SMOOTH_GROUND and near is None and shader_t.startswith('FieldGroundShader'):
-                        s, uvt = choose(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
+                        s, uvt = choose_(shader_t, mat_t, m, tn, 0.0)           # the grass picture under every ground face
                         if max(colr[a], colr[b2], colr[c]) > 0.02:
-                            soil_layer.setdefault((mi_t, choose(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
+                            soil_layer.setdefault((mi_t, choose_(shader_t, mat_t, m, tn, 1.0)), []).extend((a, b2, c))
                     prims.setdefault((mi_t, s, uvt), []).extend((a, b2, c))
         primitives = []
         # C44: a fence's posts and rails are one primitive each fence, never one for every fence of the area.

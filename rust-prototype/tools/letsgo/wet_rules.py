@@ -192,7 +192,7 @@ def plan(fm, files, grid, res):
     for c, lv in sorted(shore_levels(level, tops, walk_dry, shallow).items()):
         if c in material:
             raised.append((c, lv, material[c]))
-    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim)
+    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim, land=dict(material))
 
 
 def past_water(fm, maps):
@@ -654,6 +654,8 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
+BED_DEPTH = 0.5   # W7e: the flat bed under a pond lies this far under its water
+BED_FILE = '%s_bed.glb'
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
 ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
 RIM = 0.3        # W7d: a bank wall's top may stand this far over the water and still be a rim in the pond (Pallet's north wall stands 0.25 over it): the cut takes it, water being on both sides
@@ -1264,7 +1266,7 @@ def apply(out, mid, fm, log=print, maps=None):
     manifest = json.load(open(mpath, encoding='utf-8'))
     entry = manifest[mid]
     names = ('%s_wet.glb' % mid, '%s_water.glb' % mid)
-    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid, BANK_FILE % mid) for e in entry['scenes']):
+    if any(os.path.basename(e['path']) in names + (FOAM_FILE % mid, BANK_FILE % mid, BED_FILE % mid) for e in entry['scenes']):
         return False
     hpath = os.path.join(out, mid + '_height.json')
     heights = json.load(open(hpath, encoding='utf-8'))
@@ -1392,6 +1394,35 @@ def apply(out, mid, fm, log=print, maps=None):
                                         source="the wet rules (W8): a face under every land edge at FireRed's shore, down to under the water",
                                         sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
             log('%s: wet rules W8: %d bank face(s) under the land edges at FireRed\'s shore' % (mid, len(faces)))
+    # W7e (BUG-c3924eae, the pit on Pallet): Let's Go's water is drawn as a cut-out (alpha-tested), so what lies under it shows through its holes. The
+    # bed it was made over is cut (W7); under every cell of the pond a flat bed in the shore's ground, BED_DEPTH under the water, takes its place: one
+    # tone under all of the pond, never the void.
+    if bed and BANK_ON:
+        bed_levels = {}
+        for f in files:
+            for t in _body_triangles(f):
+                for v in t:
+                    c = area_rules.cell_of(v[0], v[2])
+                    if c in bed:
+                        bed_levels[c] = min(bed_levels.get(c, v[1]), v[1])
+        for c, y in bed.items():
+            bed_levels.setdefault(c, y)
+        land = got.get('land') or {}
+        quads, flat = [], {}
+        for c in sorted(c for c in bed_levels if inmap(c)):
+            near = [k for k in land if land[k] in got['rates']]
+            if not near:
+                break
+            k = min(sorted(near), key=lambda q: (math.hypot(q[0] - c[0], q[1] - c[1]), q))
+            quads.append((c, land[k]))
+            flat[c] = round(bed_levels[c] - BED_DEPTH, 3)
+        dst = os.path.join(out, BED_FILE % mid)
+        info = harbour_rules.write_walk(dst, quads, got['rates'], files, heights['grid'], res, flat=flat)
+        if info:
+            entry['scenes'].append(dict(path='letsgo/%s' % (BED_FILE % mid),
+                                        source="the wet rules (W7e): a flat bed under every cell of a pond, in the shore's ground, so the cut-out water shows one tone",
+                                        sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), **info))
+            log('%s: wet rules W7e: a flat bed under %d pond cell(s)' % (mid, len(quads)))
     # BUG-d0c5aab6, BUG-b38add71: each fill piece whose foot's ground this step changed is set down again on the ground as it is now
     # (standing_glb.seat_again): on a map that keeps its own ground, outdoors, the ground the game draws (W2's and W3's cuts, W1's own ground,
     # the grid where the game draws its own, terrain.DrawnGround); elsewhere the grid W1 raised (the bilinear read of the game's Heights::at).
