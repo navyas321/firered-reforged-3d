@@ -791,8 +791,8 @@ mod tests {
         assert!(verdict(&f).passed, "{:?}", verdict(&f).failures);
     }
 
-    fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("long-run-test-{name}-{}", firered_native_prototype::test_run_id()));
+    fn folder(name: &str) -> firered_native_prototype::TestPath {
+        let d = firered_native_prototype::TestPath::new(format!("long-run-test-{name}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
