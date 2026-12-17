@@ -205,6 +205,17 @@ enum Step {
     Mash,
     /// Walk left and right in the room until the Day Care has counted this many steps.
     WalkUntilSteps(u32),
+    /// C04 (`FR3D_RIDE_SMOKE=daycare`), Four Island's Day Care: a Story game with a male and a female PIDGEY (another trainer's and his own: the 70 score) and a
+    /// CHARMANDER, in Four Island's Day Care room.
+    SetupBreeding,
+    /// Walk left and right until FLAG_PENDING_DAYCARE_EGG is set (the man has an Egg: ShouldEggHatch counts every step the field takes).
+    WalkUntilEggWaiting,
+    /// The Egg in the team has this many egg cycles left (each is 256 steps; PIDGEY's own count of 15 is breeding.rs's unit tests', the walk is the hatch).
+    SetEggCycles(u8),
+    /// Walk left and right until the Egg's hatching scene begins.
+    WalkUntilHatch,
+    /// The hatching scene: pictured while the egg wobbles and when "hatched from the EGG!" stands, A on that line, NO to the nickname, until it is over.
+    HatchScene,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=daycare`): the Move Deleter's room: the CHARMANDER knows CUT, SCRATCH, GROWL and EMBER.
     SetupDeleter,
     /// 0.17.0 (`FR3D_RIDE_SMOKE=fame`): a Story game with the FAME CHECKER in the bag, at the foot of the sign of OAK's lab in Pallet Town.
@@ -431,7 +442,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: gym_script(), min_checks: signal_checks(&gym_script()), ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("daycare") {
-            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 4, ..default() };
+            return Self { result: enabled.then_some(result), script: daycare_script(), min_checks: 8, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("fame") {
             return Self { result: enabled.then_some(result), script: fame_script(), min_checks: 4, ..default() };
@@ -582,6 +593,18 @@ fn daycare_script() -> Vec<Step> {
     v.extend([Step::TalkTo(MAN), Step::Wait(60), Step::Shot("ride-daycare-03-man-returns"), Step::Mash, Step::Check("taken back at level 7 for 300, in full HP"), Step::Shot("ride-daycare-04-back")]);
     // The Move Deleter of Fuchsia.
     v.extend([Step::SetupDeleter, Step::Wait(60), Step::Place("fuchsia_house3", 3, 5, Cell(0, -1)), Step::Scenery, Step::TalkTo(DELETER), Step::Wait(60), Step::Shot("ride-daycare-05-deleter-asks"), Step::Mash, Step::Check("CUT forgotten completely, the others moved up"), Step::Shot("ride-daycare-06-deleter-done"), Step::Wait(10)]);
+    // C04's second half: Four Island's Day Care, where eggs are made (breeding.rs): two compatible PIDGEY left with the woman, steps until the man has an egg
+    // (the field counts every step it takes), the egg taken from him on the street, its cycles run out by walking, and the hatching pictured.
+    const WOMAN: &str = "FourIsland_PokemonDayCare_EventScript_DaycareWoman";
+    const MAN4: &str = "FourIsland_EventScript_DaycareMan";
+    v.extend([Step::SetupBreeding, Step::Wait(60), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::Shot("ride-daycare-07-four-island-room")]);
+    v.extend([Step::TalkTo(WOMAN), Step::Wait(60), Step::Shot("ride-daycare-08-woman-asks"), Step::Mash]);
+    v.extend([Step::Check("four island: two POKeMON left with the woman, the team down to one, a score of 70")]);
+    v.extend([Step::WalkUntilEggWaiting, Step::Check("four island: the Day Care has counted steps and the man has an egg")]);
+    v.extend([Step::Place("four_island", 12, 13, Cell(0, -1)), Step::Scenery, Step::TalkTo(MAN4), Step::Wait(60), Step::Shot("ride-daycare-09-man-has-an-egg"), Step::Mash]);
+    v.extend([Step::Check("four island: the man gives the egg, a PIDGEY egg in the team")]);
+    v.extend([Step::SetEggCycles(1), Step::Place("four_island_day_care", 6, 6, Cell(0, -1)), Step::Scenery, Step::WalkUntilHatch, Step::HatchScene, Step::Wait(30)]);
+    v.extend([Step::Check("four island: the egg hatched, a PIDGEY of level 5 and no egg left"), Step::Wait(10)]);
     v
 }
 
@@ -1024,7 +1047,7 @@ pub(super) fn drive(
     mut session: ResMut<persistence::Session>,
     mut field: ResMut<field_screen::Field>,
     mut battle: ResMut<battle_screen::Screen>,
-    (team, bag, menu, loaded, asked, pipes): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>, Res<super::title_gate::PipelinesIdle>),
+    (team, bag, menu, loaded, asked, pipes, evo): (Res<team_screen::Team>, Res<bag_screen::BagScreen>, Res<super::start_menu::StartMenu>, Res<super::scenery_loaded::SceneryLoaded>, Query<(), With<super::flat_check::PendingShot>>, Res<super::title_gate::PipelinesIdle>, Res<super::evolution_screen::Evolution>),
     mut exit: MessageWriter<AppExit>,
     mut ride: ResMut<ride_field::RideAsk>,
     vs: Res<super::vs_seeker_scene::VsSeekerScene>,
@@ -1343,6 +1366,66 @@ pub(super) fn drive(
                 sm.next();
             } else {
                 keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
+            }
+        }
+        Step::SetupBreeding => {
+            session.state.play = Some(Play::Story);
+            p.wild_encounters = false;
+            p.roaming = false;
+            // The team: the male PIDGEY (another trainer's: the pair scores 70), the female (his own), then CHARMANDER. The chooser's first Pokemon goes in first, so
+            // the two PIDGEY are left and CHARMANDER stays. FireRed's gender is the personality's low byte against the ratio (127: 0 female, 255 male).
+            session.state.party.clear();
+            for (species, personality, ot) in [("SPECIES_PIDGEY", 0xFF_u32, OtId::Preset(31337)), ("SPECIES_PIDGEY", 0x00, OtId::Player), ("SPECIES_CHARMANDER", 0x00, OtId::Player)] {
+                let persistence::Session { data, state, .. } = &mut *session;
+                let id = data.ids[species];
+                let m = Pokemon::create(data, &mut state.rng, id, 5, 31, Some(personality), ot, state.trainer_id).expect("a Pokemon");
+                state.party.push(m);
+            }
+            s.place("four_island_day_care", Cell(6, 6), Some(Cell(0, -1)));
+            sm.next();
+        }
+        Step::WalkUntilEggWaiting => {
+            if session.state.events.flag_get(firered_native_prototype::breeding::FLAG_PENDING_DAYCARE_EGG) {
+                sm.next();
+            } else if sm.t > 40000 {
+                sm.ran_out(format!("no egg after {} steps: the Day Care counted {:?}", sm.t, session.state.day_care.mons.iter().flatten().map(|m| m.steps).collect::<Vec<_>>()));
+                sm.next();
+            } else {
+                keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
+            }
+        }
+        Step::SetEggCycles(n) => {
+            if let Some(egg) = session.state.party.iter_mut().find(|m| m.is_egg) {
+                egg.set_friendship(n);
+            }
+            sm.next();
+        }
+        Step::WalkUntilHatch => {
+            if evo.hatch.is_some() {
+                sm.next();
+            } else if sm.t > 40000 {
+                sm.ran_out(format!("no hatching after {} frames: the egg's cycles {:?}, the cycle counter {}", sm.t, session.state.party.iter().filter(|m| m.is_egg).map(|m| m.friendship).collect::<Vec<_>>(), session.state.day_care.step_counter));
+                sm.next();
+            } else {
+                keys.press(if (sm.t / 40) % 2 == 0 { KeyCode::ArrowRight } else { KeyCode::ArrowLeft });
+            }
+        }
+        Step::HatchScene => {
+            use super::hatch_screen::Step as Hs;
+            match evo.hatch.as_ref().map(|h| (&h.step, h.frame())) {
+                Some((Hs::Scene, frame)) if frame >= firered_native_prototype::hatch::starts().wobbles[0] + 40 && !sm.shots.iter().any(|f| f == "ride-daycare-10-hatch-wobbles.png") => shot(sm, &mut c, "ride-daycare-10-hatch-wobbles"),
+                Some((Hs::Hatched, _)) if !sm.shots.iter().any(|f| f == "ride-daycare-11-hatched.png") => shot(sm, &mut c, "ride-daycare-11-hatched"),
+                Some((Hs::Hatched, _)) if sm.t % 30 == 0 => keys.press(KeyCode::Space),
+                // The nickname question: the cursor is on YES; down, then A answers NO.
+                Some((Hs::Ask(0), _)) if sm.t % 30 == 0 => keys.press(KeyCode::ArrowDown),
+                Some((Hs::Ask(_), _)) if sm.t % 30 == 15 => keys.press(KeyCode::Space),
+                Some(_) if sm.t > 6000 => {
+                    sm.ran_out("the hatching scene never ended".to_string());
+                    sm.next();
+                }
+                Some(_) => {}
+                None if sm.t > 5 && sm.unsaved.is_empty() => sm.next(),
+                None => {}
             }
         }
         Step::EasyChatOpen => {
@@ -2519,6 +2602,32 @@ pub(super) fn drive(
             sm.check(name, ok, detail);
             sm.next();
         }
+        Step::Check(name) if name.starts_with("four island: ") => {
+            use firered_native_prototype::breeding;
+            let st = &session.state;
+            let pidgey = session.data.ids["SPECIES_PIDGEY"];
+            let (ok, detail) = match name {
+                "four island: two POKeMON left with the woman, the team down to one, a score of 70" => (
+                    st.day_care.mons.iter().flatten().count() == 2 && st.party.len() == 1 && breeding::day_care_score(&session.data, st) == breeding::PARENTS_MAX_COMPATIBILITY,
+                    format!("kept {:?} team {} score {}", st.day_care.mons.iter().flatten().map(|m| m.mon.species).collect::<Vec<_>>(), st.party.len(), breeding::day_care_score(&session.data, st)),
+                ),
+                "four island: the Day Care has counted steps and the man has an egg" => (
+                    st.events.flag_get(breeding::FLAG_PENDING_DAYCARE_EGG) && st.day_care.mons.iter().flatten().all(|m| m.steps >= 255),
+                    format!("egg waiting {} steps {:?}", st.events.flag_get(breeding::FLAG_PENDING_DAYCARE_EGG), st.day_care.mons.iter().flatten().map(|m| m.steps).collect::<Vec<_>>()),
+                ),
+                "four island: the man gives the egg, a PIDGEY egg in the team" => (
+                    st.party.len() == 2 && st.party[1].is_egg && st.party[1].species == pidgey && !st.events.flag_get(breeding::FLAG_PENDING_DAYCARE_EGG),
+                    format!("team {:?} egg waiting {}", st.party.iter().map(|m| (m.species, m.is_egg)).collect::<Vec<_>>(), st.events.flag_get(breeding::FLAG_PENDING_DAYCARE_EGG)),
+                ),
+                "four island: the egg hatched, a PIDGEY of level 5 and no egg left" => (
+                    st.party.len() == 2 && st.party.iter().all(|m| !m.is_egg) && st.party[1].species == pidgey && st.party[1].level == breeding::EGG_HATCH_LEVEL,
+                    format!("team {:?}", st.party.iter().map(|m| (m.species, m.is_egg, m.level)).collect::<Vec<_>>()),
+                ),
+                other => (false, format!("no such check {other}")),
+            };
+            sm.check(name, ok, detail);
+            sm.next();
+        }
         Step::Check(name) if name.starts_with("one POKeMON left") || name.starts_with("one point") || name.starts_with("taken back") || name.starts_with("CUT forgotten") => {
             let st = &session.state;
             let (ok, detail) = match name {
@@ -2669,5 +2778,51 @@ mod tests {
         assert!(file.exists(), "the capture observer wrote the picture");
         assert!(!holds(&mut sm, asked(&mut app)), "written and noted: the script goes on");
         assert!(sm.unsaved.is_empty());
+    }
+
+    /// C04's Four Island half: the pair the setup leaves has a score of 70 (a male and a female of one kind, of two trainers) with FireRed's own rules
+    /// (breeding::compatibility), whatever the stored order; the woman is on the Day Care's map and the man in the town, each with a free cell beside
+    /// them to stand on; the room's row 6 is open from 3 to 9 and holds no door (the walk to and fro never leaves it); the script runs in the order the
+    /// game needs (leave, steps, the egg, its cycles, the hatching); its checks are all names the check arm knows.
+    #[test]
+    fn four_island_s_day_care_is_walked_through_in_the_order_the_game_needs() {
+        use firered_native_prototype::{breeding, core::{Data, State}};
+        let data = Data::source();
+        let mut state = State::new(&data, 1, 2);
+        let pidgey = data.ids["SPECIES_PIDGEY"];
+        let male = Pokemon::create(&data, &mut state.rng, pidgey, 5, 31, Some(0xFF), OtId::Preset(31337), state.trainer_id).unwrap();
+        let female = Pokemon::create(&data, &mut state.rng, pidgey, 5, 31, Some(0x00), OtId::Player, state.trainer_id).unwrap();
+        assert_eq!(breeding::gender_of(&data, pidgey, 0, male.personality), breeding::Gender::Male);
+        assert_eq!(breeding::gender_of(&data, pidgey, 0, female.personality), breeding::Gender::Female);
+        assert_eq!(breeding::compatibility(&data, &firered_native_prototype::core::BoxPokemon::from(male.clone()), &firered_native_prototype::core::BoxPokemon::from(female.clone())), breeding::PARENTS_MAX_COMPATIBILITY, "the pair scores 70");
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let actors = firered_native_prototype::actors::Data::source();
+        for (map, script) in [("four_island_day_care", "FourIsland_PokemonDayCare_EventScript_DaycareWoman"), ("four_island", "FourIsland_EventScript_DaycareMan")] {
+            let at = actors.maps[map].objects.iter().find(|o| o.script == script).unwrap_or_else(|| panic!("{script} stands on {map}")).at;
+            let m = world.map(map);
+            let beside = [Cell(0, 1), Cell(0, -1), Cell(-1, 0), Cell(1, 0)].into_iter().any(|d| {
+                let c = Cell(at.0 + d.0, at.1 + d.1);
+                m.terrain_walkable(c) && !m.npcs.iter().any(|n| n.at == c)
+            });
+            assert!(beside, "a free cell beside {script}");
+        }
+        let room = world.map("four_island_day_care");
+        assert!((3..=9).all(|x| room.terrain_walkable(Cell(x, 6))), "row 6 is open from 3 to 9");
+        assert!(room.warps.iter().all(|w| w.at.1 != 6), "no door on row 6");
+        let script = daycare_script();
+        let at = |want: &dyn Fn(&Step) -> bool| script.iter().position(want).expect("the step is in the script");
+        let order = [
+            at(&|s| matches!(s, Step::SetupBreeding)),
+            at(&|s| matches!(s, Step::TalkTo(t) if t.contains("DaycareWoman"))),
+            at(&|s| matches!(s, Step::WalkUntilEggWaiting)),
+            at(&|s| matches!(s, Step::TalkTo(t) if t.contains("FourIsland_EventScript_DaycareMan"))),
+            at(&|s| matches!(s, Step::SetEggCycles(_))),
+            at(&|s| matches!(s, Step::WalkUntilHatch)),
+            at(&|s| matches!(s, Step::HatchScene)),
+        ];
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "the order: {order:?}");
+        assert!(order[0] > at(&|s| matches!(s, Step::Check(c) if c.starts_with("CUT forgotten"))), "after Route 5 and the Move Deleter");
+        let four: Vec<&str> = script.iter().filter_map(|s| if let Step::Check(c) = s { Some(*c).filter(|c| c.starts_with("four island: ")) } else { None }).collect();
+        assert_eq!(four.len(), 4, "leave, egg waiting, egg taken, hatched");
     }
 }
