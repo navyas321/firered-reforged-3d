@@ -96,6 +96,10 @@ pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
     // CanStopSurfing (pokefirered src/field_player_avatar.c 597-611, surf.rs `stop_surfing`): the land is height 3 and no object of height
     // 0 or 3 stands on it. K19.1 on 6f111e8 (BUG-99b173c0): Route 23's MARSHBADGE guard at (10, 94) stands on the bank, and the way
     // climbed out onto him from (10, 95); the player pressed north at the guard until the watcher's 7200 frames ran out.
+    // The jump onto the water starts only from the land's own height (surf.rs `facing`: game.elevation == LAND): a plateau at height 4 (Cerulean Cave's 1F, (29, 8) over (29, 7), P10) is no place to jump from.
+    if !here && at.elevation != crate::surf::LAND {
+        return None;
+    }
     let m = world.map(&map);
     if here && (m.elevation(to) != crate::surf::LAND || m.npcs.iter().any(|n| n.claims(to) && (n.elevation == 0 || n.elevation == crate::surf::LAND))) {
         return None;
@@ -767,5 +771,14 @@ mod tests {
         open_all();
         let open = route(&w, &start, "celadon", None).expect("a way to Celadon City");
         assert!(open.len() <= round.len(), "with the gate open the way is no longer");
+    }
+    /// P10, round 111: from Cerulean Cave 1F's plateau (height 4) at (29, 8) the water at (29, 7) is no jump (the game asks for the land's height 3), so no way by sea starts with a step north there.
+    #[test]
+    fn no_jump_onto_the_water_from_the_cave_plateau_at_a_height_other_than_the_land() {
+        let w = world();
+        let m = w.map("cerulean_cave_1f");
+        let from = At { map: "cerulean_cave_1f".into(), cell: Cell(29, 8), elevation: m.elevation(Cell(29, 8)) };
+        assert_ne!(from.elevation, crate::surf::LAND, "the plateau is not at the land's height");
+        assert!(step_surfing(&w, &from, Cell(0, -1)).is_none(), "no jump from the plateau");
     }
 }
