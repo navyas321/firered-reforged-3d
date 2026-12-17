@@ -26,7 +26,7 @@ def ground_scene(folder, cells, grid):
     return path
 
 
-def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
+def water_scene(folder, cells, level, material='sea_com', extras=SHADER, color=None, east=None):
     """A water file the way Let's Go's is: one quad per cell at `level`, a material with the water kind's extras."""
     path = os.path.join(folder, 'water.glb')
     g = gf2glb.GLB()
@@ -35,11 +35,14 @@ def water_scene(folder, cells, level, material='sea_com', extras=SHADER):
     for cx in cells:
         base = len(pos)
         for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-            pos.append((cx + dx, level, dz))
-            uvs.append((0.25 * (cx + dx), 0.25 * dz))
+            px = cx + dx if not (east is not None and dx > 0 and cx == cells[-1]) else east
+            pos.append((px, level, dz))
+            uvs.append((0.25 * px, 0.25 * dz))
         idx += [base, base + 2, base + 1, base, base + 3, base + 2]
     prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(0.0, 1.0, 0.0)] * len(pos), 'VEC3'), TEXCOORD_0=g.acc(uvs, 'VEC2')),
                 indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+    if color:
+        prim['attributes']['COLOR_0'] = g.acc([color] * len(pos), 'VEC4')
     g.j['meshes'].append(dict(primitives=[prim]))
     g.j['nodes'].append(dict(name='water', mesh=0))
     g.j['scenes'][0]['nodes'].append(0)
@@ -133,6 +136,57 @@ class Wet(unittest.TestCase):
         self.assertEqual(len(hr.triangles_uv(shelf)), 2, "a ground 0.3 under the water stays")
         self.assertEqual(len(hr.triangles_uv(dry)), 6, "the dry cells' ground is not touched")
         self.assertTrue(os.path.exists(os.path.join(folder, 't_water.glb')), "the water cell with no ground is still drawn as water")
+
+    def test_the_water_this_step_adds_takes_the_vertex_colour_of_the_water_beside_it(self):
+        # BUG-c3924eae (W7a): Let's Go's pond sheet carries COLOR_0 (1, 1, 1, 0.898) on every vertex; the quads drawn beside it had none and drew dark.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        water = water_scene(folder, [2, 3], -0.5, color=(1.0, 1.0, 1.0, 0.898))
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        j, b = glb_merge.read(os.path.join(folder, 't_water.glb'))
+        prim = j['meshes'][0]['primitives'][0]
+        self.assertIn('COLOR_0', prim['attributes'], "the added water has the sheet's vertex colour")
+        self.assertEqual(wet_rules.source_color(water, 'sea_com'), (1.0, 1.0, 1.0, 0.898))
+
+    def test_the_added_water_stops_where_the_sheet_beside_it_already_covers_the_cell(self):
+        # BUG-c3924eae (W7b): the sheet ends 0.1 into cell 3; two see-through sheets drew a darker stripe where they overlapped.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 12] * 2)
+        water = water_scene(folder, [2, 3], -0.5, east=3.1)
+        got = wet_rules.plan(fm_of(tiles), [dry, water], [[0.0] * 12] * 2, 2)
+        self.assertIn((3, 0), got['trim'], "the cell the sheet half covers is trimmed")
+        x0, x1, z0, z1 = got['trim'][(3, 0)]
+        self.assertAlmostEqual(x0, 3.0)
+        self.assertAlmostEqual(x1, 3.5)
+        self.assertNotIn((2, 0), got['trim'], "a cell the sheet covers whole draws no quad at all")
+        self.assertNotIn((4, 0), got['trim'], "a cell the sheet does not touch keeps its whole quad")
+
+    def test_a_pond_bank_wall_with_water_on_both_sides_is_cut_and_one_with_land_beside_it_stays(self):
+        # BUG-c3924eae (W7d): Pallet's pond kept its bank wall standing in the water at x 8.92 (block04_area02): the line across the pond.
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'walls.glb')
+        g = gf2glb.GLB()
+        mi = g.material('block04_area02', None, False, False, color=(0.5, 0.5, 0.5, 1.0), extras={})
+        pos, idx = [], []
+        for x in (2.0, 4.0):      # a wall across water cell 2 (water both sides), a wall on the cell's east edge with land beside it (cell 5 is land)
+            base = len(pos)
+            pos += [(x, -1.9, -0.3), (x, -1.9, 0.3), (x, -0.6, 0.3), (x, -0.6, -0.3)]
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+        pos += [(4.95, -1.9, -0.3), (4.95, -1.9, 0.3), (4.95, -0.6, 0.3), (4.95, -0.6, -0.3)]
+        idx += [8, 9, 10, 8, 10, 11]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(1.0, 0.0, 0.0)] * len(pos), 'VEC3')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='walls', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(path)
+        deep = {(2, 0): -0.5, (3, 0): -0.5, (4, 0): -0.5}
+        self.assertEqual(wet_rules.cut_submerged(path, deep), 4, "the walls in cells 2 and 4: water on both sides")
+        self.assertEqual(len(hr.triangles_uv(path)), 2, "the wall at x 4.95 has cell 5 (land) beside it: it stays")
 
     def test_a_pond_with_no_water_cell_drawn_beside_it_keeps_its_bed(self):
         # BUG-c3924eae: only a pond that shows both looks (Let's Go's water over a bed, and a drawn cell with nothing under it) has its bed cut.

@@ -133,7 +133,37 @@ def plan(fm, files, grid, res):
         if group & drawn:
             keep_cells |= group
     deep = {c: y for c, y in deep.items() if c in keep_cells}
-    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep)
+    # W7b: the water this step draws stops where Let's Go's own sheet already covers the cell (two see-through sheets on top of each other draw a darker
+    # stripe): the quad is the bounding box of the cell's samples no source water covers.
+    trim = {}
+    for c, _, _ in water:
+        free = [(j, i) for j, i in _cell_samples(c[0], c[1], res) if (_top(layers, j, i) or (0, '', ''))[1] != 'water']
+        if free and len(free) < res * res:
+            js, is_ = [j for j, _ in free], [i for _, i in free]
+            trim[c] = (min(is_) / res - 0.5, (max(is_) + 1) / res - 0.5, min(js) / res - 0.5, (max(js) + 1) / res - 0.5)
+    # W7c: the bed lies under the whole of the sheet, not only under FireRed's water cells: the cells of the map beside a kept pond that Let's Go's water
+    # also covers (the sheet overruns the pond by a strip), and, at the map's edge, the cells past it that the pond runs on into (the connected map draws its
+    # own water there; what is cut is only ground lying more than BED under the water, never land above it).
+    if deep:
+        for (x, z), y in sorted(deep.items()):
+            for a in (-1, 0, 1):
+                for b2 in (-1, 0, 1):
+                    n = (x + a, z + b2)
+                    if n in deep or fm['tiles'][n[1]][n[0]] == 'W' if (0 <= n[0] < w and 0 <= n[1] < h) else False:
+                        continue
+                    if 0 <= n[0] < w and 0 <= n[1] < h:
+                        ys = [yy for j, i in _cell_samples(n[0], n[1], res) for yy, cls, _ in layers.get((j, i), []) if cls == 'water']
+                        if ys:
+                            deep.setdefault(n, min(ys))
+        for (x, z), y in sorted(list(deep.items())):
+            for dx, dz, edge in ((0, 1, z == h - 1), (0, -1, z == 0), (1, 0, x == w - 1), (-1, 0, x == 0)):
+                if edge:
+                    for k in range(1, 4):
+                        for side in (-1, 0, 1):
+                            n = (x + dx * k + (side if dx == 0 else 0), z + dz * k + (side if dz == 0 else 0))
+                            if not (0 <= n[0] < w and 0 <= n[1] < h):
+                                deep.setdefault(n, y)
+    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep, trim=trim)
 
 
 def past_water(fm, maps):
@@ -192,7 +222,28 @@ def _kind(path, name):
     return ((m or {}).get('extras', {}).get('lg') or {}).get('kind')
 
 
-def write_water(path, cells, rates):
+def source_color(src, name):
+    """The vertex colour (COLOR_0) the water material `name` is drawn with in the file `src`: the commonest value over its primitives, or None when it has none."""
+    import collections
+    j, b = glb_merge.read(src)
+    seen = collections.Counter()
+    for me in j['meshes']:
+        for p in me['primitives']:
+            if 'material' not in p or j['materials'][p['material']].get('name') != name or 'COLOR_0' not in p['attributes']:
+                continue
+            a = j['accessors'][p['attributes']['COLOR_0']]
+            v = j['bufferViews'][a['bufferView']]
+            n = {'VEC3': 3, 'VEC4': 4}[a['type']]
+            if a['componentType'] != 5126:
+                continue
+            off = v.get('byteOffset', 0) + a.get('byteOffset', 0)
+            st = v.get('byteStride') or n * 4
+            for k in range(a['count']):
+                seen[tuple(round(x, 4) for x in struct.unpack_from('<%df' % n, b, off + k * st)) + ((1.0,) if n == 3 else ())] += 1
+    return seen.most_common(1)[0][0] if seen else None
+
+
+def write_water(path, cells, rates, trim=None):
     """`<map>_water.glb`: a flat quad per water cell at its level, in the water material of the file it was taken from, copied whole (its picture(s),
     sampler(s) and Let's Go extras: the game draws it as it draws that file's own water). `cells`: [((x, z), level, material name)]. The
     picture rate of the material over the ground sets the quad's texture coordinates, as for the ground quads. Returns the manifest info."""
@@ -209,13 +260,17 @@ def write_water(path, cells, rates):
         pos, uvs, idx = [], [], []
         for (cx, cz), level in items:
             base = len(pos)
-            for dx, dz in ((-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)):
-                x, z = cx + dx, cz + dz
+            x0, x1, z0, z1 = (trim or {}).get((cx, cz), (cx - 0.5, cx + 0.5, cz - 0.5, cz + 0.5))
+            for x, z in ((x0, z0), (x1, z0), (x1, z1), (x0, z1)):
                 pos.append((x, level, z))
                 uvs.append((rate[0] * x + rate[1] * z, rate[2] * x + rate[3] * z))
             idx += [base, base + 2, base + 1, base, base + 3, base + 2]
-        prims.append(dict(attributes=dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
-                                          TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962)),
+        attrs = dict(POSITION=_acc(out, pos, 'VEC3', 5126, 34962, True), NORMAL=_acc(out, [(0.0, 1.0, 0.0)] * len(pos), 'VEC3', 5126, 34962),
+                     TEXCOORD_0=_acc(out, uvs, 'VEC2', 5126, 34962))
+        color = source_color(src, name)      # W7a: the water it is taken from carries a vertex colour (Let's Go's pond: white at 0.898); a quad with none drew dark beside it
+        if color is not None:
+            attrs['COLOR_0'] = _acc(out, [color] * len(pos), 'VEC4', 5126, 34962)
+        prims.append(dict(attributes=attrs,
                           indices=_acc(out, [(k,) for k in idx], 'SCALAR', 5125, 34963), material=material, mode=4))
     out.j['meshes'].append(dict(name='wet_water', primitives=prims))
     out.j['nodes'].append(dict(name='wet_water', mesh=0))
@@ -226,7 +281,7 @@ def write_water(path, cells, rates):
 
 def _acc(out, rows, kind, component, target, minmax=False):
     fmt = {5126: 'f', 5125: 'I'}[component]
-    n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3}[kind]
+    n = {'SCALAR': 1, 'VEC2': 2, 'VEC3': 3, 'VEC4': 4}[kind]
     data = b''.join(struct.pack('<%d%s' % (n, fmt), *r) for r in rows)
     a = dict(bufferView=out.view(data, dict(target=target)), componentType=component, count=len(rows), type=kind)
     if minmax:
@@ -501,6 +556,68 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None):
         if grew:
             b.extend(b'\0' * ((4 - (len(b) - start) % 4) % 4))
             j['buffers'][0]['byteLength'] = len(b) - start
+        js = json.dumps(j, separators=(',', ':')).encode()
+        js += b' ' * ((4 - len(js) % 4) % 4)
+        binary = bytes(b[start:])
+        head = struct.pack('<II', len(js), 0x4E4F534A) + js
+        total = 12 + len(head) + 8 + len(binary)
+        open(path, 'wb').write(struct.pack('<III', 0x46546C67, 2, total) + head + struct.pack('<II', len(binary), 0x004E4942) + binary)
+    return dropped
+
+
+def cut_submerged(path, deep):
+    """W7d (BUG-c3924eae): a face of a standing piece (a pond's own bank wall left under its water) with water on BOTH sides, that is: every cell its corners
+    touch, 0.1 tile each way, is one of `deep` (the kept pond's water cells), and none of it above that cell's level, is taken off. Only steep faces (a wall's); a flat shelf or bed is cut_ground's. A wall with land on one side
+    (the pond's outer bank, a shore wall one sees from the land) and anything standing above the water are left. Water and foam pieces and the ground
+    (cut_ground) are not this function's. Returns the number of triangles dropped; the index list is shortened in place."""
+    j, b, start = harbour_rules._read(path)
+    b = bytearray(b)
+    children = {c for nd in j['nodes'] for c in nd.get('children', [])}
+    roots = j['scenes'][j.get('scene', 0)]['nodes'] if 'scenes' in j else [i for i in range(len(j['nodes'])) if i not in children]
+    stack = [(r, [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) for r in roots]
+    uses = {}
+    for nd in j['nodes']:
+        if 'mesh' in nd:
+            uses[nd['mesh']] = uses.get(nd['mesh'], 0) + 1
+    dropped = 0
+    while stack:
+        i, parent = stack.pop()
+        nd = j['nodes'][i]
+        m = world_fit.mat_mul(parent, world_fit.node_matrix(nd))
+        if 'mesh' in nd and uses.get(nd['mesh'], 0) <= 1:
+            for p in j['meshes'][nd['mesh']]['primitives']:
+                name = j['materials'][p['material']].get('name', '') if 'material' in p else ''
+                own = name.split('|')[0]
+                if scenery_kinds.is_water(own) or own.startswith('wave') or 'indices' not in p:
+                    continue
+                pos = [tuple(m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3] for r in range(3)) for x, y, z in harbour_rules._accessor(j, bytes(b), start, p['attributes']['POSITION'])]
+                idx = [k[0] for k in harbour_rules._accessor(j, bytes(b), start, p['indices'])]
+                keep = []
+                for t in range(0, len(idx) - 2, 3):
+                    ks = idx[t:t + 3]
+                    cells = {area_rules.cell_of(pos[k][0] + a, pos[k][2] + c) for k in ks for a in (-0.1, 0.0, 0.1) for c in (-0.1, 0.0, 0.1)}
+                    (ax, ay, az), (bx, by, bz), (cx_, cy_, cz_) = (pos[k] for k in ks)
+                    ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx_ - ax, cy_ - ay, cz_ - az
+                    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+                    norm = math.sqrt(nx * nx + ny * ny + nz * nz)
+                    steep = norm > 0 and abs(ny) / norm < 0.5      # a wall's face; a flat shelf or bed is cut_ground's
+                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + ABOVE for k in ks):
+                        dropped += 1
+                    else:
+                        keep += ks
+                if len(keep) != len(idx):
+                    a = j['accessors'][p['indices']]
+                    v = j['bufferViews'][a['bufferView']]
+                    fmt = {5125: 'I', 5123: 'H', 5121: 'B'}[a['componentType']]
+                    off = start + v.get('byteOffset', 0) + a.get('byteOffset', 0)
+                    data = struct.pack('<%d%s' % (len(keep), fmt), *keep)
+                    b[off:off + len(data)] = data
+                    a['count'] = len(keep)
+                    if 'min' in a:
+                        a['min'], a['max'] = [min(keep) if keep else 0], [max(keep) if keep else 0]
+        for c in nd.get('children', []):
+            stack.append((c, m))
+    if dropped:
         js = json.dumps(j, separators=(',', ':')).encode()
         js += b' ' * ((4 - len(js) % 4) % 4)
         binary = bytes(b[start:])
@@ -933,6 +1050,11 @@ def apply(out, mid, fm, log=print, maps=None):
     edges = []
     counts = [cut_ground(f, level, edges=edges, deep=bed) if water or bed else 0 for f in files]
     cut = sum(counts)
+    walls = [cut_submerged(f, bed) if bed else 0 for f in files]
+    if bed:
+        log('%s: wet rules W7: %d bed ground triangle(s) and %d bank-wall face(s) with water on both sides cut under the pond' % (mid, cut, sum(walls)))
+    counts = [n + k for n, k in zip(counts, walls)]
+    cut = sum(counts)
     # W3: past the edge, on a connected map's water, everything but water above this map's level.
     past_counts = [cut_ground(f, past, PAST, edges=edges) if past else 0 for f in files]
     changed = [n > 0 or m > 0 for n, m in zip(counts, past_counts)]
@@ -956,7 +1078,7 @@ def apply(out, mid, fm, log=print, maps=None):
         if ch:
             e['sha256'] = hashlib.sha256(open(f, 'rb').read()).hexdigest()
     for name, make in ((names[0], lambda dst: harbour_rules.write_walk(dst, [(c, m) for c, _, m in got['raised']], got['rates'], files, heights['grid'], res)),
-                       (names[1], lambda dst: write_water(dst, water, got['rates']) if water else None)):
+                       (names[1], lambda dst: write_water(dst, water, got['rates'], got.get('trim')) if water else None)):
         dst = os.path.join(out, name)
         info = make(dst)
         if info:
