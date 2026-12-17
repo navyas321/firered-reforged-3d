@@ -1079,7 +1079,15 @@ def seam(a, b, c, heights_of, gap, scenery):
         gb = gap(b, (bx, bz), opposite)
         wa, wb = len(a['tiles'][0]), len(b['tiles'][0])
         both = a['tiles'][z][x] not in 'XW' and b['tiles'][bz][bx] not in 'XW'
-        rows.append(dict(a_tile=[x, z], b_tile=[bx, bz], open=both, gap=round(ga + gb, 2), step=round(hb - ha, 2),
+        # BUG-ddda6afb (the steps along a cell): the step at the cell's middle hides a ground that rises and falls inside the cell. `along`: the greatest
+        # step over the cell's width in sixteenths of a tile, the points a player's feet cross at.
+        along = 0.0
+        for q in range(-7, 8):
+            u = (q * 0.0625, 0.0) if d in ('up', 'down') else (0.0, q * 0.0625)
+            if heights_of.get(a['id']) and heights_of.get(b['id']):
+                along = max(along, abs(heights_of[b['id']].sample(eb[0] + u[0] + ins[opposite][0], eb[1] + u[1] + ins[opposite][1])
+                                       - heights_of[a['id']].sample(ea[0] + u[0] + ins[d][0], ea[1] + u[1] + ins[d][1])))
+        rows.append(dict(a_tile=[x, z], b_tile=[bx, bz], open=both, gap=round(ga + gb, 2), step=round(hb - ha, 2), along=round(along, 2),
                          a_ground=ground_kind(a, x, z, scenery), b_ground=ground_kind(b, bx, bz, scenery),
                          a_metatile=a['cells'][z * wa + x] & 0x3ff, b_metatile=b['cells'][bz * wb + bx] & 0x3ff))
     return dict(a=a['id'], b=b['id'], direction=d, offset=c['offset'], rows=rows)
