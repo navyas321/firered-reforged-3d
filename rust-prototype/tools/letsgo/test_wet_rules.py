@@ -114,6 +114,37 @@ class Wet(unittest.TestCase):
         self.assertEqual(scenes[0]['sha256'], __import__('hashlib').sha256(open(files[0], 'rb').read()).hexdigest(), "the cut file's hash is set")
         self.assertFalse(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None), "the step ran: the entries name the files")
 
+    def test_a_bed_ground_more_than_a_step_under_a_firered_water_cell_is_cut_and_a_shallow_one_stays(self):
+        # BUG-c3924eae: Pallet's pond is Let's Go's water at -0.5 over a bed ground at -2.0, which shows through the water's alpha as a dark
+        # rectangle beside the FireRed cells with no ground under them. The bed goes (water over nothing, like the cells beside it); a ground
+        # 0.3 under the water (a shallow shelf) stays.
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        bed = os.path.join(folder, 'bed.glb')
+        shelf = os.path.join(folder, 'shelf.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        hr.write_walk(shelf, [((3, 0), 'grass01_com')], {}, [], [[-0.8] * 8], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, shelf, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        self.assertEqual(len(hr.triangles_uv(bed)), 0, "the bed, 1.5 under the water of its cell, is cut")
+        self.assertEqual(len(hr.triangles_uv(shelf)), 2, "a ground 0.3 under the water stays")
+        self.assertEqual(len(hr.triangles_uv(dry)), 6, "the dry cells' ground is not touched")
+        self.assertTrue(os.path.exists(os.path.join(folder, 't_water.glb')), "the water cell with no ground is still drawn as water")
+
+    def test_a_pond_with_no_water_cell_drawn_beside_it_keeps_its_bed(self):
+        # BUG-c3924eae: only a pond that shows both looks (Let's Go's water over a bed, and a drawn cell with nothing under it) has its bed cut.
+        tiles = ['..WW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 4], [[0.0] * 7])
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com'), ((3, 0), 'grass01_com')], {}, [], [[-2.0] * 7], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        got = wet_rules.plan(fm_of(tiles), [dry, bed, water], [[0.0] * 7], 1)
+        self.assertEqual((got['dry'], got['deep']), (set(), {}), "Let's Go's water covers every water cell: nothing is drawn, nothing is cut")
+
     def test_the_cut_takes_the_ground_off_a_water_cell_and_leaves_a_boulder_standing_there_whole(self):
         # C39, BUG-85342e11: a boulder's rock material is ground by its kind outside a cave (scenery_kinds.is_ground), but a boulder stands on
         # the ground and is not it (scenery_kinds.standing_piece). 0.20.5's shore boulders lost the faces over the water and stood off the grid.

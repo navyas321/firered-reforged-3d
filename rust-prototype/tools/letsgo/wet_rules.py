@@ -105,7 +105,35 @@ def plan(fm, files, grid, res):
             near = min(sorted(sea), key=lambda c: (math.hypot(c[0] - x, c[1] - z), c))
             y, name = min(sorted(sea[near]), key=lambda t: t[1])
             water.append(((x, z), y, name))
-    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea)
+    # W7 (BUG-c3924eae): the level of the water over each FireRed water cell, for the bed cut (`cut_ground`'s `deep`): the lowest water surface of
+    # Let's Go's own water in the cell's samples, else the level of the water this step draws there.
+    deep = {}
+    for z in range(h):
+        for x in range(w):
+            if fm['tiles'][z][x] == 'W':
+                ys = [y for j, i in _cell_samples(x, z, res) for y, cls, _ in layers.get((j, i), []) if cls == 'water']
+                if ys:
+                    deep[(x, z)] = min(ys)
+    for c, y, _ in water:
+        deep.setdefault(c, y)
+    # Only a pond that has the two looks side by side: a group of FireRed water cells (four neighbours) that holds a cell this step draws water on
+    # (the light one) keeps its bed cut; a pond Let's Go covers whole, or a river with no drawn cell, is left as it is.
+    drawn, keep_cells, seen = {c for c, _, _ in water}, set(), set()
+    for start in sorted(deep):
+        if start in seen:
+            continue
+        group, todo = set(), [start]
+        while todo:
+            c = todo.pop()
+            if c in group or c not in deep:
+                continue
+            group.add(c)
+            todo += [(c[0] + 1, c[1]), (c[0] - 1, c[1]), (c[0], c[1] + 1), (c[0], c[1] - 1)]
+        seen |= group
+        if group & drawn:
+            keep_cells |= group
+    deep = {c: y for c, y in deep.items() if c in keep_cells}
+    return dict(raised=raised, dry=dry, water=water, rates=rates, layers=layers, sea=sea, deep=deep)
 
 
 def past_water(fm, maps):
@@ -315,6 +343,7 @@ def _mix(rows, corners, ws, normal=False, floats=True):
     return out
 
 
+BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
 ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
 
 
@@ -334,7 +363,7 @@ def clip_below(poly, ys, level):
     return [w for w, _ in out] if len(out) >= 3 else []
 
 
-def cut_ground(path, level_of, which=GROUND, edges=None):
+def cut_ground(path, level_of, which=GROUND, edges=None, deep=None):
     """The file's ground (the materials `which` says of their own name: GROUND, `scenery_kinds.is_ground`) is taken off the cells of `level_of`
     ({(x, z): water level}) where it lies above that level. A triangle that lies on such cells alone goes when its middle is above the level
     (a frozen map's mesh: its index list is made shorter in place, nothing else of the file moves). BUG-28b42c09: a triangle that lies on
@@ -347,7 +376,13 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
     cell's edge added to it. A tree, hedge or boulder is not ground, whatever
     its material's kind (C39, BUG-85342e11: a boulder's rock material counts as ground outside a cave, and the cut took the faces of the fills'
     boulders at the shore, 231 of them left standing off the grid on 0.20.5's Fuchsia City and Routes 10, 11 and 18, up to 0.6 tile, their
-    foot cut away)."""
+    foot cut away).
+
+    W7 (BUG-c3924eae): `deep` ({(x, z): the water's level}, FireRed's water cells), when given, also takes the ground that lies wholly more than BED
+    under the level of its cell (every corner of the piece of the triangle on the cell): Let's Go's pond is water at -0.5 over a bed ground at
+    -2.0, and it showed through the water's 0.9 alpha as a dark rectangle beside the cells FireRed adds, which have no ground under them.
+    The ground above the level is cut only where `level_of` says so, as before."""
+    deep = deep or {}
     j, b, start = harbour_rules._read(path)
     b = bytearray(b)
     children = {c for nd in j['nodes'] for c in nd.get('children', [])}
@@ -386,7 +421,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                     xs, zs = [c[0] for c in corners], [c[1] for c in corners]
                     near = {(cx, cz) for cx in range(math.floor(min(xs) + 0.5), math.floor(max(xs) + 0.5) + 1)
                             for cz in range(math.floor(min(zs) + 0.5), math.floor(max(zs) + 0.5) + 1)}
-                    wet = near & set(level_of)
+                    wet = near & (set(level_of) | set(deep))
                     land = None if not wet or uses.get(nd['mesh'], 0) > 1 else tile_clip.clip_to_cells(corners, near - wet)
                     over = None if land is None else tile_clip.clip_to_cells(corners, wet)
                     if over is None:
@@ -395,7 +430,9 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         cy = sum(pos[k][1] for k in ks) / 3
                         cz = sum(pos[k][2] for k in ks) / 3
                         cell = area_rules.cell_of(cx, cz)
-                        if cell in level_of and cy > level_of[cell]:
+                        if cell in deep and max(pos[k][1] for k in ks) < deep[cell] - BED:
+                            dropped += 1
+                        elif cell in level_of and cy > level_of[cell]:
                             dropped += 1
                         elif cell in level_of and max(pos[k][1] for k in ks) > level_of[cell] + ABOVE and uses.get(nd['mesh'], 0) <= 1:
                             # the middle is at the water but a corner stands over it (a bank's wall on the cell's edge): the part above goes
@@ -415,7 +452,9 @@ def cut_ground(path, level_of, which=GROUND, edges=None):
                         y = sum(sum(w[q] * pos[ks[q]][1] for q in range(3)) for w in poly) / len(poly)
                         z = sum(sum(w[q] * pos[ks[q]][2] for q in range(3)) for w in poly) / len(poly)
                         cell = area_rules.cell_of(x, z)
-                        if cell in level_of and y > level_of[cell]:
+                        if cell in deep and all(sum(w[q] * pos[ks[q]][1] for q in range(3)) < deep[cell] - BED for w in poly):
+                            gone += 1
+                        elif cell in level_of and y > level_of[cell]:
                             gone += 1
                         elif cell in level_of and any(sum(w[q] * pos[ks[q]][1] for q in range(3)) > level_of[cell] + ABOVE for w in poly):
                             below = clip_below(poly, [sum(w[q] * pos[ks[q]][1] for q in range(3)) for w in poly], level_of[cell])
@@ -873,7 +912,8 @@ def apply(out, mid, fm, log=print, maps=None):
             json.dump(manifest, fh, indent=1)
         os.replace(mpath + '.part', mpath)
         log("%s: wet rules W5: %d shore-foam triangle(s) standing in open water taken off, W6: %d strip(s) of foam laid along FireRed's shore (BUG-1f182ae4)" % (mid, sum(foam), len(strips)))
-    if not got['raised'] and not water and not past:
+    bed = got['deep']
+    if not got['raised'] and not water and not past and not bed:
         log("%s: no walkable cell under water, no water cell to draw, nothing past the edge on a connected map's water (wet rules)" % mid)
         return any(foam) or bool(strips)
     before = [row[:] for row in heights['grid']]
@@ -891,7 +931,7 @@ def apply(out, mid, fm, log=print, maps=None):
     trees, stay, past_gone = [], [], []
     level = {c: lv for c, lv, _ in water}
     edges = []
-    counts = [cut_ground(f, level, edges=edges) if water else 0 for f in files]
+    counts = [cut_ground(f, level, edges=edges, deep=bed) if water or bed else 0 for f in files]
     cut = sum(counts)
     # W3: past the edge, on a connected map's water, everything but water above this map's level.
     past_counts = [cut_ground(f, past, PAST, edges=edges) if past else 0 for f in files]
