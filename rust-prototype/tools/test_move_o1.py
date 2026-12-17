@@ -163,7 +163,7 @@ class PlainHits(unittest.TestCase):
 
 class BareMoves(unittest.TestCase):
     """MO-1: FireRed's script decides which parts a look has. A FireRed move whose script draws no sprite has no generic pieces."""
-    BARE = ['MOVE_CONFUSION', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
+    BARE = ['MOVE_MUDDY_WATER', 'MOVE_SURF']
 
     def test_a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave(self):
         self.assertEqual([m for m in O1 if bare(m)], self.BARE)
@@ -174,6 +174,10 @@ class BareMoves(unittest.TestCase):
                 self.assertTrue(all(p['kind'] == 'mesh' and p['from'] == 'start' and p['to'] == 'end' and p['count'] == 3 for p in parts), mid)
             else:
                 self.assertEqual(parts, [], mid)
+
+    def test_every_move_has_at_least_one_part(self):
+        # The full battle-looks smoke saw CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC draw nothing: a census over the whole table.
+        self.assertEqual([m for m, r in LOOKS.items() if not r['parts']], [])
 
     def test_surf_s_wave_is_the_type_s_and_muddy_water_s_is_mud(self):
         # AnimTask_CreateSurfWave's argument: FALSE for SURF (the wave takes the type's colour), TRUE for MUDDY WATER (the colour of mud).
