@@ -3141,7 +3141,8 @@ fn resume_training(beat: Option<&Beat>, act: usize, raw: &str) -> Result<(Option
     Ok((None, last_training(beat.name).map(|(map, center)| Act::Train(map, Goal::Level(level), center))))
 }
 
-/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
+/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). A number past the beat's last act
+/// (the beat's acts were edited since the save: P03 round 99, "act 2 of 2") restarts the beat at its first act and says so; a value that is no number
 /// ends the run with the words that say so, not a run from the wrong place.
 fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
     let raw = raw.trim();
@@ -3150,6 +3151,10 @@ fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
     }
     match raw.parse::<usize>() {
         Ok(a) if a < acts => Ok(a),
+        Ok(a) => {
+            eprintln!("[story-smoke] resume: the saved act {a} is past the beat's {acts} acts (its acts changed since the save): the beat restarts at its first act");
+            Ok(0)
+        }
         _ => Err(format!("FR3D_STORY_ACT names no act of the beat the run starts at ({raw:?}, the beat has {acts}): the run could not be read")),
     }
 }
@@ -3608,7 +3613,9 @@ mod tests {
     fn a_resumed_run_starts_at_its_saved_act() {
         assert_eq!(resume_act("1", 4), Ok(1));
         assert_eq!(resume_act("", 4), Ok(0));
-        assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+        assert_eq!(resume_act("4", 4), Ok(0), "an act past the beat's end restarts the beat");
+        assert_eq!(resume_act("2", 2), Ok(0));
+        assert!(resume_act("x", 4).is_err());
     }
 
     /// P02.3 on fa47bb9 (BUG-a5646a91): from Mt. Ember's arrival (28, 48) JOCELYN (22, 35) is the nearest trainer but her side of the
