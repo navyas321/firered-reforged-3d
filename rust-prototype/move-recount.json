@@ -37,7 +37,7 @@
   },
   "parts_per_row_median": 6.0,
   "parts_per_row_most": 15,
-  "rows_of_three_parts_or_fewer": 9,
+  "rows_of_three_parts_or_fewer": 2,
   "sizes": {
    "small": 230,
    "medium": 84,

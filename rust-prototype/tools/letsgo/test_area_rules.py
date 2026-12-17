@@ -113,6 +113,63 @@ def test_fill_kind_reads_firered_tiles():
                                                                             parts=[[0, 300]], low=0.0))]
 
 
+def test_fill_kind_takes_the_maps_own_fence_metatiles():
+    # BUG-d154595f: Route 18's picket rail along Cycling Road is metatile 244, a fence in the map's `fence_metatiles` (D-716) but not in the
+    # general tileset's short FENCES list; it was filled with a boulder (a 0.4 hump on the rail's line), not a fence.
+    fm = made_map(['XXX'], tree_metatiles=[5])
+    fm['cells'] = [244, 231, 9]
+    fm['fence_metatiles'] = [244]
+    assert area_rules.fill_kind(fm, 0, 0) == 'fence'      # the map's own fence metatile
+    assert area_rules.fill_kind(fm, 1, 0) == 'fence'      # the general list still holds
+    assert area_rules.fill_kind(fm, 2, 0) == 'rock'       # any other blocked cell stays rock
+    assert area_rules.fill_kind(dict(fm, fence_metatiles=[]), 0, 0) == 'rock'
+
+
+def test_fill_kind_order_tree_and_sign_beat_a_fence_metatile_and_a_fence_beats_a_house_cell():
+    # D-716 order: a tree metatile and a sign are read before the fence rule, so a fence metatile that is also a tree metatile or has a sign
+    # on it stays a tree / a sign; the fence rule is read before a house footprint's undergrowth (the old FENCES list stood there too).
+    fm = made_map(['XXXX'])
+    fm['cells'] = [244, 244, 244, 244]
+    fm['fence_metatiles'] = [244]
+    assert area_rules.fill_kind(fm, 0, 0) == 'fence'
+    assert area_rules.fill_kind(dict(fm, tree_metatiles=[244]), 0, 0) == 'tree'
+    assert area_rules.fill_kind(dict(fm, signs=[dict(at=(1, 0))]), 1, 0) == 'sign'
+    assert area_rules.fill_kind(dict(fm, signs=[dict(at=(1, 0))]), 0, 0) == 'fence'
+    house = dict(fm, props=[dict(kind='house', at=(2, 0), size=(2, 1))])
+    assert area_rules.fill_kind(house, 2, 0) == 'fence'
+    assert area_rules.fill_kind(dict(house, fence_metatiles=[]), 2, 0) == 'tree'
+
+
+def test_fill_kind_on_the_real_maps_route18_rail_and_three_island_rows():
+    # BUG-d154595f on the real world.json (skipped without it): Route 18's rail x=17 rows 0..5 and Three Island's rows z=6, z=12 (x=16..20 / the
+    # island's 20 column) are fence metatiles of the map: with the old rule (no fence_metatiles) every one of them was a rock.
+    import register_areas
+    try:
+        maps = register_areas.world()
+    except FileNotFoundError as e:
+        print('skipped:', e)
+        return
+    r18 = maps['route18']
+    for z in range(0, 6):
+        assert r18['tiles'][z][17] == 'X' and area_rules.fill_kind(r18, 17, z) == 'fence' and area_rules.fill_kind(dict(r18, fence_metatiles=[]), 17, z) == 'rock', z
+    t3 = maps['three_island']
+    for x, z in ((16, 6), (17, 6), (20, 8), (20, 9), (20, 10)):
+        assert area_rules.fill_kind(t3, x, z) == 'fence' and area_rules.fill_kind(dict(t3, fence_metatiles=[]), x, z) == 'rock', (x, z)
+
+
+def test_a_sevii_map_draws_a_fence_metatile_cell_as_ground_not_as_a_cliff_wall():
+    # SV-3 (sevii_ground): a blocked cell is a cliff wall only when fill_kind calls it rock. A map's own fence metatile (a log post, a rail) is ground
+    # with a fence fill, as on every Kanto map; a bare rock cell is still a wall; a building's cell is still no wall.
+    import import_letsgo_field
+    fm = made_map(['XXX'])
+    fm['cells'] = [244, 9, 9]
+    fm['fence_metatiles'] = [244]
+    assert not import_letsgo_field.sevii_wall_cell(fm, 0, 0)
+    assert import_letsgo_field.sevii_wall_cell(fm, 1, 0)
+    assert not import_letsgo_field.sevii_wall_cell(fm, 1, 0, built={(1, 0)})
+    assert import_letsgo_field.sevii_wall_cell(dict(fm, fence_metatiles=[]), 0, 0)
+
+
 def test_a_fill_stays_off_the_cells_one_walks_on():
     # A wide tree on the blocking cell beside a path: drawn smaller, so it covers less than half of the path cell.
     fm = made_map(['X.'], tree_metatiles=[5])

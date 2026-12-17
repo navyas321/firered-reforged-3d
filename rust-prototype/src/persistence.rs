@@ -592,6 +592,8 @@ impl Session {
         // A loaded save is a map loaded: FireRed's ClearTempFieldEventData, so a temporary flag a 0.10.0 save kept past its map
         // visit (OAK's SHOWED_OAK_COMPLETE_DEX, FLAG_TEMP_2) is repaired here.
         self.state.map_loaded();
+        // A save from v0.17.0 to v0.20.6 holds a ticket the Hall of Fame gave without its ship's flag: Vermilion's sailor never offered the island.
+        self.state.repair_event_ticket_flags(&self.data);
         // A save from before 0.6.0 has no rules: it moves to Modern, and says so once (RULES 2a).
         if self.state.rules.is_none() {
             self.state.rules = Some(firered_native_prototype::core::Rules::modern());
@@ -1466,6 +1468,41 @@ pub(crate) mod tests {
         for f in [own, from] {
             let _ = std::fs::remove_file(f);
         }
+    }
+
+    /// BUG-bad20c8a: a save of a release from v0.17.0 to v0.20.6 (the v0.17.4 fixture's format) that holds the MYSTICTICKET and the AURORATICKET without the
+    /// ships' flags (the Hall of Fame gave them with none) has the flags once it is loaded; a fixture without the tickets gets none; loading again, or
+    /// saving and loading, changes nothing.
+    #[test]
+    fn a_ticket_held_by_an_old_save_has_its_ship_flags_once_loaded() {
+        let world = world();
+        let flags = [0x84A, 0x84B, 0x2A7, 0x2A8];
+        let copy = firered_native_prototype::TestPath::new(format!("fr3d-ticket-{}.json", firered_native_prototype::test_run_id()));
+        std::fs::copy(std::path::Path::new(firered_native_prototype::PROJECT_ROOT).join("tests/fixtures/v0.17.4-save.json"), &copy).unwrap();
+        let mut game = Game::new(&world, "pallet");
+        let mut session = Session::open_with_seed(copy.clone(), true, &mut game, &world, 1);
+        assert!(session.error.is_empty(), "{}", session.error);
+        assert!(flags.iter().all(|f| !session.state.events.flag_get(*f)), "the fixture holds no ticket and no flag");
+        // The old release's gift: both tickets in the Bag, none of the flags (a scratch copy of the events takes the add's own marks).
+        let mut scratch = session.state.events.clone();
+        for name in ["ITEM_MYSTIC_TICKET", "ITEM_AURORA_TICKET"] {
+            let id = session.data.ids[name];
+            assert!(session.state.bag.add(&session.data, &mut scratch, id, 1));
+        }
+        session.save_now(&game).unwrap();
+        let mut game2 = Game::new(&world, "pallet");
+        let loaded = Session::open_with_seed(copy.clone(), true, &mut game2, &world, 2);
+        assert!(loaded.error.is_empty(), "{}", loaded.error);
+        assert!(flags.iter().all(|f| loaded.state.events.flag_get(*f)), "a held ticket has its ship's flag and received flag after the load");
+        // A second load, after the tip saved it again, changes nothing.
+        let before = serde_json::to_string(&loaded.state.events).unwrap();
+        let mut loaded = loaded;
+        loaded.save_now(&game2).unwrap();
+        let mut game3 = Game::new(&world, "pallet");
+        let again = Session::open_with_seed(copy.clone(), true, &mut game3, &world, 3);
+        assert_eq!(serde_json::to_string(&again.state.events).unwrap(), before, "a second load changes nothing");
+        let _ = std::fs::remove_file(previous_of(&copy).unwrap_or_default());
+        let _ = std::fs::remove_file(copy.to_path_buf());
     }
 
     /// V3 test 3 (V3-5): a save damaged after it was written loads from its one previous file, with the line;
