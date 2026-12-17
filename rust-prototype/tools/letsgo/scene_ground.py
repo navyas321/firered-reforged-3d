@@ -559,3 +559,36 @@ def mirror_match(tris_a, tris_b, axis, plane, cell=0.15):
     a, b = occupied(tris_a, True), occupied(tris_b, False)
     near = lambda s, o: sum(any((c[0] + i, c[1] + j, c[2] + k) in o for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1)) for c in s) / max(1, len(s))
     return min(near(a, b), near(b, a))
+
+
+def shear_y(path, axis, plane, slope):
+    """BUG-70e70b97 (the mirror join on a slope): a placed building's glb sheared in height about the plane `axis` (0 = x, 2 = z) = `plane`: every vertex moves up by
+    `slope` (tiles of height per tile along the axis) times its distance from the plane, so a floor that rose with the ground at one door and fell with it at the
+    other follows it between them. The plane itself stays where it is."""
+    if not slope:
+        return
+    j, blob = _read(path)
+    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
+    if root is None:
+        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not sheared")
+    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
+    sc = root.get("scale", [1.0])[0]
+    origin = tx if axis == 0 else tz
+    body = bytes(blob)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    done = {}      # old POSITION accessor -> its sheared copy (parts may share one)
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        for prim in mesh["primitives"]:
+            acc = prim["attributes"]["POSITION"]
+            if acc in done:
+                prim["attributes"]["POSITION"] = done[acc]
+                continue
+            pos = [list(v) for v in scene_fit._accessor(j, body, acc)]
+            for v in pos:
+                v[1] += slope * (origin + sc * v[0 if axis == 0 else 2] - plane) / sc
+            raw = b"".join(struct.pack("<3f", *v) for v in pos)
+            mm = ([min(v[c] for v in pos) for c in range(3)], [max(v[c] for v in pos) for c in range(3)])
+            done[acc] = prim["attributes"]["POSITION"] = _add(j, blob, raw, "VEC3", 5126, 34962, len(pos), mm)
+    _write(path, j, blob)
