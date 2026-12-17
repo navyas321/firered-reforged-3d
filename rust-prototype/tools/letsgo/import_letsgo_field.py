@@ -2414,6 +2414,34 @@ def kept_path(out, mid):
     return os.path.join(out, mid + '_kept.json')
 
 
+EDGE_EARLY_ENV = 'FR3D_FIELD_EDGE_EARLY'      # '0' switches the early start off (the old rule: a part waits for the whole part before it); on by default
+
+
+def edge_early_on():
+    return os.environ.get(EDGE_EARLY_ENV, '1') != '0'
+
+
+def edge_paths(out, mid):
+    """The two files a part leaves for the maps that wait for it: what they read of its height file, and the marker that says it is whole."""
+    return os.path.join(out, mid + '_edge.json'), os.path.join(out, mid + '_edge.done')
+
+
+def write_edge(out, mid, heights):
+    """EDGE-EARLY: a part of a whole run (field_parts.run_parts sets FR3D_LETSGO_FIELD_BASE) says, once its edge data is final, that a map beside it may
+    start: `<mid>_edge.json` holds exactly the keys of the height file the maps beside it read (HEIGHT_READS: res, grid, holes), written whole (a temporary
+    name, then renamed), then `<mid>_edge.done` is made. It is called after the map's grid and holes are last written (the pond beds, the stood-on cells and
+    the holes, all before the `scenes` step ends) and after `write_kept`; the final height file, written at the end of import_map, is unchanged. The
+    parent (run_parts) takes both files from the running part's folder."""
+    if os.environ.get('FR3D_LETSGO_FIELD_BASE') is None or not edge_early_on():
+        return
+    doc = {k: heights[k] for k in HEIGHT_READS if k in heights}
+    path, marker = edge_paths(out, mid)
+    with open(path + '.part', 'w') as f:
+        json.dump(doc, f)
+    os.replace(path + '.part', path)
+    open(marker, 'w').close()
+
+
 def write_kept(out, mid, kept_models):
     """R1: `<map>_kept.json`, what a map's own models keep standing that another map's fill may take (trees, signs, fences;
     boulders), by name: each thing's kind, middle and box and its parts' keys (group, first vertex), with the fit a part
@@ -3991,6 +4019,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # of it depends on which maps this process made: the same in a whole run, in parts, and for this map alone.
     clock.mark('cover')
     write_kept(out, mid, kept_models)
+    write_edge(out, mid, heights)      # EDGE-EARLY: the maps beside this one may start now (grid and holes are final; no step after this one writes them)
     near = {}
     for src in fill_sources(mid, maps):
         if not os.path.exists(kept_path(out, src)):
