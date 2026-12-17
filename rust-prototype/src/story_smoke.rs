@@ -536,6 +536,8 @@ pub(super) struct StorySmoke {
     repel: RepelUse,
     /// The run has been to a Mart (Act::Buy): the first one passed is the only one shopped at.
     shopped: bool,
+    /// The BAG refused an item the walker picked in this battle (`battle_heals` should have left it out): not opened again until the battle is over.
+    bag_refused: bool,
     /// The TOWN MAP: frames it has stood open, and whether its picture is taken.
     tm_frames: u32,
     tm_shot: bool,
@@ -785,6 +787,22 @@ pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> 
             Some(story_heal::Heal { id: *id, price })
         })
         .collect()
+}
+
+/// The healing items the bag holds that would do something for the Pokemon in battle now (`lead`: its HP as the battle has it): the bag's
+/// own refusal ("It won't have any effect.", `item_use::would_do_nothing`) is the rule. A REVIVE is a healing item of the Mart's list, but on
+/// a Pokemon that stands it does nothing; BUG-6e35eef6 (round 127, Trainer Tower 6F): the dearest was a MAX REVIVE (4000), the walker chose it
+/// again and again from the BAG for a lead under half its HP, and the battle stood for 7200 frames.
+pub(super) fn battle_heals(session: &persistence::Session, list: &[(u16, u16)], lead: &firered_native_prototype::core::Pokemon) -> Vec<story_heal::Heal> {
+    use firered_native_prototype::item_use;
+    bag_heals(session, list).into_iter().filter(|h| !item_use::would_do_nothing(&session.data, h.id, lead, 0, None)).collect()
+}
+
+/// The Pokemon in battle as the bag sees it: its team entry with the HP the battle has now.
+fn lead_now(session: &persistence::Session, battle: &battle_screen::Screen) -> Option<firered_native_prototype::core::Pokemon> {
+    let mut mon = session.state.party.get(battle.party_slot)?.clone();
+    mon.hp = battle.battle.mons[0].hp;
+    Some(mon)
 }
 
 /// How many healing items the bag holds.
@@ -1829,6 +1847,9 @@ pub(super) fn drive(
         }
         return;
     }
+    if !battle.active {
+        sm.bag_refused = false;
+    }
     if battle.active {
         if sm.frames % 1200 == 0 {
             sm.note(format!("in battle: winner {:?}, learn {}, team {}, bag {}, switch {:?}, after {}, evolve_after {}, opening {}, error {:?}, last log {:?}", battle.battle.winner, battle.learn.len(), battle.team.is_some(), battle.bag.is_some(), battle.switch_to, battle.after.is_some(), battle.evolve_after.len(), battle.opening.len(), battle.error, battle.battle.log.last()));
@@ -1852,7 +1873,15 @@ pub(super) fn drive(
                 // then the team screen asks who (the Pokemon on the field, by its own row: the chooser an item opened has `item` set).
                 const ROWS: [KeyCode; 6] = [KeyCode::Digit1, KeyCode::Digit2, KeyCode::Digit3, KeyCode::Digit4, KeyCode::Digit5, KeyCode::Digit6];
                 let list = battle_screen::battle_items(&session, 0);
-                match story_heal::best_heal(&bag_heals(&session, &list)) {
+                let heals = lead_now(&session, &battle).map(|lead| battle_heals(&session, &list, &lead)).unwrap_or_default();
+                // The bag showed its refusal for the item picked ("It won't have any effect."): the walker's choice does nothing here. The last
+                // guard behind `battle_heals`: back out, and the BAG is not opened again in this battle.
+                if open.note.is_some() {
+                    sm.bag_refused = true;
+                    sm.note(format!("STOPPED USING THE BAG: it refused the item picked ({:?}); backing out", open.note));
+                }
+                match story_heal::best_heal(&heals) {
+                    _ if open.note.is_some() => KeyCode::Escape,
                     None => KeyCode::Escape,
                     Some(_) if open.pocket != 0 => KeyCode::ArrowRight,
                     Some(h) => match story_heal::row_on_page(&list, h.id, open.cursor()) {
@@ -1867,7 +1896,7 @@ pub(super) fn drive(
                 }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
-                if battle.battle.winner.is_none() && story_heal::lead_hurt(lead.hp, lead.stats[0]) && !bag_heals(&session, &battle_screen::battle_items(&session, 0)).is_empty() {
+                if battle.battle.winner.is_none() && !sm.bag_refused && story_heal::lead_hurt(lead.hp, lead.stats[0]) && lead_now(&session, &battle).is_some_and(|m| !battle_heals(&session, &battle_screen::battle_items(&session, 0), &m).is_empty()) {
                     // D-1014: under half its HP with a healing item in the bag: the BAG (7), as a player opens it.
                     KeyCode::Digit7
                 } else {
