@@ -767,11 +767,18 @@ fn needs_heal(session: &persistence::Session) -> bool {
     session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0 && !m.is_egg)
 }
 
+/// A row's item restores a living Pokemon's HP: it has the heal-HP bit and not the revive bit. Read from the bits, not from `item_use::kind`, which tests the status
+/// bits first: FULL RESTORE (cures all and heals) is `CureAllStatus` there and was never weighed, bought or used (P10 second League); REVIVE (heal and revive bits) is
+/// `HealHp` there and would be picked for a living lead.
+pub(super) fn heals_living(row: &[u8]) -> bool {
+    firered_native_prototype::item_use::heals_hp(row) && row.get(4).is_some_and(|b| b & 0x40 == 0)
+}
+
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
 pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> Vec<story_heal::Heal> {
     use firered_native_prototype::item_use;
     list.iter()
-        .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(|r| item_use::kind(r) == item_use::Kind::HealHp && item_use::heals_hp(r)))
+        .filter(|(id, _)| item_use::row(&session.data, *id).is_some_and(heals_living))
         .filter_map(|(id, _)| {
             // An item whose row has no price is not weighed (the dearest-first rule needs one): it is left out, not given a made-up price.
             let price = session.data.items.get(id)?.fields.get("price")?.as_u64()? as u32;
@@ -780,12 +787,17 @@ pub(super) fn bag_heals(session: &persistence::Session, list: &[(u16, u16)]) -> 
         .collect()
 }
 
-/// What the bag holds of healing items, and what a Mart visit buys of them (D-1014 b): the Mart's stock is weighed as the bag's items are.
-fn mart_plan(session: &persistence::Session, shop: &firered_native_prototype::shops::Shop) -> (u32, Option<(u16, u32)>) {
+/// How many healing items the bag holds.
+fn held_heals(session: &persistence::Session) -> u32 {
     let list = battle_screen::battle_items(session, 0);
-    let held: u32 = bag_heals(session, &list).iter().map(|h| list.iter().find(|(id, _)| *id == h.id).map_or(0, |(_, q)| u32::from(*q))).sum();
+    bag_heals(session, &list).iter().map(|h| list.iter().find(|(id, _)| *id == h.id).map_or(0, |(_, q)| u32::from(*q))).sum()
+}
+
+/// What the bag holds of healing items, and what a Mart visit buys of them (D-1014 b): the Mart's stock is weighed as the bag's items are.
+fn mart_plan(session: &persistence::Session, shop: &firered_native_prototype::shops::Shop, want: u32) -> (u32, Option<(u16, u32)>) {
+    let held = held_heals(session);
     let stock: Vec<(u16, u16)> = shop.stock.iter().map(|i| (*i, 0)).collect();
-    (held, story_heal::buy_plan(&bag_heals(session, &stock), session.state.money, held, story_buy::WANT))
+    (held, story_heal::buy_plan(&bag_heals(session, &stock), session.state.money, held, want))
 }
 
 /// Slot `i` is a move DISABLE has shut off (the game says it cannot be used and asks again: a player picks another).
@@ -1926,8 +1938,12 @@ pub(super) fn drive(
     // D-1014 (b): the SHOP is open from the clerk Act::Buy talked to: its keys are the shop's (story_buy.rs), not the A that reads a script's lines on.
     if shop.shop.open && matches!(sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)), Some(Act::Buy(_))) {
         sm.shopped = true;
+        let want = match sm.beats.get(sm.beat).and_then(|b| b.acts.get(sm.act)) {
+            Some(Act::Buy(mart)) => story_buy::want_at(mart),
+            _ => story_buy::WANT,
+        };
         if sm.frames % 20 == 0 {
-            keys.press(story_buy::key(&shop.shop, mart_plan(&session, &shop.shop).1));
+            keys.press(story_buy::key(&shop.shop, mart_plan(&session, &shop.shop, want).1));
         }
         return;
     }
@@ -1947,8 +1963,12 @@ pub(super) fn drive(
         sm.losses = sm.losses.saturating_add(1);
         (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
         // P10 round 117 (the second League): the beat's Buy was passed inside a room, and the run stands in the Plateau's Center after each white-out: shop now, then the fight again.
-        if !sm.shopped {
+        // A later loss shops again: the first shop's `shopped` stood for good, so a second white-out started with an empty bag (P10_11: three losses, one shop). The
+        // Buy itself passes at once when the bag already holds the want, or when the money buys nothing more (the shop sets `shopped` again).
+        let mart = first_buy(beat.acts).and_then(|i| if let Act::Buy(m) = beat.acts[i] { Some(m) } else { None });
+        if loss_shops_again(sm.shopped, held_heals(&session), mart.map_or(story_buy::WANT, story_buy::want_at)) {
             if let Some(i) = first_buy(beat.acts) {
+                sm.shopped = false;
                 (sm.act, sm.act_t) = (i, 0);
                 sm.note("lost a trainer battle: the beat's Buy first (the bag has no healing item)".to_string());
                 return;
@@ -2649,10 +2669,11 @@ pub(super) fn drive(
             }
         }
         Act::Buy(mart) => {
-            let (held, _) = mart_plan(&session, &shop.shop);
+            let want = story_buy::want_at(mart);
+            let (held, _) = mart_plan(&session, &shop.shop, want);
             // P10 round 116 (BUG-1983d6ac): inside a League room (the doors shut behind him) there is no way to the Plateau's Mart: the act is passed, not waited for for ever.
             let no_way = no_way_to(&s.world, &at, mart);
-            if sm.shopped || held >= story_buy::WANT || no_way {
+            if sm.shopped || held >= want || no_way {
                 sm.shopped = sm.shopped || !no_way;
                 next(sm);
             } else {
@@ -3528,6 +3549,11 @@ struct Covers {
 }
 
 /// The index of a beat's Buy act, where it has one (a loss with the bag empty goes back to it).
+/// A lost fight goes back to the beat's Buy when no shop was made yet, or when the bag holds fewer healing items than the Buy's want.
+fn loss_shops_again(shopped: bool, held: u32, want: u32) -> bool {
+    !shopped || held < want
+}
+
 fn first_buy(acts: &[Act]) -> Option<usize> {
     acts.iter().position(|a| matches!(a, Act::Buy(_)))
 }
@@ -3557,6 +3583,28 @@ mod tests {
     fn a_lost_league_fight_finds_the_beats_buy() {
         assert_eq!(first_buy(&[Act::Buy("indigo_center"), Act::Heal("x")]), Some(0));
         assert_eq!(first_buy(&[Act::Heal("x")]), None);
+    }
+
+    /// P10 second League: FULL RESTORE (cures all and heals: `kind` says CureAllStatus) and MAX POTION heal a living Pokemon; REVIVE (heal and revive bits), FULL HEAL and an ELIXIR do not.
+    #[test]
+    fn a_full_restore_heals_and_a_revive_does_not() {
+        assert!(heals_living(&[0, 0, 0, 63, 4, 0, 255]), "FULL RESTORE");
+        assert!(heals_living(&[0, 0, 0, 0, 4, 0, 255]), "MAX POTION");
+        assert!(heals_living(&[0, 0, 0, 0, 4, 0, 20]), "a POTION");
+        assert!(!heals_living(&[0, 0, 0, 0, 68, 0, 255]), "REVIVE (0x44: revive and heal bits)");
+        assert!(!heals_living(&[0, 0, 0, 63, 0, 0, 0]), "FULL HEAL");
+        assert!(!heals_living(&[0, 0, 0, 0, 8, 0, 0]), "an ELIXIR (PP)");
+    }
+
+    /// P10 second League (P10_11: three losses, one shop): a lost fight shops again when the bag holds fewer than the Buy's want, and not when it is full.
+    #[test]
+    fn a_later_loss_shops_again_with_an_empty_bag() {
+        let want = story_buy::want_at("indigo_center");
+        assert_eq!(want, story_buy::LEAGUE_WANT);
+        assert_eq!(story_buy::want_at("viridian_center"), story_buy::WANT);
+        assert!(loss_shops_again(true, 0, want), "shopped once already, the bag is empty");
+        assert!(loss_shops_again(false, want, want), "never shopped");
+        assert!(!loss_shops_again(true, want, want), "shopped and the bag is full");
     }
 
     /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
