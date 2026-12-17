@@ -695,6 +695,17 @@ pub(super) fn drive(
                         return;
                     }
                 }
+            } else if sm.kind_proof {
+                // D-1170: the kind the game makes (UNOWN by its chamber's generator, which create_land_mon refuses).
+                let persistence::Session { data, state, .. } = &mut *session;
+                match firered_native_prototype::encounter::create_kind_proof_mon(data, state, &foe, sm.level.unwrap_or(3)) {
+                    Ok(m) => Some(m),
+                    Err(e) => {
+                        sm.failures.push(format!("no wild foe {foe}: {e}"));
+                        finish(sm, &session, &mut exit);
+                        return;
+                    }
+                }
             } else {
                 None
             };
@@ -746,7 +757,8 @@ pub(super) fn drive(
                         sm.phase_frames = 0;
                     } else if sm.phase_frames > 90 {
                         let foe = &battle.battle.mons[1];
-                        let key = foe.kind_key();
+                        // The key the game draws it with: DEOXYS is FireRed's ATTACK Forme (deoxys_attack), an UNOWN has its letter's.
+                        let key = foe.model_key();
                         let held = catalog.as_deref().is_some_and(|c| c.has(&key));
                         let file = if held { catalog.as_deref().map(|c| c.path(&key)).unwrap_or_default() } else { String::new() };
                         let drawn = characters.iter().filter(|(ch, _, v)| ch.key == key && **v != Visibility::Hidden).count();
