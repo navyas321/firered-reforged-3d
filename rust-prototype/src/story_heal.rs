@@ -173,4 +173,31 @@ mod tests {
         assert!(healed, "the lead was never healed:\n{}", trace.join("\n"));
         assert!(screen.bag.is_none() && screen.team.is_none(), "no BAG or chooser is left open:\n{}", trace.join("\n"));
     }
+
+    /// BUG-6e35eef6 (round 127, Trainer Tower 6F): the lead under half its HP, a bag with a MAX REVIVE (4000, the dearest "healing" item) and
+    /// HYPER POTIONs. A revive does nothing for a Pokemon that stands ("It won't have any effect."), so the walker chose it for ever from the
+    /// BAG and the battle stood 7200 frames. The healing items it may choose from are the ones that do something for the lead.
+    #[test]
+    fn a_revive_is_no_healing_item_for_a_lead_that_stands() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "pallet");
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-revive-{}.json", firered_native_prototype::test_run_id()));
+        let mut s = super::super::persistence::Session::open_with_seed(path.to_path_buf(), false, &mut game, &world, 7);
+        super::super::slice_start::give(&mut s, 0).unwrap();
+        let (revive, hyper) = (s.data.ids["ITEM_MAX_REVIVE"], s.data.ids["ITEM_HYPER_POTION"]);
+        {
+            let super::super::persistence::Session { data, state, .. } = &mut s;
+            let firered_native_prototype::core::State { bag, events, .. } = &mut *state;
+            assert!(bag.add(data, events, revive, 5) && bag.add(data, events, hyper, 5));
+        }
+        let list = super::super::battle_screen::battle_items(&s, 0);
+        let mut lead = s.state.party[0].clone();
+        lead.hp = lead.stats[0] / 3;
+        let all = super::super::story_smoke::bag_heals(&s, &list);
+        assert_eq!(best_heal(&all).map(|h| h.id), Some(revive), "the dearest of the bag's HP items is the MAX REVIVE: {all:?}");
+        let usable = super::super::story_smoke::battle_heals(&s, &list, &lead);
+        assert_eq!(best_heal(&usable).map(|h| h.id), Some(hyper), "for a lead that stands the choice is the HYPER POTION: {usable:?}");
+        lead.hp = 0;
+        assert!(super::super::story_smoke::battle_heals(&s, &list, &lead).iter().any(|h| h.id == revive), "a fainted Pokemon is the revive's business");
+    }
 }
