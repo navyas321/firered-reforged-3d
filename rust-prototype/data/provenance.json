@@ -1823,7 +1823,8 @@
     "data/maps/ThreeIsland_DunsparceTunnel/map.json": "c3bfa01a33dfc4814dbb5883f1c0ea2cd33fcc5fb8ed3a7ada853eb35e49175f",
     "data/layouts/ThreeIsland_DunsparceTunnel/map.bin": "3cb95cee7aa66b33fe98ab6b709649d90c8c1b76dae496c3a741b33bb530704b",
     "data/layouts/ThreeIsland_DunsparceTunnel_DugOut/map.bin": "b1eace8d36f2ea2394ea94f07696093ac0c0446d66e133dd71cd009c6300b305",
-    "data/layouts/ThreeIsland_DunsparceTunnel/border.bin": "379f8d1e17cb9bcad3a11243c396f7ba3e3095d10727d201c0e7b49ecdad94b5"
+    "data/layouts/ThreeIsland_DunsparceTunnel/border.bin": "379f8d1e17cb9bcad3a11243c396f7ba3e3095d10727d201c0e7b49ecdad94b5",
+    "src/new_game.c": "55f03492ea90ee853550a40008089d44ca59c28cb47b8aa10aa2494e8d8608cc"
   },
   "checkpoint": "Post-intro exploration; running shoes granted; sign-lady scene complete. Static NPC snapshots; scripted progression and battles not yet ported."
 }
