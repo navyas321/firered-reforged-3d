@@ -122,6 +122,11 @@ pub(super) enum Act {
     /// An item put in the bag with no walk (P03, BUG-e63c5df0): for a stretch of FireRed the walker cannot play and a beat names (the Icefall Cave's
     /// 1F holds HM07 behind thin ice and sliding ice, which no act walks). Done at once; the run's log says what was given.
     Grant(&'static str),
+    /// FLY to a town the player has stood in (owner D-1156): START, the TOWN MAP entry (Modern: the map opens as a FLY map where the technique is on and FireRed allows
+    /// FLY here), the cursor to the town's section on the map, A. The flyer is the game's own pick (a team Pokemon that knows FLY, else the lent PIDGEOT). Where the game
+    /// would not let the player fly (no HM02 or badge, a cave, an unvisited town) the act is the `Go` it replaced. Done when the player stands on the map the town's fly
+    /// spot is on (`town_map::fly_destination`). The map is the town's map id.
+    Fly(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -2052,6 +2057,17 @@ pub(super) fn drive(
     if sm.retrain.is_none() && repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
+    // Act::Fly flies only where the game lets the player (the badge and HM02 held, FLY allowed on this map, the town visited and on the page shown); otherwise it is the walk
+    // it replaced (owner D-1156: a play test hands out nothing the story did not give, and a leg must not stall on a missing HM).
+    let act = match act {
+        Act::Fly(to) if !can_fly(&session, &s, to) => {
+            if sm.act_t == 0 {
+                sm.note(format!("walked: no HM02, no badge or no way to FLY to {to} from {} (the walk the Fly replaces)", at.map));
+            }
+            Act::Go(to, None)
+        }
+        a => a,
+    };
     match act {
         Act::Go(map, cell) => match (if let Some(pick) = no_way_wait(sm.no_way.as_ref(), sm.opening.as_ref(), &at.map, at.cell, sm.act_t) {
             if let Some((here, script)) = pick.cloned() {
@@ -2557,6 +2573,11 @@ pub(super) fn drive(
         }
         Act::TownMap => {
             if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {
+                next(sm);
+            }
+        }
+        Act::Fly(to) => {
+            if fly_by_map(sm, &session, &s, &menu, &town, &mut keys, to) {
                 next(sm);
             }
         }
@@ -3361,6 +3382,82 @@ fn town_map(
             sm.teach.wait = 8;
         }
     } else {
+        keys.press(KeyCode::Enter);
+        sm.teach.wait = 20;
+    }
+    false
+}
+
+/// FLY by the keys (Act::Fly): START, the TOWN MAP entry, the cursor to the town's section, A; true once the player stands on the map the fly spot is on and every
+/// menu is shut. Where the game refuses (the town not visited, the technique off, a cave) a note says so every 600 frames and the beat stalls, named.
+fn can_fly(session: &persistence::Session, s: &Simulation, to: &str) -> bool {
+    use firered_native_prototype::{field_move, town_map};
+    if field_move::menu_fly(&session.data, &session.state, &s.world, &s.game.map).is_none() {
+        return false;
+    }
+    let (Some(section), Ok((standing, _))) = (town_map::section_of(&s.world, to), town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())) else { return false };
+    town_map::fly_destination(&s.world, &standing, section, |f| session.state.events.flag_get(f)).is_ok()
+}
+
+fn fly_by_map(sm: &mut StorySmoke, session: &persistence::Session, s: &Simulation, menu: &super::start_menu::StartMenu, town: &super::town_map_screen::TownMapScreen, keys: &mut ButtonInput<KeyCode>, to: &str) -> bool {
+    use firered_native_prototype::town_map;
+    let flag = |f: u16| session.state.events.flag_get(f);
+    let Some(section) = town_map::section_of(&s.world, to).map(str::to_string) else {
+        sm.note(format!("FLY: {to} has no map section"));
+        return false;
+    };
+    let standing = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref()).map(|p| p.0);
+    let dest = standing.as_ref().ok().and_then(|st| town_map::fly_destination(&s.world, st, &section, flag).ok());
+    if let Some(d) = &dest {
+        if s.game.map == d.map && !menu.open && !town.open && sm.teach.wait == 0 {
+            sm.note(format!("flew to {to} (FLY: {} {:?})", d.map, d.cell));
+            return true;
+        }
+    }
+    if sm.teach.wait > 0 {
+        sm.teach.wait -= 1;
+        return false;
+    }
+    if town.open {
+        let Some(t) = s.world.town_map.as_ref() else { return false };
+        if dest.is_none() {
+            // The game would refuse: leave the map (B) and say why, so the beat stalls named and not silent.
+            if sm.act_t % 600 == 1 {
+                sm.note(format!("FLY to {to} ({section}): the FLY map refuses ({:?}, standing in {:?}); fly_destination says no", town.nav.ty, standing));
+            }
+            keys.press(KeyCode::Escape);
+            sm.teach.wait = 30;
+            return false;
+        }
+        if town.nav.section(t, flag) == section {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 90;
+            return false;
+        }
+        // The nearest cell of the shown page that is the town's section.
+        let (cx, cy) = town.nav.cursor;
+        let target = t.pages[town.nav.page].grid.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().filter(|(_, sec)| **sec == section).map(move |(x, _)| (x as i32, y as i32))).min_by_key(|(x, y)| (x - cx).abs() + (y - cy).abs());
+        let Some((tx, ty)) = target else {
+            sm.note(format!("FLY to {to}: {section} is not on the map page shown"));
+            return false;
+        };
+        keys.press(if tx < cx { KeyCode::ArrowLeft } else if tx > cx { KeyCode::ArrowRight } else if ty < cy { KeyCode::ArrowUp } else { KeyCode::ArrowDown });
+        sm.teach.wait = 3;
+        return false;
+    }
+    if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::TownMap) {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 30;
+        } else {
+            keys.press(KeyCode::ArrowDown);
+            sm.teach.wait = 8;
+        }
+        return false;
+    }
+    // On the field with the controls free: START. (A scene or a fly already under way: wait.)
+    if !s.game.script_locked {
         keys.press(KeyCode::Enter);
         sm.teach.wait = 20;
     }

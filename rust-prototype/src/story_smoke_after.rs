@@ -91,7 +91,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "vermilion",
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Go("cerulean", None)] },
+    Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Fly("cerulean")] },
     Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Sail("cerulean_cave_1f", None)] },
     Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Sail("cerulean_cave_2f", None)] },
     Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Sail("cerulean_cave_b1f", None)] },
@@ -103,7 +103,7 @@ pub(super) const BEATS: &[Beat] = &[
     // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
     // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
     // and the Champion's levels are higher), then the Hall of Fame.
-    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Go("viridian", None)] },
+    Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Fly("viridian")] },
     Beat {
         name: "The Indigo Plateau again, through Victory Road",
         reached: |w| w.s.game.map == "indigo_plateau" || w.s.game.map == "indigo_center",
@@ -133,7 +133,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Seven Island",
         reached: |w| landed(w, "seven_island"),
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
+        acts: &[Act::Fly("vermilion"), Act::Ferry("vermilion", "FerrySailor", "Seven Island")],
     },
     Beat { name: "The Trainer Tower's lobby", reached: |w| w.s.game.map == "trainer_tower_lobby", acts: &[Act::Go("trainer_tower_lobby", None), Act::Heal("trainer_tower_lobby")] },
     Beat { name: "The Trainer Tower's roof, one mode", reached: |w| w.s.game.map == "trainer_tower_roof", acts: &[Act::Go("trainer_tower_roof", None)] },
@@ -144,7 +144,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| w.s.game.map == "vermilion",
         acts: &[Act::Sail("seven_island_harbor", None), Act::Ferry("seven_island_harbor", "Sailor", "Vermilion")],
     },
-    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Go("fuchsia", None)] },
+    Beat { name: "Fuchsia City, the way to the Seafoam Islands", reached: |w| w.s.game.map == "fuchsia", acts: &[Act::Fly("fuchsia")] },
     Beat {
         name: "ARTICUNO fought in the Seafoam Islands",
         reached: |w| flag(w, 0x2BE),
@@ -159,7 +159,7 @@ pub(super) const BEATS: &[Beat] = &[
     Beat {
         name: "The ferry from Vermilion City to Navel Rock",
         reached: |w| landed(w, "navel_rock"),
-        acts: &[Act::Go("vermilion", None), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
+        acts: &[Act::Fly("vermilion"), Act::Ferry("vermilion", "FerrySailor", "Navel Rock")],
     },
     Beat { name: "HO-OH fought on Navel Rock's summit", reached: |w| flag(w, 0x2F3) || flag(w, 0x2F6), acts: &[Act::Go("navel_rock_summit", Some((9, 12)))] },
     Beat {
@@ -252,5 +252,25 @@ mod tests {
             (num, awakened) = (t.num, t.awakened);
         }
         assert!(awakened, "the eleventh touch wakes DEOXYS");
+    }
+
+    /// Every Act::Fly of this file's beats names a town of Kanto whose section the FLY map has a fly spot for, from any Kanto town's FLY map (the towns are visited by the
+    /// time the leg reaches them), and the spot is a cell to stand on: the walker's Fly lands where the game's FLY does (town_map::fly_destination).
+    #[test]
+    fn every_fly_of_the_beats_lands_on_a_towns_fly_spot() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut seen = 0;
+        for b in BEATS {
+            for a in b.acts {
+                let Act::Fly(to) = *a else { continue };
+                seen += 1;
+                let section = firered_native_prototype::town_map::section_of(&world, to).unwrap_or_else(|| panic!("{to} has no map section"));
+                let from = firered_native_prototype::town_map::section_of(&world, "vermilion").unwrap();
+                let dest = firered_native_prototype::town_map::fly_destination(&world, from, section, |_| true).unwrap_or_else(|e| panic!("FLY to {to} ({section}) from Vermilion: {e:?}"));
+                assert!(world.map(&dest.map).terrain_walkable(dest.cell), "{to}: the fly spot {} {:?} is not a cell to stand on", dest.map, dest.cell);
+                assert!(firered_native_prototype::town_map::allows_fly(&world, &dest.map), "{to}: the player flies to a map FLY works on");
+            }
+        }
+        assert!(seen >= 5, "the beats hold {seen} Fly acts");
     }
 }
