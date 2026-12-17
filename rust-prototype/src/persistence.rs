@@ -15,6 +15,8 @@
 //! - `save_format`: missing means 1 (v0.2.0); 2 added nicknames and saved_at; this version writes 3 (the game's time of
 //!   day, `State::day_time`, 0.20.0). Older
 //!   formats are upgraded on load. A file that cannot be read is kept untouched and reported.
+//! - An old save made in the removed Free play mode (it says Free, or has no mark) is turned into a story save when it
+//!   is loaded (`to_story`, in `Session::apply`), keeping the team, Bag, PC boxes, money and POKeDEX; no copy of it is made.
 //! - One bag: the Route 1 Potion of the scripts-off game goes straight into the real bag.
 //! - The guard against a failed write (V3-5 of the launcher design, D-281): a save is written beside the old
 //!   one and swapped in when whole, and SAVE 1 to SAVE 3 keep the one previous file (`<save>.bak`) until the
@@ -1804,7 +1806,7 @@ pub(crate) mod tests {
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
         let mut game = Game::new(&world, "pallet");
         let session = Session::begin(Default::default(), &mut game, &world, &intro);
-        assert_eq!(session.state.play(), Play::Story);
+        assert_eq!(session.state.play, Some(Play::Story));
         let begun = (world.map(&game.map).source.clone(), game.position, game.facing);
         let start = (intro.start.source.clone(), firered_native_prototype::Cell(intro.start.x, intro.start.y), firered_native_prototype::SOUTH);
         assert_eq!(begun, start, "the import's start");
@@ -1820,7 +1822,7 @@ pub(crate) mod tests {
         let dir = firered_native_prototype::TestPath::new(format!("fr3d-play-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::create_dir_all(&dir);
         let mut game = Game::new(&world, "pallet");
-        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play(), Play::Story, "NEW GAME is the story");
+        assert_eq!(Session::new_game(dir.join("plain.json"), &mut game, &world).state.play, Some(Play::Story), "NEW GAME is the story");
         for (what, mark) in [("unmarked", None), ("Free", Some("Free"))] {
             let save = dir.join(format!("{what}.json"));
             let mut session = Session::new_game(save.clone(), &mut game, &world);

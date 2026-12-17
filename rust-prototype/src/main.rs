@@ -299,14 +299,10 @@ fn stand_behind_the_launcher(session: &mut persistence::Session, p: &mut Prefere
     p.quick_start = false;
 }
 
-/// How a game is played is read from its save (Y-8), into the values used while playing, never into the player's own
-/// switches: a Story game has FireRed's scripts and the map's scenes and no quick start; a Free play game has the quick
-/// start, and the scripts and scenes as the player's MAP SCENES says (as before 0.10.0). OPTION shows the rows the way
-/// of playing obeys (point 2: MAP SCENES only in Free play).
-fn follow_play(p: &mut Preferences, play: firered_native_prototype::core::Play) {
-    let story = play == firered_native_prototype::core::Play::Story;
-    (p.field_scripts, p.actor_scenes, p.quick_start) = if story { (true, true, false) } else { (p.own.scenes, p.own.scenes, true) };
-    option_screen::set_story(story);
+/// A player's game always runs the story (FREE PLAY has left the game): FireRed's scripts and the map's scenes, and no quick start. Not the
+/// player's own switches: config.ini's values are read and written back unchanged, and nothing a player plays obeys them.
+fn play_the_story(p: &mut Preferences) {
+    (p.field_scripts, p.actor_scenes, p.quick_start) = (true, true, false);
 }
 
 /// The box is up only while there is something in it: a line, a notice, a hint. A running script that walks the player or
@@ -1810,8 +1806,7 @@ fn input(
             }
         }
         if !matches!(act, launcher::Act::Quit | launcher::Act::Title { .. } | launcher::Act::Leave { .. }) {
-            // Y-8: the game is played as its save says, Story or Free play.
-            follow_play(&mut p, session.state.play());
+            play_the_story(&mut p);
             field.reset_world(&mut s);
             *field = field_screen::Field::new(session.state.rng.next16());
             battle.active = false;
@@ -2163,13 +2158,6 @@ fn input(
             p.roaming = !p.roaming;
             p.save();
         }
-        // MAP SCENES, the player's own switch: a Free play game follows it at once (the scenes need FireRed's scripts).
-        // A Story game does not show the row and does not obey it (#110's read, point 2).
-        if pick == Some(KeyCode::KeyM) && session.state.play() == firered_native_prototype::core::Play::Free {
-            p.own.scenes = !p.own.scenes;
-            (p.actor_scenes, p.field_scripts) = (p.own.scenes, p.own.scenes);
-            p.save();
-        }
         if pick == Some(KeyCode::KeyV) {
             p.red_model = !p.red_model;
             p.save();
@@ -2445,7 +2433,6 @@ fn setting_on(p: &Preferences, key: KeyCode) -> bool {
         KeyCode::KeyJ => p.roaming,
         KeyCode::KeyO => p.battle_set,
         KeyCode::KeyV => p.red_model,
-        KeyCode::KeyM => p.own.scenes,
         KeyCode::KeyA => p.character_animation,
         KeyCode::KeyT => p.trainer_models,
         KeyCode::KeyP => p.pokemon_models,
@@ -3030,8 +3017,7 @@ mod palette_tests {
 
 #[cfg(test)]
 mod play_tests {
-    use super::{Preferences, follow_play, stand_behind_the_launcher};
-    use firered_native_prototype::core::Play;
+    use super::{Preferences, play_the_story, stand_behind_the_launcher};
 
     /// Hole 1 of the FREE PLAY removal: the game behind the launcher is never written (no AUTOSAVE on QUIT from the title, no
     /// SAVE), and the quick start is off, so 1 / 2 / 3 on the title give it nothing.
@@ -3054,23 +3040,20 @@ mod play_tests {
         let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
-    /// Y-8 (0.10.0 S-3): a Story game runs FireRed's scripts and the map's scenes and has no quick start; a Free play
-    /// game has the quick start, and the scripts only with MAP SCENES on (as before 0.10.0).
+    /// FREE PLAY has left the game: whatever the player's switches say, a player's game has FireRed's scripts, the map's scenes and no quick start.
     #[test]
-    fn the_game_is_played_as_its_save_says() {
+    fn a_player_s_game_always_runs_the_story() {
         let mut p = Preferences::load(std::env::temp_dir().join("fr3d-no-config-for-play.ini"));
-        p.own.scenes = false;
-        follow_play(&mut p, Play::Story);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false));
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (false, false, true));
-        p.own.scenes = true;
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, true), "MAP SCENES needs the scripts");
+        for (scenes, scripts, quick) in [(false, false, true), (true, false, true), (false, true, false)] {
+            p.own.scenes = scenes;
+            (p.field_scripts, p.actor_scenes, p.quick_start) = (scripts, scenes, quick);
+            play_the_story(&mut p);
+            assert_eq!((p.field_scripts, p.actor_scenes, p.quick_start), (true, true, false), "own scenes {scenes}");
+        }
     }
 
-    /// #110's read, point 1: MAP SCENES off, a Story game, back to the title, FREE PLAY: the scripts and scenes are off,
-    /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
+    /// #110's read, point 1: MAP SCENES off in config.ini, a story game, back to the title and on again: the preferences file, saved on
+    /// the way, is unchanged (the scripts, the scenes and the quick start as the player's file has them).
     #[test]
     fn a_story_game_never_changes_the_player_s_switches() {
         let path = firered_native_prototype::TestPath::new(format!("fr3d-play-prefs-{}.ini", firered_native_prototype::test_run_id()));
@@ -3078,11 +3061,10 @@ mod play_tests {
         let mut p = Preferences::load(path.clone());
         p.save();
         let before = std::fs::read_to_string(&path).unwrap();
-        follow_play(&mut p, Play::Story);
+        play_the_story(&mut p);
         assert!(p.actor_scenes && p.field_scripts);
         p.save();
-        follow_play(&mut p, Play::Free);
-        assert_eq!((p.field_scripts, p.actor_scenes), (false, false), "FREE PLAY after a Story game: as the player set it");
+        play_the_story(&mut p);
         p.save();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "the preferences file is unchanged");
         assert!(before.contains("actor_scenes=0"));

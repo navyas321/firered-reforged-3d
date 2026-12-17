@@ -79,7 +79,7 @@ pub(super) fn entries(newest: Option<Slot>, any_file: bool) -> Vec<Entry> {
 pub(super) enum Act {
     /// CONTINUE or LOAD: play this save.
     Load(Slot),
-    /// NEW GAME (Story) or FREE PLAY (Y-8).
+    /// NEW GAME (always the story).
     New,
     Quit,
     /// RETURN TO TITLE, saving first (YES) or not (NO).

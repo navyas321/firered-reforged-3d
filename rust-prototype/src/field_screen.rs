@@ -5040,24 +5040,16 @@ pub(super) fn update(
                             }
                         }
                     }
-                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
-                    // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
-                    // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
+                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): FireRed's shop on the list the command names, whichever mart it is, and the
+                    // script goes on when the shop closes.
                     Host::Pokemart(address) => {
-                        if session.state.play() == firered_native_prototype::core::Play::Story {
-                            let label = shop
-                                .shops
-                                .mart_at(&field.data, address)
-                                .map(str::to_string)
-                                .ok_or_else(|| format!("No mart's list at script address {address}"))?;
-                            shop.open(&session, &label)?;
-                            field.waiting = Some(Host::Pokemart(address));
-                            return Ok(());
-                        }
-                        let lines = top_up_balls(&mut session);
-                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                        field.message_ack = false;
-                        field.waiting = Some(Host::WaitButton);
+                        let label = shop
+                            .shops
+                            .mart_at(&field.data, address)
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("No mart's list at script address {address}"))?;
+                        shop.open(&session, &label)?;
+                        field.waiting = Some(Host::Pokemart(address));
                         return Ok(());
                     }
                     Host::WaitState => {
