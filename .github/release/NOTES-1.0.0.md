@@ -60,8 +60,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Caves: Two cave floors, Seafoam Islands B4F and Cerulean Cave B1F, are drawn in plain blocks: Let's Go drew these floors differently, so its scenery cannot be laid on FireRed's.
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: low walls on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
-- Story: Some scripted scenes still end early: a few of the script commands and special events FireRed uses are not built (the sticker man and others).
-- Story: The Hall of Fame diploma shows words only, with no picture.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
 
 **Left out on purpose:**
