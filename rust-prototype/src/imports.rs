@@ -196,7 +196,7 @@ mod tests {
     fn a_firered_part_never_made_is_named() {
         let table: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
         let folder_of = |group: &str| table["recipes"].as_array().unwrap().iter().find(|r| r["group"] == group).unwrap()["folder"].as_str().unwrap().strip_prefix("assets/").unwrap().to_string();
-        let dir = std::env::temp_dir().join(format!("fr3d-never-made-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-never-made-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // The table's FireRed groups are the three the row names, and Let's Go's are not among them.
@@ -237,7 +237,7 @@ mod tests {
     /// The joining, against a small table written out: gains in the table's order, once each, the last after "and".
     #[test]
     fn the_never_made_line_joins_gains_once_each() {
-        let dir = std::env::temp_dir().join(format!("fr3d-never-made-join-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-never-made-join-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let table = r#"{"recipes":[
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn the_line_names_what_an_older_import_is_still_missing() {
         let table: serde_json::Value = serde_json::from_str(RECIPES).unwrap();
-        let dir = std::env::temp_dir().join(format!("fr3d-imports-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-imports-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // Nothing added at all: no line.
@@ -293,7 +293,7 @@ mod tests {
         let rooms = table["recipes"].as_array_mut().unwrap().iter_mut().find(|r| r["group"] == "letsgo_rooms").unwrap();
         rooms["rows"].as_array_mut().unwrap().push(serde_json::json!({"id": "look-route-24-ledges", "areas": ["route24"], "gains": "Route 24's ledges"}));
         let text = table.to_string();
-        let dir = std::env::temp_dir().join(format!("fr3d-import-rows-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-import-rows-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         // The premise: the row this test adds is new to the rooms (the shipped rooms may already have rows without a number, D-704).
@@ -328,7 +328,7 @@ mod tests {
     /// (FireRed alone), say nothing.
     #[test]
     fn an_install_missing_scenery_files_says_so_and_a_whole_one_does_not() {
-        let dir = std::env::temp_dir().join(format!("fr3d-stale-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-stale-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         assert_eq!(stale_scenery(&dir), None, "no manifest: FireRed alone");

@@ -9,9 +9,9 @@
 //! (setstatchanger, statbuffchange, ChangeStatBuffs), from a move (GROWL) or as a hit's added effect; and
 //! status moves (seteffectprimary: SING, THUNDER WAVE, POISON POWDER, SUPERSONIC, TOXIC) with their checks in
 //! the scripts' order; recoil (TAKE DOWN, DOUBLE-EDGE) and healing half the HP (RECOVER); moves that hit two
-//! to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. Of
-//! the move's end (Cmd_moveend's cases) only MOVEEND_DEFROST is built; the others change nothing yet (no Rage,
-//! Synchronize, contact abilities or held items in a battle so far). A command not built yet
+//! to five times (setmultihitcounter, decrementmultihit), with a critical roll each hit. The
+//! move's end (Cmd_moveend's cases) is built as the moves, abilities and held items need it (DEFROST, Synchronize, the contact
+//! abilities, the items; `moveend_case`). A command not built yet
 //! stops the move with an error naming it, so how far the engine has got is never guessed. Behind a hidden
 //! switch until M4: today's battles still run `Battle::play`. The battle's names stay as they are (`mons`, `log`,
 //! `used`, `winner`, design note M0 part 2), so the screens read the new engine unchanged.
@@ -666,7 +666,7 @@ pub const ABILITIES_WHOLE: &[(u8, &str)] = &[
     (14, "COMPOUND EYES: battle_script_commands.c 1069 (accuracycheck)"),
     (62, "GUTS: pokemon.c 2488 (the ATTACK), 2540 (no burn halving)"),
     (72, "VITAL SPIRIT: battle_script_commands.c 2168 (SetMoveEffect), 6555 (jumpifcantmakeasleep), battle_util.c 2114 (moveend's cure); 1037 is YAWN's end of the turn and battle_scripts_1.s 2450 its script's jumpifability (both built with YAWN, engine tail), 3219 is IsMonDisobedient (only a traded Pokemon disobeys, 3156: built, disobedience() in the attackcanceler)"),
-    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (not built)"),
+    (22, "INTIMIDATE: battle_util.c 1775 (ON_SWITCHIN), 2220 (INTIMIDATE1, the battle's start), 2291 (INTIMIDATE2, a switch-in); 1699 is the Pokemon Tower GHOST battle's stop (built, `battle::Ghost`)"),
     (56, "CUTE CHARM: battle_util.c 2065 (ABILITYEFFECT_ON_DAMAGE), with the love it gives at CANCELLER_IN_LOVE (1463); today's form (AB-1): 3 in 10, on_damage_ability_today, data/abilities.ts 798-808"),
     (28, "SYNCHRONIZE: battle_util.c 2186 (MOVEEND_SYNCHRONIZE_TARGET), 2202 (MOVEEND_SYNCHRONIZE_ATTACKER); SetMoveEffect's marker 2376-2386; today's form (AB-1): a bad poison is passed on as a bad poison, data/abilities.ts 4859-4866"),
     (30, "NATURAL CURE: battle_script_commands.c 9203 (switchoutabilities), done by Battle::switch_out_abilities for the switch action (BattleScript_DoSwitchOut) and SHIFT (BattleScript_FaintedMonTryChoose); the command is not in the engine, so BATON PASS (BattleScript_EffectBatonPass) and ROAR / WHIRLWIND (BattleScript_SuccessForceOut) each bring it when built; battle_ai_switch_items.c 149 is the trainers' switching, not built (no trainer switches yet)"),
@@ -2710,7 +2710,7 @@ fn set_move_effect(b: &mut Battle, r: &mut Run, primary: bool, certain: bool) ->
     if !changed {
         return Ok(Then::Next);
     }
-    // Synchronize (MOVEEND_SYNCHRONIZE_TARGET) is not built yet: today's rules have no Synchronize either.
+    // Synchronize (MOVEEND_SYNCHRONIZE_TARGET, MOVEEND_SYNCHRONIZE_ATTACKER) is `synchronize`, run from the move's end.
     if effect == 4 {
         cancel_multi(b, e);
     }
@@ -2740,7 +2740,12 @@ pub fn rose_words(change: i32) -> String {
 /// BattleScript_PlayerUseItem (battle_scripts_2.s): the script FireRed runs for the player's item, after its menu has
 /// worked the effect out (`moveendcase 15`, `end`).
 pub fn player_uses_item(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    run_script(b, data, "BattleScript_PlayerUseItem", 0, 0)
+    player_uses_item_as(b, data, 0)
+}
+
+/// `player_uses_item` for the battler that used it (a double battle's right place is battler 2).
+pub fn player_uses_item_as(b: &mut Battle, data: &BattleData, battler: usize) -> Result<(), String> {
+    run_script(b, data, "BattleScript_PlayerUseItem", battler, 0)
 }
 
 /// Runs the move in `slot` of `actor`'s Pokémon against the other side: its effect's script from start to end.
@@ -3605,7 +3610,7 @@ pub(crate) fn mon_held(data: &BattleData, m: &battle::Mon) -> Option<crate::engi
 /// ItemBattleEffects(ITEMEFFECT_NORMAL, side, moveTurn) for the built held items (D-275; battle_util.c 2552-2843): STARF
 /// through random_stat_up (it draws), the rest through engine_items::normal, then the item's own script. A hold
 /// effect not built yet does nothing (the battle gate, BATTLE-every-move-in-one-go.md 5c, keeps such a battle off the
-/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are not built.
+/// engine). MOVE_IS_PERMANENT is always true: TRANSFORM and MIMIC are built, and their changes end with the switch (Mon::left_field).
 fn items_normal(b: &mut Battle, data: &BattleData, side: usize, move_turn: bool) -> Result<(), String> {
     let Some(held) = held_of(b, data, side) else { return Ok(()) };
     if !crate::engine_items::built(Some(&held)) || b.mons[side].hp == 0 {
@@ -3681,10 +3686,24 @@ fn run_script_with(b: &mut Battle, data: &BattleData, label: &str, attacker: usi
 pub fn arena_trap_catches(b: &Battle, i: usize) -> bool {
     grounded_in_force(b, i)
 }
-/// The `minimize` flag of Showdown's move (moves.ts: HEAVY SLAM's, 8565) against a MINIMIZED target. FireRed's STOMP does its own in its script;
-/// the other moves Showdown flags (BODY SLAM, DRAGON RUSH, FLYING PRESS, HEAT CRASH, ...) are not built here.
+/// The moves Showdown flags `minimize` (moves.ts flags {.. minimize: 1}: BODY SLAM 1596, DRAGON RUSH 4205, FLYING PRESS 5948, HEAT CRASH 8508,
+/// HEAVY SLAM 8565, MALICIOUS MOONSAULT 10968, STEAMROLLER 17874, STOMP 18047, SUPERCELL SLAM 18460), but STOMP: FireRed's own STOMP does its
+/// double damage and its sure hit in its script (EFFECT_FLINCH_MINIMIZE_HIT), so the flag must not double it again. Only the Modern rules read the
+/// flag for the moves FireRed has (BODY SLAM); a move the game does not carry (FLYING PRESS...) is listed so it is right when it comes.
+const MINIMIZE_FLAGGED: [&str; 8] = [
+    "MOVE_BODY_SLAM",
+    "MOVE_DRAGON_RUSH",
+    "MOVE_FLYING_PRESS",
+    "MOVE_HEAT_CRASH",
+    "MOVE_HEAVY_SLAM",
+    "MOVE_MALICIOUS_MOONSAULT",
+    "MOVE_STEAMROLLER",
+    "MOVE_SUPERCELL_SLAM",
+];
+/// The `minimize` flag of Showdown's move against a MINIMIZED target (minimize's condition, moves.ts 11940-11949): a sure hit and double damage.
 fn minimize_flag_applies(b: &Battle, data: &BattleData, r: &Run) -> bool {
-    data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam") && b.mons[r.foe].status3 & (1 << 8) != 0
+    let heavy = data.moves.get(&r.move_id).and_then(|m| m.formula.as_deref()) == Some("heavy_slam");
+    (heavy || (b.modern_formula && MINIMIZE_FLAGGED.contains(&r.move_id.as_str()))) && b.mons[r.foe].status3 & (1 << 8) != 0
 }
 /// Showdown's Pokemon.isGrounded() (sim/pokemon.ts 2170-2182), in its order: GRAVITY, INGRAIN, SMACK DOWN and an IRON BALL ground a battler; a
 /// FLYING type (ROOST has already taken it off this battler's types, and a ???/FLYING one that used ROOST stays grounded) does not; LEVITATE
@@ -5104,7 +5123,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             }
             // Cmd_damagecalc (battle_script_commands.c 1209-1223): CalculateBaseDamage (with the critical hit) times
             // sDMG_MULTIPLIER; STAB and the type come in typecalc, the random 85 to 100 in adjustnormaldamage, each
-            // rounding where FireRed rounds. CHARGE and HELPING HAND are not built.
+            // rounding where FireRed rounds. CHARGE (1217-1218) and HELPING HAND (1219-1220) are here.
             "damagecalc" => {
                 let base = calculate_base_damage(b, data, &mut r, actor)?;
                 r.damage = i64::from(base) * i64::from(r.multiplier);
@@ -5451,7 +5470,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // Cmd_weatherdamage (battle_script_commands.c 7216): a sixteenth (at least 1) in a sandstorm (not
             // ROCK, STEEL, GROUND or SAND VEIL) or hail (not ICE), not while underground (DIG) or underwater
             // (DIVE), only while the weather has effect (no CLOUD NINE or AIR LOCK on the field). The ghost
-            // battle without the SILPH SCOPE (no damage to the foe) is not in the game yet.
+            // battle without the SILPH SCOPE is `battle::Ghost` (CANCELLER_GHOST stops the moves).
             "weatherdamage" => {
                 let m = &b.mons[r.actor];
                 let hidden = m.status3 & ((1 << 7) | (1 << 18)) != 0;
@@ -5737,7 +5756,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
             // BATON PASS (BattleScript_EffectBatonPass): Cmd_jumpifcantswitch (no other party Pokemon able to come in ->
             // jump; SWITCH_IGNORE_ESCAPE_PREVENTION: being trapped does not stop it); Cmd_openpartyscreen: the player's
             // choice (Battle::baton_target, made on choosing the move) or a trainer's next able one in party order (the
-            // field's own rule for a trainer's next Pokemon; FireRed's GetMostSuitableMonToSwitchInto is not built), set
+            // GetMostSuitableMonToSwitchInto, `most_suitable_switch_in`), set
             // as the switch (Battle::forced_switch, written back by the field as ROAR's is); none -> jump.
             // switchhandleorder and hpthresholds change nothing in a single battle (turn order, the HP bar's colour).
             "jumpifcantswitch" => {
@@ -6452,7 +6471,7 @@ fn interpret(b: &mut Battle, data: &BattleData, mut r: Run, slot: usize) -> Resu
                 r.dynamic_power = low_kick_power(weight);
             }
             // Cmd_rapidspinfree (8435-8470): RAPID SPIN frees its user from a wrap (its line with the wrapping move),
-            // else from LEECH SEED (its line); SPIKES are not built (nothing can set them).
+            // else from LEECH SEED (its line), else the user's side's SPIKES (BattleScript_SpikesFree).
             "rapidspinfree" => {
                 if b.mons[actor].status2 & (0b111 << 13) != 0 {
                     r.scr = r.foe;
@@ -8858,7 +8877,7 @@ fn switch_in_core(b: &mut Battle, data: &BattleData, side: usize, acts: bool) ->
 
 /// ItemBattleEffects(ITEMEFFECT_ON_SWITCH_IN, side) (battle_util.c 2511-2550): of the built effects, WHITE HERB puts
 /// every lowered stage back with BattleScript_WhiteHerbEnd2 (a stage lowered before the switch reaches here only through
-/// BATON PASS, not built yet). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
+/// BATON PASS, `Battle::enter_passing`). SMOKE BALL's and AMULET COIN's parts are read where they act (DOUBLE_PRIZE at the money).
 fn items_switch_in(b: &mut Battle, data: &BattleData, side: usize) -> Result<(), String> {
     let Some(held) = built_held(b, data, side).filter(|h| h.effect == "HOLD_EFFECT_RESTORE_STATS") else { return Ok(()) };
     match crate::engine_items::white_herb(&mut b.mons[side], &held, true) {
@@ -9559,6 +9578,54 @@ pub(crate) mod tests {
         let err = b.play_double(&d, go([1, 0, 1, 2])).unwrap_err();
         assert!(err.contains("[1] need a replacement"), "{err}");
         assert_eq!((b.replacement_owed, b.absent, used(&b)), ([false, true, false, false], [false; 4], vec![0]));
+    }
+
+    /// BUG-ab30c292: a double battle's switch and item by choice. Battler 0 switches to the third Pokemon and the foe's POUND aimed at
+    /// place 0 lands on the newcomer, because a switch is a first-group action (SetActionsAndBattlersTurnOrder) that runs before any move;
+    /// the lines say "come back" then "Go!"; a trapped battler, a slot already out and the slot the partner picked are refused; an item is
+    /// a first-group action too and its lines come before the moves. Before this the engine refused `DoubleAction::Switch` outright.
+    #[test]
+    fn a_double_battle_switch_and_item_run_before_the_moves() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let build = || {
+            let team = |names: &[&str], n: usize| (0..n).map(|i| mon(&d, names[i % names.len()], 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+            let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey", "Rattata"], 3), team(&["Rattata", "Spearow"], 2), 11).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b
+        };
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let mut b = build();
+        let newcomer = b.party_order[0][2].species.clone();
+        let before = b.party_order[0][2].hp;
+        let actions = [battle::DoubleAction::Switch(2), pound(0), pound(1), pound(2)];
+        b.play_double(&d, actions).unwrap();
+        assert_eq!((b.party_active[0], b.mons[0].species.clone()), (2, newcomer), "the third Pokemon is in place 0");
+        assert_eq!(b.switched_out, vec![0]);
+        let come = b.log.iter().position(|l| l.ends_with(", come back!")).expect("come back line");
+        let go = b.log.iter().position(|l| l.starts_with("Go! ")).expect("Go line");
+        let hit = b.log.iter().position(|l| l.contains("used POUND")).expect("a move");
+        assert!(come < go && go < hit, "{:?}", b.log);
+        assert!(b.mons[0].hp < before, "the foe's POUND at place 0 hit the newcomer");
+        assert_eq!(b.party_order[0][0].species, "Pikachu", "the one that left is in its party place");
+        // Refusals.
+        let mut b = build();
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(1), pound(0), pound(1), pound(2)]).is_err(), "slot 1 is out");
+        let mut b = build();
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(2), pound(0), battle::DoubleAction::Switch(2), pound(2)]).is_err(), "picked twice");
+        let mut b = build();
+        b.mons[0].status2 |= 1 << 26;
+        assert!(b.switch_blocked_double(0).is_some());
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(2), pound(0), pound(1), pound(2)]).is_err(), "a trapped battler stays");
+        // An item first.
+        let mut b = build();
+        let item = battle::DoubleAction::Item { lines: vec!["ITEM LINE".into()], bar: None };
+        b.play_double(&d, [item, pound(0), pound(1), pound(2)]).unwrap();
+        let line = b.log.iter().position(|l| l == "ITEM LINE").expect("item line");
+        let hit = b.log.iter().position(|l| l.contains("used POUND")).expect("a move");
+        assert!(line < hit, "{:?}", b.log);
     }
 
     /// Both sides' replacements in a double battle, through the engine (B-8, battle_script_commands.c 4647-4870, battle_util.c 1144-1222):
@@ -10705,6 +10772,24 @@ pub(crate) mod tests {
         assert!(b.log.iter().any(|l| l.contains("LIGHTNING ROD")), "{:?}", b.log);
     }
 
+    /// LIGHTNING ROD and a target drawn at random (GetMoveTarget, battle_util.c 3066-3085): an ELECTRIC move chosen with no target is
+    /// drawn Random() % 4 until a foe stands there, and goes to the flank when a foe has LIGHTNING ROD and the drawn one has not. It
+    /// returned an engine error; whichever foe the draw reaches, the foe with the ability takes the move.
+    #[test]
+    fn a_drawn_electric_move_goes_to_lightning_rod_in_a_double_battle() {
+        let mut redirected = 0;
+        for seed in 1..=24 {
+            let (d, mut b) = known_doubles([&["MOVE_THUNDER_SHOCK"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], seed);
+            b.mons[3].ability = 31;
+            let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: if i == 0 { None } else { Some([1, 0, 3, 2][i]) } });
+            b.play_double(&d, go).unwrap_or_else(|e| panic!("seed {seed}: {e}: {:?}", b.log));
+            assert!(b.mons[3].hp < 999 && b.mons[1].hp == 999, "seed {seed}: LIGHTNING ROD takes it whichever foe was drawn: {:?}", b.log);
+            redirected += usize::from(b.log.iter().any(|l| l.contains("LIGHTNING ROD")));
+        }
+        // The ability is named only when the draw reached the other foe (a draw that reaches the holder needs no redirect).
+        assert!(redirected > 0 && redirected < 24, "{redirected} of 24 draws were redirected");
+    }
+
     /// NATURE POWER in a double battle: the move the ground gives (SWIFT on plain ground) is aimed as GetMoveTarget aims a called move.
     #[test]
     fn known_error_nature_power_in_a_double_battle() {
@@ -10804,6 +10889,31 @@ pub(crate) mod tests {
         is_power("MOVE_HEAVY_SLAM", "Pidgey", |_| 120, |b| b.autotomized[1] = 1);
         is_power("MOVE_GRASS_KNOT", "Snorlax", |_| 120, |_| {});
         is_power("MOVE_GRASS_KNOT", "Snorlax", |_| 20, |b| b.autotomized[1] = 5);
+    }
+
+    /// BUG-ad309e01: every move Showdown flags `minimize` does double damage to a MINIMIZED target under the Modern rules (BODY SLAM and DRAGON RUSH
+    /// as well as HEAVY SLAM, which alone had it); a move without the flag (TACKLE) and the same move under FireRed's formula do not.
+    #[test]
+    fn every_minimize_flagged_move_doubles_against_a_minimized_target() {
+        let hit = |mv: &str, minimized: bool, modern: bool| {
+            let (mut b, all) = own_battle(&[mv], "Rattata");
+            b.modern_formula = modern;
+            // Both runs hit for certain (LOCK-ON), so the accuracy draw does not change the damage roll that follows it.
+            b.mons[1].status3 |= 0b11 << 3;
+            b.sure_hit_by[1] = Some(0);
+            if minimized {
+                b.mons[1].status3 |= 1 << 8;
+            }
+            run_move(&mut b, &all, 0, 0).unwrap();
+            i32::from(999 - b.mons[1].hp)
+        };
+        for mv in ["MOVE_BODY_SLAM", "MOVE_DRAGON_RUSH", "MOVE_HEAVY_SLAM"] {
+            let (plain, small) = (hit(mv, false, true), hit(mv, true, true));
+            assert!(plain > 0 && small == plain * 2, "{mv}: {plain} then {small} minimized");
+        }
+        let (plain, small) = (hit("MOVE_TACKLE", false, true), hit("MOVE_TACKLE", true, true));
+        assert_eq!(plain, small, "TACKLE has no minimize flag");
+        assert_eq!(hit("MOVE_BODY_SLAM", false, false), hit("MOVE_BODY_SLAM", true, false), "FireRed's BODY SLAM has none");
     }
 
     /// STORED POWER (moves.ts storedpower): 20 and 20 for each stage the user has gained.

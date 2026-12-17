@@ -173,6 +173,7 @@ mod level_up_panel;
 mod hall_of_fame_screen;
 mod league_light;
 mod town_map_screen;
+mod diploma_screen;
 mod trainer_card;
 mod easy_chat_draw;
 mod mail_card;
@@ -1406,6 +1407,7 @@ fn main() {
         .init_resource::<trainer_card::TrainerCard>()
         .init_resource::<fame_screen::FameScreen>()
         .init_resource::<town_map_screen::TownMapScreen>()
+        .init_resource::<diploma_screen::DiplomaScreen>()
         .init_resource::<hall_of_fame_screen::HallOfFameScreen>()
         .add_systems(Update, hall_of_fame_screen::draw)
         .add_systems(Update, party_balls::draw.after(battle_screen::cards))
@@ -1435,7 +1437,7 @@ fn main() {
         .init_resource::<ride_field::SelectPicker>()
         // The party screen draws after the keys that change HP (the use frame shows the old HP, the next one the first step: party_menu.c
         // 1674-1717), never before them by the scheduler's chance.
-        .add_systems(Update, (start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw, fame_screen::draw, town_map_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain())
+        .add_systems(Update, ((start_menu::portraits_for_team, launcher::draw, welcome_screen::draw, mon_pic::draw, mon_pic::slide, start_menu::draw, pokemon_screen::draw.after(team_screen::controls).after(bag_screen::controls), bag_draw::draw, shop_draw::draw, trainer_card::draw).chain(), (fame_screen::draw, town_map_screen::draw, diploma_screen::draw, slot_screen::draw, pokedex_screen::draw, option_screen::draw, field_hud::draw, choice_screen::draw, choice_screen::place, evolution_screen::draw, boxes_screen::draw).chain()).chain())
         .add_systems(Update, dex_model::update.after(pokedex_screen::draw))
         .add_systems(Update, braille_window::draw.after(hud).before(panel_cue))
         .add_systems(Update, (panel_cue.after(hud).before(font_safe_text), ui_parts::bob_wait_cues.after(panel_cue), ui_parts::pulse_move_halos))
@@ -2742,7 +2744,7 @@ mod gpu_preprocessing_tests {
     /// the setting is never written back from it (the game never changes it by itself, D-255).
     #[test]
     fn the_hidden_switch_wins_for_one_run_and_is_never_saved() {
-        let dir = std::env::temp_dir().join(format!("fr3d-gpu-hidden-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-gpu-hidden-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.ini");
         std::fs::write(&path, "[Prototype]\ngpu_preprocessing=1\n").unwrap();
@@ -2773,7 +2775,7 @@ mod gpu_preprocessing_tests {
     /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
     #[test]
     fn the_setting_round_trips_and_a_missing_line_is_on() {
-        let dir = std::env::temp_dir().join(format!("fr3d-gpu-pre-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-gpu-pre-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.ini");
         std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
@@ -3037,7 +3039,7 @@ mod play_tests {
     /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
     #[test]
     fn a_story_game_never_changes_the_player_s_switches() {
-        let path = std::env::temp_dir().join(format!("fr3d-play-prefs-{}.ini", firered_native_prototype::test_run_id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d-play-prefs-{}.ini", firered_native_prototype::test_run_id()));
         std::fs::write(&path, "[Prototype]\nfield_scripts=0\nactor_scenes=0\nquick_start=1\n").unwrap();
         let mut p = Preferences::load(path.clone());
         p.save();

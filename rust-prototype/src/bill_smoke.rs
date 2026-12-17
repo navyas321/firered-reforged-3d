@@ -659,7 +659,7 @@ mod tests {
     /// would read no step from it and the take would run on the frame's own time).
     #[test]
     fn a_take_without_a_number_after_fps_is_refused() {
-        let dir = std::env::temp_dir().join(format!("fr3d-promo-dir-test-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-promo-dir-test-{}", firered_native_prototype::test_run_id()));
         let d = dir.to_string_lossy().to_string();
         let args = |fps: &[&str]| -> Vec<String> {
             ["game", "--bill-smoke", "--actor-scenes", "--promo", d.as_str(), "--fps"].iter().chain(fps).map(|a| a.to_string()).collect()
@@ -667,7 +667,7 @@ mod tests {
         for bad in [&[][..], &["--hour"][..], &["abc"][..], &["0"][..], &["inf"][..], &["NaN"][..]] {
             assert!(promo_dir(&args(bad)).is_err_and(|e| e.starts_with("--fps")), "{bad:?}");
         }
-        assert_eq!(promo_dir(&args(&["30"])).unwrap(), Some(dir));
+        assert_eq!(promo_dir(&args(&["30"])).unwrap(), Some(dir.to_path_buf()));
     }
 
     /// The take's start (receipts 12-06 #21, PROMO-start S1): a cell of Route 25 whose way into the cottage, by the game's own steps, is

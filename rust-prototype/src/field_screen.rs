@@ -257,6 +257,8 @@ pub(super) struct Field {
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
+    /// The diploma's picture is up (diploma_screen.rs draws it; true for the National one), until the script that opened it ends.
+    diploma: Option<bool>,
     /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
     pub(super) sighting: Option<Sighting>,
     /// The song a trainer plays now that he has spotted the player or been talked to (battle_setup.c PlayTrainerEncounterMusic,
@@ -513,6 +515,7 @@ impl Field {
             powder_box: false,
             slots: None,
             exhibit: None,
+            diploma: None,
             sighting: None,
             encounter: None,
             mon_pic: None,
@@ -638,6 +641,10 @@ impl Field {
     pub(super) fn exhibit(&self) -> Option<&str> {
         self.exhibit.as_deref().filter(|_| self.vm.is_some())
     }
+    /// Whether the diploma's picture is up and for which dex (true: the National one), while the script that opened it is still running.
+    pub(super) fn diploma(&self) -> Option<bool> {
+        self.diploma.filter(|_| self.vm.is_some())
+    }
     /// The script that took the player has not moved him: he is on the map and the cell it found him on, and it has
     /// given him no movement of his own.
     fn stands_where_he_stood(&self, game: &firered_native_prototype::Game) -> bool {
@@ -748,6 +755,7 @@ impl Field {
         self.choice_answer = None;
         // What a script opened ends with it, however it ends: a close look at a thing, and the last page it left in the box.
         self.exhibit = None;
+        self.diploma = None;
         self.last_page.clear();
         self.before = None;
         self.before_game = None;
@@ -1119,6 +1127,8 @@ fn is_look_control(inner: &str) -> bool {
 /// not ported (the game does not show those).
 pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -> Result<Vec<String>, String> {
     let mut text = raw.trim_end_matches('$').replace("{PLAYER}", &names[0]).replace("{RIVAL}", &names[1]);
+    // {PLUS} is the Control Pad glyph "+" (the Joyful Game Corner man's DODRIO BERRY-PICKING card: "the + Control Pad").
+    text = text.replace("{PLUS}", "+");
     for (i, value) in strings.iter().enumerate() {
         text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
     }
@@ -1515,6 +1525,14 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
     if !screen.battle.double {
         return;
     }
+    // The player's Pokemon that left the field by choice this turn (`DoubleAction::Switch`) go back to their team entries as `left_field`
+    // kept them (the write-back a single battle's chosen switch makes), and the newcomers are in the experience record.
+    for slot in std::mem::take(&mut screen.battle.switched_out) {
+        if let (Some(out), Some(pmon)) = (screen.battle.party_order[0].get(slot), session.state.party.get_mut(slot)) {
+            out.sync_to_pokemon(pmon);
+        }
+    }
+    screen.party_slot = screen.battle.party_active[0];
     // Each pass does one step; a turn can stop at several faints in a row.
     for _ in 0..16 {
         if let Some((slot, _)) = screen.switch_to.take() {
@@ -5390,10 +5408,14 @@ pub(super) fn update(
                         // IsPlayerNotInTrainerTowerLobby (field_specials.c): FALSE in the Tower's lobby, TRUE anywhere else.
                         // ShowBattleRecords (battle_records.c 83-87, 129-137): the lobby's board (TrainerTower_Lobby_EventScript_ShowRecords sets
                         // VAR_0x8004 to 1) is the TIME BOARD, a row for each mode's best time (PrintTrainerTowerRecords); the script's waitstate
-                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are not in the game.
+                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are the board of a game that never linked (link_answers::battle_records).
                         "ShowBattleRecords" => {
                             if session.state.events.var_get(0x8004)? == 0 {
-                                return Err("The battle records of the cable club are not in the game".into());
+                                // PrintBattleRecords (battle_records.c 541): the board of a game with no link battles (link play is not in the game).
+                                let text = firered_native_prototype::link_answers::battle_records(session.state.player_name());
+                                simulation.game.dialogue = Some(("BATTLE RECORDS".into(), vec![text], 0));
+                                field.waiting = Some(Host::WaitButton);
+                                return Ok(());
                             }
                             let rows = session.state.tower.board(firered_native_prototype::trainer_tower::sets());
                             let page = format!("TIME BOARD\n{}", firered_native_prototype::trainer_tower::board_text(&rows));
@@ -6087,13 +6109,20 @@ pub(super) fn update(
                             let tint = session.state.events.var_get(0x8004)?;
                             session.state.events.var_set(0x4042, tint)?;
                         }
-                        // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
-                        // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
+                        // ShowDiploma (field_specials.c 90, diploma.c): the certificate's picture with its words over it (diploma_screen.rs), or the words in the box when the
+                        // player's file has no picture. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
                         "ShowDiploma" => {
                             // diploma.c tests HasAllMons for the dex it names, never the National Dex flag.
                             let all = firered_native_prototype::field::has_all_mons(|n| session.state.pokedex.caught_national(n));
-                            let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            if super::diploma_screen::has_pictures() {
+                                // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
+                                field.diploma = Some(all);
+                                sound.sounds.fanfare(340);
+                            } else {
+                                // The player's file has no picture of it (made before the pictures were): the words in the box.
+                                let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
+                                simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            }
                             field.message_ack = false;
                             field.waiting = Some(Host::WaitButton);
                             return Ok(());
@@ -7259,6 +7288,15 @@ mod text_tests {
             }
         }
         assert!(held >= 10 && shown * 2 >= held, "the census saw {held} texts, {shown} shown");
+    }
+
+    /// The census (tools/script_arguments_census.py): the Joyful Game Corner man's DODRIO BERRY-PICKING card says {PLUS} Control Pad, and a text
+    /// with a control the field does not port is not shown at all (his script ended early with "not in the game yet").
+    #[test]
+    fn the_control_pad_glyph_in_the_dodrio_berry_picking_card_is_a_plus() {
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let pages = super::decode_pages("Press right, up, or left on the\\n{PLUS} Control Pad to move the heads.$", &[], &names).unwrap();
+        assert!(pages.join(" ").contains("+ Control Pad"), "{pages:?}");
     }
 
     #[test]
@@ -8774,7 +8812,7 @@ pub(crate) mod trainer_battle_tests {
         let money = session.state.money;
         session.state.add_money(50);
         game.script_locked = true;
-        let dir = std::env::temp_dir().join(format!("fr3d-end-early-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-end-early-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         firered_native_prototype::crash_log::set_dir(&dir);
         end_early(&mut field, &session, &mut game, "Unported original command signmsg");
@@ -9233,7 +9271,7 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("Route24", &[("PIKACHU", 12)], &[], &[]);
         let world = app.world().resource::<Simulation>().world.clone();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
-        let dir = std::env::temp_dir().join(format!("fr3d-route24-rocket-{}-{}-{}", firered_native_prototype::test_run_id(), start.0, start.1));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-route24-rocket-{}-{}-{}", firered_native_prototype::test_run_id(), start.0, start.1));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let rocket_song = super::super::music::encounter_file(283).unwrap();
         for f in [rocket_song, "battle_trainer"] {
@@ -9361,7 +9399,7 @@ pub(crate) mod chooser_tests {
         let free_again = app.world().resource::<Field>().vm.is_none() && sim.game.pending_script.is_none() && !sim.game.script_locked && sim.game.dialogue.is_none();
         let scene = app.world().resource::<Session>().state.events.var_get(0x406b).unwrap_or(0xffff);
         let because = format!("{sighted} | {}", app.world().resource::<Field>().ended_because);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
         (began, lines, heard, because, scene, free_again)
     }
 
@@ -9850,6 +9888,17 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
         assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// The Cable Club's records panel (MB_BATTLE_RECORDS, CableClub_EventScript_ShowBattleRecords, VAR_0x8004 0) shows FireRed's board of a game
+    /// that never linked (battle_records.c PrintBattleRecords: the player's results, the total W / L / D of 0, five empty rows) and waits for a
+    /// button; it used to end the script early with an error.
+    #[test]
+    pub(crate) fn the_cable_club_records_panel_shows_the_board_of_a_game_that_never_linked() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "CableClub_EventScript_ShowBattleRecords", &[], Pick::Cancel).said;
+        assert!(said.iter().any(|l| l.contains("BATTLE RESULTS") && l.contains("TOTAL RECORD W:0")), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
     }
 
     /// BRAILLE READING (core::Rules::braille_reading, follows the preset): the Dotted Hole's UP sign keeps the words it was written with
@@ -10628,7 +10677,7 @@ mod trainer_music_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-trainer-music-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-trainer-music-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let forest = super::super::music::map_song(world.map("viridian_forest").music);
         for f in [spotted, "battle_trainer", forest] {
@@ -10715,7 +10764,7 @@ mod trainer_music_tests {
         let names: Vec<&str> = heard.iter().map(|h| h.1).collect();
         // The forest's song, the trainer's at the "!", the battle's at its start, the forest's again after it.
         assert_eq!(names, [forest, spotted, "battle_trainer", forest], "{heard:?}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
 
@@ -10748,6 +10797,7 @@ mod no_save_tests {
         recovery: PathBuf,
         before: Vec<u8>,
         hp: u16,
+        _dir: firered_native_prototype::TestPath,
     }
 
     fn press(app: &mut App, key: KeyCode) {
@@ -10776,7 +10826,7 @@ mod no_save_tests {
     /// A game with saving ON and a real save file in a temp folder, a script started and left waiting as `case` says.
     fn waiting(case: Case) -> Rig {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let dir = std::env::temp_dir().join(format!("fr3d-nosave-{}-{case:?}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-nosave-{}-{case:?}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("test-save.json");
@@ -10889,7 +10939,7 @@ mod no_save_tests {
         }
         assert!(still, "{case:?}: the script never reached its wait");
         let recovery = file.with_extension("recovery.json");
-        Rig { app, file, recovery, before, hp }
+        Rig { app, file, recovery, before, hp, _dir: dir }
     }
 
     /// What the player does on a screen: A, B, right, down, or the menu button.
@@ -11476,8 +11526,8 @@ mod songs_reach_the_music_tests {
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
-    fn songs(tag: &str, skip: &[&str]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-songs-{tag}-{}", firered_native_prototype::test_run_id()));
+    fn songs(tag: &str, skip: &[&str]) -> firered_native_prototype::TestPath {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-songs-{tag}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("music")).unwrap();
         for f in MAP_SONGS.iter().map(|(_, f)| *f).chain(["battle_trainer", "battle_wild", "victory_trainer", "victory_wild", "caught"]) {
@@ -12216,7 +12266,7 @@ mod gym_leader_text_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-gym-leader-{}-{}", key, firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-gym-leader-{}-{}", key, firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
@@ -12294,7 +12344,7 @@ mod gym_leader_text_tests {
             app.world().resource::<Session>().error
         );
         assert!(field.waiting_on().contains(&format!("trainer: {leader}")), "the battle is {key}'s: {}", field.waiting_on());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// {PLAY_BGM}{MUS_x} (and Erika's {PLAY_BGM MUS_x}) is the song of the text's end and leaves the words; the pauses and {KUN} leave
@@ -12311,7 +12361,7 @@ mod gym_leader_text_tests {
         assert!(said.is_err(), "a song inside a text that is not split first stays an error: {said:?}");
         let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PAUSE 0xFE}{PAUSE 0x56}{RESUME_MUSIC}$", &[], &names).unwrap();
         assert_eq!(said, ["RED!"]);
-        assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
+        assert!(decode_pages("A {CIRCLE_1} B$", &[], &names).is_err());
     }
 
     /// Every gym leader built so far (BROCK, MISTY, LT. SURGE, ERIKA) is fought through the real path: A on the leader, his intro read,
@@ -12534,7 +12584,7 @@ mod vermilion_gym_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-vermilion-gym-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-vermilion-gym-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let gym_song = super::super::music::map_song(world.map(GYM).music);
         let encounter_files: Vec<&str> = [283, 284, 285].iter().filter_map(|s| super::super::music::encounter_file(*s)).collect();
@@ -12662,7 +12712,7 @@ mod vermilion_gym_tests {
         assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
         // The gym leader's song is the text's own, at the end of his intro ({PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}), not the script's.
         assert!(heard.contains(&"song-342"), "his intro's own song (MUS_ENCOUNTER_GYM_LEADER): {heard:?}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
 
@@ -12769,7 +12819,7 @@ mod twins_battle_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-twins-battle-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-twins-battle-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
@@ -12924,7 +12974,7 @@ mod twins_battle_tests {
         settle(&mut app, &mut after);
         assert!(after.iter().any(|l| l.contains("raising")), "ANNE's after-battle line (Route8_Text_AnnePostBattle): {after:?}");
         assert!(!app.world().resource::<Screen>().active, "no second battle");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// R-2 D-9 (section 4): a double battle draws two foe people: the one talked to, and the other person of the map whose script names the
