@@ -1820,6 +1820,10 @@ fn input(
             let (map, cell, facing) = (s.game.map.clone(), s.game.position, s.game.facing);
             s.place(&map, cell, Some(facing));
             s.dirty = true;
+            // An old save turned into a story save says so, in the field's text box, waiting for A.
+            if let Some(pages) = session.converted_card() {
+                s.game.dialogue = Some((String::new(), pages, 0));
+            }
         }
         title_screen.open = false;
         title_screen.just_changed = true;
