@@ -87,3 +87,10 @@ def test_the_band_is_read_over_the_ground_there():
     path = made_building(WALL)
     G.cut_over_cells(path, {(1, 0)}, {(0, 0)}, lambda x, z: 1.0)      # the ground is 1.0 up: the band is 1.25 to 3.0
     assert pieces_over(path, (1, 0), 1.25, 3.0) == 0 and pieces_over(path, (1, 0), 0.0, 1.25) > 0
+
+
+def test_a_cut_edge_against_a_walkable_neighbour_is_not_closed():
+    path = made_building(WALL)
+    gone, closed = G.cut_over_cells(path, {(1, 0)}, set(), lambda x, z: 0.0)       # cell (0, 0) is not blocked: one walks there
+    assert gone.get("wall", 0) > 0 and closed == {}, (gone, closed)
+    assert not [t for t in read_tris(path) if all(abs(v[0] - (0.5 - G.MARGIN)) < 1e-4 for v in t) and max(v[2] for v in t) - min(v[2] for v in t) > 0.9], 'no quad on the walkable side'
