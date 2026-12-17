@@ -954,8 +954,7 @@
       "local_id": 220,
       "when": [{"flag": "FLAG_SYS_GAME_CLEAR", "set": true}, {"rule": "mega_evolution", "set": true}],
       "script": "OwnScene_Indigo_StoneSeller",
-      "built": false,
-      "not_built": "The Indigo Plateau's POKeMON CENTER is not in the game yet (story stretch 8, world import B); the cell is a guess among the room's free ones and is checked by every_own_person_stands_where_it_blocks_nothing when the map arrives. The seller's script and stock are built and tested.",
+      "built": true,
       "why": "MG-12: the stones that are not given elsewhere (BEEDRILL, PIDGEOT, ALAKAZAM, SLOWBRO, GENGAR, KANGASKHAN, PINSIR, GYARADOS, AERODACTYL) are sold at the Indigo Plateau once the League is won, as in Let's Go; under the Mega Evolution rule only. The first partners' stones (MG-12a) and the MEWTWO stones are not for sale."
     }
   ],
