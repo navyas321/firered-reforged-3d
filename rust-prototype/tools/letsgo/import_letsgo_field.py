@@ -3309,12 +3309,16 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             o2 = own_tiles[t2]
             ext = (lambda o: gate_join.extent(building_parts(models, o[0], o[1]))) if o2[0] is not own[0] else (lambda o: None)
-            if not gate_join.twin_doors(own, o2, ext(own), ext(o2)):
+            if not gate_join.gate_pair(e, e2) or not gate_join.twin_doors(own, o2, ext(own), ext(o2)):
                 continue
             if not (one_building(fm, e, e2) and usable_door(fm, e) and usable_door(fm, e2)):
                 continue
             join_tried.update((t, t2))
-            built = make_join(e, own, e2, own_tiles[t2])
+            try:
+                built = make_join(e, own, e2, own_tiles[t2])
+            except Exception as err:      # a join that cannot be made leaves today's outcome (never a lost import)
+                log(f'{mid}: entries {e["at"]} and {e2["at"]}: the mirror join failed ({type(err).__name__}: {err}): as before')
+                built = None
             if built:
                 join_plans[t], join_plans[t2] = built
             return join_plans.get(t)

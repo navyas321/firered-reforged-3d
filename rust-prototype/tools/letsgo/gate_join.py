@@ -39,6 +39,12 @@ def twin_doors(own_a, own_b, ext_a=None, ext_b=None):
     return abs((da['centre'][across] - mid(ext_a)) - (db['centre'][across] - mid(ext_b))) <= CENTRE_TOL
 
 
+def gate_pair(e, e2):
+    """G1: a join is for a GATE, FireRed's gatehouse with a door on each side (entry kind 'gate'); two houses of one model that happen to face each other
+    (Route 12's road012_3_00 doorways) are not one building."""
+    return e.get('kind') == 'gate' and e2.get('kind') == 'gate'
+
+
 def sealed_cells(fm, cells_a, cells_b, behaviours=()):
     """G2: the walkable cells (4-connected components) wholly inside the box strictly between the two entries' cells, touching no map edge and holding no warp,
     sign or person: FireRed's own sealed gatehouse row, free for this building only. `behaviours` is the map's behaviour row (a warp cell is never sealed)."""
@@ -76,13 +82,14 @@ def sealed_cells(fm, cells_a, cells_b, behaviours=()):
 
 def plane_of(face_a, face_b, axis):
     """G4: the plane half way between FireRed's two door faces (x or z by `axis`), and the side each entry keeps ('low' for the one with the lower face)."""
-    lo, hi = (0, 1) if face_a[axis] <= face_b[axis] else (1, 0)
-    return (face_a[axis] + face_b[axis]) / 2.0, ('low', 'high') if lo == 0 else ('high', 'low')
+    i = axis // 2      # `axis` is the 3D axis (0 = x, 2 = z); a face is an (x, z) pair
+    lo, hi = (0, 1) if face_a[i] <= face_b[i] else (1, 0)
+    return (face_a[i] + face_b[i]) / 2.0, ('low', 'high') if lo == 0 else ('high', 'low')
 
 
 def cell_kept(cell, axis, plane, keep):
     """Whether a cell (its border at k + 0.5) has any of its width on the kept side of the plane."""
-    c = cell[0] if axis == 0 else cell[1]
+    c = cell[0] if axis == 0 else cell[1]      # axis 0 = x, 2 (or 1) = z
     return c - 0.5 < plane - 1e-6 if keep == 'low' else c + 0.5 > plane + 1e-6
 
 
@@ -98,7 +105,7 @@ def common_fit(pa, pb, face_a, face_b, axis, max_slope=MAX_SLOPE):
         return None
     if pa['scale'] != pb['scale'] or tuple(pa.get('axis') or (1.0, 1.0)) != tuple(pb.get('axis') or (1.0, 1.0)):
         return None
-    run = face_b[axis] - face_a[axis]
+    run = face_b[axis // 2] - face_a[axis // 2]
     if run == 0:
         return None
     slope = (pb['dy'] - pa['dy']) / run

@@ -140,3 +140,21 @@ def test_a_slope_shears_a_half_about_the_plane_and_leaves_the_plane_where_it_is(
     G.clip_at_plane(b, 0, 3.0, 'high')
     ok, n = G.seam_matches(G.open_edges_on_plane(G.world_tris(a), 0, 3.0), G.open_edges_on_plane(G.world_tris(b), 0, 3.0), J.SEAM_TOL)
     assert n > 0 and ok == n, 'both halves have their plane edge at the plane lift: the seam meets whatever the slope'
+
+
+def test_vertical_doors_use_the_z_of_the_faces():
+    """A gate whose doors face along z (AXIS 'up'/'down' = 2): the faces are (x, z) pairs, so the plane is read at index 1 (Route 12's road012_3_00 doorway
+    crashed with an IndexError on face[2])."""
+    assert J.AXIS['down'] == 2
+    plane, keeps = J.plane_of((10.0, 20.5), (10.0, 26.5), 2)
+    assert plane == 23.5 and keeps == ('low', 'high')
+    assert J.plane_of((10.0, 26.5), (10.0, 20.5), 2) == (23.5, ('high', 'low'))
+    pa = dict(scale=0.85, axis=(1.0, 0.9), dy=0.274, cells=[])
+    pb = dict(pa, dy=0.4)
+    assert J.common_fit(pa, pb, (10.0, 20.5), (10.0, 26.5), 2)['slope'] > 0
+
+
+def test_only_gates_are_joined():
+    assert J.gate_pair(dict(kind='gate'), dict(kind='gate'))
+    assert not J.gate_pair(dict(kind='house'), dict(kind='house')), 'two houses of one model facing each other are no gatehouse'
+    assert not J.gate_pair(dict(kind='gate'), dict(kind='house'))
