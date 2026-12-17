@@ -4334,8 +4334,9 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         return path, stand_in.glb_faces(path), lambda m_: stand_in.pictures_in(m_, names_)
 
     measured, faces, _ = measured_of(rec)
-    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces])
-    walls = stand_in.made_faces(fm, ground, looks, rock)['wall']
+    looks = stand_in.outdoor_looks([(m_, t) for m_, t, _ in faces])      # BUG-a30905d0: the donor's cliff and its cliff top, as the caves' walls
+    made_ = stand_in.made_faces(fm, ground, looks, rock)
+    walls, tops = made_['wall'], made_.get('top')
     faces_out = {'floor_' + c: q for c, q in quads.items()}
     pics, pictures, rates = {}, {}, {}
     # each class from the donor, or from the model stand_in.CLASS_DONORS names for it
@@ -4350,6 +4351,10 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
         faces_out['wall'] = walls
         pictures['wall'] = stand_in.material_picture(measured, looks['wall'], os.path.join(work, '%s_%s_cliff.png' % (rec['area'], rec['name'])))
         rates['wall'] = stand_in.picture_rate(faces, looks['wall'])
+    if walls and tops:
+        faces_out['top'] = tops
+        pictures['top'] = stand_in.material_picture(measured, looks['top'], os.path.join(work, '%s_%s_cliff_top.png' % (rec['area'], rec['name'])))
+        rates['top'] = stand_in.picture_rate(faces, looks['top'])
     dst = os.path.join(out, '%s_ground.glb' % mid)
     stand_in.write_faces(dst, faces_out, pictures, rates)
     log(f"{mid}: ground by class (SV-3): " + ', '.join(f'{c} {len(quads[c])} cells in {pic}' for c, (pic, _) in sorted(pics.items()))

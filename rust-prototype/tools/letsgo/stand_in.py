@@ -496,6 +496,16 @@ def donor_looks(mat_tris, cliffs=False):
     return looks
 
 
+def outdoor_looks(mat_tris):
+    """BUG-a30905d0 (as BUG-9880a27e for the caves): a Sevii island map's walls are the donor's cliff, as its caves' are: the wall is the donor's largest steep
+    cliff material, its top the largest up-facing cliff material (not the wall's side picture laid flat), the height D-1159's. A donor that draws no cliff
+    keeps `donor_looks`' outdoor reading (its largest steep material, the median height): no map stops for it."""
+    try:
+        return donor_looks(mat_tris, cliffs=True)
+    except SeviiError:
+        return donor_looks(mat_tris)
+
+
 def wall_runs(fm, is_wall):
     """SV-4: the faces of FireRed's walls: for each cell `is_wall(x, z)` names, its top, and each side that meets a cell it does
     not (a cell one stands on, water, or the map's edge): [(x, z, side)] with side None for the top, else (dx, dz)."""

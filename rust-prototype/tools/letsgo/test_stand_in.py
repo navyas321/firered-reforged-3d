@@ -478,3 +478,17 @@ def test_a_sevii_cave_s_ground_has_no_riser_and_each_ledge_still_drops():
             shallow[m] = low
     assert not risers, risers
     assert not shallow, shallow
+
+
+def test_a_sevii_outdoor_map_takes_the_donors_cliff_and_its_top_as_the_caves_do_and_a_donor_without_a_cliff_keeps_the_old_reading():
+    # BUG-a30905d0: the outdoor walls were boxes wearing their side picture on their tops too (the largest steep material, the median height);
+    # the donor's cliff and its cliff top, at D-1159's height, are what its caves take (BUG-9880a27e). A donor with no cliff stops no map.
+    flat = lambda x, z, y: [((x - .5, y, z - .5), (x + .5, y, z + .5), (x + .5, y, z - .5)), ((x - .5, y, z - .5), (x - .5, y, z + .5), (x + .5, y, z + .5))]
+    wall = lambda x, z, h: [((x - .5, 0, z), (x + .5, 0, z), (x + .5, h, z)), ((x - .5, 0, z), (x + .5, h, z), (x - .5, h, z))]
+    tris = [('rockfloor', t) for x in range(4) for t in flat(x, 0, 0.0)] + [('cliff02_top', t) for t in flat(6, 5, 1.0) + flat(7, 5, 1.0)]
+    tris += [('column01_01', t) for x in range(6) for t in wall(x, 3, 4.0)] + [('cliff01_com_rock', t) for x in range(2) for t in wall(x, 8, 1.0)]
+    looks = stand_in.outdoor_looks(tris)
+    assert looks['wall'] == 'cliff01_com_rock' and looks['top'] == 'cliff02_top' and looks['wall_height'] == stand_in.CAVE_WALL_MIN
+    plain = [t for t in tris if not t[0].startswith('cliff')]
+    old = stand_in.outdoor_looks(plain)
+    assert old == stand_in.donor_looks(plain) and old['wall'] == 'column01_01' and 'top' not in old
