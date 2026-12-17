@@ -141,7 +141,9 @@ def test_a_piece_vertex_in_the_band_gets_the_offset_the_height_map_gets_there():
     cells = [(0, 0.5), (2, 1.5)]
     residuals = [(fm['connections'][0], cells)]
     # a is 2 high: its down edge is z = 1.5; the point (1, 0) is d = 1.5 tiles in (rows = 3); along the edge at x = 1: between the two cells' middles (1.0).
-    assert f.blend_at(fm, residuals, 1.0, 0.0) == 0.5
+    ramp = lambda d: 1 - max(d - f.BLEND_INSET, 0.0) / (3 - f.BLEND_INSET)     # the fall-off starts where the first sample row stands
+    assert abs(f.blend_at(fm, residuals, 1.0, 0.0) - ramp(1.5)) < 1e-9
+    assert f.blend_at(fm, residuals, 1.0, 1.5 - f.BLEND_INSET) == 1.0       # the first sample row inside the edge: the whole residual (the step at a seam of a large residual)
     assert f.blend_at(fm, residuals, 1.0, 1.5) == 1.0                       # on the edge: the whole residual
     assert f.blend_at(fm, residuals, 1.0, 2.5) == 1.0                       # past it: the edge's own, continuous across
     assert f.blend_at(fm, residuals, 1.0, -1.5) == 0.0                       # d = 3 = rows: out of the band
