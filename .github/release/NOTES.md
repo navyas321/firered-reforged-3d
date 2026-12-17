@@ -8,6 +8,9 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 - **Seven moves show their effect in battle.** CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC drew nothing when used; each now has its own look.
 - **Event tickets work on older saves.** A save from 0.17.0 to 0.20.6 that holds an event ticket can now sail to Navel Rock and Birth Island.
+- **Fences stand where FireRed has them.** Rails and fences that were drawn as boulders, or missing, on Route 18, Route 13, Fuchsia City, Cerulean City, Pewter City and the Sevii islands now stand as fences, and a roof's edge no longer grows one.
+- **Route borders meet smoothly.** The ground now meets the next map's ground along the whole border, with no step where two routes join.
+- **Stone cells stand as mounds.** Cells of stone that showed as flat slabs now stand as mounds.
 
 (Draft: lists only what is merged on the line. Each further fix is added here when it merges; nothing is promised for the open ones.)
 
