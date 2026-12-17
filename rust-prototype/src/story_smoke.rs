@@ -3543,6 +3543,14 @@ mod tests {
         w.maps[i] = ext;
         let open = route(&w, &at, "mt_ember_ruby_path_1f", None);
         assert!(open.is_some(), "a way to the cave once it is open (shipped: {shut:?})");
+        // The Ruby Path's B2F: the way from its arrival to the stairs down is shut by two Strength boulders ((9, 3) and (12, 5); the way by the 1F's
+        // NE stairs is only a way out: its ledges jump west), so B3F is reached only after `Clear` (P02.6, BUG-919c222c: the beat's first act, a walk
+        // to B3F, found no way and pressed nothing).
+        let floors: Vec<(&str, bool)> = ["mt_ember_ruby_path_b1f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"].iter().map(|m| (*m, route(&w, &at, m, None).is_some())).collect();
+        assert_eq!(floors.iter().map(|f| f.1).collect::<Vec<_>>(), [true, true, false], "{floors:?}");
+        let beat = super::story_smoke_rainbow::BEATS.iter().find(|b| b.name == "The Ruby Path's RUBY").expect("the beat");
+        let clears: Vec<&str> = beat.acts.iter().filter_map(|a| if let Act::Clear(m, _) = a { Some(*m) } else { None }).collect();
+        assert_eq!(clears, ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"], "B2F's boulders are cleared before B3F's");
     }
 
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
