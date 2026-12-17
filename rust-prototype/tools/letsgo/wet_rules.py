@@ -400,6 +400,7 @@ def _mix(rows, corners, ws, normal=False, floats=True):
 
 BED = 0.6        # W7: how far under a FireRed water cell's water a piece of ground lies before it is a bed the cut takes (a step: more than the water is deep to walk in)
 ABOVE = 1e-3     # how far over a water cell's level a piece of ground may reach before the cut takes the part above
+RIM = 0.3        # W7d: a bank wall's top may stand this far over the water and still be a rim in the pond (Pallet's north wall stands 0.25 over it): the cut takes it, water being on both sides
 
 
 def clip_below(poly, ys, level):
@@ -567,7 +568,7 @@ def cut_ground(path, level_of, which=GROUND, edges=None, deep=None):
 
 def cut_submerged(path, deep):
     """W7d (BUG-c3924eae): a face of a standing piece (a pond's own bank wall left under its water) with water on BOTH sides, that is: every cell its corners
-    touch, 0.1 tile each way, is one of `deep` (the kept pond's water cells), and none of it above that cell's level, is taken off. Only steep faces (a wall's); a flat shelf or bed is cut_ground's. A wall with land on one side
+    touch, 0.1 tile each way, is one of `deep` (the kept pond's water cells), and none of it more than RIM above that cell's level (the wall's rim stands a hand over the water), is taken off. Only steep faces (a wall's); a flat shelf or bed is cut_ground's. A wall with land on one side
     (the pond's outer bank, a shore wall one sees from the land) and anything standing above the water are left. Water and foam pieces and the ground
     (cut_ground) are not this function's. Returns the number of triangles dropped; the index list is shortened in place."""
     j, b, start = harbour_rules._read(path)
@@ -601,7 +602,7 @@ def cut_submerged(path, deep):
                     nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
                     norm = math.sqrt(nx * nx + ny * ny + nz * nz)
                     steep = norm > 0 and abs(ny) / norm < 0.5      # a wall's face; a flat shelf or bed is cut_ground's
-                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + ABOVE for k in ks):
+                    if steep and cells <= set(deep) and all(pos[k][1] <= min(deep[c] for c in cells) + RIM for k in ks):
                         dropped += 1
                     else:
                         keep += ks

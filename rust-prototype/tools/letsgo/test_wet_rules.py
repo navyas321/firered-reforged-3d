@@ -188,6 +188,28 @@ class Wet(unittest.TestCase):
         self.assertEqual(wet_rules.cut_submerged(path, deep), 4, "the walls in cells 2 and 4: water on both sides")
         self.assertEqual(len(hr.triangles_uv(path)), 2, "the wall at x 4.95 has cell 5 (land) beside it: it stays")
 
+    def test_a_bank_wall_standing_a_rim_over_the_water_with_water_on_both_sides_is_cut_and_a_tall_one_stays(self):
+        # BUG-c3924eae (W7d): Pallet's north bank wall tops out 0.25 over the water (-0.25 on a -0.5 sheet) with the sheet on both sides: a line of land across
+        # the pond. A wall that rises a step or more over the water (a pier's side, a fence) is not a rim and stays.
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'rim.glb')
+        g = gf2glb.GLB()
+        mi = g.material('block04_area02', None, False, False, color=(0.5, 0.5, 0.5, 1.0), extras={})
+        pos, idx = [], []
+        for x, top in ((2.0, -0.25), (3.0, 0.4)):
+            base = len(pos)
+            pos += [(x, -1.85, -0.3), (x, -1.85, 0.3), (x, top, 0.3), (x, top, -0.3)]
+            idx += [base, base + 1, base + 2, base, base + 2, base + 3]
+        prim = dict(attributes=dict(POSITION=g.acc(pos, 'VEC3', minmax=True), NORMAL=g.acc([(1.0, 0.0, 0.0)] * len(pos), 'VEC3')),
+                    indices=g.acc(idx, 'SCALAR', comp=5125, target=34963), material=mi, mode=4)
+        g.j['meshes'].append(dict(primitives=[prim]))
+        g.j['nodes'].append(dict(name='rim', mesh=0))
+        g.j['scenes'][0]['nodes'].append(0)
+        g.save(path)
+        deep = {(2, 0): -0.5, (3, 0): -0.5}
+        self.assertEqual(wet_rules.cut_submerged(path, deep), 2, "the wall 0.25 over the water goes; the one 0.9 over it stays")
+        self.assertEqual(len(hr.triangles_uv(path)), 2)
+
     def test_a_pond_with_no_water_cell_drawn_beside_it_keeps_its_bed(self):
         # BUG-c3924eae: only a pond that shows both looks (Let's Go's water over a bed, and a drawn cell with nothing under it) has its bed cut.
         tiles = ['..WW.']
