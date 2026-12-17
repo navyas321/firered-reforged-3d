@@ -4500,8 +4500,16 @@ def make_exterior(mid, models, out):
 
 
 def sevii_made(maps):
-    """The Sevii maps the rules make (SV-A's caves, then SV-B's islands), in the order a run makes them."""
-    return sevii_maps(maps) + sevii_islands(maps)
+    """The maps the Sevii rules make (SV-A's caves, the rowless cave floors, then SV-B's islands), in the order a run makes them."""
+    return sevii_maps(maps) + rowless_caves(maps) + sevii_islands(maps)
+
+
+def rowless_caves(maps):
+    """D-1136 (BUG-273812b1): the cave floors of NO_LETSGO_ROW that `maps` holds and the table has no row for. Let's Go redrew them (D-899), so they
+    stay on FireRed's layout and are made by make_sevii's rule (SV-3, SV-4) from the model of their cave's sibling floor (stand_in.DONORS_BY_MAP),
+    not drawn as the kit's plain blocks."""
+    rows = plan()
+    return sorted(mid for mid in NO_LETSGO_ROW if mid in maps and mid not in rows)
 
 
 def made_here(order, want):
@@ -4546,9 +4554,9 @@ def make_sevii(mid, fm, models, out, log=print):
         rec = models.get(area, name, (0.0, 0.0, SCALE))
         gf2glb.convert(rec['tmp'], rec['texdir'], donor_glb, root=(0.0, 0.0, SCALE))
     faces = stand_in.glb_faces(donor_glb)
-    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces])
+    looks = stand_in.donor_looks([(m_, t) for m_, t, _ in faces], cliffs=True)     # BUG-9880a27e (D-1136): the wall is the donor's cliff, not its columns
     pictures, rates = {}, {}
-    for kind in ('floor', 'wall'):
+    for kind in [k for k in ('floor', 'wall', 'top') if k in looks]:
         pictures[kind] = stand_in.material_picture(donor_glb, looks[kind], os.path.join(work, '%s_%s_%s.png' % (area, name, kind)))
         rates[kind] = stand_in.picture_rate(faces, looks[kind])
     h, w = len(fm['tiles']), len(fm['tiles'][0])
@@ -4664,11 +4672,12 @@ def field_order(wanted=None):
         sevii = [m for m in sevii if m in names]
     return only, [m for m in plan() if m in only] + [m for m in HARBOURS if m in only] + sevii
 
-# Cave floors with no Let's Go row, each with why (D-899): Let's Go redrew them, so none of FireRed's ladders pairs with one of its ladders and
-# no root follows from its placement. They draw as a cave floor with no model does: the kit, FireRed's own layout, ladders on their warp cells.
+# Cave floors with no Let's Go row, each with why (D-899, D-1010): Let's Go redrew them, so none of FireRed's ladders pairs with one of its ladders and
+# no root follows from its placement. They draw on FireRed's own layout by the Sevii caves' rule (make_sevii, SV-3, SV-4; D-1136), in the pictures of
+# the model of their cave's sibling floor (stand_in.DONORS_BY_MAP), not in the kit's plain blocks.
 NO_LETSGO_ROW = {
-    'cerulean_cave_b1f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
-    'seafoam_islands_b4f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it draws from the kit as a cave floor without a model",
+    'cerulean_cave_b1f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it is made by the Sevii caves' rule from Cerulean Cave 1F's model",
+    'seafoam_islands_b4f': "no Let's Go row: Let's Go redrew this floor, no ladder pairs with FireRed's; it is made by the Sevii caves' rule from Seafoam B3F's model",
 }
 
 
@@ -5172,7 +5181,7 @@ def main(romfs, out, work, only=None, log=print):
         print(f'field memory: {mid} {peak} bytes at most', flush=True)     # field_parts.MEMORY_LINE: how many parts run at once
         print(field_parts.time_line(mid, seconds, peak, len(entry.get('models', []))), flush=True)      # one line per map at its end; the parent's table of the slowest reads it
     # SV-A (design SEVII-look-by-rule): the Sevii caves, which Let's Go has no model of, made from their donor by FireRed's own data.
-    for mid in sevii_maps(maps):
+    for mid in sevii_maps(maps) + rowless_caves(maps):
         if want is None or mid in want:
             ok, entry = field_parts.attempt(mid, lambda: make_sevii(mid, maps[mid], models, out, log))
             if not ok:

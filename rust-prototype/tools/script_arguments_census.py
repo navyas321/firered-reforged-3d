@@ -90,10 +90,10 @@ def census():
     sizes = cov.macro_sizes()
     c = cov.coverage()
     modes_built = trainer_modes_built()
-    core = json.loads((ROOT / 'data/core.json').read_text(encoding='utf-8'))
+    core = json.loads(Path(game_data.data_file('core.json', ROOT)).read_text(encoding='utf-8'))
     out = {'trainer mode': {}, 'step callback': {}, 'variable': {}, 'flag': {}, 'text': {}, 'item': {}, 'species': {}, 'trainer': {}, 'off-map object': {}, 'std string': {}}
     names = map_names()
-    in_game = {tuple(m['number']) for m in json.loads((ROOT / 'data/actors.json').read_text(encoding='utf-8'))['maps'].values()}
+    in_game = {tuple(m['number']) for m in json.loads(Path(game_data.data_file('actors.json', ROOT)).read_text(encoding='utf-8'))['maps'].values()}
 
     def u(at, n):
         return int.from_bytes(bytes(code[at:at + n]), 'little')

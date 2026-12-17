@@ -257,6 +257,8 @@ pub(super) struct Field {
     /// A close look at a thing is shown (the model key of the exhibit row the script's special named, until it closes it): exhibit.rs
     /// draws it. A script's own state: `stop` clears it, however the script ends.
     exhibit: Option<String>,
+    /// The diploma's picture is up (diploma_screen.rs draws it; true for the National one), until the script that opened it ends.
+    diploma: Option<bool>,
     /// A trainer that has seen the player, its scene under way (S-5): the "!", then its walk up, then its script.
     pub(super) sighting: Option<Sighting>,
     /// The song a trainer plays now that he has spotted the player or been talked to (battle_setup.c PlayTrainerEncounterMusic,
@@ -513,6 +515,7 @@ impl Field {
             powder_box: false,
             slots: None,
             exhibit: None,
+            diploma: None,
             sighting: None,
             encounter: None,
             mon_pic: None,
@@ -638,6 +641,10 @@ impl Field {
     pub(super) fn exhibit(&self) -> Option<&str> {
         self.exhibit.as_deref().filter(|_| self.vm.is_some())
     }
+    /// Whether the diploma's picture is up and for which dex (true: the National one), while the script that opened it is still running.
+    pub(super) fn diploma(&self) -> Option<bool> {
+        self.diploma.filter(|_| self.vm.is_some())
+    }
     /// The script that took the player has not moved him: he is on the map and the cell it found him on, and it has
     /// given him no movement of his own.
     fn stands_where_he_stood(&self, game: &firered_native_prototype::Game) -> bool {
@@ -748,6 +755,7 @@ impl Field {
         self.choice_answer = None;
         // What a script opened ends with it, however it ends: a close look at a thing, and the last page it left in the box.
         self.exhibit = None;
+        self.diploma = None;
         self.last_page.clear();
         self.before = None;
         self.before_game = None;
@@ -5415,10 +5423,14 @@ pub(super) fn update(
                         // IsPlayerNotInTrainerTowerLobby (field_specials.c): FALSE in the Tower's lobby, TRUE anywhere else.
                         // ShowBattleRecords (battle_records.c 83-87, 129-137): the lobby's board (TrainerTower_Lobby_EventScript_ShowRecords sets
                         // VAR_0x8004 to 1) is the TIME BOARD, a row for each mode's best time (PrintTrainerTowerRecords); the script's waitstate
-                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are not in the game.
+                        // holds until the player closes it. The cable club's records (VAR_0x8004 0) are the board of a game that never linked (link_answers::battle_records).
                         "ShowBattleRecords" => {
                             if session.state.events.var_get(0x8004)? == 0 {
-                                return Err("The battle records of the cable club are not in the game".into());
+                                // PrintBattleRecords (battle_records.c 541): the board of a game with no link battles (link play is not in the game).
+                                let text = firered_native_prototype::link_answers::battle_records(session.state.player_name());
+                                simulation.game.dialogue = Some(("BATTLE RECORDS".into(), vec![text], 0));
+                                field.waiting = Some(Host::WaitButton);
+                                return Ok(());
                             }
                             let rows = session.state.tower.board(firered_native_prototype::trainer_tower::sets());
                             let page = format!("TIME BOARD\n{}", firered_native_prototype::trainer_tower::board_text(&rows));
@@ -6112,13 +6124,20 @@ pub(super) fn update(
                             let tint = session.state.events.var_get(0x8004)?;
                             session.state.events.var_set(0x4042, tint)?;
                         }
-                        // ShowDiploma (field_specials.c 90, diploma.c): the document's words (strings.c 963-967) in the box; its picture is not
-                        // drawn. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
+                        // ShowDiploma (field_specials.c 90, diploma.c): the certificate's picture with its words over it (diploma_screen.rs), or the words in the box when the
+                        // player's file has no picture. Reached only with the Kanto POKEDEX complete (the Condominiums' designer).
                         "ShowDiploma" => {
                             // diploma.c tests HasAllMons for the dex it names, never the National Dex flag.
                             let all = firered_native_prototype::field::has_all_mons(|n| session.state.pokedex.caught_national(n));
-                            let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
-                            simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            if super::diploma_screen::has_pictures() {
+                                // diploma.c: the certificate's picture, its fanfare (FANFARE_OBTAIN_BADGE), the words over it; A closes it.
+                                field.diploma = Some(all);
+                                sound.sounds.fanfare(340);
+                            } else {
+                                // The player's file has no picture of it (made before the pictures were): the words in the box.
+                                let pages = firered_native_prototype::diploma::pages(session.state.player_name(), all);
+                                simulation.game.dialogue = Some((field.name.clone(), pages, 0));
+                            }
                             field.message_ack = false;
                             field.waiting = Some(Host::WaitButton);
                             return Ok(());
@@ -9884,6 +9903,17 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("SixIsland_DottedHole_1F", &[("CHARMANDER", 8)], &[], &[]);
         let said = run_script(&mut app, "SixIsland_DottedHole_B4F_EventScript_BrailleDown", &[], Pick::Cancel).said;
         assert_eq!(said, vec![page("DOWN$")], "the cells of DOWN");
+    }
+
+    /// The Cable Club's records panel (MB_BATTLE_RECORDS, CableClub_EventScript_ShowBattleRecords, VAR_0x8004 0) shows FireRed's board of a game
+    /// that never linked (battle_records.c PrintBattleRecords: the player's results, the total W / L / D of 0, five empty rows) and waits for a
+    /// button; it used to end the script early with an error.
+    #[test]
+    pub(crate) fn the_cable_club_records_panel_shows_the_board_of_a_game_that_never_linked() {
+        let mut app = app_in("PalletTown", &[("CHARMANDER", 8)], &[], &[]);
+        let said = run_script(&mut app, "CableClub_EventScript_ShowBattleRecords", &[], Pick::Cancel).said;
+        assert!(said.iter().any(|l| l.contains("BATTLE RESULTS") && l.contains("TOTAL RECORD W:0")), "{said:?}");
+        assert!(!said.iter().any(|l| l.contains(ENDS_EARLY)), "{said:?}");
     }
 
     /// BRAILLE READING (core::Rules::braille_reading, follows the preset): the Dotted Hole's UP sign keeps the words it was written with
