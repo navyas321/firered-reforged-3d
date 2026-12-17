@@ -420,6 +420,13 @@
     "why": "no branch of the script that does something stands behind a gate"
   },
   {
+    "beat": "The ferry from Three Island back to Two Island",
+    "map": "three_island_harbor",
+    "result": "no gated branch",
+    "who": "Sailor",
+    "why": "no branch of the script that does something stands behind a gate"
+  },
+  {
     "beat": "The METEORITE handed to the Joyful Game Corner's owner",
     "map": "two_island_game_corner",
     "result": "in order",
