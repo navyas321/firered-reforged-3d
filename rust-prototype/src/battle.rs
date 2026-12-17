@@ -2600,8 +2600,13 @@ pub type Side<T> = [T; 2];
 pub enum DoubleAction {
     /// The move's slot, and the battler a one-target move is aimed at (gBattleStruct->moveTarget); None: GetMoveTarget's draw.
     Move { slot: usize, target: Option<usize> },
-    /// A switch to a party slot: not built yet.
+    /// A switch to a party slot of the player's side (a Pokemon that is in the party, standing, and not out), by choice: a first-group
+    /// action in FireRed's turn order, run before any move (SetActionsAndBattlersTurnOrder).
     Switch(usize),
+    /// A BAG item used on a party Pokemon (B_ACTION_USE_ITEM), a first-group action too. The bag worked its effect out when it was chosen (as
+    /// FireRed's menus do, item_use.c), so the action carries only what the turn says: the lines, and the HP bar of the battler it healed
+    /// (battler, HP before, HP after).
+    Item { lines: Vec<String>, bar: Option<(usize, u16, u16)> },
     /// An empty place (its Pokemon is down with none left to come in).
     Nothing,
 }
@@ -2633,6 +2638,8 @@ pub struct DoubleTurn {
     faints_pending: bool,
     /// QUASH took the battler's action to the end of the turn (Showdown's action.order = 201).
     quashed: [bool; 4],
+    /// The switches and items still to run (a first-group action is taken from here when its battler's turn comes).
+    others: [Option<DoubleAction>; 4],
 }
 /// Where the player's move is aimed in a double battle (HandleInputChooseMove, battle_controller_player.c 441-497).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2725,6 +2732,10 @@ pub struct Battle {
     /// HandleFaintedMonActions case 6 is due (a replacement came in): INTIMIDATE1, TRACE, the items, FORECAST.
     #[serde(skip)]
     pub case6_due: bool,
+    /// The player's party slots that left the field by choice in a double battle's turn (`DoubleAction::Switch`), as `left_field` kept
+    /// them in `party_order`: the field writes each back to the team (Mon::sync_to_pokemon) and empties the list.
+    #[serde(skip)]
+    pub switched_out: Vec<usize>,
     /// A turn that stopped at a faint, waiting for `resume_double`.
     #[serde(skip)]
     pub double_turn: Option<DoubleTurn>,
@@ -3333,6 +3344,7 @@ impl Battle {
             exp_owed: Vec::new(),
             exp_stops: false,
             case6_due: false,
+            switched_out: Vec::new(),
             double_turn: None,
             caught: false,
             log_starts: 0,
@@ -3533,6 +3545,7 @@ impl Battle {
             exp_owed: Vec::new(),
             exp_stops: false,
             case6_due: false,
+            switched_out: Vec::new(),
             double_turn: None,
             caught: false,
             log_starts: 0,
@@ -3723,6 +3736,7 @@ impl Battle {
             exp_owed: Vec::new(),
             exp_stops: false,
             case6_due: false,
+            switched_out: Vec::new(),
             double_turn: None,
             caught: false,
             log_starts: 0,
@@ -4475,11 +4489,15 @@ impl Battle {
     /// (battle_util.c 3041-3046: the FURY CUTTER count, DESTINY BOND, GRUDGE) and HandleAction_ActionFinished's clearing
     /// of what last landed on the user and its type (battle_main.c 4467-4468).
     pub fn end_action_by_player(&mut self) {
-        self.fury_cutter[0] = 0;
-        self.mons[0].status2 &= !(1 << 25);
-        self.mons[0].status3 &= !(1 << 14); // STATUS3_GRUDGE
-        self.last_landed[0] = None;
-        self.last_hit_type[0] = 0;
+        self.end_action_by_battler(0);
+    }
+    /// `end_action_by_player` for the battler whose action it was (a double battle has two on the player's side).
+    pub fn end_action_by_battler(&mut self, b: usize) {
+        self.fury_cutter[b] = 0;
+        self.mons[b].status2 &= !(1 << 25);
+        self.mons[b].status3 &= !(1 << 14); // STATUS3_GRUDGE
+        self.last_landed[b] = None;
+        self.last_hit_type[b] = 0;
     }
     /// KNOCK OFF's record (gWishFutureKnock.knockedOffMons): the party slot in battle on `side` lost its item for the
     /// battle. Kept on the Battle by side and party slot, as FireRed keeps it, so a switch out and back in never undoes it.
@@ -5722,9 +5740,30 @@ impl Battle {
         let absent = reported;
         let mut slots = [None::<usize>; 4];
         let mut aimed = [None::<usize>; 4];
+        let mut others: [Option<DoubleAction>; 4] = [None, None, None, None];
         for b in self.battlers() {
             match &actions[b] {
-                DoubleAction::Switch(_) => return Err("a switch in a double battle is not on the engine yet".into()),
+                DoubleAction::Switch(_) | DoubleAction::Item { .. } if absent[b] => {}
+                DoubleAction::Switch(slot) => {
+                    // HandleTurnActionSelectionState / the party screen's refusals: only the player's battlers choose a switch; the one
+                    // coming in is standing and not out, and not the one the partner already picked; a trapped battler cannot leave.
+                    if side_of(b) != 0 {
+                        return Err(format!("battler {b} is not the player's: only the player's battlers switch by choice"));
+                    }
+                    if !self.reserve(0).contains(slot) {
+                        return Err(format!("party slot {slot} cannot come in for battler {b}: it is out, down or not on the side"));
+                    }
+                    if let Some(DoubleAction::Switch(other)) = actions.get(b ^ 2) {
+                        if other == slot && !absent[b ^ 2] {
+                            return Err(format!("{} has already been\nselected.", self.party_order[0][*slot].name.to_uppercase()));
+                        }
+                    }
+                    if let Some(line) = self.switch_blocked_double(b) {
+                        return Err(line);
+                    }
+                    others[b] = Some(actions[b].clone());
+                }
+                DoubleAction::Item { .. } => others[b] = Some(actions[b].clone()),
                 DoubleAction::Nothing if absent[b] => {}
                 DoubleAction::Nothing => return Err(format!("battler {b} is standing and has no action")),
                 DoubleAction::Move { .. } if absent[b] => {}
@@ -5757,8 +5796,72 @@ impl Battle {
         self.clear_show();
         self.log_starts = self.log_starts.wrapping_add(1);
         crate::engine::turn_starts(self)?;
-        let order = crate::engine::action_order(self, all, [false; 4]);
-        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4] })
+        // A switch or an item is a first-group action: those battlers go first, in battler order, then the moves by speed and priority.
+        let first_group: [bool; 4] = std::array::from_fn(|b| others[b].is_some());
+        let order = crate::engine::action_order(self, all, first_group);
+        self.run_double_turn(DoubleTurn { order, pos: 0, stage: 0, slots, aimed, reported, faints_pending: false, quashed: [false; 4], others })
+    }
+    /// Why a double battle's battler cannot be switched out by choice, in FireRed's words, or None: HandleTurnActionSelectionState's
+    /// B_ACTION_SWITCH tests (battle_main.c 3196-3220) for battler `b`: wrapped, under MEAN LOOK or rooted by INGRAIN; a SHADOW TAG, ARENA TRAP
+    /// or (with `b` STEEL) MAGNET PULL holder. ABILITY_ON_OPPOSING_FIELD (battle_util.c 2303-2313, ABILITYEFFECT_CHECK_OTHER_SIDE) reads
+    /// every battler of the other side whatever its HP; MAGNET PULL's check is every battler but `b` (CHECK_FIELD_EXCEPT_BATTLER).
+    pub fn switch_blocked_double(&self, b: usize) -> Option<String> {
+        let own = &self.mons[b];
+        if own.status2 & ((0b111 << 13) | (1 << 26)) != 0 || own.status3 & (1 << 10) != 0 {
+            return Some(format!("{} can't be switched out!", own.name.to_uppercase()));
+        }
+        let foes = || self.battlers().filter(|&f| side_of(f) != side_of(b));
+        let holder = foes().find(|&f| crate::engine::shadow_tag_holds(self.modern_abilities, &self.mons[f], own)).map(|f| (f, "SHADOW TAG"))
+            .or_else(|| foes().find(|&f| self.mons[f].ability == 71 && crate::engine::arena_trap_catches(self, b)).map(|f| (f, "ARENA TRAP")))
+            .or_else(|| self.battlers().find(|&f| f != b && self.mons[f].ability == 42 && own.types.contains(&8)).map(|f| (f, "MAGNET PULL")));
+        holder.map(|(f, a)| format!("{}'s {a} prevents switching!", self.mons[f].name.to_uppercase()))
+    }
+    /// A switch by choice in a double battle's turn (BattleScript_ActionSwitch, battle_scripts_1.s; the single battle's
+    /// path in `field_screen::team_in_battle`): NATURAL CURE (Cmd_switchoutabilities), "X, come back!" and the ball, the one leaving kept as
+    /// `left_field` has it in its party place, "Go! Y!", the newcomer's data and send-out, then Cmd_switchineffects (spikes, INTIMIDATE,
+    /// TRACE, the items). It comes in with isFirstTurn as a switch by choice has it, and the player's record of who was out against each foe
+    /// place is added to (UpdateSentPokesToOpponentValue).
+    fn double_switch(&mut self, all: &'static crate::battle_data::BattleData, battler: usize, slot: usize) -> Result<(), String> {
+        let side = side_of(battler);
+        if !self.reserve(side).contains(&slot) {
+            return Err(format!("party slot {slot} cannot come in for battler {battler}"));
+        }
+        self.switch_out_abilities(battler);
+        let (out, ball) = (self.mons[battler].name.to_uppercase(), self.mons[battler].poke_ball);
+        self.say(format!("{out}, come back!"), Some("STRINGID_RETURNMON"));
+        self.show(ShowEvent::ReturnToBall { side: battler as u8, ball });
+        let old = self.party_active[battler];
+        let came = self.came_in[battler].clone();
+        if let Some(place) = self.party_order[side].get_mut(old) {
+            *place = self.mons[battler].left_field(came.as_ref().unwrap_or(&*place));
+        }
+        self.switched_out.push(old);
+        let mon = self.party_order[side][slot].clone();
+        self.say(format!("Go! {}!", mon.name.to_uppercase()), Some("STRINGID_SWITCHINMON"));
+        self.enter(battler, mon);
+        self.set_active(battler, slot);
+        self.first_turn[battler] = 3;
+        for i in 1..self.mons.len() {
+            self.sent_to[(i & 2) >> 1] |= 1 << slot;
+        }
+        let event = self.switch_in_event(battler);
+        self.show(event);
+        if let Some(trace) = self.show_trace.as_mut() {
+            trace.push("switchinanim");
+        }
+        crate::engine::switch_in_effects(self, all, battler)
+    }
+    /// A BAG item in a double battle's turn (HandleAction_UseItem, battle_main.c 4150-4172: ClearFuryCutterDestinyBondGrudge, then
+    /// BattleScript_PlayerUseItem): the HP the item gave runs up the healed battler's bar, then the item's lines, then the script.
+    fn double_item(&mut self, all: &'static crate::battle_data::BattleData, battler: usize, lines: Vec<String>, bar: Option<(usize, u16, u16)>) -> Result<(), String> {
+        self.end_action_by_battler(battler);
+        if let Some((who, from, to)) = bar {
+            let max = self.mons[who].stats[0];
+            self.show(ShowEvent::HealthBarUpdate { side: who as u8, from, to, max, plays: true });
+            self.show(ShowEvent::DataHpUpdate { side: who as u8, from, to, max, substitute: false });
+        }
+        self.log.extend(lines); // battle-line-source: the bag's own lines (item_use), said as a single battle's item says them
+        crate::engine::player_uses_item_as(self, all, battler)
     }
     /// A turn that stopped at a faint goes on, the places filled (`replace_double`), from where it stopped. It stops again at the
     /// next faint that owes something. Ok when the turn is over (the battle may be, `winner`).
@@ -5809,6 +5912,20 @@ impl Battle {
                 break;
             };
             turn.pos += 1;
+            // A switch or an item (B_ACTION_SWITCH, B_ACTION_USE_ITEM): run at its place in the order; nothing of the battler's moves follows.
+            if let Some(act) = turn.others[actor].take() {
+                self.action_number = turn.pos - 1;
+                match act {
+                    DoubleAction::Switch(to) => self.double_switch(all, actor, to)?,
+                    DoubleAction::Item { lines, bar } => self.double_item(all, actor, lines, bar)?,
+                    _ => {}
+                }
+                self.report_double_faints(&mut turn.reported);
+                if self.turn_faints(turn)? {
+                    return Ok(());
+                }
+                continue;
+            }
             let Some(slot) = turn.slots[actor] else { continue };
             if self.cancel_action[actor] {
                 continue;

@@ -1517,6 +1517,14 @@ fn double_in_battle(field: &mut Field, screen: &mut super::battle_screen::Screen
     if !screen.battle.double {
         return;
     }
+    // The player's Pokemon that left the field by choice this turn (`DoubleAction::Switch`) go back to their team entries as `left_field`
+    // kept them (the write-back a single battle's chosen switch makes), and the newcomers are in the experience record.
+    for slot in std::mem::take(&mut screen.battle.switched_out) {
+        if let (Some(out), Some(pmon)) = (screen.battle.party_order[0].get(slot), session.state.party.get_mut(slot)) {
+            out.sync_to_pokemon(pmon);
+        }
+    }
+    screen.party_slot = screen.battle.party_active[0];
     // Each pass does one step; a turn can stop at several faints in a row.
     for _ in 0..16 {
         if let Some((slot, _)) = screen.switch_to.take() {
