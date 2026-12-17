@@ -106,7 +106,7 @@ pub(super) const BEATS: &[Beat] = &[
         reached: |w| flag(w, 0x2BC),
         acts: &[Act::Sail("cerulean_cave_b1f", Some("Mewtwo")), Act::Talk("cerulean_cave_b1f", "Mewtwo")],
     },
-    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches as the League half left them:
+    // ---- P10: out of the cave and on to Viridian City, Route 23 by SURF and Victory Road (its switches all at 0 in the saved state, so pressed again:
     // a boulder already on its switch is not pushed again, story_smoke_boulders.rs), the League again; its second teams (the Elite Four's
     // and the Champion's levels are higher), then the Hall of Fame.
     Beat { name: "Viridian City again, out of Cerulean Cave", reached: |w| w.s.game.map == "viridian", acts: &[Act::Sail("cerulean", None), Act::Fly("viridian")] },
@@ -121,6 +121,11 @@ pub(super) const BEATS: &[Beat] = &[
             Act::Push("victory_road_2f"),
             Act::Go("victory_road_3f", None),
             Act::Push("victory_road_3f"),
+            // The way out is behind the 2F's second barrier: the 3F's (33, 18) down the hole, then the 2F's switch (story_smoke_league.rs; P10 round 112,
+            // BUG-03a01da5: the saved state has all four switch variables at 0, so every switch is pressed again and the 2F's second one was left).
+            Act::Go("victory_road_3f", Some((32, 17))),
+            Act::Push("victory_road_3f"),
+            Act::Push("victory_road_2f"),
             Act::Go("indigo_plateau", None),
         ],
     },
@@ -213,6 +218,18 @@ pub(super) const BEATS: &[Beat] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// P10 round 112 (BUG-03a01da5): the saved state has Victory Road's switches at 0, so the way out needs the 3F's boulder down the hole and the
+    /// 2F's second switch pressed (as story_smoke_league.rs does) before the walk to the Plateau.
+    #[test]
+    fn the_second_victory_road_beat_presses_the_2f_s_second_switch_before_the_plateau() {
+        let beat = BEATS.iter().find(|b| b.name == "The Indigo Plateau again, through Victory Road").unwrap();
+        let acts: Vec<String> = beat.acts.iter().map(|a| format!("{a:?}")).collect();
+        let last_2f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_2f\")")).unwrap();
+        let last_3f_push = acts.iter().rposition(|a| a.contains("Push(\"victory_road_3f\")")).unwrap();
+        assert!(last_3f_push < last_2f_push, "the 3F's boulder goes down the hole first: {acts:?}");
+        assert!(acts[last_2f_push + 1].contains("indigo_plateau"), "the walk to the Plateau follows: {acts:?}");
+    }
 
     #[test]
     fn the_beat_names_are_unique_and_none_is_empty() {
