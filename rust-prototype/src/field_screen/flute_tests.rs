@@ -13,7 +13,7 @@ const ROUTE12: (&str, &str, u16) = ("route12", "Route12_EventScript_Snorlax", FL
 const ROUTE16: (&str, &str, u16) = ("route16", "Route16_EventScript_Snorlax", 0x80);
 
 /// The game on the SNORLAX's map with the player below it, facing it; the FLUTE is in the hand when `flute`.
-fn sleeper(which: (&str, &str, u16), flute: bool) -> (App, std::path::PathBuf, Cell) {
+fn sleeper(which: (&str, &str, u16), flute: bool) -> (App, firered_native_prototype::TestPath, Cell) {
     let (map, script, _) = which;
     let at = raw_npcs(map).into_iter().find(|(s, _)| s == script).expect("the SNORLAX sleeps on its route").1;
     let (mut app, dir) = rig(map, Cell(at.0, at.1 + 1), false, &[]);
@@ -29,7 +29,7 @@ fn sleeper(which: (&str, &str, u16), flute: bool) -> (App, std::path::PathBuf, C
     (app, dir, at)
 }
 
-fn route12(flute: bool) -> (App, std::path::PathBuf, Cell) {
+fn route12(flute: bool) -> (App, firered_native_prototype::TestPath, Cell) {
     sleeper(ROUTE12, flute)
 }
 

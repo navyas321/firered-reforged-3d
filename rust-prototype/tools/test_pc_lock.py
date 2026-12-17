@@ -223,6 +223,7 @@ def import_all_layouts():
         letsgo = os.path.join(repo, 'rust-prototype', 'tools', 'letsgo')
         os.makedirs(letsgo)
         shutil.copy(os.path.join(HERE, 'letsgo', 'import_all.py'), letsgo)
+        shutil.copy(os.path.join(HERE, 'letsgo', 'par.py'), letsgo)      # import_all imports it
         if dev:
             os.makedirs(os.path.join(repo, '.git'))
             shutil.copy(os.path.join(HERE, 'pc_lock.py'), os.path.dirname(letsgo))

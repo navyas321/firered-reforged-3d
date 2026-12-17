@@ -54,7 +54,7 @@ pub fn is_shiny(ot_id: u32, personality: u32) -> bool {
 /// One row of FireRed's in-game trade table (src/data/ingame_trades.h, struct InGameTrade in trade_scene.c), FireRed's side of every
 /// conditional (tools/import_core.py), by the trade's number (constants/trade.h INGAME_TRADE_*). Species and item are core ids.
 /// `conditions` (the contest conditions in C's order COOL, BEAUTY, CUTE, SMART, TOUGH), `sheen` and `mail_num` are the file's own;
-/// the game has no contests and no mail, so nothing reads them yet.
+/// the game has no contests, so nothing reads those; `mail_num` picks the mail the Pokemon holds (`mail::in_game_trade_mail`).
 #[derive(Clone, Debug, Deserialize)]
 pub struct InGameTrade {
     pub key: String,
@@ -615,6 +615,10 @@ pub struct Pokemon {
     /// it is then the player's own. Optional in the save: absent for them, so the save format number is unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ot_name: Option<String>,
+    /// The slot of the mail it holds in `State::mails` (MON_DATA_MAIL; None is FireRed's 0xFF): 0 to 5 while it holds a MAIL item. Absent in
+    /// an older save and for every Pokemon that holds no mail.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<u8>,
     /// Level-up moves the battles can't run yet, as `[move, level due]` in the order they were due
     /// (BL-2967, D-57): offered once a version runs them (`learn.rs`). Optional in the save: absent when
     /// empty, so the save format number is unchanged.
@@ -884,6 +888,7 @@ impl Pokemon {
             poke_ball: data.ids.get("ITEM_POKE_BALL").copied().unwrap_or(4),
             nickname: None,
             ot_name: None,
+            mail: None,
             owed_moves: Vec::new(),
             forgotten: Vec::new(),
             form,
@@ -1087,6 +1092,7 @@ impl BoxPokemon {
             poke_ball: self.poke_ball,
             nickname: self.nickname,
             ot_name: self.ot_name,
+            mail: None,
             owed_moves: self.owed_moves,
             forgotten: self.forgotten,
             form: self.form,
@@ -1124,6 +1130,8 @@ pub enum BoxRefusal {
     Egg,
     /// RELEASE of a Pokémon holding MAIL ("Please remove the MAIL.").
     Mail,
+    /// A Pokémon holding MAIL going into a box (Task_PrintCantStoreMail: "MAIL can't be stored!"): a box has no place for the message.
+    MailStore,
     /// RELEASE of the last Pokémon that knows SURF or DIVE: FireRed lets it go and gives it back.
     HmUser,
     PartyFull,
@@ -1793,6 +1801,10 @@ pub struct State {
     /// in an older save: empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub easy_chat_questionnaire: Vec<u16>,
+    /// gSaveBlock1Ptr->mail (global.h 798): the sixteen mails, 0 to 5 the party's and 6 to 15 the PC's MAILBOX (`mail.rs`). Empty until a MAIL
+    /// is first given (a save with no mail is the save it always was), and absent in an older save.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mails: Vec<crate::mail::Mail>,
     /// gNumSafariBalls (safari_zone.c): the SAFARI BALLs left in the Safari Zone game; 0 outside it. Absent in an older save: 0, and
     /// with FLAG_SYS_SAFARI_MODE not set either, the player is not in the Safari Zone.
     #[serde(default)]
@@ -1843,6 +1855,10 @@ pub struct State {
 pub struct DayCareMon {
     pub mon: BoxPokemon,
     pub steps: u32,
+    /// DaycareMon.mail.message (global.h 542): the mail the Pokemon held when it went in (StorePokemonInDaycare: the mail is copied here and taken from the
+    /// Pokemon); it is given back with it (TakeSelectedPokemonFromDaycare, GiveMailToMon2). Absent in an older save and for a Pokemon that held none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<crate::mail::Mail>,
 }
 
 /// struct DayCare (global.h 549-556), Four Island's: `mons` the two slots (each a box Pokemon and the steps walked since it went in),
@@ -2817,6 +2833,7 @@ impl State {
             berry_powder: 0,
             easy_chat_profile: Vec::new(),
             easy_chat_questionnaire: Vec::new(),
+            mails: Vec::new(),
             safari_balls: 0,
             safari_steps: 0,
             vs_seeker: Default::default(),
@@ -2955,6 +2972,9 @@ impl State {
         if !self.fighter_left(slot, None) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
+        if crate::held_items::is_mail(data, self.party[slot].held_item) {
+            return Ok(Err(BoxRefusal::MailStore));
+        }
         let Some(free) = self.storage.boxes.get(box_id).and_then(|b| b.iter().position(Option::is_none)) else {
             return Ok(Err(BoxRefusal::BoxFull));
         };
@@ -2977,6 +2997,8 @@ impl State {
         let mon = self.storage.boxes[box_id][index].clone().expect("checked").into_pokemon(data)?;
         self.storage.boxes[box_id][index] = None;
         self.party.push(mon);
+        // A box has no mail slot: a Pokémon that comes out holding a MAIL gets one (mail::settle).
+        crate::mail::settle(data, self);
         Ok(Ok(self.party.len() - 1))
     }
     /// What RELEASE checks before it asks (pokemon_storage_system_tasks.c, Task_PokeStorageMain MENU_TEXT_RELEASE): the last Pokémon that can
@@ -3061,6 +3083,9 @@ impl State {
         if !self.fighter_left(slot, incoming.as_ref().map(|m| m.hp)) {
             return Ok(Err(BoxRefusal::LastFighter));
         }
+        if crate::held_items::is_mail(data, self.party[slot].held_item) {
+            return Ok(Err(BoxRefusal::MailStore));
+        }
         // All or nothing: the boxed copy is made before anything moves.
         let boxed = self.boxed(data, self.party[slot].clone(), keep)?;
         match incoming {
@@ -3070,6 +3095,7 @@ impl State {
             }
         }
         self.storage.boxes[box_id][index] = Some(boxed);
+        crate::mail::settle(data, self);
         Ok(Ok(()))
     }
     /// MOVE inside the boxes: a swap of two places, or a plain move into an empty one. The same place is
@@ -3171,6 +3197,8 @@ impl State {
         state.storage.firered_box_names();
         state.restore_duel_team();
         state.validate(data)?;
+        // A Pokémon holding a MAIL with no slot for it (a save from before MAIL) gets one.
+        crate::mail::settle(data, &mut state);
         Ok(state)
     }
     /// MT-4: puts the team back when the save was made in a duel (the copy that fought is dropped, nothing of the duel is kept).
@@ -4673,8 +4701,8 @@ mod players_work_tests {
         egg.is_egg = true;
         egg.friendship = 20;
         state.party.push(egg);
-        state.day_care.mons = [Some(DayCareMon { mon: BoxPokemon::from(mon.clone()), steps: 7 }), None];
-        state.day_care.mons[1] = Some(DayCareMon { mon: BoxPokemon::from(state.party[1].clone()), steps: 300 });
+        state.day_care.mons = [Some(DayCareMon { mon: BoxPokemon::from(mon.clone()), steps: 7, mail: None }), None];
+        state.day_care.mons[1] = Some(DayCareMon { mon: BoxPokemon::from(state.party[1].clone()), steps: 300, mail: None });
         state.day_care.offspring = 0x8123;
         state.day_care.step_counter = 99;
         let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
