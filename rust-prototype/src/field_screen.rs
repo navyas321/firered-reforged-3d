@@ -1119,6 +1119,8 @@ fn is_look_control(inner: &str) -> bool {
 /// not ported (the game does not show those).
 pub(super) fn decode_pages(raw: &str, strings: &[String], names: &[String; 2]) -> Result<Vec<String>, String> {
     let mut text = raw.trim_end_matches('$').replace("{PLAYER}", &names[0]).replace("{RIVAL}", &names[1]);
+    // {PLUS} is the Control Pad glyph "+" (the Joyful Game Corner man's DODRIO BERRY-PICKING card: "the + Control Pad").
+    text = text.replace("{PLUS}", "+");
     for (i, value) in strings.iter().enumerate() {
         text = text.replace(&format!("{{STR_VAR_{}}}", i + 1), value);
     }
@@ -7261,6 +7263,15 @@ mod text_tests {
         assert!(held >= 10 && shown * 2 >= held, "the census saw {held} texts, {shown} shown");
     }
 
+    /// The census (tools/script_arguments_census.py): the Joyful Game Corner man's DODRIO BERRY-PICKING card says {PLUS} Control Pad, and a text
+    /// with a control the field does not port is not shown at all (his script ended early with "not in the game yet").
+    #[test]
+    fn the_control_pad_glyph_in_the_dodrio_berry_picking_card_is_a_plus() {
+        let names = ["RED".to_string(), "BLUE".to_string()];
+        let pages = super::decode_pages("Press right, up, or left on the\\n{PLUS} Control Pad to move the heads.$", &[], &names).unwrap();
+        assert!(pages.join(" ").contains("+ Control Pad"), "{pages:?}");
+    }
+
     #[test]
     fn script_text_keeps_the_accent_the_ellipsis_and_the_gender_signs() {
         let field = firered_native_prototype::field::Data::source();
@@ -8774,7 +8785,7 @@ pub(crate) mod trainer_battle_tests {
         let money = session.state.money;
         session.state.add_money(50);
         game.script_locked = true;
-        let dir = std::env::temp_dir().join(format!("fr3d-end-early-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-end-early-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         firered_native_prototype::crash_log::set_dir(&dir);
         end_early(&mut field, &session, &mut game, "Unported original command signmsg");
@@ -9233,7 +9244,7 @@ pub(crate) mod chooser_tests {
         let mut app = app_in("Route24", &[("PIKACHU", 12)], &[], &[]);
         let world = app.world().resource::<Simulation>().world.clone();
         let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
-        let dir = std::env::temp_dir().join(format!("fr3d-route24-rocket-{}-{}-{}", firered_native_prototype::test_run_id(), start.0, start.1));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-route24-rocket-{}-{}-{}", firered_native_prototype::test_run_id(), start.0, start.1));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let rocket_song = super::super::music::encounter_file(283).unwrap();
         for f in [rocket_song, "battle_trainer"] {
@@ -9361,7 +9372,7 @@ pub(crate) mod chooser_tests {
         let free_again = app.world().resource::<Field>().vm.is_none() && sim.game.pending_script.is_none() && !sim.game.script_locked && sim.game.dialogue.is_none();
         let scene = app.world().resource::<Session>().state.events.var_get(0x406b).unwrap_or(0xffff);
         let because = format!("{sighted} | {}", app.world().resource::<Field>().ended_because);
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
         (began, lines, heard, because, scene, free_again)
     }
 
@@ -10628,7 +10639,7 @@ mod trainer_music_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-trainer-music-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-trainer-music-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let forest = super::super::music::map_song(world.map("viridian_forest").music);
         for f in [spotted, "battle_trainer", forest] {
@@ -10715,7 +10726,7 @@ mod trainer_music_tests {
         let names: Vec<&str> = heard.iter().map(|h| h.1).collect();
         // The forest's song, the trainer's at the "!", the battle's at its start, the forest's again after it.
         assert_eq!(names, [forest, spotted, "battle_trainer", forest], "{heard:?}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
 
@@ -10748,6 +10759,7 @@ mod no_save_tests {
         recovery: PathBuf,
         before: Vec<u8>,
         hp: u16,
+        _dir: firered_native_prototype::TestPath,
     }
 
     fn press(app: &mut App, key: KeyCode) {
@@ -10776,7 +10788,7 @@ mod no_save_tests {
     /// A game with saving ON and a real save file in a temp folder, a script started and left waiting as `case` says.
     fn waiting(case: Case) -> Rig {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let dir = std::env::temp_dir().join(format!("fr3d-nosave-{}-{case:?}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-nosave-{}-{case:?}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("test-save.json");
@@ -10889,7 +10901,7 @@ mod no_save_tests {
         }
         assert!(still, "{case:?}: the script never reached its wait");
         let recovery = file.with_extension("recovery.json");
-        Rig { app, file, recovery, before, hp }
+        Rig { app, file, recovery, before, hp, _dir: dir }
     }
 
     /// What the player does on a screen: A, B, right, down, or the menu button.
@@ -11476,8 +11488,8 @@ mod songs_reach_the_music_tests {
     use firered_native_prototype::{core::{OtId, Pokemon}, Cell, Game, Input};
 
     /// A folder of the songs Setup made (every one of MAP_SONGS but `skip`).
-    fn songs(tag: &str, skip: &[&str]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("fr3d-songs-{tag}-{}", firered_native_prototype::test_run_id()));
+    fn songs(tag: &str, skip: &[&str]) -> firered_native_prototype::TestPath {
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-songs-{tag}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("music")).unwrap();
         for f in MAP_SONGS.iter().map(|(_, f)| *f).chain(["battle_trainer", "battle_wild", "victory_trainer", "victory_wild", "caught"]) {
@@ -12216,7 +12228,7 @@ mod gym_leader_text_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-gym-leader-{}-{}", key, firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-gym-leader-{}-{}", key, firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
@@ -12294,7 +12306,7 @@ mod gym_leader_text_tests {
             app.world().resource::<Session>().error
         );
         assert!(field.waiting_on().contains(&format!("trainer: {leader}")), "the battle is {key}'s: {}", field.waiting_on());
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// {PLAY_BGM}{MUS_x} (and Erika's {PLAY_BGM MUS_x}) is the song of the text's end and leaves the words; the pauses and {KUN} leave
@@ -12311,7 +12323,7 @@ mod gym_leader_text_tests {
         assert!(said.is_err(), "a song inside a text that is not split first stays an error: {said:?}");
         let said = decode_pages("{PLAYER}{KUN}!{PAUSE_MUSIC}{PAUSE 0xFE}{PAUSE 0x56}{RESUME_MUSIC}$", &[], &names).unwrap();
         assert_eq!(said, ["RED!"]);
-        assert!(decode_pages("A {PLUS} B$", &[], &names).is_err());
+        assert!(decode_pages("A {CIRCLE_1} B$", &[], &names).is_err());
     }
 
     /// Every gym leader built so far (BROCK, MISTY, LT. SURGE, ERIKA) is fought through the real path: A on the leader, his intro read,
@@ -12534,7 +12546,7 @@ mod vermilion_gym_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-vermilion-gym-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-vermilion-gym-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let gym_song = super::super::music::map_song(world.map(GYM).music);
         let encounter_files: Vec<&str> = [283, 284, 285].iter().filter_map(|s| super::super::music::encounter_file(*s)).collect();
@@ -12662,7 +12674,7 @@ mod vermilion_gym_tests {
         assert!(!heard.iter().any(|h| encounter_files.contains(h)), "an encounter song was asked for: {heard:?}");
         // The gym leader's song is the text's own, at the end of his intro ({PLAY_BGM}{MUS_ENCOUNTER_GYM_LEADER}), not the script's.
         assert!(heard.contains(&"song-342"), "his intro's own song (MUS_ENCOUNTER_GYM_LEADER): {heard:?}");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 }
 
@@ -12769,7 +12781,7 @@ mod twins_battle_tests {
         prefs.actor_scenes = true;
         prefs.battle_slice = true;
         prefs.music = false;
-        let dir = std::env::temp_dir().join(format!("fr3d-twins-battle-{}", firered_native_prototype::test_run_id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-twins-battle-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("music")).unwrap();
         let mut app = App::new();
         app.insert_resource(Simulation {
@@ -12924,7 +12936,7 @@ mod twins_battle_tests {
         settle(&mut app, &mut after);
         assert!(after.iter().any(|l| l.contains("raising")), "ANNE's after-battle line (Route8_Text_AnnePostBattle): {after:?}");
         assert!(!app.world().resource::<Screen>().active, "no second battle");
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = std::fs::remove_dir_all(dir.to_path_buf());
     }
 
     /// R-2 D-9 (section 4): a double battle draws two foe people: the one talked to, and the other person of the map whose script names the

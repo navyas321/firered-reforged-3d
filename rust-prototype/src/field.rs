@@ -193,7 +193,7 @@ pub fn has_all_kanto_mons(caught: impl Fn(u16) -> bool) -> bool {
 /// The specials the runner answers itself (the rest go to the field, field_screen.rs): Oak's rating, HasAllMons, the
 /// rematch questions (vs_seeker.rs), whether a trainer has been fought, the Pokemon `seteventmon` names, the party's count, the Mystery Gift card's check, the double battle's two-Pokemon check and its refusal line. tools/
 /// test_script_coverage.py reads this list.
-pub const VM_SPECIALS: [&str; 72] = [
+pub const VM_SPECIALS: [&str; 74] = [
     "DisplayBerryPowderVendorMenu",
     "PrintPlayerBerryPowderAmount",
     "RemoveBerryPowderVendorMenu",
@@ -271,6 +271,8 @@ pub const VM_SPECIALS: [&str; 72] = [
     "PartyHasAerodactyl",
     // BUG-96db4d66: the ships' flags and the received flags that come with CELIO's tickets (an own script may not set FireRed's flags).
     "SetEventTicketFlags",
+    "Script_TryGainNewFanFromCounter",
+    "Script_UpdateTrainerFanClubGameClear",
 ];
 impl Data {
     pub fn source() -> Self {

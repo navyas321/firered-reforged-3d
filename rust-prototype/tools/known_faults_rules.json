@@ -22,18 +22,16 @@
     {"match": "^(stable-bar-|setup-clean-install-proof$|readme-pictures-1-0$|playtest-|rerun-stale-checks-|story-k03|pc-class-|job-class-|ci-exe-hash|ways-sheets-only|story-still-moment-|full-solving-|fix-stairs-way-one-extent$|cave-slivers-thinner)", "not_a_fault": "tooling, process or a build-time stop (a PR or a play-test row), not something a player meets"},
     {"match": "(pictures-owed$)", "not_a_fault": "pictures owed for a merged change"},
     {"match": "^(gpu-device-lost|game-memory-climb)", "entry": "graphics-device-lost"},
-    {"match": "^setup-battle-art-stall", "entry": "setup-stalls-under-load"},
-    {"match": "^letsgo-animations-fades-and-glows$", "entry": "screens-and-lights-not-animated"},
-    {"match": "^startup-first-frames", "entry": "slow-first-start"},
-    {"match": "^(c17-route3-trainer|stills14-bike-water|stills15-flicker-bike|ssanne-deck-people)", "entry": "people-and-bike-faults"},
+    {"match": "^setup-battle-art-stall", "not_a_fault": "not seen: the 0.20.5 release test Setup ran under load and finished"},
+    {"match": "^letsgo-animations-fades-and-glows$", "not_a_fault": "fixed: the game plays the screens and lights (the fade and glow tracks)"},
+    {"match": "^startup-first-frames", "not_a_fault": "fixed: the window waits hidden until the loading screen is whole"},
+    {"match": "^(c17-route3-trainer|stills14-bike-water|stills15-flicker-bike|ssanne-deck-people)", "not_a_fault": "gone: verified on the line, the deck chairs removed"},
     {"match": "^(saffron-silph|silph-odd-floors|stills7-center-2f|rooms-safari-office|safari-office-table)", "entry": "stand-in-rooms"},
     {"match": "^(viridian-city|pewter-city|routes-south|battle-start|pallet-town|rock-tunnel|lamp-model|tour-read|c18-|stills|gate-door|rc-recheck|vermilion-canal|floating-scenery|float-census|tree-crown|tree-cards|route2-leafy|card-groves|look-|cave-floors-shipped|cave-ground)", "entry": "dark-or-block-looks"}
   ],
   "stops": {
     "game-stops-in-test-runs": "crash: a panic and a stack overflow, and a hang, in three old play-test checks",
     "graphics-device-lost": "crash: the graphics device is lost and the game closes (test runs)",
-    "crash-at-start-stack": "crash: the game closed once right after it started",
-    "slow-first-start": "stop: the window can show not responding for a long time at start",
     "story-runs-stop-at-places": "stop: the play test's story runs made no progress at named places",
     "no-softlock-watch": "stop: a stuck story script does not release you; I'm stuck (U) is the way out"
   },
