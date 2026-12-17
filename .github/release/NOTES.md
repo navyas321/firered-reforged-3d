@@ -4,6 +4,12 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Install:** download **FireRed-Reforged-3D-Setup.exe** below and open it. Setup walks you through it: choose a folder, point it at your own files if you have them, and click **Install**, then **Play now**. If Windows says *Windows protected your PC*, click **More info**, then **Run anyway**. The file isn't signed with a paid certificate, which is why Windows asks.
 
+### What is new in 1.0.1
+
+- **Seven moves show their effect in battle.** CONFUSION, FAKE OUT, FLASH, GROWTH, HARDEN, HAZE and PSYCHIC drew nothing when used; each now has its own look.
+
+(Draft: lists only what is merged on the line. Each further fix is added here when it merges; nothing is promised for the open ones.)
+
 ### What you get
 
 - **The whole of FireRed's story.** Name yourself and your rival, choose your first Pokémon, win the eight badges, beat the Elite Four and your rival, enter the Hall of Fame, then go on to the Sevii Islands. Every town, route, cave, gym and building of Kanto opens and can be walked on foot from your bedroom.
