@@ -835,6 +835,12 @@ pub(super) fn battle_heals(session: &persistence::Session, list: &[(u16, u16)], 
     bag_heals(session, list).into_iter().filter(|h| !item_use::would_do_nothing(&session.data, h.id, lead, 0, None)).collect()
 }
 
+/// BUG-cb685be1 (P14, round 133, 12-17): a Master Trainer's duel has no BAG ("no items at all", battle_screen `duel`); the walker pressed the BAG key
+/// at every 40th frame for 7200 frames with its Bulbasaur under half (the bag never opens, so `bag_refused` was never set). No duel, no bag.
+fn bag_open_to_the_walker(duel: bool) -> bool {
+    !duel
+}
+
 /// The Pokemon in battle as the bag sees it: its team entry with the HP the battle has now.
 fn lead_now(session: &persistence::Session, battle: &battle_screen::Screen) -> Option<firered_native_prototype::core::Pokemon> {
     let mut mon = session.state.party.get(battle.party_slot)?.clone();
@@ -1960,7 +1966,7 @@ pub(super) fn drive(
                 }
             } else if sm.frames % 40 == 0 {
                 let lead = &battle.battle.mons[0];
-                if battle.battle.winner.is_none() && !sm.bag_refused && story_heal::lead_hurt(lead.hp, lead.stats[0]) && lead_now(&session, &battle).is_some_and(|m| !battle_heals(&session, &battle_screen::battle_items(&session, 0), &m).is_empty()) {
+                if battle.battle.winner.is_none() && !sm.bag_refused && bag_open_to_the_walker(battle.duel) && story_heal::lead_hurt(lead.hp, lead.stats[0]) && lead_now(&session, &battle).is_some_and(|m| !battle_heals(&session, &battle_screen::battle_items(&session, 0), &m).is_empty()) {
                     // D-1014: under half its HP with a healing item in the bag: the BAG (7), as a player opens it.
                     KeyCode::Digit7
                 } else {
@@ -2505,7 +2511,11 @@ pub(super) fn drive(
         }
         Act::Take(script) => {
             let map = sm.take_map.get_or_insert_with(|| s.game.map.clone()).clone();
-            if talk(sm, &s, &at, &map, script, &mut keys, &p) {
+            // A thing the map lists is taken as listed; an own scene's thing (the Power Plant's MELTAN ball, own-scenes.json) is not in the
+            // world's copy of the map, only in the live field once its flags hold: it is taken as it stands (BUG-07c6b16b again, P15 round 132).
+            let listed = s.world.map(&map).npcs.iter().any(|n| n.script.ends_with(script));
+            let done = if listed { talk(sm, &s, &at, &map, script, &mut keys, &p) } else { talk_who(sm, &s, &at, &map, Who::Now(&field, script), &mut keys, &p) };
+            if done {
                 next(sm);
             }
         }
@@ -3928,6 +3938,12 @@ mod tests {
 
     /// BUG-d61710df (P12 round 129): from Fuchsia (47, 21) the sail to ARTICUNO on B4F said "no way by sea" and searched nothing, because the world's
     /// copy of B4F lacks him (he has FLAG_HIDE_ARTICUNO). From another map the sail goes to the map; on the map a person who is not there is a stop.
+    #[test]
+    fn the_walker_never_reaches_for_the_bag_in_a_masters_duel() {
+        assert!(!super::bag_open_to_the_walker(true), "a duel has no bag: pressing it for ever is BUG-cb685be1");
+        assert!(super::bag_open_to_the_walker(false));
+    }
+
     #[test]
     fn a_sail_to_a_person_the_world_hides_goes_to_the_map_and_only_on_the_map_is_he_missing() {
         let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();

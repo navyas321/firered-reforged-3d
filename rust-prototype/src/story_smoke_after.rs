@@ -213,7 +213,7 @@ pub(super) const BEATS: &[Beat] = &[
         // The witness is the gift's own flag, not a party member: a team already of six (five kinds, the EGG, CELIO's starter) sends MELTAN to the PC
         // (OwnScene_PowerPlant_Meltan_ToPC), and both ways end at OwnScene_PowerPlant_Meltan_SetGiven, which sets FLAG_GAME_GIFT_MELTAN (0x0C5).
         reached: |w| flag(w, FLAG_GAME_GIFT_MELTAN) || w.session.data.ids.get("SPECIES_MELTAN").is_some_and(|id| w.session.state.party.iter().any(|m| m.species == *id)),
-        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlantMeltan")],
+        acts: &[Act::Heal("route4_center"), Act::Go("route10", None), Act::Sail("power_plant", None), Act::Take("PowerPlant_Meltan")],
     },
 ];
 

@@ -166,6 +166,117 @@ mod tests {
     }
 
     // ---------------------------------------------------------------------------------------------------------------------------------
+    // The sweep of the post-game legs P09 to P15 (12-17, after five rounds that each found one walker fault with the next hidden behind it):
+    // (a) acts the game forbids, (b) names that resolve against nothing, (c) destinations the start cannot reach. The beats are the ones of
+    // story_smoke_after (the chain from "The ferry from One Island to Vermilion City after CELIO" on) and the League's second round.
+    // ---------------------------------------------------------------------------------------------------------------------------------
+    fn post_game() -> Vec<&'static super::super::story_smoke::Beat> {
+        let all = chain();
+        let from = all.iter().position(|b| b.name.starts_with("The ferry from One Island to Vermilion City after CELIO")).expect("the after chain");
+        all[from..].to_vec()
+    }
+
+    /// The people a map has by name, wherever the game keeps them: the world's copy (hidden people dropped), the game's own object data (hide flags
+    /// and all) and the own scenes' people (own-scenes.json, which the live field adds when their flags hold).
+    fn names_on(world: &World, map: &str) -> Vec<String> {
+        let mut v: Vec<String> = Vec::new();
+        if let Some(m) = world.maps.iter().find(|m| m.id == map) {
+            v.extend(m.npcs.iter().map(|n| n.script.clone()));
+            v.extend(m.signs.iter().map(|g| g.script.clone()));
+        }
+        let people = actors::Data::source();
+        v.extend(people_of(&people, map).into_iter().map(|o| o.script.clone()));
+        let own: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../own-scenes.json")).unwrap()).unwrap();
+        for p in own["people"].as_array().unwrap() {
+            if p["map"] == map {
+                v.push(p["script"].as_str().unwrap().to_string());
+            }
+        }
+        v
+    }
+
+    /// (b) Every Talk, Meet and Read of the post-game beats names a person or sign its map has, and every Take one some map has, by the ending the walker
+    /// matches (`ends_with`): the P15 stall (Take "PowerPlantMeltan" against OwnScene_PowerPlant_Meltan) was a name that resolved against nothing.
+    #[test]
+    fn every_post_game_name_resolves_against_the_maps_and_the_own_scenes() {
+        let world = world();
+        let mut faults = Vec::new();
+        for beat in post_game() {
+            for act in beat.acts {
+                match *act {
+                    Act::Talk(map, who) | Act::Meet(map, who) | Act::Read(map, who) => {
+                        if !names_on(&world, map).iter().any(|s| s.ends_with(who)) {
+                            faults.push(format!("{}: {map} has nobody and nothing with a script ending {who}", beat.name));
+                        }
+                    }
+                    Act::Take(script) => {
+                        if !world.maps.iter().any(|m| names_on(&world, &m.id).iter().any(|s| s.ends_with(script))) {
+                            faults.push(format!("{}: Take({script}) resolves against no map", beat.name));
+                        }
+                    }
+                    Act::Heal(center) => {
+                        if !names_on(&world, center).iter().any(|s| s.ends_with("Nurse")) {
+                            faults.push(format!("{}: Heal({center}): the map has no nurse", beat.name));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// (a) The League's second round shuts its doors behind the player: from the first room to the Champion the beats only buy (which the walker passes
+    /// when no way leads to the Mart: story_smoke `no_way_to`), walk to a League room and talk in one. A heal, a fly, a sail or a ferry there leaves the League
+    /// (BUG-1983d6ac: round 116 lost 25 minutes in a lose-and-restart loop).
+    #[test]
+    fn the_second_league_round_leaves_its_rooms_only_by_the_champion() {
+        let mut inside = false;
+        let mut faults = Vec::new();
+        for beat in post_game() {
+            if beat.name.starts_with("LORELEI beaten again") {
+                inside = true;
+            }
+            if beat.name.starts_with("The Hall of Fame again") {
+                inside = false;
+            }
+            if !inside {
+                continue;
+            }
+            for act in beat.acts {
+                let ok = match *act {
+                    Act::Buy(_) => true,
+                    Act::Go(map, _) | Act::Talk(map, _) => map.starts_with("league_"),
+                    _ => false,
+                };
+                if !ok {
+                    faults.push(format!("{}: {act:?} inside the League's rooms", beat.name));
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+    /// (c) Every town an Act::Fly names is a place on the town map (the walker's own `can_fly` asks the map section; a town with none is never a fly spot and
+    /// the act falls to the walk for ever). The visited flags and HM02 of the start are the state-maker's (state_maker tests, check-start).
+    #[test]
+    fn every_post_game_fly_names_a_town_on_the_town_map() {
+        let world = world();
+        let mut faults = Vec::new();
+        for beat in post_game() {
+            for act in beat.acts {
+                if let Act::Fly(to) = *act {
+                    if firered_native_prototype::town_map::section_of(&world, to).is_none() {
+                        faults.push(format!("{}: Fly({to}): no town-map section", beat.name));
+                    }
+                }
+            }
+        }
+        assert!(faults.is_empty(), "{}", faults.join("\n"));
+    }
+
+
+    // ---------------------------------------------------------------------------------------------------------------------------------
     // The three faults that cost P02 three play-test rounds (12-17), read from the data the game ships, for every leg: a Go over water
     // that needs SURF (and so a Sail), a Spar that cannot fight a person of the map (one behind boulders, or one whose script holds its
     // battle after other commands, trainerbattle_no_intro), and a Talk to a person that is hidden at that point (its hide flag is set by
