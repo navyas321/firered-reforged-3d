@@ -10714,6 +10714,7 @@ mod no_save_tests {
         recovery: PathBuf,
         before: Vec<u8>,
         hp: u16,
+        _dir: firered_native_prototype::TestPath,
     }
 
     fn press(app: &mut App, key: KeyCode) {
@@ -10855,7 +10856,7 @@ mod no_save_tests {
         }
         assert!(still, "{case:?}: the script never reached its wait");
         let recovery = file.with_extension("recovery.json");
-        Rig { app, file, recovery, before, hp }
+        Rig { app, file, recovery, before, hp, _dir: dir }
     }
 
     /// What the player does on a screen: A, B, right, down, or the menu button.
