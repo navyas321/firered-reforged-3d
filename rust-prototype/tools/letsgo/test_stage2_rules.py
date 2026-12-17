@@ -430,6 +430,70 @@ def test_c2364d7b_a_house_of_blocked_cells_that_no_entry_carries_is_drawn_where_
     assert area_rules.footprint_cells((1.6, 4.4, 0.6, 3.4)) == [(x, z) for z in (1, 2, 3) for x in (2, 3, 4)]
 
 
+def _decor_scene(walked_east_col=None):
+    """A town 30 wide, 10 tall. The Gym (model box x 10.6..17.4, z 6.6..9.4) is placed 4 cells north (dst = src + (0, -4)); a door-less house beside it
+    (model box x 17.5..22.4, z 6.6..9.4, touching the Gym within 0.1) stands over cells one walks on where the model has it (row 9 and 8 are open),
+    and on blocked cells (rows 2..5) where the Gym's move carries it."""
+    tiles = ['.' * 30 for _ in range(10)]
+    for z in range(2, 6):
+        tiles[z] = '.' * 10 + 'X' * 14 + '.' * 6              # x 10..23 blocked on rows 2..5
+    if walked_east_col is not None:                              # one column of the landing opened: the house is too wide there
+        tiles = [t[:walked_east_col] + '.' + t[walked_east_col + 1:] if 2 <= z < 6 else t for z, t in enumerate(tiles)]
+    fm = rows_map('town', tiles)
+    def part(key, box, kind='building'):
+        return dict(key=key, kind=kind, bbox=box, path='town/x', tris=[], centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2))
+    gym = [part((1, 0), (10.6, 17.4, 6.6, 9.4))]
+    house = [part((2, 0), (17.5, 22.4, 6.6, 9.4))]
+    carrier = dict(entry=(14, 3), boxes=[g['bbox'] for g in gym], cover=set(), src=(14.0, 9.5), dst=(14.0, 5.5), k=1.0, axis=(1.0, 1.0), own=True)
+    return fm, gym, house, carrier
+
+
+def test_c2364d7b_a_decor_house_over_walked_cells_follows_the_one_own_building_it_touches():
+    """The Celadon Gym row and Cerulean's Mart-side house stand over cells one walks on where the model has them; 0.20.5 drew them with the building
+    that touched them. A door-less house that cannot stand in place follows the placement of the one own building it touches, tested on the cells it lands on.
+    Today's rule (decor_buildings: in place only) draws neither."""
+    fm, gym, house, carrier = _decor_scene()
+    parts = gym + house
+    gone = {(2, 0)}
+    assert area_rules.decor_buildings(parts, fm, gone, {(1, 0)}, set(), imp.building_node, set()) == set(), 'today: not in place, nothing is drawn'
+    stay, follow = area_rules.decor_houses(parts, fm, gone, {(1, 0)}, [], [carrier], set(), set())
+    assert stay == set() and set(follow) == {(2, 0)}, (stay, follow)
+    f = follow[(2, 0)]
+    assert (f['dx'], f['dz'], f['kx'], f['kz'], f['squeeze']) == (0.0, -4.0, 1.0, 1.0, None), f
+    assert f['box'] == [17.5, 22.4, 2.6, 5.4]
+
+
+def test_c2364d7b_a_follower_too_wide_for_its_landing_is_squeezed_once_about_the_contact_face_or_left_out_whole():
+    fm, gym, house, carrier = _decor_scene(walked_east_col=22)       # column 22 of the landing is walked: the house (to x 22.4) is 0.9 wide there
+    stay, follow = area_rules.decor_houses(gym + house, fm, {(2, 0)}, {(1, 0)}, [], [carrier], set(), set())
+    f = follow[(2, 0)]
+    assert f['squeeze'] == ('x', 0.9) and abs(f['box'][0] - 17.5) < 1e-9 and f['box'][1] < 21.95, f        # pinned at its west face (the contact face): shrinks east
+    fm2, gym, house, carrier = _decor_scene(walked_east_col=18)       # the walked column is at the contact face: no squeeze about it clears it
+    why = []
+    assert area_rules.decor_houses(gym + house, fm2, {(2, 0)}, {(1, 0)}, [], [carrier], set(), set(), why) == (set(), {})
+    assert why and 'refuse' in why[0][0], why
+
+
+def test_c2364d7b_a_house_is_never_a_follower_when_it_is_not_a_decor_house_or_not_one_carrier_alone():
+    fm, gym, house, carrier = _decor_scene()
+    gone = {(2, 0)}
+    base = lambda **kw: area_rules.decor_houses(gym + house, fm, gone, {(1, 0)}, kw.get('doors', []), kw.get('carriers', [carrier]), kw.get('entries', set()), kw.get('occupied', set()))
+    assert base()[1], 'sanity: it follows'
+    assert base(doors=[(21.0, 22.0, 9.0, 9.9)]) == (set(), {}), 'a door of the model within 0.6 of its box: an entry house'
+    assert base(entries={(20, 8)}) == (set(), {}), 'an entry cell in its box'
+    assert base(carriers=[dict(carrier, own=False)]) == (set(), {}), 'the carrier is a stand-in or a donor copy'
+    assert base(carriers=[carrier, dict(carrier, entry=(15, 3))]) == (set(), {}), 'two carriers touch it'
+    assert base(carriers=[]) == (set(), {}), 'no carrier touches it'
+    assert base(occupied={(20, 4)}) == (set(), {}), 'it lands on a cell of another placed building'
+    withdoor = gym + house + [dict(key=(3, 0), kind='door', bbox=(18.0, 19.0, 9.4, 9.6), path='town/door', tris=[], centre=(18.5, 9.5))]
+    assert area_rules.decor_houses(withdoor, fm, gone | {(3, 0)}, {(1, 0)}, [], [carrier], set(), set()) == (set(), {}), 'a part of a door in the cluster'
+    # a cluster valid in place beside a moved building stays, zero move
+    fm3, g3, h3, c3 = _decor_scene()
+    fm3['tiles'] = [t if z not in (8, 9) else '.' * 10 + 'X' * 14 + '.' * 6 for z, t in enumerate(fm3['tiles'])]     # now its place cells (rows 7..9) are blocked too
+    fm3['tiles'][7] = '.' * 10 + 'X' * 14 + '.' * 6
+    assert area_rules.decor_houses(g3 + h3, fm3, gone, {(1, 0)}, [], [c3], set(), set()) == ({(2, 0)}, {})
+
+
 def test_c2364d7b_the_rule_runs_on_the_maps_it_is_proven_on_only():
     assert area_rules.DECOR_MAPS == ('celadon', 'saffron_connection')
     assert not {'vermilion', 'lavender', 'cinnabar_island', 'cerulean'} & set(area_rules.DECOR_MAPS)

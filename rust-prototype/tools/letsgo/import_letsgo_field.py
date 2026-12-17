@@ -3194,6 +3194,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for rec_d in md['own_doors'].values():
             taken.setdefault(md['rec']['name'], set()).update(building_of(models, *rec_d))
     placed_buildings = []
+    carriers_of = []     # BUG-c2364d7b (decor houses follow): each building placed by its door, with the placement a decor house beside it takes
     shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
     cut_jobs = []      # D-1152: [(its entries_out record, the glb, the cells to cut over)]: a building cut by pieces, once the ground has met it
@@ -3472,6 +3473,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
+        if not jp and rec['name'] in {m2['row']['model'] for m2 in md_list}:
+            carriers_of.append(dict(model=rec['name'], entry=tuple(e['at']), boxes=[tuple(p_['bbox']) for p_ in fp_parts], cover=set(cover), src=tuple(pl['src']),
+                                    dst=tuple(pl['dst']), k=k, axis=tuple(fp_axis), own=bool(mine)))
         drawn.append((e, rec['name'], d['node'], not mine, cover))
         meet_jobs.append((pl, rec, e, d))
         if not mine:
@@ -3604,21 +3608,31 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         rec, root, s, fit = md['rec'], md['root'], SCALE, md['fit']
         tx, tz = root[0], root[1]
         m = rec['m']
-        decor = set()
-        if not md['cave'] and mid in area_rules.DECOR_MAPS:
-            # BUG-c2364d7b: Let's Go's own houses of FireRed's blocked cells that no entry's building carries (the node rule stopped the Gym and the Center carrying them)
-            # stay where the model has them.
+        decor, follow = set(), {}
+        if not md['cave'] and (mid in area_rules.DECOR_MAPS or os.environ.get('FR3D_DECOR_ALL')):
+            # BUG-c2364d7b (design DECOR-HOUSE-CARRY-REVIEW, pick D): Let's Go's own door-less houses that no entry's building carries (the node rule stopped the
+            # Gym and the Center carrying them) stay where the model has them when they stand on FireRed's blocked cells, else follow the one own building
+            # they touch (its placement, never joining its part set or its fit), else one squeeze, else are left out whole and named.
             door_keys = set().union(*[set(d_.get('parts', [])) for d_ in rec['doors']]) if rec.get('doors') else set()
-            door_nodes = {building_node(p_) for p_ in md['aparts'] if p_['key'] in door_keys} - {None}
+            door_boxes = [tuple(p_['bbox']) for p_ in md['aparts'] if p_['key'] in door_keys]
             why_ = []
-            decor = area_rules.decor_buildings(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_nodes, building_node,
-                                               {tuple(e_['at']) for e_ in all_entries}, why=why_)
+            decor, follow = area_rules.decor_houses(md['aparts'], fm, md['gone'], taken.get(rec['name'], set()), door_boxes,
+                                                    [c_ for c_ in carriers_of if c_['model'] == md['row']['model']], {tuple(e_['at']) for e_ in all_entries}, occupied, why=why_)
+            for w_ in why_:
+                log(f'{mid}: decor house left out ({w_[0]}): {w_[1]} part(s) at x {w_[2][0]}..{w_[2][1]} z {w_[2][2]}..{w_[2][3]} (BUG-c2364d7b)')
             if os.environ.get('FR3D_DECOR_DEBUG'):
-                for w_ in why_:
-                    log(f'{mid}: DECOR-DEBUG {w_}')
+                for c_ in carriers_of:
+                    if c_['model'] == md['row']['model']:
+                        log(f'{mid}: DECOR-DEBUG carrier entry {c_["entry"]} own {c_["own"]} src {c_["src"]} dst {c_["dst"]} k {c_["k"]} axis {c_["axis"]} boxes {[[round(v, 1) for v in b_] for b_ in c_["boxes"]][:6]}')
             if decor:
                 log(f'{mid}: {len(decor)} part(s) of Let\'s Go\'s own houses on cells FireRed blocks, no entry\'s building: drawn where the model has them (BUG-c2364d7b)')
-        gone = (md['gone'] - decor) | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
+            for key_, f_ in sorted(follow.items()):
+                md['shift'][key_] = (f_['dx'] / SCALE, f_['dz'] / SCALE, f_['kx'], f_['kz'], (f_['cx'] - tx) / SCALE, (f_['cz'] - tz) / SCALE)
+            for ent_ in sorted({tuple(f_['entry']) for f_ in follow.values()}):
+                fs_ = [f_ for f_ in follow.values() if tuple(f_['entry']) == ent_]
+                log(f'{mid}: {len(fs_)} part(s) of a decor house follow the building of entry {list(ent_)}: box {fs_[0]["box"]}, moved ({fs_[0]["dx"]:+.2f}, {fs_[0]["dz"]:+.2f}), '
+                    f'scale x {fs_[0]["kx"]:.2f} z {fs_[0]["kz"]:.2f}' + (f', squeezed {fs_[0]["squeeze"]}' if fs_[0]['squeeze'] else '') + ' (BUG-c2364d7b)')
+        gone = (md['gone'] - decor - set(follow)) | (set() if md['cave'] else area_rules.notice_boards(md['aparts']))      # MC-4: a cave keeps its board, with its glass, on FireRed's sign
 
         if not fm['connections']:
             # S-19: a map joined to no other has no neighbour whose buildings stand beyond its edge: a building part wholly
@@ -3674,6 +3688,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         # drawn, so they read that one move for the whole thing (a crown measured by its own part's lift stood higher than it is drawn).
         thing_dy = lambda t, lift=lift, stand_at=stand_at, thing_lift=thing_lift, tx=tx, tz=tz: area_rules.thing_move(t, s, tx, tz, lift, stand_at, thing_lift)
         aparts = [p for p in md['aparts'] if p['key'] not in gone]
+        aparts = [area_rules.moved_part(p, follow[p['key']]) if p['key'] in follow else p for p in aparts]      # a decor house stands where it follows
         if not md['cave'] and north:
             aparts = footprint_fits(md, aparts, placed, fm, ground, log, mid, footprints, [c for e in all_entries for c in e['cells']])
             aparts = tree_fits(md, aparts, fm, ground_final, log, mid, thing_dy)
