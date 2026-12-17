@@ -41,8 +41,8 @@ mod tests {
                     continue;
                 }
                 if m.water(o.at) {
-                    let depth = sink(m, o.at, 1.5);
-                    assert!(depth.is_some_and(|d| d > 0.5), "{} {} at {:?} is on water and must be sunk", m.id, o.graphics, o.at);
+                    let depth = sink(m, o.at, 1.65);
+                    assert!(depth.is_some_and(|d| d > 0.85), "{} {} at {:?} is on water and must be sunk", m.id, o.graphics, o.at);
                     on_water.push(format!("{} {}", m.id, o.graphics));
                     gym += usize::from(m.id == "cerulean_gym");
                 }

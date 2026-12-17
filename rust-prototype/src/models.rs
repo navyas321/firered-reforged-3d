@@ -2483,7 +2483,14 @@ pub(super) fn setup(
         .filter(|m| m.iter().any(|e| e["key"] == "red"));
     let manifest: Vec<serde_json::Value> = runtime.unwrap_or_else(|| serde_json::from_str(include_str!("../models-default.json")).expect("Default model manifest"));
     let mut catalog = Catalog(HashMap::new(), server.clone());
-    for entry in manifest {
+    for mut entry in manifest {
+        // S3 (the owner on Route 19's sea): no person's entry carries a `height`, and the fallback 1 sank every swimmer 0.55 (the hip of a
+        // 1.65 m man) instead of 0.55 of his height. An entry with none takes the height of its own model's box.
+        if entry["height"].as_f64().is_none() {
+            if let Some(h) = entry["file"].as_str().and_then(|f| glb_height(&asset_root().join(f))) {
+                entry["height"] = serde_json::json!(h);
+            }
+        }
         catalog.0.extend(shiny_model(&entry));
         catalog.0.insert(entry["key"].as_str().unwrap().into(), model_from_entry(&entry));
     }
@@ -2610,6 +2617,27 @@ pub(super) fn shiny_model(entry: &serde_json::Value) -> Option<(String, Model)> 
     model.dex = 0;
     model.form = false;
     Some((format!("{}{SHINY}", entry["key"].as_str()?), model))
+}
+/// The height in metres of a glTF model's own box: the span of the vertical axis over every mesh's POSITION accessor (the importers write the models in
+/// centimetres: tr0036_00_swimmerm is 164.96 units, 1.65 m). Only the file's header and its JSON chunk are read. None when the file has no box.
+pub(super) fn glb_height(path: &std::path::Path) -> Option<f32> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).ok()?;
+    let mut head = [0u8; 20];
+    f.read_exact(&mut head).ok()?;
+    let len = u32::from_le_bytes(head[12..16].try_into().ok()?) as usize;
+    let mut json = vec![0u8; len];
+    f.read_exact(&mut json).ok()?;
+    let j: serde_json::Value = serde_json::from_slice(&json).ok()?;
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    for mesh in j["meshes"].as_array()? {
+        for prim in mesh["primitives"].as_array()? {
+            let acc = &j["accessors"][prim["attributes"]["POSITION"].as_u64()? as usize];
+            lo = lo.min(acc["min"][1].as_f64()?);
+            hi = hi.max(acc["max"][1].as_f64()?);
+        }
+    }
+    (hi > lo).then(|| ((hi - lo) / 100.) as f32)
 }
 /// A manifest entry of assets/models/slice-models.json as the catalog holds it: everything the importers wrote, with the
 /// defaults of an import from before it.
@@ -5834,5 +5862,40 @@ mod deck_piece_tests {
         assert!(t.rotation.abs_diff_eq(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2), 1e-6));
         // Turned a quarter, the piece's own +x points where the scene's +x goes: along -z.
         assert!((t.rotation * Vec3::X).abs_diff_eq(Vec3::new(0., 0., -1.), 1e-6));
+    }
+
+    /// S3: a person's catalog entry has no `height`; the game takes it from the model's own box (centimetres in the file), so a swimmer is sunk by
+    /// 0.55 of his real height (1.65 m: 0.91) and not by 0.55 of the fallback 1.
+    #[test]
+    fn a_model_with_no_height_in_its_entry_takes_the_height_of_its_own_box() {
+        let dir = std::env::temp_dir().join(format!("fr3d-glb-height-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, json: &str| {
+            let mut j = json.as_bytes().to_vec();
+            while j.len() % 4 != 0 {
+                j.push(b' ');
+            }
+            let mut b = Vec::new();
+            b.extend_from_slice(b"glTF");
+            b.extend_from_slice(&2u32.to_le_bytes());
+            b.extend_from_slice(&((20 + j.len()) as u32).to_le_bytes());
+            b.extend_from_slice(&(j.len() as u32).to_le_bytes());
+            b.extend_from_slice(b"JSON");
+            b.extend_from_slice(&j);
+            let p = dir.join(name);
+            std::fs::write(&p, b).unwrap();
+            p
+        };
+        let swimmer = write(
+            "swimmer.glb",
+            r#"{"asset":{"version":"2.0"},"meshes":[{"primitives":[{"attributes":{"POSITION":0}}]},{"primitives":[{"attributes":{"POSITION":1}}]}],
+                "accessors":[{"min":[-5.3,126.17,3.4],"max":[5.3,164.96,12.8]},{"min":[-20.0,0.0,-9.0],"max":[20.0,130.0,9.0]}]}"#,
+        );
+        let h = glb_height(&swimmer).expect("a box");
+        assert!((h - 1.6496).abs() < 1e-4, "the span of every mesh's vertical extent, in metres: {h}");
+        assert!(1.5 < h && h < 1.8 && (0.55 * h) > 0.85, "the water line at his chest sinks him 0.91, not the fallback's 0.55");
+        assert_eq!(glb_height(&write("none.glb", r#"{"asset":{"version":"2.0"},"meshes":[]}"#)), None, "no mesh, no box");
+        assert_eq!(glb_height(&dir.join("missing.glb")), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
