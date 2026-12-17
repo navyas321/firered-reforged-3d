@@ -194,6 +194,40 @@ class BareMoves(unittest.TestCase):
             self.assertEqual(screen_tasks_of(mid), screen_tasks_of(pair), mid)
 
 
+class SevenMovesPlacement(unittest.TestCase):
+    """FireRed's animation scripts (data/battle_anim_scripts.s) say which battler each piece of the seven screen-task moves belongs on. CONFUSION and
+    PSYCHIC: the ATTACKER shakes and cycles to white, then the TARGET shakes and shrinks (a piece on each). FAKE OUT: the TARGET is shaken and stretched
+    up. FLASH (AnimTask_Flash) and HAZE (AnimTask_HazeScrollingFog, then ALL battlers blend to black) are whole-screen: no battler. GROWTH (GrowthEffect)
+    and HARDEN (MetallicShine) are the ATTACKER's. A form's path says where its piece is drawn: at_user the user, at_target (scatter, rise, orbit) the
+    target, mid halfway between the two (the middle of the frame)."""
+    USER, TARGET, SCREEN = {'at_user', 'inward'}, {'at_target', 'scatter', 'rise', 'orbit', 'fall'}, {'mid'}
+    WANT = {
+        'MOVE_CONFUSION': ('user', 'target'),
+        'MOVE_PSYCHIC': ('user', 'target'),
+        'MOVE_FAKE_OUT': ('target',),
+        'MOVE_FLASH': ('screen',),
+        'MOVE_GROWTH': ('user', 'target'),      # a move on the user: the row's end is the user too (see the second test)
+        'MOVE_HARDEN': ('user',),
+        'MOVE_HAZE': ('screen',),
+    }
+
+    def anchors(self, mid):
+        out = set()
+        for f in bp.OWN_FORMS[mid]:
+            path = bp.FORMS[f]['path']
+            out.add('user' if path in self.USER else 'target' if path in self.TARGET else 'screen' if path in self.SCREEN else path)
+        return out
+
+    def test_each_of_the_seven_draws_its_forms_where_fireRed_s_script_does(self):
+        for mid, want in self.WANT.items():
+            self.assertEqual(self.anchors(mid), set(want), mid)
+
+    def test_a_move_on_the_attacker_ends_on_the_attacker(self):
+        # GROWTH and HARDEN are the ATTACKER's alone in FireRed's script: the row's end is the user, so an `at_target` piece lands on the user as well.
+        for mid in ('MOVE_GROWTH', 'MOVE_HARDEN'):
+            self.assertTrue(LOOKS[mid]['end'].startswith('user.'), (mid, LOOKS[mid]['end']))
+
+
 class Recount(unittest.TestCase):
     def test_numbers_and_file(self):
         doc = load('move-recount.json')
