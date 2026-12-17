@@ -659,7 +659,7 @@ mod tests {
     /// would read no step from it and the take would run on the frame's own time).
     #[test]
     fn a_take_without_a_number_after_fps_is_refused() {
-        let dir = std::env::temp_dir().join("fr3d-promo-dir-test");
+        let dir = std::env::temp_dir().join(format!("fr3d-promo-dir-test-{}", firered_native_prototype::test_run_id()));
         let d = dir.to_string_lossy().to_string();
         let args = |fps: &[&str]| -> Vec<String> {
             ["game", "--bill-smoke", "--actor-scenes", "--promo", d.as_str(), "--fps"].iter().chain(fps).map(|a| a.to_string()).collect()

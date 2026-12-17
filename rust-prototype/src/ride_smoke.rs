@@ -2641,7 +2641,7 @@ mod tests {
     #[test]
     fn the_script_holds_till_its_picture_is_saved() {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-        let dir = std::env::temp_dir().join("fr3d-ride-smoke-hold-test");
+        let dir = std::env::temp_dir().join(format!("fr3d-ride-smoke-hold-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("ride-hold-still.png");
         // A still left by an earlier run is removed first (only "not there" is not an error), so the file below is this run's.

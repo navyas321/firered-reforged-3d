@@ -175,6 +175,7 @@ mod league_light;
 mod town_map_screen;
 mod trainer_card;
 mod easy_chat_draw;
+mod mail_card;
 mod fame_screen;
 mod report;
 mod team_smoke;
@@ -1616,6 +1617,8 @@ fn main() {
 
         .init_resource::<easy_chat_draw::EasyChatDraw>()
         .add_systems(Update, easy_chat_draw::draw)
+        .init_resource::<mail_card::MailCard>()
+        .add_systems(Update, (mail_card::update, mail_card::draw).chain())
         .insert_resource(softlock::Mode { fault_run: qa })
         .add_systems(Update, softlock::watch)
         .init_resource::<after_catch::DexPage>()
@@ -2739,7 +2742,7 @@ mod gpu_preprocessing_tests {
     /// the setting is never written back from it (the game never changes it by itself, D-255).
     #[test]
     fn the_hidden_switch_wins_for_one_run_and_is_never_saved() {
-        let dir = std::env::temp_dir().join(format!("fr3d-gpu-hidden-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-gpu-hidden-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.ini");
         std::fs::write(&path, "[Prototype]\ngpu_preprocessing=1\n").unwrap();
@@ -2770,7 +2773,7 @@ mod gpu_preprocessing_tests {
     /// BL-3098: `gpu_preprocessing=` round-trips through config.ini; a missing line is on; OPTION's row reads it.
     #[test]
     fn the_setting_round_trips_and_a_missing_line_is_on() {
-        let dir = std::env::temp_dir().join(format!("fr3d-gpu-pre-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-gpu-pre-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("config.ini");
         std::fs::write(&path, "[Prototype]\nfullscreen=0\n").unwrap();
@@ -3034,7 +3037,7 @@ mod play_tests {
     /// and the preferences file, saved on the way, still says MAP SCENES off (and the scripts and quick start as before).
     #[test]
     fn a_story_game_never_changes_the_player_s_switches() {
-        let path = std::env::temp_dir().join(format!("fr3d-play-prefs-{}.ini", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d-play-prefs-{}.ini", firered_native_prototype::test_run_id()));
         std::fs::write(&path, "[Prototype]\nfield_scripts=0\nactor_scenes=0\nquick_start=1\n").unwrap();
         let mut p = Preferences::load(path.clone());
         p.save();

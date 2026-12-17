@@ -792,7 +792,7 @@ mod tests {
     }
 
     fn folder(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("long-run-test-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("long-run-test-{name}-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

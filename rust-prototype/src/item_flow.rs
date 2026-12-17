@@ -13,6 +13,7 @@ use firered_native_prototype::held_items as hi;
 use firered_native_prototype::item_use as iu;
 use firered_native_prototype::learn;
 use firered_native_prototype::list_move::answer;
+use firered_native_prototype::mail as ml;
 use firered_native_prototype::tm_case;
 use std::collections::HashSet;
 
@@ -69,7 +70,25 @@ fn give_begin(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
     let Some(item) = team.item else { return };
     let Some(mon) = state.party.get(slot) else { return };
     let name = name_of(data, mon);
+    // TryGiveMailToSelectedMon (party_menu.c 5604): a mail of the MAILBOX goes to a Pokemon holding nothing, and the slot of the MAILBOX is free.
+    if let Some(from) = team.pc_mail {
+        if mon.held_item != 0 {
+            say(team, vec![ml::HOLDING_ITEM_LINE.to_string()]);
+        } else {
+            let mail = ml::at(state, from);
+            ml::give_mail_to_mon2(data, state, slot, &mail);
+            ml::clear(state, from);
+            say(team, vec![ml::TRANSFERRED_LINE.to_string()]);
+        }
+        return;
+    }
+    // TryGiveItemOrMailToSelectedMon: a Pokemon holding a MAIL is told to have it removed first.
+    if hi::is_mail(data, mon.held_item) {
+        say(team, vec![ml::REMOVE_MAIL_FIRST_LINE.to_string()]);
+        return;
+    }
     match hi::held(state, slot) {
+        None if hi::is_mail(data, item) => start_mail_write(team, state, data, slot),
         None => {
             if hi::give(data, state, slot, item) {
                 say(team, vec![hi::gave_line(&name, &hi::item_name(data, item))]);
@@ -85,10 +104,92 @@ fn give_begin(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
     }
 }
 
+/// A MAIL is given (CB2_WriteMailToGiveMonFromBag, CB2_WriteMailToGiveMon): the MAIL is in the Pokemon's hand and a mail has a slot, and the
+/// Easy Chat screen opens on it (the screen that hosts the team drives it: `Team::mail_job`).
+fn start_mail_write(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
+    let Some(item) = team.item else { return };
+    let name = state.party.get(slot).map_or_else(String::new, |m| name_of(data, m));
+    let _ = name;
+    match ml::begin_give(data, state, slot, item) {
+        ml::Begin::Writing { slot: id, old } => {
+            let flow = firered_native_prototype::easy_chat_flow::Flow::new_mail(data, state, usize::from(id));
+            team.mail_job = Some(super::team_screen::MailJob { mon: slot, item, old, flow });
+            (team.mail_pad, team.mail_time, team.mail_taps) = (Default::default(), 0., 0);
+            team.mode = Mode::MailWriting;
+        }
+        ml::Begin::HoldsMail => say(team, vec![ml::REMOVE_MAIL_FIRST_LINE.to_string()]),
+        ml::Begin::BagFull(old) => say(team, vec![hi::bag_full_line(&hi::pocket_word(data, old))]),
+        ml::Begin::Refused => say(team, vec![iu::wont_have_effect(data)]),
+    }
+}
+
+/// The Easy Chat screen was left (CB2_ReturnToPartyMenuFromWritingMail, CB2_ReturnToPartyOrBagMenuFromWritingMail): CANCEL (VAR_RESULT FALSE)
+/// takes the mail back, gives the Pokemon its old item and the MAIL goes back into the BAG; a written mail is said ("X was given the MAIL to
+/// hold." or the switch line).
+pub(super) fn mail_written(team: &mut Team, state: &mut State, data: &Data, wrote: bool) -> Then {
+    let Some(job) = team.mail_job.take() else { return Then::Stay };
+    team.mode = Mode::UseItem;
+    if !wrote {
+        ml::cancel_give(data, state, job.mon, job.item, job.old);
+        return finish(team);
+    }
+    let name = state.party.get(job.mon).map_or_else(String::new, |m| name_of(data, m));
+    say(team, vec![ml::gave_line(data, &name, job.item, job.old)]);
+    Then::Stay
+}
+
+/// CursorCB_TakeMail (party_menu.c 3646): "Send the removed MAIL to your PC?"; the screen is the item flow's, so its lines and questions are said
+/// here as the others are, and the card's list is back when it is over (`from_party`).
+pub(super) fn mail_take_begin(team: &mut Team, state: &mut State, data: &Data, slot: usize) {
+    let Some(item) = state.party.get(slot).map(|m| m.held_item).filter(|i| hi::is_mail(data, *i)) else { return };
+    team.open_for_item(item);
+    team.from_party = true;
+    team.give = false;
+    team.mail_take = true;
+    team.cursor = slot;
+    team.after_note = Some(Mode::MailSend(true));
+    say(team, vec![ml::SEND_TO_PC_LINE.to_string()]);
+}
+
+/// YES or NO to "Send the removed MAIL to your PC?" (Task_HandleSendMailToPCYesNoInput) and to "...the message will be lost. Okay?"
+/// (Task_HandleLoseMailMessageYesNoInput).
+fn mail_answer(team: &mut Team, state: &mut State, data: &Data, send: bool, yes: bool) -> Then {
+    let slot = team.cursor;
+    team.mode = Mode::UseItem;
+    if send && yes {
+        match ml::take_mail_from_mon2(state, slot) {
+            Some(_) => say(team, vec![ml::SENT_TO_PC_LINE.to_string()]),
+            None => say(team, vec![ml::MAILBOX_FULL_LINE.to_string()]),
+        }
+    } else if send {
+        team.after_note = Some(Mode::MailLose(true));
+        say(team, vec![ml::MESSAGE_LOST_LINE.to_string()]);
+    } else if yes {
+        let Some(item) = state.party.get(slot).map(|m| m.held_item) else { return finish(team) };
+        let added = {
+            let State { bag, events, .. } = &mut *state;
+            bag.add(data, events, item, 1)
+        };
+        if added {
+            ml::take_mail_from_mon(data, state, slot);
+            say(team, vec![ml::TAKEN_LINE.to_string()]);
+        } else {
+            say(team, vec![hi::bag_full_line(&hi::pocket_word(data, item))]);
+        }
+    } else {
+        return finish(team);
+    }
+    Then::Stay
+}
+
 /// YES to "Would you like to switch the two items?" (Task_HandleSwitchItemsYesNoInput).
 fn switch_items(team: &mut Team, state: &mut State, data: &Data) {
     let (Some(item), slot) = (team.item, team.cursor) else { return };
     team.mode = Mode::UseItem;
+    // Task_HandleSwitchItemsYesNoInput: a MAIL over a held item is written once the old item is in the BAG.
+    if hi::is_mail(data, item) {
+        return start_mail_write(team, state, data, slot);
+    }
     match hi::switch(data, state, slot, item) {
         Some(hi::Switch::Switched(old)) => say(team, vec![hi::switched_line(&hi::item_name(data, item), &hi::item_name(data, old))]),
         Some(hi::Switch::BagFull(old)) => say(team, vec![hi::bag_full_line(&hi::pocket_word(data, old))]),
@@ -151,6 +252,9 @@ fn finish(team: &mut Team) -> Then {
         team.item = None;
         team.softboiled = None;
         team.give = false;
+        team.mail_take = false;
+        team.mail_job = None;
+        team.pc_mail = None;
         team.from_party = false;
         team.mode = Mode::List;
         team.note = None;
@@ -166,6 +270,9 @@ fn finish(team: &mut Team) -> Then {
 fn leave(team: &mut Team) {
     team.softboiled = None;
     team.give = false;
+    team.mail_take = false;
+    team.mail_job = None;
+    team.pc_mail = None;
     team.from_party = false;
     team.open = false;
     team.just_closed = true;
@@ -563,6 +670,16 @@ pub(super) fn press(team: &mut Team, press: Press, state: &mut State, data: &Dat
         (Mode::SwitchAsk(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::SwitchAsk(row_toggle(y, press)),
         (Mode::SwitchAsk(true), Press::Confirm) => switch_items(team, state, data),
         (Mode::SwitchAsk(_), Press::Confirm | Press::Back | Press::Close) => return finish(team),
+        // TAKE on a MAIL's menu: "Send the removed MAIL to your PC?" and, on NO, "... the message will be lost. Okay?"; YES or NO side by side.
+        (Mode::MailSend(_) | Mode::MailLose(_), Press::Up | Press::Down) => {}
+        (Mode::MailSend(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::MailSend(row_toggle(y, press)),
+        (Mode::MailLose(y), Press::Left | Press::Right | Press::Prev | Press::Next) => team.mode = Mode::MailLose(row_toggle(y, press)),
+        (Mode::MailSend(y), Press::Confirm) => return mail_answer(team, state, data, true, y),
+        (Mode::MailSend(_), Press::Back | Press::Close) => return mail_answer(team, state, data, true, false),
+        (Mode::MailLose(y), Press::Confirm) => return mail_answer(team, state, data, false, y),
+        (Mode::MailLose(_), Press::Back | Press::Close) => return mail_answer(team, state, data, false, false),
+        // The Easy Chat screen writes the mail: the screen's keys are its own.
+        (Mode::MailWriting, _) => {}
         (Mode::UseMove(c), Press::Up) => team.mode = Mode::UseMove(step(c, moves, true)),
         (Mode::UseMove(c), Press::Down) => team.mode = Mode::UseMove(step(c, moves, false)),
         (Mode::UseMove(c), Press::Confirm) => return choose_move(team, state, data, runnable, c),
@@ -1314,5 +1431,132 @@ forgotten now.".to_string()]);
         evolve_as_the_scene_does(&data, &mut state, 0, id("SPECIES_GOLEM"));
         assert_eq!((state.party[0].species, state.party[0].form), (id("SPECIES_GOLEM"), ALOLAN));
         assert_eq!(state.pokedex.forms_seen(id("SPECIES_GOLEM")), vec![ALOLAN]);
+    }
+
+    /// MAIL, given from the BAG (party_menu.c TryGiveItemOrMailToSelectedMon, CB2_WriteMailToGiveMonFromBag): the Pokemon is chosen, the MAIL
+    /// leaves the BAG and the Easy Chat screen opens for its slot; CANCEL puts everything back and the BAG returns; OK says "X was given the
+    /// MAIL to hold."; a Pokemon holding a MAIL is told to have it removed first; over an item the two are switched on YES.
+    #[test]
+    fn a_mail_is_given_from_the_bag_written_and_kept_or_cancelled() {
+        let (data, mut state, runnable) = setup();
+        let mail = give(&mut state, &data, "ITEM_RETRO_MAIL", 1);
+        let mut team = Team::default();
+        begin_give(&mut team, &mut state, &data, mail);
+        assert_eq!((team.mode.clone(), team.give, team.item), (Mode::UseItem, true, Some(mail)));
+        // A on the first card: the mail is in its hand, the BAG has lost it, the screen is up for slot 0.
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((team.mode.clone(), state.bag.has(&data, mail, 1), state.party[0].held_item, state.party[0].mail), (Mode::MailWriting, false, mail, Some(0)));
+        let job = team.mail_job.as_ref().expect("the screen is up");
+        assert_eq!((job.flow.kind, job.flow.mail_slot, job.old), (firered_native_prototype::easy_chat_flow::TYPE_MAIL, Some(0), None));
+        // CANCEL: everything as it was, and the BAG is back (the item flow's way out).
+        assert_eq!(mail_written(&mut team, &mut state, &data, false), Then::Left);
+        assert_eq!((state.bag.has(&data, mail, 1), state.party[0].held_item, state.party[0].mail, team.open), (true, 0, None, false));
+        // OK: the line, and then the BAG is back with the mail gone from it.
+        let mut team = Team::default();
+        begin_give(&mut team, &mut state, &data, mail);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(mail_written(&mut team, &mut state, &data, true), Then::Stay);
+        assert_eq!(lines(&team), vec![ml::gave_line(&data, &name_of(&data, &state.party[0]), mail, None)]);
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &runnable), Then::Left);
+        assert_eq!((state.bag.has(&data, mail, 1), state.party[0].held_item, state.party[0].mail), (false, mail, Some(0)));
+        // The Pokemon holds a MAIL now: another is refused with FireRed's line and nothing changes.
+        let other = give(&mut state, &data, "ITEM_ORANGE_MAIL", 1);
+        let mut team = Team::default();
+        begin_give(&mut team, &mut state, &data, other);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(lines(&team), vec![ml::REMOVE_MAIL_FIRST_LINE.to_string()]);
+        assert_eq!((state.bag.has(&data, other, 1), state.party[0].held_item), (true, mail));
+        // Over an item (the second Pokemon holds a POTION): YES to the switch writes, the old item is in the BAG; CANCEL returns both.
+        let potion = give(&mut state, &data, "ITEM_POTION", 1);
+        state.bag.remove(&data, potion, 1);
+        state.party[1].held_item = potion;
+        let mut team = Team::default();
+        begin_give(&mut team, &mut state, &data, other);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(team.mode, Mode::SwitchAsk(true));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((team.mode.clone(), state.bag.has(&data, potion, 1), state.bag.has(&data, other, 1), state.party[1].held_item), (Mode::MailWriting, true, false, other));
+        assert_eq!(mail_written(&mut team, &mut state, &data, false), Then::Left);
+        assert_eq!((state.party[1].held_item, state.party[1].mail, state.bag.has(&data, potion, 1), state.bag.has(&data, other, 1)), (potion, None, false, true));
+    }
+
+    /// MAIL's TAKE (party_menu.c CursorCB_TakeMail, 3646-3722): "Send the removed MAIL to your PC?" YES sends it to the MAILBOX ("The MAIL was sent
+    /// to your PC."), with that full "Your PC's MAILBOX is full."; NO asks "If the MAIL is removed, the message will be lost. Okay?": YES puts the
+    /// item in the BAG ("MAIL was taken from the POKéMON."), NO leaves it. The card's list is back after each.
+    #[test]
+    fn mail_is_taken_to_the_pc_or_back_to_the_bag() {
+        let (data, mut state, runnable) = setup();
+        let item = give(&mut state, &data, "ITEM_RETRO_MAIL", 3);
+        for slot in 0..2 {
+            state.bag.remove(&data, item, 1);
+            ml::give_mail_to_mon(&data, &mut state, slot, item).unwrap();
+            state.mails[slot].words[0] = 5 + slot as u16;
+        }
+        let mut team = Team::default();
+        mail_take_begin(&mut team, &mut state, &data, 0);
+        assert_eq!((lines(&team), team.after_note.clone()), (vec![ml::SEND_TO_PC_LINE.to_string()], Some(Mode::MailSend(true))));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(team.mode, Mode::MailSend(true));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(lines(&team), vec![ml::SENT_TO_PC_LINE.to_string()]);
+        assert_eq!((state.party[0].held_item, state.party[0].mail, ml::at(&state, 6).words[0]), (0, None, 5));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &runnable), Then::Stay);
+        assert_eq!((team.mode.clone(), team.item, team.mail_take), (Mode::List, None, false), "the card's list is back");
+        // The MAILBOX full: the line says so and the mail stays.
+        for i in 7..ml::COUNT {
+            state.mails[i].item_id = item;
+        }
+        mail_take_begin(&mut team, &mut state, &data, 1);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((lines(&team), state.party[1].held_item), (vec![ml::MAILBOX_FULL_LINE.to_string()], item));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        // NO (B), then NO: nothing changes; NO, then YES: the item is in the BAG and the message is gone.
+        mail_take_begin(&mut team, &mut state, &data, 1);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Back, &mut state, &data, &runnable);
+        assert_eq!((lines(&team), team.after_note.clone()), (vec![ml::MESSAGE_LOST_LINE.to_string()], Some(Mode::MailLose(true))));
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Right, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((state.party[1].held_item, state.party[1].mail.is_some(), team.mode.clone()), (item, true, Mode::List));
+        mail_take_begin(&mut team, &mut state, &data, 1);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Back, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((lines(&team), state.party[1].held_item, state.party[1].mail, state.bag.has(&data, item, 2)), (vec![ml::TAKEN_LINE.to_string()], 0, None, true));
+        assert_eq!(ml::at(&state, 1).item_id, 0, "the message is gone");
+    }
+
+    /// The MAILBOX's GIVE (party_menu.c TryGiveMailToSelectedMon 5604-5627): a Pokemon holding nothing is given the mail with its words and
+    /// the MAILBOX's slot is free; one holding an item is told it cannot hold MAIL; the chooser ends with the list back.
+    #[test]
+    fn a_mailbox_mail_is_given_to_a_pokemon_holding_nothing() {
+        let (data, mut state, runnable) = setup();
+        let item = data.ids["ITEM_RETRO_MAIL"];
+        state.mails = vec![ml::Mail::default(); ml::COUNT];
+        state.mails[6] = ml::Mail { words: [3; ml::WORDS], player_name: "BLUE".into(), trainer_id: 1, species: 4, item_id: item };
+        state.party[0].held_item = data.ids["ITEM_POTION"];
+        let mut team = Team::default();
+        team.open_for_item(item);
+        team.give = true;
+        team.pc_mail = Some(6);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!((lines(&team), state.mails[6].item_id), (vec![ml::HOLDING_ITEM_LINE.to_string()], item));
+        // the line read, the screen closes (Task_UpdateHeldItemSpriteAndClosePartyMenu) and the MAILBOX's list is back; it is asked again
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &runnable), Then::Left);
+        team.open_for_item(item);
+        team.give = true;
+        team.pc_mail = Some(6);
+        press(&mut team, Press::Down, &mut state, &data, &runnable);
+        press(&mut team, Press::Confirm, &mut state, &data, &runnable);
+        assert_eq!(lines(&team), vec![ml::TRANSFERRED_LINE.to_string()]);
+        assert_eq!((state.party[1].held_item, state.party[1].mail), (item, Some(0)));
+        assert_eq!((ml::at(&state, 0).words[0], ml::at(&state, 0).player_name.as_str(), state.mails[6].item_id), (3, "BLUE", 0));
+        assert_eq!(press(&mut team, Press::Confirm, &mut state, &data, &runnable), Then::Left);
+        assert!(team.pc_mail.is_none() && !team.open);
     }
 }

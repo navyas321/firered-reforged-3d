@@ -365,12 +365,12 @@ impl Catalog {
     /// ride-walk clip at native size, riding.json's line), the factor the mount is drawn at, how high the rider's origin goes and the
     /// ride-walk speed in metres a second at that size.
     pub(super) fn land_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_with_file(&self.0, dex, false, &|path| asset_root().join(path).is_file())
+        mount_with_file(&self.0, dex, false, &mount_file_there)
     }
     /// RD-8: the same for the water: the kind whose made files make it a water rider (the importer's `ride_medium`), as he rides it
     /// when he surfs. The one lookup of land_mount, asked for the other medium.
     pub(super) fn water_mount(&self, dex: u16) -> Option<LandMount> {
-        mount_with_file(&self.0, dex, true, &|path| asset_root().join(path).is_file())
+        mount_with_file(&self.0, dex, true, &mount_file_there)
     }
     /// The Pokemon he is on now and how it is drawn: the surfer under him on the water (RD-8), else the one he rides on land.
     pub(super) fn carrier(&self, game: &firered_native_prototype::Game) -> Option<(u16, LandMount)> {
@@ -722,6 +722,10 @@ pub(super) struct Scenery {
     /// Set each frame by ss_anne_screen: the berth's ship is not drawn (her hide flag is set after she sails, or the scenery is off), so
     /// her hull stops the camera's boom no more (presentation::clear_boom_up_to).
     pub hull_gone: std::sync::atomic::AtomicBool,
+    /// D-1146 (BUG-5f1eae2c): the Let's Go building the player last came out of by a door (its map and its number in `Heights::buildings`): no
+    /// wall for the camera's boom, and the fade clears its pieces near the eye while the eye is inside it. Set on arrival at a warp cell in or
+    /// touching a box (`presentation::came_out_of`), ended when the boom at his pitch no longer meets it or at the next warp.
+    pub came_out: std::sync::Mutex<Option<(String, usize)>>,
     /// The scenes of a map that sail with her (the dock's made door: the manifest's `rides_ship`), by map id and scene number.
     pub rides_ship: HashMap<String, Vec<usize>>,
     /// V-1: the edges of a map ("up", "down", "left", "right") past which the import draws the sea and a pier: no grass is laid there.
@@ -2541,6 +2545,18 @@ pub(super) struct LandMount {
 pub(super) fn land_mount_in(models: &HashMap<String, Model>, dex: u16) -> Option<LandMount> {
     mount_in(models, dex, false)
 }
+/// Whether a mount's model file (the manifest's path, under the assets) is on the disk, asked of the file system once for each path in a session
+/// (BUG-26f13216: `carrier` asks it every frame the player rides or surfs, and the camera, two systems of the models and the HUD ask `carrier`
+/// and `land_mount`: a stat on the main thread each time, which a busy disk holds for seconds).
+pub(super) fn mount_file_there(path: &str) -> bool {
+    cached_is_file(&MOUNT_FILES, path, &|p| asset_root().join(p).is_file())
+}
+static MOUNT_FILES: std::sync::Mutex<Option<HashMap<String, bool>>> = std::sync::Mutex::new(None);
+/// `exists(path)` the first time `path` is asked of this `cache`, the answer kept after it.
+pub(super) fn cached_is_file(cache: &std::sync::Mutex<Option<HashMap<String, bool>>>, path: &str, exists: &dyn Fn(&str) -> bool) -> bool {
+    let mut held = cache.lock().unwrap_or_else(|e| e.into_inner());
+    *held.get_or_insert_with(HashMap::new).entry(path.to_owned()).or_insert_with(|| exists(path))
+}
 /// `mount_in`, only where the mount's model file is there (`file_there`, asked of the manifest's path): a mount whose model is in the manifest
 /// but not on the disk is drawn as nothing, so he would ride an invisible bicycle (owner, 0.17.2): there is no such mount.
 pub(super) fn mount_with_file(models: &HashMap<String, Model>, dex: u16, water: bool, file_there: &dyn Fn(&str) -> bool) -> Option<LandMount> {
@@ -4110,6 +4126,23 @@ pub(super) fn sleep_zzz(
 
 #[cfg(test)]
 mod tests {
+    /// BUG-26f13216: the camera, the models' systems and the HUD ask a mount's model file every frame the player rides or surfs; the file system is
+    /// asked once for each path, the answer kept (a missing file stays missing, as the catalog says).
+    #[test]
+    fn a_mounts_model_file_is_asked_of_the_file_system_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let asked = AtomicUsize::new(0);
+        let cache = std::sync::Mutex::new(None);
+        let exists = |p: &str| {
+            asked.fetch_add(1, Ordering::SeqCst);
+            p.ends_with("lapras.glb")
+        };
+        for _ in 0..5 {
+            assert!(super::cached_is_file(&cache, "models/lapras/lapras.glb", &exists));
+            assert!(!super::cached_is_file(&cache, "models/missing/missing.glb", &exists));
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 2, "one question for each of the two paths, not ten");
+    }
     /// The gatehouse counters: the bar a left-out counter (RC-19: `unbound`, the room not released) is drawn with is the one the import cut
     /// for it (`run`); a drawn piece, a released room's and a left-out piece with no bar have none.
     #[test]
@@ -4554,7 +4587,7 @@ mod tests {
     fn the_door_records_of_a_made_manifest_are_read_and_a_map_without_them_has_none() {
         use super::scenery_from;
         use firered_native_prototype::{Cell, door_anim::DoorSound};
-        let dir = std::env::temp_dir().join(format!("fr3d-doors-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         for f in ["a_0.glb", "a_doors.glb", "b_0.glb", "b_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
@@ -4582,7 +4615,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Let's Go scenery manifest: a has door records but no scene of door panels")]
     fn door_records_with_no_door_scene_stop_by_name() {
-        let dir = std::env::temp_dir().join(format!("fr3d-doors-none-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-none-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         std::fs::write(dir.join("letsgo/a_0.glb"), b"glb").unwrap();
         let record = serde_json::json!({"cells": [[3, 4]], "facing": [0, 1], "sliding": false, "node": 1, "root": 0, "box": {"lo": [9.5, 0.5, 4.75], "hi": [10.5, 2.5, 5.25]}});
@@ -4594,7 +4627,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Let's Go scenery manifest: a door record of a is wrong")]
     fn a_door_record_the_game_cannot_read_stops_by_name() {
-        let dir = std::env::temp_dir().join(format!("fr3d-doors-bad-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-bad-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         for f in ["a_0.glb", "a_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
@@ -4607,7 +4640,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Let's Go scenery manifest: a door record of a has no cells")]
     fn a_door_record_with_no_cell_stops_by_name() {
-        let dir = std::env::temp_dir().join(format!("fr3d-doors-nocells-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-nocells-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         for f in ["a_0.glb", "a_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
@@ -4620,7 +4653,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "Let's Go scenery manifest: the door records of a (fit.door_panels.doors) are not a list")]
     fn door_records_that_are_not_a_list_stop_by_name() {
-        let dir = std::env::temp_dir().join(format!("fr3d-doors-notlist-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-doors-notlist-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         for f in ["a_0.glb", "a_doors.glb"] {
             std::fs::write(dir.join("letsgo").join(f), b"glb").unwrap();
@@ -4635,7 +4668,7 @@ mod tests {
     #[test]
     fn the_ground_of_a_made_up_height_file_steps_half_a_tile_at_a_ledge_and_is_level_at_a_seam_and_an_edge() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-ground-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         // One tile wide, two tall, 8 samples a tile: the high terrace (0.5) to z 0.5, the low (0.0) beyond it.
         let rows: Vec<Vec<f64>> = (0..16).map(|j| vec![if j < 8 { 0.5 } else { 0.0 }; 8]).collect();
@@ -4671,7 +4704,7 @@ mod tests {
     #[test]
     fn a_map_whose_files_are_not_installed_is_left_to_the_blocks_not_to_an_empty_sky() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-flat-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-flat-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         std::fs::write(dir.join("letsgo/good_0.glb"), b"glb").unwrap();
         std::fs::write(dir.join("letsgo/own_0.glb"), b"glb").unwrap();
@@ -4699,7 +4732,7 @@ mod tests {
     #[test]
     fn every_kept_map_gets_its_own_height_file_read_on_the_workers() {
         use super::{parse_heights, scenery_from};
-        let dir = std::env::temp_dir().join(format!("fr3d-heights-workers-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-workers-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let height = |v: f32| serde_json::json!({"res": 1, "width": 1, "height": 1, "grid": [[v]], "trees": [], "holes": [], "cover": [[1.0]], "buildings": [], "edge_tints": {}});
         let mut manifest = serde_json::Map::new();
@@ -4725,7 +4758,7 @@ mod tests {
     #[test]
     fn the_floor_level_is_under_the_maps_lowest_water_where_the_import_wrote_it() {
         use super::parse_heights;
-        let dir = std::env::temp_dir().join(format!("fr3d-water-floor-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-water-floor-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let height = |extra: Option<f32>| {
             let mut h = serde_json::json!({"res": 1, "width": 2, "height": 1, "grid": [[9.0, 8.2]], "trees": [], "holes": [], "cover": [[1.0, 1.0]], "buildings": [], "edge_tints": {}});
@@ -4752,7 +4785,7 @@ mod tests {
     #[should_panic(expected = "m7: a building box of its height file has no roof height")]
     fn a_height_file_fault_read_on_a_worker_still_stops_the_game_by_name() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-heights-fault-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-heights-fault-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let mut manifest = serde_json::Map::new();
         for i in 0..12 {
@@ -4770,7 +4803,7 @@ mod tests {
     #[test]
     fn a_cell_the_import_lists_as_an_invisible_wall_loses_its_cover() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-walls-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-walls-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let height = |w: usize, h: usize| serde_json::json!({"res": 1, "width": w, "height": h, "grid": vec![vec![0.0; w]; h], "trees": [], "holes": [],
             "cover": vec![vec![1.0; w]; h], "buildings": [], "edge_tints": {}});
@@ -4791,7 +4824,7 @@ mod tests {
     #[test]
     fn the_harbour_s_own_scenery_ship_is_known_so_that_it_holds_one_ship() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-berth-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-berth-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let gone = serde_json::json!({"map": "ssanne_exterior", "graphics": "OBJ_EVENT_GFX_SS_ANNE"});
         let manifest = serde_json::json!({
@@ -4822,7 +4855,7 @@ mod tests {
     #[test]
     fn a_scene_made_for_one_layout_is_drawn_only_while_its_map_shows_it() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-layout-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-layout-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let manifest = serde_json::json!({
             "tunnel": {"scenes": [{"path": "letsgo/t_0.glb", "layout": "first"}, {"path": "letsgo/t_things.glb", "layout": "first"},
@@ -4847,7 +4880,7 @@ mod tests {
     #[test]
     fn sea_edges_are_read_with_or_without_the_key_and_the_leaving_ship_falls_back_to_the_plain_hull() {
         use super::scenery_from;
-        let dir = std::env::temp_dir().join(format!("fr3d-sea-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-sea-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let ship = crate::ss_anne_screen::LETS_GO_SHIP;
         let manifest = serde_json::json!({
@@ -4900,7 +4933,7 @@ mod tests {
     /// 0.17.1: through the loader the game uses, a map with a scene of its own is drawn outdoors; a cave, an empty entry and a map with no entry are not.
     #[test]
     fn a_map_with_outdoor_scenery_in_the_manifest_is_drawn_outdoors() {
-        let dir = std::env::temp_dir().join(format!("fr3d-outdoors-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-outdoors-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let manifest = serde_json::json!({
             "dock": {"scenes": [{"path": "letsgo/d_pier.glb"}]},
@@ -5692,7 +5725,7 @@ mod foe_hiding_tests {
     fn the_cells_a_prop_blocks_refuse_a_step_and_the_cells_round_them_do_not() {
         use super::{blocks_to_set, scenery_from};
         use firered_native_prototype::{actors::{Data, Meets}, collision, Cell, Collision, World};
-        let dir = std::env::temp_dir().join(format!("fr3d-blocks-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-blocks-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(dir.join("letsgo")).unwrap();
         let height = serde_json::json!({"res": 1, "width": 2, "height": 2, "grid": vec![vec![0.0; 2]; 2], "trees": [], "holes": [],
             "cover": vec![vec![1.0; 2]; 2], "buildings": [], "edge_tints": {}});
@@ -5761,7 +5794,7 @@ mod piece_anim_tests {
     /// file that is off the layout or missing is an error that names the piece.
     #[test]
     fn a_piece_reads_its_own_sidecar_and_a_broken_or_missing_one_is_a_named_error() {
-        let dir = std::env::temp_dir().join(format!("fr3d-piece-anim-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-piece-anim-{}", firered_native_prototype::test_run_id()));
         let rooms = dir.join("assets").join("letsgo").join("rooms");
         std::fs::create_dir_all(&rooms).unwrap();
         std::fs::write(

@@ -908,8 +908,8 @@
           "kind": "var",
           "name": "VAR_MAP_SCENE_PALLET_TOWN_OAK",
           "number": "0x4050",
-          "value": 2,
-          "note": "the National POKeDEX scene waits (hall_of_fame.inc 11)"
+          "value": 3,
+          "note": "the Hall of Fame sets 2 (hall_of_fame.inc 11), and OAK's rating scene runs on Pallet Town's first frame (PalletTown/scripts.inc 38), whose two endings both set 3 (PalletTown/scripts.inc 73, 85): the leg ends in Pallet Town after it (K20.6, BUG-23070520)"
         }
       ],
       "makes": {
@@ -918,7 +918,7 @@
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
-          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 2}
+          {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 3}
         ],
         "items": [],
         "place": {"map": "pallet"},
