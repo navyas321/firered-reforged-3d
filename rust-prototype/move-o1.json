@@ -2480,7 +2480,7 @@
     "splat"
    ],
    "steps": [],
-   "settled_at": 7,
+   "settled_at": 2,
    "signature": "2e9b69786442"
   },
   "MOVE_MIST": {
@@ -2966,11 +2966,12 @@
    "power": 40,
    "by_damage": false,
    "forms": [
+    "shade",
     "splat"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "9ab276c16f63"
+   "signature": "b47a106f8dfc"
   },
   "MOVE_QUICK_ATTACK": {
    "type": "NORMAL",
@@ -5280,11 +5281,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "splat"
+    "whirl",
+    "mist"
    ],
    "steps": [],
-   "settled_at": 7,
-   "signature": "bda094d97d0c",
+   "settled_at": 1,
+   "signature": "7d37abf9d8d2",
    "like": "MOVE_MIRROR_MOVE"
   },
   "MOVE_DISARMING_VOICE": {
@@ -5319,11 +5321,12 @@
    "power": 35,
    "by_damage": false,
    "forms": [
-    "glow"
+    "cross",
+    "splat"
    ],
    "steps": [],
-   "settled_at": 2,
-   "signature": "05a3739e60f2",
+   "settled_at": 1,
+   "signature": "30adc973dc9c",
    "like": "MOVE_POUND"
   },
   "MOVE_DRACO_METEOR": {
