@@ -68,13 +68,13 @@ mod min_checks_tests {
 mod flight_checks_tests {
     use super::{flight_script, Step};
 
-    /// The flight smoke asks for eight checks (`min_checks`): its script must record all eight, the last one the held-X landing on the tile he rose from.
-    /// (D-565 had dropped that step: a run could never reach eight and failed with "too few checks" whatever the game did.)
+    /// The flight smoke asks for seven checks (`min_checks`): its script must record all seven, the last the closed sky turning him round.
+    /// (D-565 took the held-X landing out of the game: its eighth check stayed in the smoke and a run could never reach eight.)
     #[test]
-    fn the_flight_script_records_the_eight_checks_it_asks_for() {
+    fn the_flight_script_records_the_seven_checks_it_asks_for() {
         let names: Vec<&str> = flight_script().iter().filter_map(|s| if let Step::Check(n) = s { Some(*n) } else { None }).collect();
-        assert_eq!(names.len(), 8, "{names:?}");
-        assert_eq!(names.last().copied(), Some("held X: back on the tile he rose from"));
+        assert_eq!(names.len(), 7, "{names:?}");
+        assert_eq!(names.last().copied(), Some("a closed sky turns him round"));
     }
 }
 
@@ -471,7 +471,7 @@ impl RideSmoke {
             return Self { result: enabled.then_some(result), script: fieldmoves_script(), min_checks: 2, ..default() };
         }
         if std::env::var("FR3D_RIDE_SMOKE").as_deref() == Ok("flight") {
-            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 8, ..default() };
+            return Self { result: enabled.then_some(result), script: flight_script(), min_checks: 7, ..default() };
         }
         let mut script = vec![Step::Wait(40), Step::Setup, Step::Wait(60),
             // The map the run starts on is built before the scenery is known to the field; a placement builds it again with it.
@@ -936,8 +936,6 @@ fn flight_script() -> Vec<Step> {
     v.extend([Step::Press(KeyCode::KeyX), Step::UntilLine, Step::Check("no landing on the water"), Step::Dismiss, Step::Wait(20)]);
     v.extend([Step::HoldUntilHome(KeyCode::ArrowUp), Step::Press(KeyCode::KeyX), Step::SkyLanded, Step::Check("landed on the shore, low again"), Step::Shot("ride-flight-06-landed")]);
     v.extend([Step::Press(KeyCode::KeyX), Step::SkyAtRest, Step::HoldUntilAnswer(KeyCode::ArrowUp), Step::UntilLine, Step::Check("a closed sky turns him round"), Step::Shot("ride-flight-07-closed-sky"), Step::Dismiss, Step::Wait(20)]);
-    // FireRed's held flight lands him back on the tile he rose from (FL-13). D-565 took this step out, and the smoke has asked for eight checks since.
-    v.extend([Step::Hold(KeyCode::KeyX, 60), Step::Wait(150), Step::Check("held X: back on the tile he rose from"), Step::Shot("ride-flight-08-home"), Step::Wait(10)]);
     v
 }
 
@@ -2676,7 +2674,7 @@ pub(super) fn drive(
             sm.next();
         }
         Step::Check(name) if name.starts_with("on the CHARIZARD") || name.starts_with("the pond stops") || name.starts_with("high in the sky") || name.starts_with("over the pond")
-            || name.starts_with("no landing") || name.starts_with("landed on") || name.starts_with("a closed sky") || name.starts_with("held X") => {
+            || name.starts_with("no landing") || name.starts_with("landed on") || name.starts_with("a closed sky") => {
             use firered_native_prototype::flight;
             let at = |x: i32, y: i32| s.game.position == Cell(x, y);
             let said = s.game.dialogue.as_ref().and_then(|d| d.1.first().cloned()).unwrap_or_default();
@@ -2688,7 +2686,6 @@ pub(super) fn drive(
                 "no landing on the water" => (s.game.sky.as_ref().is_some_and(|k| k.rising) && said == flight::CANT_LAND, format!("said {said:?}")),
                 "landed on the shore, low again" => (s.game.sky.is_none() && s.game.mount.is_some() && s.game.map == "pallet" && at(8, 16) && flight::lift_m(&s.game) == flight::LOW_M, format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 "a closed sky turns him round" => (s.game.map == "pallet" && s.game.sky.is_some() && said == "You have not been there on foot yet.", format!("on {} at {:?}, said {said:?}", s.game.map, s.game.position)),
-                "held X: back on the tile he rose from" => (s.game.sky.is_none() && s.game.map == "pallet" && at(8, 16) && s.game.mount.is_some(), format!("on {} at {:?} sky {:?}", s.game.map, s.game.position, s.game.sky)),
                 other => (false, format!("no such check {other}")),
             };
             sm.check(name, ok, detail);
