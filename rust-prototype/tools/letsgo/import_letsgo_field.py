@@ -3554,7 +3554,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     stand_grid = grid
     if firered and md_list:
         stand_grid = [row[:] for row in grid]
-        lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
+        if laid_sea:
+            # SF-9h: a map on a laid sea has its beds under that sea (SV-8, `sea_beds`); the sea never moves, so its plane is SEA_LEVEL
+            lower_pond_beds(stand_grid, res, harbour_rules.one_water(True, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)), [SEA_LEVEL])[1])
+        else:
+            lower_pond_beds(stand_grid, res, area_rules.ponds(fm, lambda x, z: terrain.sample(res, grid, x, z)))
     clock.mark('buildings')
     edge_squares = neighbour_ground_squares(fm, maps, made, later)      # D-1016 (a); BUG-7fe14cbb: the later neighbours' cells too
     # Pass 3, every model's own scene: SF-5, SF-8, SF-9, SF-10, ground; without the buildings placed above.
