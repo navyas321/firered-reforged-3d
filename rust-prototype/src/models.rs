@@ -103,6 +103,8 @@ pub(super) struct Character {
     ride: Option<(String, Option<f32>)>,
     /// How fast the ride motion plays (1 at the pace it was made for), set with `ride` by the field while riding.
     ride_rate: f32,
+    /// A swimmer lying on a water cell this frame (swim::lies): the pitch his rotation carries, taken off before the next turn is blended; his Walk plays at half speed.
+    swimming: bool,
     /// How high the rider's origin stands above the player's cell (the mount's raise), metres: 0 when not riding.
     rider_lift: f32,
     /// A battler whose status, as the director shows it, is sleep: its eyes are shut, it rests (its sleep motion or a slowed idle) and a Z rises over it.
@@ -2996,18 +2998,35 @@ pub(super) fn update(
                         let at = thing.map_or(at, |t| [at[0] + t.shift.x, at[1] + t.shift.y]);
                         transform.translation = Vec3::new(at[0], thing.map_or(0.025, |t| firered_native_prototype::rooms::thing_lift(t.rest)) + scenery.ground(p.letsgo_scenery, &s.game.map, at[0], at[1]) + thing.map_or(0., |t| t.rest), at[1]);
                         // C36: a person whose cell is water swims: sunk to the water line (his chest), rocking a little on the swell.
+                        // A swimmer or tuber lies forward at the surface instead (swim::lies), his hip at the water line.
+                        let mut lying = None;
                         if thing.is_none() {
                             let cell = firered_native_prototype::Cell(at[0].round() as i32, at[1].round() as i32);
                             if let Some(depth) = firered_native_prototype::swim::sink(s.world.map(&s.game.map), cell, catalog.height(&root.key)) {
-                                transform.translation.y = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]) - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                                let surface = scenery.surface(p.letsgo_scenery, &s.game.map, at[0], at[1]);
+                                if firered_native_prototype::swim::lies(&root.key) {
+                                    let (y, back) = firered_native_prototype::swim::lie_origin(surface, catalog.height(&root.key));
+                                    transform.translation.y = y + firered_native_prototype::swim::bob(now, f32::from(id));
+                                    lying = Some(back);
+                                } else {
+                                    transform.translation.y = surface - depth + firered_native_prototype::swim::bob(now, f32::from(id));
+                                }
                             }
                         }
                         // A turn where FireRed snaps (PA-5), over about the player's own turning time.
                         let goal = Quat::from_rotation_y((facing.0 as f32).atan2(facing.1 as f32));
                         // Last frame's lean of a wave is taken off before the turn is blended, so it does not pile up.
-                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll);
+                        let leaned = Quat::from_rotation_z(-field.actors.wave_pose(id, now - time.delta_secs()).roll)
+                            * if root.swimming { Quat::from_rotation_x(-firered_native_prototype::swim::LIE_PITCH) } else { Quat::IDENTITY };
                         transform.rotation = if root.previous.is_none() { goal }
                             else { (transform.rotation * leaned).slerp(goal, 1. - (-16. * time.delta_secs()).exp()) };
+                        root.swimming = lying.is_some();
+                        if let Some(back) = lying {
+                            transform.rotation *= Quat::from_rotation_x(firered_native_prototype::swim::LIE_PITCH);
+                            let phi = (facing.0 as f32).atan2(facing.1 as f32);
+                            transform.translation.x -= back * phi.sin();
+                            transform.translation.z -= back * phi.cos();
+                        }
                         // A person who wants a rematch waves (the VS SEEKER's, vs_seeker.rs pose): lifted and leaning as his kind of wave goes.
                         let wave = field.actors.wave_pose(id, now);
                         transform.translation.y += wave.lift;
@@ -3443,7 +3462,7 @@ pub(super) fn update(
         // The rate of a walk or run is the movement's pace over the clip's stride speed (gait.rs), so a planted foot stands.
         let rate = if (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none() { root.rate }
             else if resting && playback.current == 0 { firered_native_prototype::sleep_look::SLOW_IDLE } else { 1. };
-        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(rate); }
+        if let Some(active) = player.animation_mut(playback.clips[playback.current]) { active.set_speed(if root.swimming && playback.current == 1 { rate * 0.5 } else { rate }); }
         // A clip that slides as it is plays through its curve: the cycle goes round at the rate, the clip is shown where the curve says.
         let warp = catalog.0.get(&root.key).and_then(|m| m.warp.get(playback.current)).and_then(|w| w.as_ref());
         if let (Some(w), true) = (warp, (1..=2).contains(&playback.current) && root.motion == playback.current && root.action.is_none()) {
@@ -3827,7 +3846,7 @@ pub(super) fn follower_ball(
 
 impl Character {
     pub(super) fn new(key: &str, role: Role) -> Self {
-        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
+        Character { key: key.into(), ready: false, failed: false, role, previous: None, mover: Default::default(), motion: 0, rate: 1., swimming: false, action: None, acting: false, first_seen: None, grown_from: None, animated: false, hold: None, throw_seen: 0, beaten_shown: false, attacked: false, ride: None, ride_rate: 1., rider_lift: 0., bows_seen: 0, hit_at: None, asleep: false }
     }
     /// How the model stands: loaded, still loading, or never to load.
     pub(super) fn load(&self) -> Load {

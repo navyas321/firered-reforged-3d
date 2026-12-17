@@ -22,6 +22,23 @@ pub fn bob(t: f32, seed: f32) -> f32 {
     (t * BOB_RATE + seed).sin() * BOB
 }
 
+/// A swimmer lies forward at the surface (owner 12-17, "Why are the swimmers standing not swimming?"): the Let's Go swimmer packs have no swim clip, so
+/// the body is pitched forward about the hip, head up and facing his way, the hip at the water line; the Walk clip drives the stroke at half speed
+/// while he moves, the Idle clip (and the swell's bob) while he stays. Only these kinds: a boat, a rider and a Pokemon keep their own drawing.
+pub const LIE_PITCH: f32 = 1.31;
+/// Where the hip is on a person, as a share of his height.
+pub const HIP: f32 = 0.5;
+/// The kinds (model keys) that swim lying on a water cell: the swimmers and the tubers.
+pub fn lies(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("swimmer") || k.contains("tuber")
+}
+/// Where a lying person's origin (his feet) goes so that his hip is at `surface`: (its height, how far behind the hip along his facing, metres).
+pub fn lie_origin(surface: f32, height: f32) -> (f32, f32) {
+    let hip = height.max(0.5) * HIP;
+    (surface - hip * LIE_PITCH.cos(), hip * LIE_PITCH.sin())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,5 +79,18 @@ mod tests {
             assert!(bob(i as f32 * 0.1, 1.3).abs() <= BOB + 1e-6);
         }
         assert!(BOB < 0.05 && SINK > 0.4 && SINK < 0.8);
+    }
+    /// A swimmer's pose on water (owner 12-17): the swimmer and the tuber lie; a boat, a rider, Lapras and a land person do not; a lying person's hip
+    /// is at the water line, his feet behind and under it.
+    #[test]
+    fn a_swimmer_on_water_lies_at_the_surface_and_a_land_person_is_untouched() {
+        assert!(lies("tr0036_00_swimmerm") && lies("tr0037_02_swimmerf") && lies("TUBER_M_WATER"));
+        for kind in ["tr0033_00_woman", "seagallop", "ss_anne", "lapras", "red", "tr0003_01_rival"] {
+            assert!(!lies(kind), "{kind} keeps its own drawing");
+        }
+        let (y, back) = lie_origin(-0.5, 1.65);
+        let hip = 1.65 * HIP;
+        assert!((y - (-0.5 - hip * LIE_PITCH.cos())).abs() < 1e-6 && back > 0.7 * hip, "feet under the surface, behind the hip: {y} {back}");
+        assert!(y > -0.5 - hip, "less sunk than standing at the hip");
     }
 }
