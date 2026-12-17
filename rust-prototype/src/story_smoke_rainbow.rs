@@ -89,6 +89,10 @@ pub(super) const BEATS: &[Beat] = &[
     Beat { name: "The Warehouse's Rockets beaten and the SAPPHIRE recovered", reached: |w| has_item(w.session, "ITEM_SAPPHIRE"), acts: &[Act::Spar, Act::Talk("rocket_warehouse", "Gideon")] },
     // ---- P06: the Water Labyrinth's man gives the EGG. The labyrinth is a sea route, so the way to the man sails (on foot P06 found no way from
     // the Rocket Warehouse on 0.20.2, BUG-f0f40519; route.rs, the_water_labyrinth_s_man_is_reached_by_water_and_left_by_water).
+    // P06's proof holds the Lost Cave's scene (VAR_MAP_SCENE_FIVE_ISLAND_LOST_CAVE_ROOM10 = 1, the leg's title: "the Lost Cave's girl and Resort Gorgeous before it"): Selphy stands in
+    // room 10 (FiveIsland_LostCave_Room10 scripts.inc: its on-frame scene fights her and sets the var, then warps the player to Resort Gorgeous (39, 10)). The rooms are joined by warps
+    // (room 1 (8,5) -> 2 -> 3 -> 4 -> 5 -> 6 -> 7 -> 8 -> 9 -> 10), the walk finds the chain; the way there is by sea (Resort Gorgeous is on the labyrinth's far shore). BUG-9e66aa8f: the beat was missing and P06 ended with the var at 0.
+    Beat { name: "The Lost Cave's Selphy found", reached: |w| w.session.state.events.var_get(0x4083) == Ok(1), acts: &[Act::Sail("lost_cave_room10", None)] },
     Beat { name: "The Water Labyrinth's EGG", reached: |w| said(w, "received an egg"), acts: &[Act::Sail("water_labyrinth", Some("EggGentleman")), Act::Talk("water_labyrinth", "EggGentleman")] },
     // ---- P07: Seven Island: Sevault Canyon, the Tanoby Key's boulders on their switches, the Tanoby Ruins.
     Beat {
