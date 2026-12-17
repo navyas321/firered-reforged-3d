@@ -2857,16 +2857,7 @@ fn spawn_map_blocks(c: &mut Commands, a: &Art, meshes: &mut Assets<Mesh>, m: &fi
                         );
                     }
                 }
-                if tile == b'W' && (x + z) % 3 == 0 {
-                    let wave = block(
-                        c,
-                        &a,
-                        p + Vec3::new(0., 0.018, 0.),
-                        Vec3::new(0.45, 0.015, 0.08),
-                        GLASS,
-                    );
-                    c.entity(wave).insert((NotShadowCaster, NotShadowReceiver));
-                }
+                // S1 point 2: the old block world's wave marks (a dash on every third water cell) are gone: they floated 0.52 over an overlay map's sea.
             }
         }
     }
@@ -7367,5 +7358,32 @@ mod exit_light_tests {
         let m = exit_material();
         assert!(m.unlit);
         assert!(matches!(m.alpha_mode, AlphaMode::Add), "{:?}", m.alpha_mode);
+    }
+
+    /// S1 point 2 (the owner on Route 19's sea): the old block world's wave marks (a block 0.45 x 0.015 x 0.08 on every third water cell) floated
+    /// 0.52 over an overlay map's sea, 395 of them on Route 19. A map drawn from Let's Go's terrain has water cells and spawns none.
+    #[test]
+    fn an_overlay_map_with_water_cells_spawns_no_wave_marks() {
+        use bevy::ecs::system::RunSystemOnce;
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let map = world.map("route19").clone();
+        assert!(map.tiles.iter().any(|r| r.contains('W')), "Route 19 has water cells");
+        let mut bevy_world = bevy::ecs::world::World::new();
+        bevy_world.insert_resource(Assets::<Mesh>::default());
+        let mut art = Art::default();
+        art.colors = vec![Handle::default(); 64];
+        let preferences = Preferences::load(std::path::PathBuf::from("no-such-preferences.ini"));
+        let kit = models::Kit::default();
+        let ground = models::Heights::new(1, map.tiles[0].len() + 1, map.tiles.len() + 1, vec![0.; (map.tiles[0].len() + 1) * (map.tiles.len() + 1)]);
+        let marks = bevy_world
+            .run_system_once(move |mut c: Commands, mut meshes: ResMut<Assets<Mesh>>| {
+                spawn_map_blocks(&mut c, &art, &mut meshes, &map, &preferences, &kit, Some(&ground), false);
+            })
+            .map(|_| ())
+            .ok();
+        assert!(marks.is_some());
+        let mut q = bevy_world.query::<&Transform>();
+        let n = q.iter(&bevy_world).filter(|t| (t.scale - Vec3::new(0.45, 0.015, 0.08)).abs().max_element() < 1e-6).count();
+        assert_eq!(n, 0, "no wave mark floats over the water of an overlay map");
     }
 }
