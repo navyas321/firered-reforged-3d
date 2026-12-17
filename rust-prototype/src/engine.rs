@@ -2740,7 +2740,12 @@ pub fn rose_words(change: i32) -> String {
 /// BattleScript_PlayerUseItem (battle_scripts_2.s): the script FireRed runs for the player's item, after its menu has
 /// worked the effect out (`moveendcase 15`, `end`).
 pub fn player_uses_item(b: &mut Battle, data: &BattleData) -> Result<(), String> {
-    run_script(b, data, "BattleScript_PlayerUseItem", 0, 0)
+    player_uses_item_as(b, data, 0)
+}
+
+/// `player_uses_item` for the battler that used it (a double battle's right place is battler 2).
+pub fn player_uses_item_as(b: &mut Battle, data: &BattleData, battler: usize) -> Result<(), String> {
+    run_script(b, data, "BattleScript_PlayerUseItem", battler, 0)
 }
 
 /// Runs the move in `slot` of `actor`'s Pokémon against the other side: its effect's script from start to end.
@@ -9575,6 +9580,54 @@ pub(crate) mod tests {
         assert_eq!((b.replacement_owed, b.absent, used(&b)), ([false, true, false, false], [false; 4], vec![0]));
     }
 
+    /// BUG-ab30c292: a double battle's switch and item by choice. Battler 0 switches to the third Pokemon and the foe's POUND aimed at
+    /// place 0 lands on the newcomer, because a switch is a first-group action (SetActionsAndBattlersTurnOrder) that runs before any move;
+    /// the lines say "come back" then "Go!"; a trapped battler, a slot already out and the slot the partner picked are refused; an item is
+    /// a first-group action too and its lines come before the moves. Before this the engine refused `DoubleAction::Switch` outright.
+    #[test]
+    fn a_double_battle_switch_and_item_run_before_the_moves() {
+        let (d, all) = data();
+        let _ = DATA.set(Some(all.clone()));
+        let build = || {
+            let team = |names: &[&str], n: usize| (0..n).map(|i| mon(&d, names[i % names.len()], 30, &["MOVE_POUND"], &all)).collect::<Vec<_>>();
+            let mut b = Battle::from_double(&d, team(&["Pikachu", "Pidgey", "Rattata"], 3), team(&["Rattata", "Spearow"], 2), 11).unwrap();
+            for i in 0..4 {
+                (b.mons[i].stats[0], b.mons[i].hp, b.mons[i].stats[3]) = (999, 999, if i % 2 == 1 { 90 } else { 10 });
+            }
+            b
+        };
+        let pound = |t: usize| battle::DoubleAction::Move { slot: 0, target: Some(t) };
+        let mut b = build();
+        let newcomer = b.party_order[0][2].species.clone();
+        let before = b.party_order[0][2].hp;
+        let actions = [battle::DoubleAction::Switch(2), pound(0), pound(1), pound(2)];
+        b.play_double(&d, actions).unwrap();
+        assert_eq!((b.party_active[0], b.mons[0].species.clone()), (2, newcomer), "the third Pokemon is in place 0");
+        assert_eq!(b.switched_out, vec![0]);
+        let come = b.log.iter().position(|l| l.ends_with(", come back!")).expect("come back line");
+        let go = b.log.iter().position(|l| l.starts_with("Go! ")).expect("Go line");
+        let hit = b.log.iter().position(|l| l.contains("used POUND")).expect("a move");
+        assert!(come < go && go < hit, "{:?}", b.log);
+        assert!(b.mons[0].hp < before, "the foe's POUND at place 0 hit the newcomer");
+        assert_eq!(b.party_order[0][0].species, "Pikachu", "the one that left is in its party place");
+        // Refusals.
+        let mut b = build();
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(1), pound(0), pound(1), pound(2)]).is_err(), "slot 1 is out");
+        let mut b = build();
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(2), pound(0), battle::DoubleAction::Switch(2), pound(2)]).is_err(), "picked twice");
+        let mut b = build();
+        b.mons[0].status2 |= 1 << 26;
+        assert!(b.switch_blocked_double(0).is_some());
+        assert!(b.play_double(&d, [battle::DoubleAction::Switch(2), pound(0), pound(1), pound(2)]).is_err(), "a trapped battler stays");
+        // An item first.
+        let mut b = build();
+        let item = battle::DoubleAction::Item { lines: vec!["ITEM LINE".into()], bar: None };
+        b.play_double(&d, [item, pound(0), pound(1), pound(2)]).unwrap();
+        let line = b.log.iter().position(|l| l == "ITEM LINE").expect("item line");
+        let hit = b.log.iter().position(|l| l.contains("used POUND")).expect("a move");
+        assert!(line < hit, "{:?}", b.log);
+    }
+
     /// Both sides' replacements in a double battle, through the engine (B-8, battle_script_commands.c 4647-4870, battle_util.c 1144-1222):
     /// (1) the player picks the replacement for the fallen place: the turn stops with that place owed, the one on the field and the fallen
     /// one are refused, the pick comes in, the newcomer does not move this turn, and the turn runs on; (2) both of a side's places fall in
@@ -10717,6 +10770,24 @@ pub(crate) mod tests {
         let _ = battle::untell();
         assert!(b.mons[3].hp < 999 && b.mons[1].hp == 999, "LIGHTNING ROD takes it from the drawn foe: {:?}", b.log);
         assert!(b.log.iter().any(|l| l.contains("LIGHTNING ROD")), "{:?}", b.log);
+    }
+
+    /// LIGHTNING ROD and a target drawn at random (GetMoveTarget, battle_util.c 3066-3085): an ELECTRIC move chosen with no target is
+    /// drawn Random() % 4 until a foe stands there, and goes to the flank when a foe has LIGHTNING ROD and the drawn one has not. It
+    /// returned an engine error; whichever foe the draw reaches, the foe with the ability takes the move.
+    #[test]
+    fn a_drawn_electric_move_goes_to_lightning_rod_in_a_double_battle() {
+        let mut redirected = 0;
+        for seed in 1..=24 {
+            let (d, mut b) = known_doubles([&["MOVE_THUNDER_SHOCK"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], seed);
+            b.mons[3].ability = 31;
+            let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: if i == 0 { None } else { Some([1, 0, 3, 2][i]) } });
+            b.play_double(&d, go).unwrap_or_else(|e| panic!("seed {seed}: {e}: {:?}", b.log));
+            assert!(b.mons[3].hp < 999 && b.mons[1].hp == 999, "seed {seed}: LIGHTNING ROD takes it whichever foe was drawn: {:?}", b.log);
+            redirected += usize::from(b.log.iter().any(|l| l.contains("LIGHTNING ROD")));
+        }
+        // The ability is named only when the draw reached the other foe (a draw that reaches the holder needs no redirect).
+        assert!(redirected > 0 && redirected < 24, "{redirected} of 24 draws were redirected");
     }
 
     /// NATURE POWER in a double battle: the move the ground gives (SWIFT on plain ground) is aimed as GetMoveTarget aims a called move.
