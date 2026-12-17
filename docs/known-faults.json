@@ -23,7 +23,6 @@
     {"id": "route16-gate-invisible-wall", "area": "Maps", "sees": "On Route 16, one cell beside the gate building is a wall you cannot see: you stop with nothing in front of you. In the Safari Zone, two or three cells block you with nothing drawn there.", "since": "1.0.0", "kind": "fault", "in_readme": false},
     {"id": "icefall-ice-does-not-slide", "area": "Caves", "sees": "The ice in the Icefall Cave is walked like any floor: you do not slide on it, so its puzzle is skipped.", "since": "1.0.0", "kind": "fault", "in_readme": false},
     {"id": "trees-at-head-height", "area": "Maps", "sees": "About 23 trees on 15 maps (Routes 8, 9 and 10, Celadon and others) have branches that hang at head height over a cell you walk on: you walk into the branches and they draw through RED.", "since": "1.0.0", "kind": "fault", "in_readme": false},
-    {"id": "three-moves-plain-look", "area": "Battle", "sees": "DEFOG, DOUBLE HIT and PURSUIT play a plain hit instead of a look of their own.", "since": "1.0.0", "kind": "fault", "in_readme": false},
-    {"id": "ally-switch-not-built", "area": "Battle", "sees": "With the Modern rules, ALLY SWITCH is not built: it says \"But it failed!\".", "since": "1.0.0", "kind": "not-built", "in_readme": false}
+    {"id": "three-moves-plain-look", "area": "Battle", "sees": "DEFOG, DOUBLE HIT and PURSUIT play a plain hit instead of a look of their own.", "since": "1.0.0", "kind": "fault", "in_readme": false}
   ]
 }

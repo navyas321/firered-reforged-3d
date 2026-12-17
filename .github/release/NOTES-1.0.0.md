@@ -32,7 +32,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - A white-out resets the Elite Four, as in FireRed.
 - Saffron City's Gym no longer stands over a street cell, and Route 16 and Route 18's gates have a building round both doors.
 - Double battles: the foe trainer switches and uses items as FireRed's AI does, and the POKé FLUTE is a battler's action.
-- Under the Modern rules GASTRO ACID and PSYCHO SHIFT work.
+- Under the Modern rules ALLY SWITCH, GASTRO ACID and PSYCHO SHIFT work.
 
 ### What you need
 
@@ -67,7 +67,6 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: rock walls two to three tiles high on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
 - Battle: Seven kinds of Poké Ball look like the nearest-coloured ball (a NEST BALL looks like a PREMIER BALL) unless you also give Setup your Pokémon Brilliant Diamond files.
-- Battle: With the Modern rules, ALLY SWITCH is not built: it says "But it failed!".
 
 **Left out on purpose:**
 

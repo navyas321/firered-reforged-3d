@@ -2,7 +2,6 @@
   "about": "Internal map for tools/known_faults_sync.py (not public wording). Every play-test queue record and every open board row is either an entry of docs/known-faults.json or not a fault a player can meet (tooling, process, pictures owed). First matching rule wins.",
   "approved": {
     "route16-gate-invisible-wall": "owner D-1155: approved as known for 1.0.x",
-    "ally-switch-not-built": "owner D-1155: approved as known for 1.0.x",
     "icefall-ice-does-not-slide": "owner D-1155: approved as known for 1.0.x",
     "trees-at-head-height": "owner D-1155: approved as known for 1.0.x",
     "three-moves-plain-look": "owner D-1155: approved as known for 1.0.x",
@@ -17,7 +16,7 @@
     {"match": "^look\\|trees-left-for-decision\\|", "entry": "trees-at-head-height"},
     {"match": "^move-looks-generic-fallback-kinds-152-386$", "entry": "three-moves-plain-look"},
     {"match": "^look\\|invisible_walls\\|", "entry": "route16-gate-invisible-wall"},
-    {"match": "^modern-added-moves-not-on-engine$", "entry": "ally-switch-not-built"},
+    {"match": "^modern-added-moves-not-on-engine$", "not_a_fault": "fixed by #1218 and #1219: the three added moves are on the engine"},
     {"match": "^water-left-after-wet-cut$", "entry": "dark-or-block-looks"},
     {"match": "^look\\|P[0-9]+\\|sheet-to-read$|^look\\|K[0-9]+\\|sheet-to-read$", "not_a_fault": "a look sheet waiting to be read, not a fault; the faults it shows are filed as rows"},
     {"match": "^look\\|tour\\|tour-001\\|game-failed$", "not_a_fault": "a tour batch whose own check failed on an old build (play-test tooling)"},
