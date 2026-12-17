@@ -1,0 +1,10 @@
+{
+  "id": "gym-and-gate-leave-no-wall-on-the-way",
+  "areas": [
+    "route16",
+    "saffron"
+  ],
+  "changes": "A building fitted as close to FireRed's walls as it can go, that still stands on one or two cells one walks on, is no longer left standing there or swapped for a stand-in: the pieces over those cells are cut away and the edge is closed, so the rest of the building stays. Saffron City's Gym (with the Dojo it carries) stood on the street cell at (38,12), and Route 16's gate building on the cell at (23,13)",
+  "gains": "walking past the Gym in Saffron City or the gate on Route 16, nothing stands over the path: the street cell is open and the building beside it is whole",
+  "at": "1.0.0"
+}
