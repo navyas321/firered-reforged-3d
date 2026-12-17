@@ -37,7 +37,9 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("one_island_center", None), Act::Talk("one_island_center", "Celio")],
     },
     Beat { name: "Mt. Ember's Rockets beaten", // MtEmber_Exterior scripts.inc 42 and 78: the two Rockets are trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_43 and _44.
-    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_43") && won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_44"), acts: &[Act::Sail("mt_ember_exterior", None), Act::Spar] },
+    reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_43") && won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_44"), acts: &[Act::Sail("mt_ember_exterior", None), Act::Talk("mt_ember_exterior", "Grunt1"), Act::Talk("mt_ember_exterior", "Grunt2")] },
+    // The two Rockets are `trainerbattle_no_intro` people (MtEmber_Exterior scripts.inc 28-80), not trainers that see him: Spar lists only the latter and walked to JOCELYN, behind
+    // the boulders, for the whole leg (P02.3 and P02.4, BUG-a5646a91); they are talked to, as a player does, once CELIO's scene (var 4) has made them fight.
     // MtEmber_RubyPath_B3F's boulders at (10, 4) and (15, 13) shut the one way from the stairs from B2F (1, 4) to the ladder down to B4F at (5, 19)
     // (data check of 12-16: a flood fill of the room with its boulders as walls reaches 18 cells and no way to B4F; a search over the boulders finds
     // the way in 53 steps). A walk with `Go` stands there; `Clear` pushes them aside, to the cell above the ladder (5, 18, not the warp: `clear` never steps onto one).
@@ -110,6 +112,21 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), BEATS.len());
+    }
+
+    /// P02.3 and P02.4 (BUG-a5646a91): Mt. Ember's two Rockets are talked to (they are no trainer a Spar lists), each by its own script, and both
+    /// are on the map.
+    #[test]
+    fn mt_ember_s_rockets_are_talked_to_not_sparred_with() {
+        let beat = BEATS.iter().find(|b| b.name == "Mt. Ember's Rockets beaten").expect("the beat");
+        assert!(!beat.acts.iter().any(|a| matches!(a, Act::Spar)));
+        for who in ["Grunt1", "Grunt2"] {
+            assert!(beat.acts.iter().any(|a| matches!(a, Act::Talk("mt_ember_exterior", w) if *w == who)), "{who} is talked to");
+        }
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        for who in ["Grunt1", "Grunt2"] {
+            assert!(world.map("mt_ember_exterior").npcs.iter().any(|n| n.script.ends_with(who)), "{who} stands on the map");
+        }
     }
 
     /// P05 reads the Rocket Warehouse's door before it goes in: the door is a sign of the meadow (FiveIsland_Meadow map.json bg_events, the
