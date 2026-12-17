@@ -73,3 +73,25 @@ def test_the_first_row_of_ground_beside_the_edge_meets_a_large_residual_whole():
     imp.blend_edges(a, grid, RES, residuals)
     assert abs(grid[0][2 * RES] - 4.0) < 0.002, grid[0][2 * RES]                 # was 3.917
     assert abs(grid[8 * RES - 1][2 * RES] - 0.0) < 0.002, grid[8 * RES - 1][2 * RES]
+
+
+def test_route_12_first_row_stays_at_lavenders_ground_through_the_easing_and_the_levelling():
+    """BUG-ddda6afb's remainder (Lavender to Route 12): after the blend meets Lavender's ground at the first sample row, `soften_edges` took a quarter of its
+    correction there (its weight was measured from the edge, not from that row) and `level_walkable` freed the border cells a riser apart and spread their
+    change over the row with 0.625 of the centre's share: the row came out at 3.80 against Lavender's 3.868. The edge row stands where the blend put it."""
+    import register_areas, world_fit
+    maps = register_areas.world()
+    fm, lav = maps['route12'], maps['lavender']
+    made = {'lavender': flat(len(lav['tiles'][0]), len(lav['tiles']), 3.868)}
+    w, h = len(fm['tiles'][0]), len(fm['tiles'])
+    grid = [[0.169] * (w * RES) for _ in range(h * RES)]      # Route 12's own ground, flat at its offset
+    c = fm['connections'][0]
+    assert c['map'] == 'lavender' and c['direction'] == 'up'
+    cells = [(a[0], 3.868 - 0.169) for a, b, both in world_fit.shared_edge(fm, lav, c) if both]
+    imp.blend_edges(fm, grid, RES, [(c, cells)])
+    imp.soften_edges(fm, grid, RES, maps, made, log=lambda *x: None)
+    imp.level_walkable(fm, grid, RES, log=lambda *x: None)
+    imp.level_walkable(fm, grid, RES, log=lambda *x: None)
+    row = [terrain.sample(RES, grid, x, -0.5 + 0.5 / RES) for x in (11 - 0.375, 11, 11.375, 12 - 0.375, 12, 12.375)]
+    assert all(abs(v - 3.868) < 0.002 for v in row), row      # today 3.80 to 3.82
+    assert not imp.riser_pairs(fm, grid, RES)
