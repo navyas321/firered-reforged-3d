@@ -3296,6 +3296,32 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             reach = [max(v[axis] for t in tris[0] for v in t) > plane, min(v[axis] for t in tris[1] for v in t) < plane]
         else:
             reach = [min(v[axis] for t in tris[0] for v in t) < plane, max(v[axis] for t in tris[1] for v in t) > plane]
+        if share >= gate_join.MIRROR_SHARE and not all(reach):
+            # BUG-70e70b97 (Route 16's lower gate, whose model is shorter between its doors than FireRed's gate): each half is stretched along the door
+            # axis, about its own door, by what it needs to reach the plane (never over D-595's 15%), then proved again like any other join
+            faces_ = [world_fit.entry_face(e, opening), world_fit.entry_face(e2, own2[1]['opening'])]
+            ends_ = [(max if keeps[i_] == 'low' else min)(v[axis] for t in tris[i_] for v in t) for i_ in (0, 1)]
+            s_ = [gate_join.stretch_needed(faces_[i_][axis // 2], ends_[i_], plane, keeps[i_]) for i_ in (0, 1)]
+            if None not in s_:
+                s_ = max(s_)
+                stretched = []
+                for i_, pl_x in enumerate(both):
+                    ax_ = list(pl_x.get('axis') or (1.0, 1.0))
+                    ax_[axis // 2] *= s_
+                    stretched.append(dict(pl_x, axis=tuple(ax_)))
+                paths = []
+                for i_, (pl_x, own_x) in enumerate(zip(stretched, (own, own2))):
+                    paths.append(os.path.join(tmp, f'stretched{i_}.glb'))
+                    convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
+                tris = [scene_ground.world_tris(p_) for p_ in paths]
+                share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)
+                if keeps[0] == 'low':
+                    reach = [max(v[axis] for t in tris[0] for v in t) > plane, min(v[axis] for t in tris[1] for v in t) < plane]
+                else:
+                    reach = [min(v[axis] for t in tris[0] for v in t) < plane, max(v[axis] for t in tris[1] for v in t) > plane]
+                if share >= gate_join.MIRROR_SHARE and all(reach):
+                    both = stretched
+                    log(f'{where}: each half stops short of the plane {plane}: stretched {s_:.3f} along {"xz"[axis // 2]} about its door (D-595: at most {gate_join.STRETCH_MAX}) (BUG-70e70b97)')
         if share < gate_join.MIRROR_SHARE or not all(reach):
             log(f'{where}: the mirror join is refused: the model is not symmetric about its middle ({share:.3f} of its cells mirror, '
                 f'need {gate_join.MIRROR_SHARE}) or a half stops short of the plane {plane} {reach}: as before')

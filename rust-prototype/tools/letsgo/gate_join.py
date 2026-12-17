@@ -9,6 +9,7 @@ CENTRE_TOL = 0.05      # G1: the two doors' centres agree across that axis withi
 SEAM_TOL = 0.02      # G6 (b)
 SEAM_SHARE = 1.0
 MIRROR_SHARE = 0.95      # G6 (a)
+STRETCH_MAX = 1.15      # D-595: a half that stops short of the plane is stretched along the door axis by what it needs, never by more than 15%
 PORCH_SCALE = 0.81      # under it the join runs through the porch zone: logged, the still decides
 
 
@@ -78,6 +79,20 @@ def sealed_cells(fm, cells_a, cells_b, behaviours=()):
             if not edge and not (comp & (ca | cb)) and all(box(c) for c in comp) and not comp & marked:
                 out += sorted(comp)
     return out
+
+
+def stretch_needed(face, extent, plane, keep, margin=0.02):
+    """BUG-70e70b97 (Route 16's lower gate): the factor along the door axis (about the half's own door face `face`) that makes a half whose far end is at
+    `extent` reach past the plane `plane` (by `margin`), or 1.0 when it reaches already; None when it needs more than STRETCH_MAX (or has no reach to scale).
+    `keep` is the side the half is kept on: 'low' (it ends at the plane from below) or 'high'."""
+    target = plane + margin if keep == 'low' else plane - margin
+    reach, need = (extent - face), (target - face)
+    if (keep == 'low' and extent > target) or (keep == 'high' and extent < target):
+        return 1.0
+    if reach * need <= 0 or abs(reach) < 1e-6:
+        return None
+    s = need / reach
+    return s if s <= STRETCH_MAX else None
 
 
 def plane_of(face_a, face_b, axis):

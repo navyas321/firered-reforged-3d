@@ -158,3 +158,18 @@ def test_only_gates_are_joined():
     assert J.gate_pair(dict(kind='gate'), dict(kind='gate'))
     assert not J.gate_pair(dict(kind='house'), dict(kind='house')), 'two houses of one model facing each other are no gatehouse'
     assert not J.gate_pair(dict(kind='gate'), dict(kind='house'))
+
+
+def test_route16_lower_gate_halves_that_stop_short_are_stretched_to_the_plane_but_never_over_15_percent():
+    # BUG-70e70b97: Route 16's lower gate (one model, doors 1.66 apart; FireRed's faces 20.5 and 26.5, the plane 23.5): west half ends at 23.19, east
+    # half starts at 23.81, each 0.31 short. On today's rule both halves stop short and the join is refused; the stretch (about each half's own door
+    # face) takes each to the plane, by 1.12, and a half that would need more than D-595's 15% keeps today's outcome.
+    plane = J.plane_of((20.5, 13.0), (26.5, 13.0), 0)[0]
+    assert plane == 23.5
+    west = J.stretch_needed(20.5, 23.19, plane, 'low')
+    east = J.stretch_needed(26.5, 23.81, plane, 'high')
+    assert west is not None and abs(west - east) < 1e-9 and 1.11 < west < 1.13
+    assert 20.5 + (23.19 - 20.5) * west > plane and 26.5 - (26.5 - 23.81) * east < plane, 'each stretched half reaches past the plane'
+    assert J.stretch_needed(20.5, 22.5, plane, 'low') is None, 'needs 1.5: over the 15% bound: not joined'
+    assert J.stretch_needed(20.5, 24.0, plane, 'low') == 1.0, 'a half that reaches the plane is not stretched'
+    assert J.STRETCH_MAX == 1.15
