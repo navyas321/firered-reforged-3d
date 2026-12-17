@@ -1625,7 +1625,7 @@ mod tests {
         let (field, core) = (Scripts::source(), CoreData::source());
         let shops = crate::shops::Shops::load(&crate::game_data("shops.json")).unwrap();
         let seller = person("INDIGO_STONE_SELLER");
-        assert!(!seller.built && seller.not_built.is_some(), "his map is not in the game yet");
+        assert!(seller.built && seller.not_built.is_none() && seller.map == "indigo_center", "he stands in the Indigo Plateau's POKeMON CENTER, which is in the game");
         let there = |rules: Rules, cleared: bool| {
             let mut state = State::new(&core, 1, 2);
             state.rules = Some(rules);

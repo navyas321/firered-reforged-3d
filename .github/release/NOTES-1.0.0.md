@@ -44,10 +44,8 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Story: The automatic play test's story run stops on Victory Road's third floor, in its boulder puzzle, so the story from there to the Indigo Plateau is untested.
 - Maps: In Saffron City, the Gym building, which also holds the Fighting Dojo as Let's Go's does, stands over one cell you can walk on.
 - Maps: Here and there a place is drawn wrong: a tree, hedge or rock can stand a little above the ground, the stairs on Silph Co.'s odd floors have no flight of steps drawn, Pallet Town's pond is drawn one cell narrower than FireRed's (so a Pokémon surfing on its east edge looks half on the grass), and at night a dark square shows on the water around a surfing Pokémon.
-- Walking and riding: Seen in test runs and not yet fixed: a Route 3 trainer may not walk up to you, the bicycle can ride onto Vermilion's harbour water, and no Pokémon follows behind you while you ride.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: Seen only in test runs: when several game runs share one graphics card, or one run grows very large in memory (29.8 GB in one), the graphics device is lost and the game closes.
-- Start: On some PCs the game takes a long time to start before its window shows.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Story: Two puzzles have not been solved through by a test run: the Dotted Hole and the Tanoby Key.
 - Field moves: ROCK SMASH and WATERFALL in the field have not been played through.
@@ -63,11 +61,10 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Sevii Islands: Let's Go has no Sevii Islands, so they are made from Let's Go's pieces by rule. Their 67 caves (Mt. Ember's paths, the Ember Spa, Icefall Cave and the rest) take a Let's Go cave's floor and walls: low walls on the cells you cannot walk on, the floor cut in, and no ceiling. Berry Forest and Pattern Bush are simple ground with trees.
 - Game Corner: Before a slot machine plays, the smiley face over your head is not drawn.
 - Game: The help system, the quest log and Teachy TV are coming in a later version.
-- Items: A Pokémon cannot be given a MAIL to write on: the game says it can't write MAIL here. A MAIL a Pokémon already holds can be taken back and read.
 
 **Left out on purpose:**
 
-- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat and mail writing are left out; the Pokémon Centers' upstairs says so.
+- Link: Cable Club trades and battles, the Union Room, the Trade Center and Colosseum rooms, wireless minigames, Berry Crush, Mystery Gift, the e-Reader trainers, and easy chat outside MAIL are left out; the Pokémon Centers' upstairs says so.
 
 ### Report a problem
 
