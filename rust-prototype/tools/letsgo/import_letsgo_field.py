@@ -311,6 +311,12 @@ def edge_level(fm, grid, res, maps, made, log=print, later=()):
     return offset, [(c, cells) for c, cells in left if any(abs(r) > 0.005 for _, r in cells)]
 
 
+# The height map's first sample row stands half a sample step inside a map's edge (blend_edges: (j + 0.5) / res - 0.5, res 4 here): the fall-off starts there, so that row, the
+# nearest ground to the neighbour, takes the whole residual. Starting it at the edge itself left 0.125 / rows of the residual as a step at every seam
+# whose residual is large (Lavender to Route 12: 0.22).
+BLEND_INSET = 0.125
+
+
 def blend_at(fm, residuals, x, z, rows=3):
     """WR-7, SW-15: what the blend adds at the point (x, z) (tile units, a cell's middle at a whole number): along each edge with a
     residual, the residual there (between the edge cells' middles, the end cells' beyond them) times (1 - d / rows), d the point's distance
@@ -336,7 +342,7 @@ def blend_at(fm, residuals, x, z, rows=3):
                 if k <= k1:
                     r = r0 + (r1 - r0) * (k - k0) / max(k1 - k0, 1e-9)
                     break
-        total += r * (1 - max(d, 0.0) / rows)
+        total += r * (1 - max(d - BLEND_INSET, 0.0) / (rows - BLEND_INSET))
     return total
 
 

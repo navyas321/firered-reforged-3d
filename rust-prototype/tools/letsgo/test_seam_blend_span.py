@@ -59,3 +59,17 @@ def test_a_residual_falls_to_nothing_past_the_cells_of_its_connection_and_never_
     assert at(end + 0.5) == at(end)                            # the end cell's outer half stays in full (its corner is met as before)
     assert abs(at(end + 2)) < abs(at(end)) * 0.6               # on its way down
     assert at(end + 3.5) == 0.0 and at(end + 10) == 0.0       # three rows past its last cell's outer edge and beyond: nothing
+
+
+def test_the_first_row_of_ground_beside_the_edge_meets_a_large_residual_whole():
+    """Lavender to Route 12 (BUG-ddda6afb, the steps left after the end-cell fix): the fall-off started at the edge itself, so the first sample row, half a step
+    inside it, kept 0.125 / 3 of the residual short: a step of 0.15 at a residual of 3.7. Both edges of a map between a high and a low neighbour are met whole."""
+    a = rows_map('a', ['....'] * 8, [dict(direction='up', map='n', offset=0), dict(direction='down', map='s', offset=0)])
+    maps = {'a': a, 'n': rows_map('n', ['....'] * 4, [dict(direction='down', map='a', offset=0)]), 's': rows_map('s', ['....'] * 4, [dict(direction='up', map='a', offset=0)])}
+    made = {'n': flat(4, 4, 4.0), 's': flat(4, 4, 0.0)}
+    grid = [[0.0] * (4 * RES) for _ in range(8 * RES)]
+    offset, residuals = imp.edge_level(a, grid, RES, maps, made, log=lambda *x: None)
+    grid = [[round(v + offset, 3) for v in row] for row in grid]
+    imp.blend_edges(a, grid, RES, residuals)
+    assert abs(grid[0][2 * RES] - 4.0) < 0.002, grid[0][2 * RES]                 # was 3.917
+    assert abs(grid[8 * RES - 1][2 * RES] - 0.0) < 0.002, grid[8 * RES - 1][2 * RES]
