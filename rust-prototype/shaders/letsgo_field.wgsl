@@ -423,7 +423,11 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
 #ifdef VERTEX_COLORS
     vc = in.color;
 #endif
-    let col = mix(srgb_decode(lg.deep.rgb), srgb_decode(lg.base.rgb), w) * vc.rgb;
+    // The importer's tone for this sea (the glb's base colour lifted toward the in-game surface, times its first picture) is the sea's look as it was:
+    // the wave pictures only move light and dark across it (Let's Go's raw deep/base colours read as a saturated violet here).
+    let tone = (*pbr_input).material.base_color.rgb;
+    let ripple = smoothstep(0.25, 0.75, w);
+    let col = tone * mix(0.72, 1.18, ripple) * vc.rgb;
     (*pbr_input).material.base_color = vec4<f32>(col, vc.a);
     if ((lg.flags & F_T4) != 0u) {
         let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;

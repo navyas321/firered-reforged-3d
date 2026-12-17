@@ -833,10 +833,11 @@ pub(super) fn swap(
             flags &= !(1 << 1);
         }
         let discard = lg["discard"].as_f64().unwrap_or(0.) as f32;
-        let discard = if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
+        let discard = if kind == KIND_WATER { 0. } else if matches!(base.alpha_mode, AlphaMode::Mask(_)) { discard.clamp(0.0, 0.6).max(if discard > 0. { 0.35 } else { 0. }) } else { 0. };
         let scroll: Vec<f32> = lg["scroll"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).map(|x| x as f32).collect();
         let sc = |i: usize| *scroll.get(i).unwrap_or(&0.);
         let mut std = base.clone();
+        std.alpha_mode = whole_water(kind, std.alpha_mode);
         if eye {
             std.reflectance = 0.;
         }
@@ -925,6 +926,12 @@ fn gas_entity(c: &mut Commands, entity: Entity, effects: bool) {
     if !effects {
         c.entity(entity).insert(Visibility::Hidden);
     }
+}
+
+/// S2: Let's Go draws its water blended (its shader mixes the wave pictures over what lies under it); the converter's glb says MASK, which cut the sheet
+/// into holes (what lay under it showed through a wave-shaped lattice, and a pond whose bed was cut showed the void). The water is drawn whole.
+pub(crate) fn whole_water(kind: u32, mode: AlphaMode) -> AlphaMode {
+    if kind == KIND_WATER && matches!(mode, AlphaMode::Mask(_)) { AlphaMode::Blend } else { mode }
 }
 
 /// The blend a Brilliant Diamond material is drawn with, which glTF cannot say: `extras.lg.blend`, written by tools/letsgo/bdsp_reader.py from
@@ -2437,7 +2444,10 @@ mod chain_tests {
     /// S3: water (the sheet and its foam) takes no hard shadow; everything else keeps taking it.
     #[test]
     fn water_and_its_foam_take_no_shadows_and_other_kinds_do() {
-        use super::{receives_shadows, KIND_WATER, KIND_WAVE};
+        use super::{receives_shadows, whole_water, KIND_WATER, KIND_WAVE};
+        use bevy::prelude::AlphaMode;
+        assert_eq!(whole_water(KIND_WATER, AlphaMode::Mask(0.5)), AlphaMode::Blend, "the sea is drawn whole, not cut into holes");
+        assert_eq!(whole_water(KIND_WAVE, AlphaMode::Mask(0.5)), AlphaMode::Mask(0.5), "foam keeps its cut-out");
         assert!(!receives_shadows(KIND_WATER) && !receives_shadows(KIND_WAVE));
         for kind in [0u32, 1, 2, 3, 4, 7, 8, 10] {
             assert!(receives_shadows(kind), "kind {kind} keeps its shadows");
