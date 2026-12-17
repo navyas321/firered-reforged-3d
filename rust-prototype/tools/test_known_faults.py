@@ -20,5 +20,7 @@ assert not extra, 'the README lists something known-faults.json does not: %r' % 
 assert listed == want, 'the README list differs from the file (run: python -I tools/known_faults.py write-readme)\nREADME: %r\nfile:   %r' % (listed, want)
 notes = kf.notes_section(faults)
 assert notes.startswith('### Known problems') and all(f['sees'] in notes for f in faults), 'the notes section leaves an entry out'
-assert len(faults) >= 30 and {f['kind'] for f in faults} == set(kf.KINDS), 'the list is seeded from every group'
+# The owner's rule: an entry stays only while it is being fixed or the owner has approved it, so the list shrinks as faults are
+# fixed and a group can empty: no count or group is required, only that the notes have something to say.
+assert faults, 'the list is empty: the notes section and the README list would say nothing'
 print('known faults: %d entries, %d in the README' % (len(faults), len(want)))

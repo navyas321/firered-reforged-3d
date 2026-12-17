@@ -902,12 +902,24 @@ mod tests {
         assert_eq!(anchor("them.center"), None);
     }
 
-    /// BUG-6f193802: a move whose script draws no picture has no generic pieces (MO-1): FLASH, HAZE, HARDEN, IRON DEFENSE and MAGNITUDE play their
+    /// D-1170: CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE (FireRed scripts that play screen tasks only) drew nothing in the battle-looks
+    /// smoke of the installed 1.0.0 candidate: each now has pieces of its own (tools/build_move_parts.py OWN_FORMS), and each piece is in time.
+    #[test]
+    fn curse_extrasensory_iron_defense_and_magnitude_have_a_look_that_draws() {
+        let looks = looks();
+        for id in ["MOVE_CURSE", "MOVE_EXTRASENSORY", "MOVE_IRON_DEFENSE", "MOVE_MAGNITUDE"] {
+            let row = looks.row(id).unwrap();
+            assert!(row.parts.len() >= 3, "{id}: {} parts", row.parts.len());
+            check_pieces(id, &row.parts).unwrap();
+        }
+    }
+
+    /// BUG-6f193802: a move whose script draws no picture has no generic pieces (MO-1): FLASH, HAZE and HARDEN play their
     /// screen tasks alone, SURF and MUDDY WATER the wave their task sweeps; MUDDY WATER's wave is mud-coloured and SURF's the type's own.
     #[test]
     fn a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave() {
         let looks = looks();
-        for id in ["MOVE_FLASH", "MOVE_HAZE", "MOVE_HARDEN", "MOVE_IRON_DEFENSE", "MOVE_MAGNITUDE"] {
+        for id in ["MOVE_FLASH", "MOVE_HAZE", "MOVE_HARDEN"] {
             assert!(looks.row(id).unwrap().parts.is_empty(), "{id}");
         }
         let colour = |id: &str| looks.row(id).unwrap().parts.iter().map(|p| match p {
@@ -972,24 +984,24 @@ mod tests {
         println!("own: {own:?}");
         println!("family: {family:?}");
         // Today's census (#698: FireRed's own animation scripts decide, no hand table gives a move a form). The generic hit is POUND, DOUBLE SLAP
-        // and PURSUIT (FireRed's scripts for them draw only the hit splat), MIRROR MOVE (FireRed runs POUND's script for it) and DEFOG and
-        // DOUBLE HIT (no FireRed script; the splat moves they are paired with, and Showdown's wisp). Every other move draws a picture of its own
+        // (FireRed's scripts for them draw only the hit splat) and MIRROR MOVE (FireRed runs POUND's script for it); PURSUIT, DEFOG and DOUBLE HIT
+        // have a look of their own since D-1164 (tools/build_move_parts.py OWN_FORMS), and so do CURSE, EXTRASENSORY, IRON DEFENSE and MAGNITUDE since D-1170 (PSYSHOCK follows them out of a shared look). Every other move draws a picture of its own
         // kind or plays a screen task, never the `glow` stand-in. Every move not in these two lists shares a family look.
         let generic_today = [
-            "DEFOG", "DOUBLE_HIT", "DOUBLE_SLAP", "MIRROR_MOVE", "POUND", "PURSUIT",
+            "DOUBLE_SLAP", "MIRROR_MOVE", "POUND",
         ];
         let own_today = [
             "AEROBLAST", "AROMATHERAPY", "ASSIST", "BELCH", "BIND", "BLAST_BURN", "BLIZZARD", "BODY_SLAM", "BOOMBURST", "BOUNCE",
             "BRAVE_BIRD", "BRICK_BREAK", "BURN_UP", "CAMOUFLAGE", "CIRCLE_THROW", "CLOSE_COMBAT", "CRABHAMMER", "CROSS_CHOP", "CURSE",
-            "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
-            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
+            "DEFOG", "DIVE", "DOOM_DESIRE", "DOUBLE_EDGE", "DOUBLE_HIT", "DRACO_METEOR", "DRAGON_ASCENT", "DRAGON_RUSH", "DREAM_EATER", "DYNAMIC_PUNCH",
+            "EARTHQUAKE", "EGG_BOMB", "ENCORE", "ERUPTION", "EXPLOSION", "EXTRASENSORY", "EXTREME_SPEED", "FAINT_ATTACK", "FAKE_OUT", "FEATHER_DANCE",
             "FIRE_BLAST", "FIRE_PUNCH", "FIRE_SPIN", "FISSURE", "FLAIL", "FLARE_BLITZ", "FOCUS_BLAST", "FOCUS_PUNCH", "FOLLOW_ME",
             "FRENZY_PLANT", "FUTURE_SIGHT", "GIGA_IMPACT", "GUILLOTINE", "GUNK_SHOT", "HAIL", "HAMMER_ARM", "HEADBUTT", "HEAD_SMASH",
             "HEAL_BELL", "HI_JUMP_KICK", "HORN_DRILL", "HURRICANE", "HYDRO_CANNON", "HYDRO_PUMP", "HYPER_BEAM", "ICE_BEAM", "INFERNO",
-            "INGRAIN", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MEDITATE",
+            "INGRAIN", "IRON_DEFENSE", "IRON_TAIL", "JUMP_KICK", "KINESIS", "LAST_RESORT", "LEAF_STORM", "LOVELY_KISS", "LUSTER_PURGE", "MAGNITUDE", "MEDITATE",
             "MEGAHORN", "MEGA_KICK", "MEMENTO", "METEOR_MASH", "METRONOME", "MIND_READER", "MINIMIZE", "MIST_BALL", "ODOR_SLEUTH",
             "ORIGIN_PULSE", "OUTRAGE", "OVERHEAT", "PECK", "PETAL_DANCE", "PLAY_ROUGH", "POWDER_SNOW", "POWER_WHIP",
-            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
+            "PRECIPICE_BLADES", "PRESENT", "PSYCHO_BOOST", "PSYCH_UP", "PSYSHOCK", "PURSUIT", "QUICK_ATTACK", "RAIN_DANCE", "RAPID_SPIN", "REFRESH",
             "RETURN", "REVERSAL", "ROCK_SMASH", "SACRED_FIRE", "SEISMIC_TOSS", "SELF_DESTRUCT", "SHEER_COLD", "SILVER_WIND",
             "SKULL_BASH", "SKY_ATTACK", "SMELLING_SALT", "SNATCH", "SOLAR_BEAM", "SPIT_UP", "SPLASH", "STONE_EDGE", "STRENGTH",
             "SUBMISSION", "SUBSTITUTE", "SUPERPOWER", "SWAGGER", "SWALLOW", "SWEET_KISS", "TAUNT", "THRASH", "THUNDER", "TRANSFORM",
@@ -998,6 +1010,6 @@ mod tests {
         ];
         assert_eq!(generic, generic_today, "the moves that fall to the generic hit");
         assert_eq!(own, own_today, "the moves with a look of their own");
-        assert_eq!((own.len(), family.len(), generic.len()), (136, 394, 6));
+        assert_eq!((own.len(), family.len(), generic.len()), (143, 390, 3));
     }
 }

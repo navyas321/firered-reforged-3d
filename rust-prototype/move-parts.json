@@ -705,7 +705,8 @@
   },
   "MOVE_DOUBLE_HIT": {
    "forms": [
-    "glow"
+    "cross",
+    "splat"
    ]
   },
   "MOVE_FORCE_PALM": {
@@ -729,6 +730,42 @@
   },
   "MOVE_ROCK_CLIMB": {
    "forms": []
+  },
+  "MOVE_DEFOG": {
+   "forms": [
+    "whirl",
+    "mist"
+   ]
+  },
+  "MOVE_PURSUIT": {
+   "forms": [
+    "shade",
+    "splat"
+   ]
+  },
+  "MOVE_CURSE": {
+   "forms": [
+    "shade",
+    "eye"
+   ]
+  },
+  "MOVE_EXTRASENSORY": {
+   "forms": [
+    "ring",
+    "star"
+   ]
+  },
+  "MOVE_IRON_DEFENSE": {
+   "forms": [
+    "glow_user",
+    "ring_user"
+   ]
+  },
+  "MOVE_MAGNITUDE": {
+   "forms": [
+    "dust",
+    "rocks"
+   ]
   }
  },
  "templates": {

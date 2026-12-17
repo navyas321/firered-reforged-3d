@@ -361,6 +361,9 @@ mod tests {
         assert_eq!(HourPin::from_args(&args(&["game", "--hour", "6.5"])), HourPin(Some(6.5)));
         assert_eq!(HourPin::from_args(&args(&["game", "--hour", "25"])), HourPin(None));
         assert_eq!(HourPin::from_args(&args(&["game"])), HourPin(None));
+        // README slot 3: the battle looks smoke's own flags before and after it do not hide it (the pin is read from the whole argument list for every mode).
+        let looks = ["game", "--battle-looks-smoke", "--battle-looks-pictures", "MOVE_THUNDERBOLT", "--battle-looks-at", "route24:11:22", "--battle-looks-scenes", "full", "--hour", "12"];
+        assert_eq!(HourPin::from_args(&args(&looks)), HourPin(Some(12.)));
         let mut app = app(Rules::modern());
         app.world_mut().resource_mut::<Walking>().0 = true;
         app.insert_resource(HourPin(Some(23.)));

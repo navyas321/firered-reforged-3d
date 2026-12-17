@@ -914,13 +914,20 @@
       ],
       "makes": {
         "flags": [
-          {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"}
+          {"name": "FLAG_SYS_GAME_CLEAR", "number": "0x82C"},
+          {"name": "FLAG_ENABLE_SHIP_BIRTH_ISLAND", "number": "0x84B"},
+          {"name": "FLAG_RECEIVED_AURORA_TICKET", "number": "0x2A7"},
+          {"name": "FLAG_ENABLE_SHIP_NAVEL_ROCK", "number": "0x84A"},
+          {"name": "FLAG_RECEIVED_MYSTIC_TICKET", "number": "0x2A8"}
         ],
         "vars": [
           {"name": "VAR_MAP_SCENE_POKEMON_LEAGUE", "number": "0x4068", "value": 0},
           {"name": "VAR_MAP_SCENE_PALLET_TOWN_OAK", "number": "0x4050", "value": 3}
         ],
-        "items": [],
+        "items": [
+          {"item": "ITEM_AURORA_TICKET", "quantity": 1},
+          {"item": "ITEM_MYSTIC_TICKET", "quantity": 1}
+        ],
         "place": {"map": "pallet"},
         "team": {"leader": "TRAINER_CHAMPION_FIRST_CHARMANDER"},
         "healed_at": "home"
@@ -1166,7 +1173,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "cerulean_cave_b1f"},
-        "healed_at": "one_island_center"
+        "healed_at": "cerulean_center"
       }
     },
     {
@@ -1228,7 +1235,7 @@
         ],
         "items": [],
         "place": {"map": "trainer_tower_roof"},
-        "healed_at": "home"
+        "healed_at": "vermilion_center"
       }
     },
     {
@@ -1248,7 +1255,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "seafoam_islands_b4f"},
-        "healed_at": "home"
+        "healed_at": "fuchsia_center"
       }
     },
     {
@@ -1293,7 +1300,7 @@
         "vars": [],
         "items": [],
         "place": {"map": "birth_island_exterior"},
-        "healed_at": "home"
+        "healed_at": "vermilion_center"
       }
     },
     {
@@ -1304,7 +1311,7 @@
       "end": "One Master Trainer beaten (the game's own, master_trainers.rs)",
       "written": true,
       "proofs": [],
-      "makes": {"flags": [], "vars": [], "items": [], "healed_at": "home"}
+      "makes": {"flags": [], "vars": [], "items": [], "place": {"map": "route4"}, "healed_at": "vermilion_center"}
     },
     {
       "id": "P15",
@@ -1314,7 +1321,7 @@
       "end": "MELTAN met (PR #458)",
       "written": true,
       "proofs": [],
-      "makes": {"flags": [], "vars": [], "items": [], "healed_at": "home"}
+      "makes": {"flags": [], "vars": [], "items": [], "healed_at": "route4_center"}
     }
   ],
   "seeds": [

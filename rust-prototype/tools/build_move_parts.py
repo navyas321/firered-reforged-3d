@@ -255,6 +255,26 @@ NO_FORM_TAGS = [
 SHOWDOWN_FORMS = {'rightchop': 'fist', 'fist': 'fist', 'foot': 'foot', 'wisp': 'glow', 'mudwisp': 'dust', 'heart': 'hearts', 'mistball': 'mist'}
 
 
+# D-1164 (the moves kinds 152-386 learn, the ones Let's Go has no timeline for): three moves fell to the generic hit (a plain splat or the `glow`
+# stand-in) because FireRed has no script for them (DEFOG, DOUBLE HIT: Showdown's animation of DOUBLE HIT is two plain wisps) or its script draws
+# only the hit splat on a darkened background (PURSUIT: `fadetobg BG_DARK`, `monbg ANIM_TARGET`). Each takes forms of the kit that say what the move
+# does: DOUBLE HIT two crossing slashes (the `cross` form counts two), DEFOG the wind and the mist it clears, PURSUIT the dark shade the target
+# stands in and then the hit.
+OWN_FORMS = {
+    'MOVE_DOUBLE_HIT': ['cross', 'splat'],
+    'MOVE_DEFOG': ['whirl', 'mist'],
+    'MOVE_PURSUIT': ['shade', 'splat'],
+    # D-1170 (the four the battle-looks smoke of the installed 1.0.0 candidate saw draw nothing): FireRed's scripts for them play screen tasks only
+    # (a sway, a distortion, a metallic shine, a shake of the screen), and the smoke's stage showed no piece for them. Each takes forms that say
+    # what it does: CURSE the dark shade on the foe and the eye that watches it, EXTRASENSORY a ring of pressure and stars, IRON DEFENSE the
+    # glow and ring on the user, MAGNITUDE the dust and rocks the quake throws up.
+    'MOVE_CURSE': ['shade', 'eye'],
+    'MOVE_EXTRASENSORY': ['ring', 'star'],
+    'MOVE_IRON_DEFENSE': ['glow_user', 'ring_user'],
+    'MOVE_MAGNITUDE': ['dust', 'rocks'],
+}
+
+
 def added_of(path):
     """move-showdown.json -> {move: {'forms': [...]}}: the forms of the sprites of its Showdown animation, in the order they first appear."""
     if not Path(path).exists():
@@ -267,6 +287,8 @@ def added_of(path):
             raise SystemExit(f'{mid}: the Showdown sprites {unmapped} have no form in SHOWDOWN_FORMS: decide them in tools/build_move_parts.py')
         forms = list(dict.fromkeys(SHOWDOWN_FORMS[n] for n in m['sprites']))
         out[mid] = {'forms': forms}
+    for mid, forms in OWN_FORMS.items():
+        out[mid] = {'forms': list(forms)}
     return out
 
 

@@ -2,7 +2,7 @@
  {
   "slot": 0,
   "title": "hero",
-  "caption": "The main photo",
+  "caption": "Cerulean City, your Pokémon beside you",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-hero.jpg",
   "image": "docs/screenshots/readme-hero.jpg",
@@ -11,68 +11,97 @@
  },
  {
   "slot": 1,
-  "title": "A town",
-  "caption": "Viridian City in Let's Go's scenery",
+  "title": "Wild Pokemon you can see",
+  "caption": "Wild Pokémon out in Route 1's grass",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-viridian-city.jpg",
+  "stand_in": "docs/screenshots/reforged-wild.jpg",
   "image": "docs/screenshots/readme-1.jpg",
   "reused_from": null,
   "retake": true
  },
  {
   "slot": 2,
-  "title": "A route with tall grass",
-  "caption": "Route 1: a wild PIDGEY and RATTATA in the tall grass",
+  "title": "Viridian Forest from inside",
+  "caption": "Light through Viridian Forest's trees",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-wild.jpg",
+  "stand_in": "docs/screenshots/reforged-viridian-forest.jpg",
   "image": "docs/screenshots/readme-2.jpg",
-  "reused_from": "docs/screenshots/readme-2.jpg",
-  "reused_origin": "wild-pics/catch/field.png"
+  "reused_from": null,
+  "retake": true
  },
  {
   "slot": 3,
-  "title": "Viridian Forest",
-  "caption": "Viridian Forest: tall grass between the trees, the gatehouse behind",
-  "how": "shots",
-  "stand_in": "docs/screenshots/reforged-viridian-forest.jpg",
+  "title": "A battle where you stand",
+  "caption": "A battle on the spot, people watching",
+  "how": "battle-looks-smoke",
+  "stand_in": "docs/screenshots/reforged-move-look.jpg",
   "image": "docs/screenshots/readme-3.jpg",
-  "reused_from": "docs/screenshots/readme-3.jpg",
-  "reused_origin": "ground-pics/after-forest/field.png"
+  "reused_from": null,
+  "retake": true,
+  "battle": {
+   "note": "Not a field still: take with the battle look smoke, one run per candidate (see design/README-PICTURES-1.0.0.md slot 3): <exe> --battle-looks-smoke --battle-looks-pictures MOVE_THUNDERBOLT --battle-looks-lead PIKACHU --battle-looks-foe <FOE> --battle-looks-level 18 --battle-looks-at route24:11:22 --battle-looks-scenes full; pictures looks-<move>-<n>.png next to the exe. The picture shows the trainer's Pokemon and the bridge trainers behind; the HUD is the battle's own.",
+   "candidates": [
+    {
+     "name": "readme-3a-route24-pikachu-thunderbolt",
+     "at": "route24:11:22",
+     "lead": "PIKACHU",
+     "foe": "ODDISH",
+     "level": 18,
+     "move": "MOVE_THUNDERBOLT"
+    },
+    {
+     "name": "readme-3b-route24-pikachu-thunderbolt",
+     "at": "route24:11:22",
+     "lead": "PIKACHU",
+     "foe": "BUTTERFREE",
+     "level": 18,
+     "move": "MOVE_THUNDERBOLT"
+    },
+    {
+     "name": "readme-3c-route24-charmander-ember",
+     "at": "route24:11:22",
+     "lead": "CHARMANDER",
+     "foe": "WEEDLE",
+     "level": 16,
+     "move": "MOVE_EMBER"
+    }
+   ]
+  }
  },
  {
   "slot": 4,
-  "title": "A battle mid-move",
-  "caption": "A battle in the field: CHARIZARD against ONIX, with the move's own look",
-  "how": "battle-looks-smoke",
-  "stand_in": "docs/screenshots/reforged-move-look.jpg",
+  "title": "Surfing the open sea",
+  "caption": "Surfing LAPRAS across the open sea",
+  "how": "shots",
+  "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
   "image": "docs/screenshots/readme-4.jpg",
   "reused_from": null,
   "retake": true
  },
  {
   "slot": 5,
-  "title": "Riding a Pokemon",
-  "caption": "A LAPRAS carries you across the open sea",
+  "title": "Riding on land",
+  "caption": "Riding ARCANINE along Route 4",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-follower-flying.jpg",
+  "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
   "image": "docs/screenshots/readme-5.jpg",
   "reused_from": null,
   "retake": true
  },
  {
   "slot": 6,
-  "title": "A follower",
-  "caption": "A flying Pokemon follows you through Route 1's grass",
+  "title": "Day and night",
+  "caption": "Night falls on Route 4",
   "how": "shots",
-  "stand_in": "docs/screenshots/reforged-follower-walking.jpg",
+  "stand_in": "docs/screenshots/reforged-route4.jpg",
   "image": "docs/screenshots/readme-6.jpg",
   "reused_from": null,
   "retake": true
  },
  {
   "slot": 7,
-  "title": "A room",
-  "caption": "A Pokemon Center, built from Let's Go's furniture",
+  "title": "A real room",
+  "caption": "Inside Viridian City's Pokémon Center",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-center.jpg",
   "image": "docs/screenshots/readme-7.jpg",
@@ -82,10 +111,30 @@
  {
   "slot": 8,
   "title": "The S.S. ANNE",
-  "caption": "The S.S. ANNE at Vermilion's dock",
+  "caption": "The S.S. ANNE at Vermilion's pier",
   "how": "shots",
   "stand_in": "docs/screenshots/reforged-mart-room.jpg",
   "image": "docs/screenshots/readme-8.jpg",
+  "reused_from": null,
+  "retake": true
+ },
+ {
+  "slot": 9,
+  "title": "The Trainer Card",
+  "caption": "Your Trainer Card, with its badges",
+  "how": "shots",
+  "stand_in": "docs/screenshots/trainer-card.jpg",
+  "image": "docs/screenshots/trainer-card.jpg",
+  "reused_from": null,
+  "retake": true
+ },
+ {
+  "slot": 10,
+  "title": "Setup",
+  "caption": "Setup: point it at your own games",
+  "how": "setup",
+  "stand_in": "docs/screenshots/reforged-setup-welcome.jpg",
+  "image": "docs/screenshots/reforged-setup-welcome.jpg",
   "reused_from": null,
   "retake": true
  }

@@ -776,14 +776,14 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "shade",
+    "eye"
    ],
    "steps": [
     "AnimTask_SwayMon"
    ],
    "settled_at": 1,
-   "signature": "928eee8041e4",
-   "screen": true
+   "signature": "3552cb048c9f"
   },
   "MOVE_CUT": {
    "type": "NORMAL",
@@ -1170,14 +1170,14 @@
    "power": 80,
    "by_damage": false,
    "forms": [
-    "glow"
+    "ring",
+    "star"
    ],
    "steps": [
     "AnimTask_ExtrasensoryDistortion"
    ],
-   "settled_at": 7,
-   "signature": "0c94f3c07471",
-   "screen": true
+   "settled_at": 1,
+   "signature": "70b3c603a394"
   },
   "MOVE_EXTREME_SPEED": {
    "type": "NORMAL",
@@ -1990,12 +1990,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "glow"
+    "glow_user",
+    "ring_user"
    ],
    "steps": [],
-   "settled_at": 5,
-   "signature": "1e51721b4983",
-   "screen": true
+   "settled_at": 1,
+   "signature": "dab01845e133"
   },
   "MOVE_IRON_TAIL": {
    "type": "STEEL",
@@ -2248,12 +2248,12 @@
    "power": 0,
    "by_damage": true,
    "forms": [
-    "glow"
+    "dust",
+    "rocks"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "9131af45135e",
-   "screen": true
+   "signature": "0e48f429bbd2"
   },
   "MOVE_MEAN_LOOK": {
    "type": "NORMAL",
@@ -2480,7 +2480,7 @@
     "splat"
    ],
    "steps": [],
-   "settled_at": 7,
+   "settled_at": 2,
    "signature": "2e9b69786442"
   },
   "MOVE_MIST": {
@@ -2625,7 +2625,7 @@
    ],
    "steps": [],
    "settled_at": 4,
-   "signature": "49ce6f2c5104"
+   "signature": "3e32ac4e7d52"
   },
   "MOVE_NIGHT_SHADE": {
    "type": "GHOST",
@@ -2966,11 +2966,12 @@
    "power": 40,
    "by_damage": false,
    "forms": [
+    "shade",
     "splat"
    ],
    "steps": [],
    "settled_at": 1,
-   "signature": "9ab276c16f63"
+   "signature": "b47a106f8dfc"
   },
   "MOVE_QUICK_ATTACK": {
    "type": "NORMAL",
@@ -3856,7 +3857,7 @@
    ],
    "steps": [],
    "settled_at": 4,
-   "signature": "da32980464f3"
+   "signature": "b318c3c23b96"
   },
   "MOVE_SPIT_UP": {
    "type": "NORMAL",
@@ -4947,7 +4948,7 @@
     "glow"
    ],
    "steps": [],
-   "settled_at": 5,
+   "settled_at": 1,
    "signature": "ddab19a1134c",
    "screen": true,
    "like": "MOVE_IRON_DEFENSE"
@@ -5280,11 +5281,12 @@
    "power": 0,
    "by_damage": false,
    "forms": [
-    "splat"
+    "whirl",
+    "mist"
    ],
    "steps": [],
-   "settled_at": 7,
-   "signature": "bda094d97d0c",
+   "settled_at": 1,
+   "signature": "7d37abf9d8d2",
    "like": "MOVE_MIRROR_MOVE"
   },
   "MOVE_DISARMING_VOICE": {
@@ -5319,11 +5321,12 @@
    "power": 35,
    "by_damage": false,
    "forms": [
-    "glow"
+    "cross",
+    "splat"
    ],
    "steps": [],
-   "settled_at": 2,
-   "signature": "05a3739e60f2",
+   "settled_at": 1,
+   "signature": "30adc973dc9c",
    "like": "MOVE_POUND"
   },
   "MOVE_DRACO_METEOR": {
@@ -6713,8 +6716,8 @@
    "steps": [
     "AnimTask_ExtrasensoryDistortion"
    ],
-   "settled_at": 7,
-   "signature": "c29493574b89",
+   "settled_at": 3,
+   "signature": "142a61144ee1",
    "screen": true,
    "like": "MOVE_EXTRASENSORY"
   },

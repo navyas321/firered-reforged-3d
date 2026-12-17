@@ -155,15 +155,15 @@ class PlainHits(unittest.TestCase):
                 self.assertEqual(set(fact['all_templates']) - {'gBasicHitSplatSpriteTemplate'}, set(), f'{mid} draws more than the splat')
                 self.assertFalse(set(fact['all_tasks']) & set(bp.TASK_FORMS), mid)
                 self.assertFalse(set(fact['tags']) & set(bp.TAG_FORMS), mid)
-        # POUND (MIRROR MOVE runs POUND's script), DOUBLE SLAP and PURSUIT are splat scripts; DEFOG and DOUBLE HIT take theirs from the
-        # splat moves they are paired with (no FireRed script: tools/gen_move_o3.py pairs)
-        self.assertEqual(sorted(plain), ['MOVE_DEFOG', 'MOVE_DOUBLE_HIT', 'MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND', 'MOVE_PURSUIT'])
+        # POUND (MIRROR MOVE runs POUND's script) and DOUBLE SLAP are splat scripts; PURSUIT, DEFOG and DOUBLE HIT have forms of their own since
+        # D-1164 (tools/build_move_parts.py OWN_FORMS): the moves kinds 152-386 learn have no generic hit left but these three whose FireRed
+        # scripts are only a splat
+        self.assertEqual(sorted(plain), ['MOVE_DOUBLE_SLAP', 'MOVE_MIRROR_MOVE', 'MOVE_POUND'])
 
 
 class BareMoves(unittest.TestCase):
     """MO-1: FireRed's script decides which parts a look has. A FireRed move whose script draws no sprite has no generic pieces."""
-    BARE = ['MOVE_CONFUSION', 'MOVE_CURSE', 'MOVE_EXTRASENSORY', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE',
-            'MOVE_IRON_DEFENSE', 'MOVE_MAGNITUDE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
+    BARE = ['MOVE_CONFUSION', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
 
     def test_a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave(self):
         self.assertEqual([m for m in O1 if bare(m)], self.BARE)

@@ -108,6 +108,25 @@ pub(super) enum Act {
     /// stage the game's own VAR_DEOXYS_INTERACTION_NUM says, facing the stones, A; the next touch once the touch's script has ended. A touch
     /// that leaves the stage as it was, or one that sends the puzzle back (FireRed's step caps), stops the leg, named.
     Triangle,
+    /// CUT on the Dotted Hole's door (P04, Ruin Valley): walk to the cell (the door is the cell above it), face north, and use CUT from the party card as
+    /// a player does: START, POKEMON, the card of a Pokemon that knows CUT, its HM button, CUT. Done when the door's flag is set (the scene played) and
+    /// every menu is shut. No tree stands there, so `way_opener` (which knows the Cut trees) never opens it.
+    CutDoor(&'static str, (i32, i32)),
+    /// ROCK SMASH on the breakable rock standing at the cell of the map: walk to a cell beside it, face it and press A, as a player does with the HM6 and the
+    /// badge held (Modern: the Pokemon that knows the move, else the one lent, does it at once, no question). Done when the rock no longer stands.
+    /// No beat knew rocks before: `way_opener` knows the Cut trees and the item balls only.
+    Smash(&'static str, (i32, i32)),
+    /// WATERFALL on the map: surfing, to the water at the foot of the nearest waterfall (`waterfall_feet`), face north and press A; done when the game has said
+    /// the move was used and the climb is over (the controls free).
+    Waterfall(&'static str),
+    /// An item put in the bag with no walk (P03, BUG-e63c5df0): for a stretch of FireRed the walker cannot play and a beat names (the Icefall Cave's
+    /// 1F holds HM07 behind thin ice and sliding ice, which no act walks). Done at once; the run's log says what was given.
+    Grant(&'static str),
+    /// FLY to a town the player has stood in (owner D-1156): START, the TOWN MAP entry (Modern: the map opens as a FLY map where the technique is on and FireRed allows
+    /// FLY here), the cursor to the town's section on the map, A. The flyer is the game's own pick (a team Pokemon that knows FLY, else the lent PIDGEOT). Where the game
+    /// would not let the player fly (no HM02 or badge, a cave, an unvisited town) the act is the `Go` it replaced. Done when the player stands on the map the town's fly
+    /// spot is on (`town_map::fly_destination`). The map is the town's map id.
+    Fly(&'static str),
 }
 
 /// Steps a Sprint takes before it is done.
@@ -466,6 +485,8 @@ pub(super) struct StorySmoke {
     detour: bool,
     /// For Talk: the cell to stand on and the way to face, once chosen.
     talk_spot: Option<(Cell, Cell)>,
+    /// For Spar: the trainer chosen (beat, act, script), the nearest one a talk spot of which is reached; looked for again every 120 frames.
+    spar_pick: Option<(usize, usize, String)>,
     /// For Meet: the act_t its A was pressed at, until the script it starts has run (meet_step).
     met: Option<u32>,
     /// The row a list the game asks for is answered with (Act::Floor), by the cursor's keys.
@@ -743,7 +764,7 @@ fn needs_heal(session: &persistence::Session) -> bool {
             .map(|(_, pp)| u32::from(pp))
             .sum()
     };
-    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0)
+    session.state.party.first().is_some_and(|m| m.hp * 2 < m.stats[0] || attack_pp(m) < 10) || session.state.party.iter().any(|m| m.hp == 0 && !m.is_egg)
 }
 
 /// The healing items of a battle BAG list (D-1014) as the walker weighs them: HP restored, with FireRed's price.
@@ -871,12 +892,14 @@ enum Who<'a> {
     Sign(&'a str),
     /// A sign by its script at one cell (the Mansion's statues share one script).
     SignAt(&'a str, Cell),
+    /// The person of the map with a script ending so who stands at the cell (a breakable rock among its like).
+    At(&'a str, Cell),
 }
 
 impl Who<'_> {
     fn label(&self) -> &str {
         match self {
-            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) => *l,
+            Who::Listed(l) | Who::Reachable(l) | Who::Now(_, l) | Who::Sign(l) | Who::SignAt(l, _) | Who::At(l, _) => *l,
         }
     }
 }
@@ -933,6 +956,19 @@ fn read_at<'m>(m: &'m firered_native_prototype::Map, script: &str, kept: Option<
 /// fewest steps (`steps`: the way's length to a cell, None when no way leads there); None when no spot of any of them is reached.
 fn first_reached(people: impl IntoIterator<Item = Cell>, spots: impl Fn(Cell) -> Vec<Cell>, steps: impl Fn(Cell) -> Option<usize>) -> Option<Cell> {
     people.into_iter().filter_map(|p| spots(p).into_iter().filter_map(&steps).min().map(|n| (n, p))).min_by_key(|(n, _)| *n).map(|(_, p)| p)
+}
+
+/// The trainer a Spar walks to: of `people` (nearest first) the one whose talk spot is reached in the fewest steps, else the first
+/// (P02.3 on fa47bb9, BUG-a5646a91).
+fn spar_pick(world: &firered_native_prototype::World, map: &str, at: &At, people: &[(Cell, String)]) -> Option<String> {
+    let m = world.map(map);
+    first_reached(
+        people.iter().map(|(c, _)| *c),
+        |c| talk_spots(m, c, None).into_iter().map(|(spot, _)| spot).collect(),
+        |c| route(world, at, map, Some(c)).map(|w| w.len()),
+    )
+    .and_then(|c| people.iter().find(|(p, _)| *p == c).map(|(_, sc)| sc.clone()))
+    .or_else(|| people.first().map(|(_, sc)| sc.clone()))
 }
 
 /// The battle's own log lines not yet in `said`. The rules clear the log at the start of every turn (Battle::play; `log_starts` counts
@@ -1205,6 +1241,22 @@ fn way_opener(map: &str, tree: bool, balls: &[(String, String)]) -> Option<(Stri
     if tree { Some((map.to_string(), "CutTree".to_string())) } else { balls.first().cloned() }
 }
 
+/// The water at the foot of every waterfall of the map, the cell a surfer climbs from facing north: the cell below a waterfall column's lowest cell, when it is
+/// water. A column of the world's maps with none (no water below) has no foot.
+pub(super) fn waterfall_feet(m: &firered_native_prototype::Map) -> Vec<Cell> {
+    let mut feet = Vec::new();
+    for y in 0..m.height() as i32 {
+        for x in 0..m.width() as i32 {
+            let c = Cell(x, y);
+            let below = c.offset(firered_native_prototype::SOUTH);
+            if m.behavior(c) == firered_native_prototype::MB_WATERFALL && m.behavior(below) != firered_native_prototype::MB_WATERFALL && m.water(below) {
+                feet.push(below);
+            }
+        }
+    }
+    feet
+}
+
 /// The way a player faces to read a sign FireRed gives a side for ("north": facing north, from the cell below it).
 fn side(name: &str) -> Option<Cell> {
     match name {
@@ -1293,6 +1345,7 @@ fn talk_who_on(sm: &mut StorySmoke, world: &firered_native_prototype::World, gam
         Who::Now(field, l) => person_now(field, map, l, at.cell).map(|c| (c, None)),
         Who::Sign(l) => read_at(m, l, sm.talk_spot, |c| route(world, at, map, Some(c)).map(|w| w.len())).map(|g| (g.at, g.facing.as_deref().and_then(side))),
         Who::SignAt(l, c) => m.signs.iter().find(|g| g.script.contains(l) && g.at == c).map(|g| (g.at, g.facing.as_deref().and_then(side))),
+        Who::At(l, c) => m.npcs.iter().find(|n| n.script.ends_with(l) && n.at == c).map(|n| (n.at, None)),
     };
     let Some((person, only_face)) = found else {
         if sm.act_t % 600 == 1 {
@@ -1398,7 +1451,7 @@ pub(super) fn drive(
     mut keys: ResMut<ButtonInput<KeyCode>>,
     s: Res<Simulation>,
     mut title: ResMut<launcher::Launcher>,
-    session: Res<persistence::Session>,
+    mut session: ResMut<persistence::Session>,
     (field, battle, welcome, roamers, fade, team, evo, director, blur): (Res<field_screen::Field>, Res<battle_screen::Screen>, Res<welcome_screen::WelcomeScreen>, Res<super::roaming::Roamers>, Res<super::fade::Fade>, Res<super::team_screen::Team>, Res<super::evolution_screen::Evolution>, Res<super::battle_director::Director>, Res<super::battle_blur::Blur>),
     mut exit: MessageWriter<AppExit>,
     p: Res<super::Preferences>,
@@ -1893,6 +1946,14 @@ pub(super) fn drive(
     if std::mem::take(&mut sm.lost) {
         sm.losses = sm.losses.saturating_add(1);
         (sm.act, sm.act_t, sm.talk_spot) = (sm.act.min(beat.acts.len().saturating_sub(1)), 0, None);
+        // P10 round 117 (the second League): the beat's Buy was passed inside a room, and the run stands in the Plateau's Center after each white-out: shop now, then the fight again.
+        if !sm.shopped {
+            if let Some(i) = first_buy(beat.acts) {
+                (sm.act, sm.act_t) = (i, 0);
+                sm.note("lost a trainer battle: the beat's Buy first (the bag has no healing item)".to_string());
+                return;
+            }
+        }
         if let Some(i) = beat.acts.iter().position(|a| matches!(a, Act::Train(..))) {
             (sm.act, sm.act_t, sm.goal_level) = (i, 0, None);
             sm.no_way = None;
@@ -2004,6 +2065,18 @@ pub(super) fn drive(
     if sm.retrain.is_none() && repel_allowed(beat.acts, sm.act) && !s.world.map(&at.map).indoor && repel(&mut sm.repel, &session, &menu, &bag, &team, &mut keys) {
         return;
     }
+    // Act::Fly flies only where the game lets the player (the badge and HM02 held, FLY allowed on this map, the town visited and on the page shown); otherwise it is the walk
+    // it replaced (owner D-1156: a play test hands out nothing the story did not give, and a leg must not stall on a missing HM).
+    let act = match act {
+        Act::Fly(to) if !can_fly(&session, &s, to) => {
+            if sm.act_t == 0 {
+                sm.note(format!("walked: no HM02, no badge or no way to FLY to {to} from {} (the walk the Fly replaces)", at.map));
+            }
+            // The walk needs SURF where the way crosses water (P11 from the Plateau: Route 23 by sea, BUG-95fd1974): where no walk leads there and a sail does, it is the sail.
+            if fly_walk_needs_sea(&s.world, &at, to) { Act::Sail(to, None) } else { Act::Go(to, None) }
+        }
+        a => a,
+    };
     match act {
         Act::Go(map, cell) => match (if let Some(pick) = no_way_wait(sm.no_way.as_ref(), sm.opening.as_ref(), &at.map, at.cell, sm.act_t) {
             if let Some((here, script)) = pick.cloned() {
@@ -2212,8 +2285,16 @@ pub(super) fn drive(
         Act::Clear(map, (x, y)) => {
             let target = Cell(x, y);
             if s.game.map != map {
-                if let Some(d) = route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
-                    keys.press(arrow(d, &p));
+                // P02.5 (BUG-919c222c): a walk with no way said nothing and the stall watch alone stopped it; the act now says which.
+                match route(&s.world, &at, map, None).and_then(|way| way.first().copied()) {
+                    Some(d) => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("on the way to {map} from {} {:?}: pressing {d:?}, facing {:?}", at.map, at.cell, s.game.facing));
+                        }
+                        keys.press(arrow(d, &p));
+                    }
+                    None if sm.act_t % 600 == 1 => sm.note(format!("no way from {} {:?} to {map}", at.map, at.cell)),
+                    None => {}
                 }
             } else if route(&s.world, &at, map, Some(target)).is_some() {
                 next(sm);
@@ -2346,6 +2427,136 @@ pub(super) fn drive(
                 next(sm);
             }
         }
+        Act::CutDoor(map, (x, y)) => {
+            let shut = !menu.open && !bag.open && !team.open;
+            let opened = session.state.events.flag_get(firered_native_prototype::field_move::FLAG_USED_CUT_ON_RUIN_VALLEY_BRAILLE);
+            let stand = Cell(x, y);
+            if sm.teach.wait > 0 {
+                sm.teach.wait -= 1;
+            } else if opened && shut {
+                next(sm);
+            } else if shut && !opened && s.game.script_locked {
+            } else if shut && !opened && (s.game.map != map || s.game.position != stand) {
+                match route(&s.world, &at, map, Some(stand)) {
+                    Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way from {} {:?} to {map} {:?}", at.map, at.cell, stand));
+                        }
+                    }
+                }
+            } else if shut && !opened && s.game.facing != firered_native_prototype::NORTH {
+                // The door's cell is a wall: the arrow only turns the player to face it.
+                keys.press(arrow(firered_native_prototype::NORTH, &p));
+                sm.teach.wait = 8;
+            } else {
+                if let Some(note) = &team.note {
+                    if *note != sm.teach.note {
+                        sm.teach.note = note.clone();
+                        sm.note(format!("CUT on the door: the party card says {note:?}"));
+                    }
+                }
+                let rules_cut = firered_native_prototype::field_move::CUT;
+                let cutters: Vec<bool> = session.state.party.iter().map(|m| super::team_screen::card_moves(&session.data, m).contains(&rules_cut)).collect();
+                let screen = DoorScreen {
+                    menu: menu.open,
+                    on_pokemon: menu.current(!session.state.party.is_empty(), session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG)) == Some(super::start_menu::Entry::Pokemon),
+                    bag: bag.open,
+                    team: team.open,
+                    card: match team.mode {
+                        super::team_screen::Mode::List => DoorCard::List,
+                        super::team_screen::Mode::Actions(i) => DoorCard::Actions(i),
+                        super::team_screen::Mode::HmMenu(i) => DoorCard::Hm(i),
+                        _ => DoorCard::Other,
+                    },
+                    cursor: team.cursor,
+                    cutter: cutters.iter().position(|c| *c),
+                    hm_button: team.actions.iter().position(|a| *a == super::team_screen::Action::Hm),
+                    cut_row: team.hm_moves.iter().position(|k| *k == rules_cut),
+                    opened,
+                };
+                if let Some(key) = door_key(&screen) {
+                    keys.press(key);
+                    sm.teach.wait = 14;
+                }
+            }
+        }
+        Act::Smash(map, (x, y)) => {
+            let rock = Cell(x, y);
+            // The rock stands while the map's actors list it present; before the map is loaded it is not known (the walk goes on).
+            let standing = field.actors.map == map && field.actors.actors.iter().any(|a| a.present && a.at == rock && a.object.script.ends_with("RockSmash"));
+            if s.game.map == map && field.actors.map == map && !standing {
+                next(sm);
+            } else if sm.met.is_some_and(|t| sm.act_t < t + MEET_WAIT) {
+                // The press is taken or not: wait for its script before pressing again.
+            } else if talk_who(sm, &s, &at, map, Who::At("RockSmash", rock), &mut keys, &p) {
+                sm.met = Some(sm.act_t);
+            }
+        }
+        Act::Waterfall(map) => {
+            let climbed = s.game.map == map && !s.game.climbing && s.game.surf.is_some() && sm.said.iter().any(|l| l.contains("used waterfall"));
+            if climbed {
+                next(sm);
+            } else if sm.met.is_some_and(|t| sm.act_t < t + MEET_WAIT) {
+                // The press is taken or not: wait for the climb before pressing again.
+            } else if s.game.map != map {
+                // On the way to the map: by sea (the foot of the fall is water), as Sail goes, with the jump onto the water as Sail does it (P03, BUG-b598c2a0: from the town's quay the press was an arrow only).
+                if let Some(d) = route_surfing(&s.world, &at, map, None).and_then(|w| w.first().copied()) {
+                    let wet = |c: Cell| s.world.destination(&at.map, c).is_some_and(|(m, to)| firered_native_prototype::surfable_behavior(s.world.map(&m).behavior(to)));
+                    if s.game.surf.is_none() && !wet(at.cell) && wet(at.cell.offset(d)) {
+                        if s.game.facing != d {
+                            keys.press(arrow(d, &p));
+                        } else if sm.frames % 14 == 0 {
+                            keys.press(KeyCode::Space);
+                        }
+                    } else {
+                        keys.press(arrow(d, &p));
+                    }
+                }
+            } else {
+                let feet = waterfall_feet(s.world.map(map));
+                let way = feet.iter().filter_map(|f| route_surfing(&s.world, &at, map, Some(*f)).map(|w| (w.len(), *f, w))).min_by_key(|x| x.0);
+                match way {
+                    Some((_, _, path)) if !path.is_empty() => {
+                        let d = path[0];
+                        let wet = |c: Cell| s.world.destination(&at.map, c).is_some_and(|(m, to)| firered_native_prototype::surfable_behavior(s.world.map(&m).behavior(to)));
+                        if s.game.surf.is_none() && !wet(at.cell) && wet(at.cell.offset(d)) {
+                            // The jump onto the water, as Sail does it.
+                            if s.game.facing != d {
+                                keys.press(arrow(d, &p));
+                            } else if sm.frames % 14 == 0 {
+                                keys.press(KeyCode::Space);
+                            }
+                        } else {
+                            keys.press(arrow(d, &p));
+                        }
+                    }
+                    Some(_) if s.game.surf.is_some() && s.game.facing != firered_native_prototype::NORTH => keys.press(arrow(firered_native_prototype::NORTH, &p)),
+                    Some(_) if s.game.surf.is_some() => {
+                        keys.press(KeyCode::Space);
+                        sm.met = Some(sm.act_t);
+                    }
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way by sea from {} {:?} to a waterfall's foot on {map}", at.map, at.cell));
+                        }
+                    }
+                }
+            }
+        }
+        Act::Grant(item) => {
+            let sess = &mut *session;
+            match sess.data.ids.get(item).copied() {
+                Some(id) => {
+                    sess.state.bag.add(&sess.data, &mut sess.state.events, id, 1);
+                    sm.note(format!("GRANT: {item} put in the bag (a stretch of the game the walker does not play)"));
+                }
+                None => sm.note(format!("GRANT: the game's data has no {item}")),
+            }
+            next(sm);
+        }
         Act::Ferry(map, script, row) => {
             sm.pick = Some(row);
             if talk(sm, &s, &at, map, script, &mut keys, &p) {
@@ -2371,6 +2582,11 @@ pub(super) fn drive(
         }
         Act::TownMap => {
             if town_map(sm, &session, &menu, &bag, &bag_shown, &town, &mut keys) {
+                next(sm);
+            }
+        }
+        Act::Fly(to) => {
+            if fly_by_map(sm, &session, &s, &menu, &town, &mut keys, to) {
                 next(sm);
             }
         }
@@ -2409,7 +2625,19 @@ pub(super) fn drive(
             let mine = field.stands_on(&map, &session.state);
             let mut open: Vec<_> = mine.iter().filter(|st| !beaten(&session, st.trainer)).collect();
             open.sort_by_key(|st| (st.at.0 - at.cell.0).abs() + (st.at.1 - at.cell.1).abs());
-            match open.first() {
+            // The nearest one is not always one the walk reaches (P02.3 on fa47bb9, BUG-a5646a91: JOCELYN, nearest on Mt. Ember's far side of the
+            // boulders, was walked to forever while the two Rockets of the beat stood in reach): the nearest one a talk spot of which is reached, kept
+            // for 120 frames; the nearest alone when none is.
+            let kept = sm.spar_pick.as_ref().filter(|(b, a, sc)| (*b, *a) == (sm.beat, sm.act) && open.iter().any(|st| &st.script == sc)).map(|(_, _, sc)| sc.clone());
+            let pick = match kept {
+                Some(sc) if sm.act_t % 120 != 1 => Some(sc),
+                _ => {
+                    let people: Vec<(Cell, String)> = open.iter().map(|st| (Cell(st.at.0, st.at.1), st.script.clone())).collect();
+                    spar_pick(&s.world, &map, &at, &people)
+                }
+            };
+            sm.spar_pick = pick.clone().map(|sc| (sm.beat, sm.act, sc));
+            match open.iter().find(|st| Some(&st.script) == pick.as_ref()) {
                 None => next(sm),
                 Some(st) => {
                     let script = st.script.clone();
@@ -2422,8 +2650,10 @@ pub(super) fn drive(
         }
         Act::Buy(mart) => {
             let (held, _) = mart_plan(&session, &shop.shop);
-            if sm.shopped || held >= story_buy::WANT {
-                sm.shopped = true;
+            // P10 round 116 (BUG-1983d6ac): inside a League room (the doors shut behind him) there is no way to the Plateau's Mart: the act is passed, not waited for for ever.
+            let no_way = no_way_to(&s.world, &at, mart);
+            if sm.shopped || held >= story_buy::WANT || no_way {
+                sm.shopped = sm.shopped || !no_way;
                 next(sm);
             } else {
                 talk(sm, &s, &at, mart, "Clerk", &mut keys, &p);
@@ -2739,6 +2969,63 @@ fn able_card(verdicts: &[Option<&str>]) -> Option<usize> {
 /// BAG, the KEY ITEMS pocket, the TM CASE, USE; the TM CASE lists the HM, USE again; the party card asks who (the first card the chooser marks
 /// ABLE, D-1029), and A goes on through the questions (a full set of moves: the first is forgotten). True when a Pokémon of the team knows CUT
 /// and every menu is shut.
+/// What the party card shows to `door_key`, as plain values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum DoorCard {
+    List,
+    Actions(usize),
+    Hm(usize),
+    Other,
+}
+
+/// The screens `door_key` reads (Act::CutDoor): which are up, the card's mode and cursor, the first card that lists CUT, the place of the HM
+/// button among the highlighted card's buttons and of CUT among its HM rows.
+#[derive(Clone, Copy, Debug)]
+struct DoorScreen {
+    menu: bool,
+    on_pokemon: bool,
+    bag: bool,
+    team: bool,
+    card: DoorCard,
+    cursor: usize,
+    cutter: Option<usize>,
+    hm_button: Option<usize>,
+    cut_row: Option<usize>,
+    opened: bool,
+}
+
+/// The key a player presses next to use CUT on the door from the party card, or none: START, POKEMON, the cursor to a Pokemon that knows CUT and
+/// A, the row of the buttons to HM and A, the HM list to CUT and A; every menu shut with B once the door is open, and when no card lists CUT.
+fn door_key(d: &DoorScreen) -> Option<KeyCode> {
+    let toward = |at: usize, want: usize, less: KeyCode, more: KeyCode| match at.cmp(&want) {
+        std::cmp::Ordering::Less => less,
+        std::cmp::Ordering::Greater => more,
+        std::cmp::Ordering::Equal => KeyCode::Space,
+    };
+    if d.opened || d.bag {
+        return Some(KeyCode::Escape);
+    }
+    if d.team {
+        let Some(cutter) = d.cutter else { return Some(KeyCode::Escape) };
+        return Some(match d.card {
+            DoorCard::List => toward(d.cursor, cutter, KeyCode::ArrowDown, KeyCode::ArrowUp),
+            DoorCard::Actions(i) => match d.hm_button {
+                Some(hm) => toward(i, hm, KeyCode::ArrowRight, KeyCode::ArrowLeft),
+                None => KeyCode::Escape,
+            },
+            DoorCard::Hm(i) => match d.cut_row {
+                Some(row) => toward(i, row, KeyCode::ArrowDown, KeyCode::ArrowUp),
+                None => KeyCode::Escape,
+            },
+            DoorCard::Other => KeyCode::Escape,
+        });
+    }
+    if d.menu {
+        return Some(if d.on_pokemon { KeyCode::Space } else { KeyCode::ArrowDown });
+    }
+    Some(KeyCode::Enter)
+}
+
 fn teach(
     sm: &mut StorySmoke,
     session: &persistence::Session,
@@ -2886,7 +3173,8 @@ fn resume_training(beat: Option<&Beat>, act: usize, raw: &str) -> Result<(Option
     Ok((None, last_training(beat.name).map(|(map, center)| Act::Train(map, Goal::Level(level), center))))
 }
 
-/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). An act the beat does not have
+/// The act a resumed run starts at: the saved `act` (0 is the beat's first act, which is also what no value means). A number past the beat's last act
+/// (the beat's acts were edited since the save: P03 round 99, "act 2 of 2") restarts the beat at its first act and says so; a value that is no number
 /// ends the run with the words that say so, not a run from the wrong place.
 fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
     let raw = raw.trim();
@@ -2895,6 +3183,10 @@ fn resume_act(raw: &str, acts: usize) -> Result<usize, String> {
     }
     match raw.parse::<usize>() {
         Ok(a) if a < acts => Ok(a),
+        Ok(a) => {
+            eprintln!("[story-smoke] resume: the saved act {a} is past the beat's {acts} acts (its acts changed since the save): the beat restarts at its first act");
+            Ok(0)
+        }
         _ => Err(format!("FR3D_STORY_ACT names no act of the beat the run starts at ({raw:?}, the beat has {acts}): the run could not be read")),
     }
 }
@@ -3107,6 +3399,82 @@ fn town_map(
     false
 }
 
+/// FLY by the keys (Act::Fly): START, the TOWN MAP entry, the cursor to the town's section, A; true once the player stands on the map the fly spot is on and every
+/// menu is shut. Where the game refuses (the town not visited, the technique off, a cave) a note says so every 600 frames and the beat stalls, named.
+fn can_fly(session: &persistence::Session, s: &Simulation, to: &str) -> bool {
+    use firered_native_prototype::{field_move, town_map};
+    if field_move::menu_fly(&session.data, &session.state, &s.world, &s.game.map).is_none() {
+        return false;
+    }
+    let (Some(section), Ok((standing, _))) = (town_map::section_of(&s.world, to), town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref())) else { return false };
+    town_map::fly_destination(&s.world, &standing, section, |f| session.state.events.flag_get(f)).is_ok()
+}
+
+fn fly_by_map(sm: &mut StorySmoke, session: &persistence::Session, s: &Simulation, menu: &super::start_menu::StartMenu, town: &super::town_map_screen::TownMapScreen, keys: &mut ButtonInput<KeyCode>, to: &str) -> bool {
+    use firered_native_prototype::town_map;
+    let flag = |f: u16| session.state.events.flag_get(f);
+    let Some(section) = town_map::section_of(&s.world, to).map(str::to_string) else {
+        sm.note(format!("FLY: {to} has no map section"));
+        return false;
+    };
+    let standing = town_map::player_icon(&s.world, &s.game.map, (s.game.position.0, s.game.position.1), s.game.escape_warp.as_ref(), s.game.dynamic_warp.as_ref()).map(|p| p.0);
+    let dest = standing.as_ref().ok().and_then(|st| town_map::fly_destination(&s.world, st, &section, flag).ok());
+    if let Some(d) = &dest {
+        if s.game.map == d.map && !menu.open && !town.open && sm.teach.wait == 0 {
+            sm.note(format!("flew to {to} (FLY: {} {:?})", d.map, d.cell));
+            return true;
+        }
+    }
+    if sm.teach.wait > 0 {
+        sm.teach.wait -= 1;
+        return false;
+    }
+    if town.open {
+        let Some(t) = s.world.town_map.as_ref() else { return false };
+        if dest.is_none() {
+            // The game would refuse: leave the map (B) and say why, so the beat stalls named and not silent.
+            if sm.act_t % 600 == 1 {
+                sm.note(format!("FLY to {to} ({section}): the FLY map refuses ({:?}, standing in {:?}); fly_destination says no", town.nav.ty, standing));
+            }
+            keys.press(KeyCode::Escape);
+            sm.teach.wait = 30;
+            return false;
+        }
+        if town.nav.section(t, flag) == section {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 90;
+            return false;
+        }
+        // The nearest cell of the shown page that is the town's section.
+        let (cx, cy) = town.nav.cursor;
+        let target = t.pages[town.nav.page].grid.iter().enumerate().flat_map(|(y, row)| row.iter().enumerate().filter(|(_, sec)| **sec == section).map(move |(x, _)| (x as i32, y as i32))).min_by_key(|(x, y)| (x - cx).abs() + (y - cy).abs());
+        let Some((tx, ty)) = target else {
+            sm.note(format!("FLY to {to}: {section} is not on the map page shown"));
+            return false;
+        };
+        keys.press(if tx < cx { KeyCode::ArrowLeft } else if tx > cx { KeyCode::ArrowRight } else if ty < cy { KeyCode::ArrowUp } else { KeyCode::ArrowDown });
+        sm.teach.wait = 3;
+        return false;
+    }
+    if menu.open {
+        let has_dex = session.state.events.flag_get(super::pokedex_screen::POKEDEX_FLAG);
+        if menu.current(!session.state.party.is_empty(), has_dex) == Some(super::start_menu::Entry::TownMap) {
+            keys.press(KeyCode::Space);
+            sm.teach.wait = 30;
+        } else {
+            keys.press(KeyCode::ArrowDown);
+            sm.teach.wait = 8;
+        }
+        return false;
+    }
+    // On the field with the controls free: START. (A scene or a fly already under way: wait.)
+    if !s.game.script_locked {
+        keys.press(KeyCode::Enter);
+        sm.teach.wait = 20;
+    }
+    false
+}
+
 fn finish(sm: &mut StorySmoke, path: &std::path::Path, session: &persistence::Session, exit: &mut MessageWriter<AppExit>) {
     sm.done = true;
     // A picture run passes when it took the pictures it was asked for; it proves nothing about the story's beats, and
@@ -3159,8 +3527,48 @@ struct Covers {
     opening_white: f32,
 }
 
+/// The index of a beat's Buy act, where it has one (a loss with the bag empty goes back to it).
+fn first_buy(acts: &[Act]) -> Option<usize> {
+    acts.iter().position(|a| matches!(a, Act::Buy(_)))
+}
+
+/// True where no walk leads from `at` to `map` but a way by sea does (the replacement of a Fly the player has no HM02 for).
+fn fly_walk_needs_sea(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    route(world, at, map, None).is_none() && route_surfing(world, at, map, None).is_some()
+}
+
+/// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
+fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    at.map != map && route(world, at, map, None).is_none()
+}
+
 #[cfg(test)]
 mod tests {
+    /// P11 round 121 (BUG-95fd1974): from the Plateau's Center no walk leads to Vermilion City (Route 23's water), a way by sea does; from Viridian City to its own Center a walk does.
+    #[test]
+    fn a_fly_replaced_by_a_walk_is_a_sail_where_only_the_sea_leads() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!fly_walk_needs_sea(&world, &town, "viridian_center"), "a walk leads there");
+    }
+
+    /// P10 round 117: a lost League fight goes back to the beat's Buy (act 0 of the second League's rooms), and a beat with none has no such act.
+    #[test]
+    fn a_lost_league_fight_finds_the_beats_buy() {
+        assert_eq!(first_buy(&[Act::Buy("indigo_center"), Act::Heal("x")]), Some(0));
+        assert_eq!(first_buy(&[Act::Heal("x")]), None);
+    }
+
+    /// P10 round 116 (BUG-1983d6ac): a Buy in the map of its mart is never passed for want of a way, and one from a map with no way to the mart is.
+    #[test]
+    fn a_buy_is_passed_only_where_no_way_leads_to_the_mart() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let there = At { map: "indigo_center".into(), cell: Cell(7, 8), elevation: 3 };
+        assert!(!no_way_to(&world, &there, "indigo_center"), "in the mart's own map there is always a way");
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!no_way_to(&world, &town, "viridian_center"), "a way from Viridian City to its Center");
+    }
+
     /// K20.7 (BUG-710295de): a resume after the leg's last beat had no beat in hand and the walker read one past the end of the list.
     #[test]
     fn a_resume_after_the_leg_s_last_beat_has_no_beat_left() {
@@ -3178,6 +3586,30 @@ mod tests {
         assert!(super::beat_timed_out(super::BEAT_FRAMES + 1, 100.0), "the frames' watch still holds at full speed");
         assert!(!super::beat_timed_out(1, 300.0), "the first frame of a beat");
         assert_eq!(super::NO_SIGN_REPEATS, 2);
+    }
+
+    /// P04 (Ruin Valley): the keys that use CUT on the door from the party card, one press at a time from a closed field to the move: START, down to
+    /// POKEMON, A, the cursor to the first card that lists CUT, A, the row of buttons to HM, A, the HM list to CUT, A; B out of everything once the
+    /// door is open, and out of the card when no card lists CUT.
+    #[test]
+    fn the_door_is_cut_by_the_party_card_s_keys() {
+        use bevy::prelude::KeyCode::*;
+        let shut = DoorScreen { menu: false, on_pokemon: false, bag: false, team: false, card: DoorCard::List, cursor: 0, cutter: Some(2), hm_button: Some(1), cut_row: Some(1), opened: false };
+        let key = |d: DoorScreen| door_key(&d);
+        assert_eq!(key(shut), Some(Enter), "START");
+        assert_eq!(key(DoorScreen { menu: true, ..shut }), Some(ArrowDown), "down to POKEMON");
+        assert_eq!(key(DoorScreen { menu: true, on_pokemon: true, ..shut }), Some(Space));
+        let card = |card, cursor, cut_row| DoorScreen { menu: true, on_pokemon: true, team: true, card, cursor, cut_row, ..shut };
+        assert_eq!(key(card(DoorCard::List, 0, None)), Some(ArrowDown), "to the cutter's card");
+        assert_eq!(key(card(DoorCard::List, 3, None)), Some(ArrowUp));
+        assert_eq!(key(card(DoorCard::List, 2, None)), Some(Space), "A on it");
+        assert_eq!(key(card(DoorCard::Actions(0), 2, None)), Some(ArrowRight), "SUMMARY to HM");
+        assert_eq!(key(card(DoorCard::Actions(1), 2, None)), Some(Space), "A on HM");
+        assert_eq!(key(card(DoorCard::Hm(0), 2, Some(1))), Some(ArrowDown), "to CUT");
+        assert_eq!(key(card(DoorCard::Hm(1), 2, Some(1))), Some(Space), "A on CUT");
+        assert_eq!(key(card(DoorCard::Other, 2, None)), Some(Escape), "a screen the act does not use is left");
+        assert_eq!(key(DoorScreen { cutter: None, ..card(DoorCard::List, 0, None) }), Some(Escape), "no card lists CUT: out");
+        assert_eq!(key(DoorScreen { opened: true, ..card(DoorCard::List, 0, None) }), Some(Escape), "the door is open: menus shut");
     }
 
     /// K20.1 (BUG-b76a5f90): LANCE's DRAGONAIR fainted MEWTWO, and the chooser opened behind "MEWTWO fainted!", which waits for its
@@ -3329,7 +3761,55 @@ mod tests {
     fn a_resumed_run_starts_at_its_saved_act() {
         assert_eq!(resume_act("1", 4), Ok(1));
         assert_eq!(resume_act("", 4), Ok(0));
-        assert!(resume_act("4", 4).is_err() && resume_act("x", 4).is_err());
+        assert_eq!(resume_act("4", 4), Ok(0), "an act past the beat's end restarts the beat");
+        assert_eq!(resume_act("2", 2), Ok(0));
+        assert!(resume_act("x", 4).is_err());
+    }
+
+    /// P02.3 on fa47bb9 (BUG-a5646a91): from Mt. Ember's arrival (28, 48) JOCELYN (22, 35) is the nearest trainer but her side of the
+    /// boulders is shut; the two Rockets (41, 40) and (42, 40) are in reach. The pick is a Rocket, not JOCELYN.
+    #[test]
+    fn spar_walks_to_the_trainer_it_can_reach_not_the_nearest_one_behind_the_boulders() {
+        let w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let at = At { map: "mt_ember_exterior".into(), cell: Cell(28, 48), elevation: w.map("mt_ember_exterior").elevation(Cell(28, 48)) };
+        let people = vec![
+            (Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string()),
+            (Cell(41, 40), "MtEmber_Exterior_EventScript_Grunt1".to_string()),
+            (Cell(42, 40), "MtEmber_Exterior_EventScript_Grunt2".to_string()),
+        ];
+        let pick = spar_pick(&w, "mt_ember_exterior", &at, &people).expect("a pick");
+        assert!(pick.ends_with("Grunt1") || pick.ends_with("Grunt2"), "picked {pick}");
+        // With none reached, the first of them, as before.
+        let lone = vec![(Cell(22, 35), "MtEmber_Exterior_EventScript_Jocelyn".to_string())];
+        assert_eq!(spar_pick(&w, "mt_ember_exterior", &at, &lone).as_deref(), Some("MtEmber_Exterior_EventScript_Jocelyn"));
+    }
+
+    /// P02.5 (BUG-919c222c): the Rockets gone, Mt. Ember's cave is open (MtEmber_Exterior_OnLoad, var 4: setmetatile (42, 39)) and the way from
+    /// (42, 41) to the Ruby Path is the step north, through the cave's warp; the shipped map has no way in.
+    #[test]
+    fn mt_ember_s_cave_is_a_way_in_once_the_map_is_loaded_with_celio_s_scene_done() {
+        use firered_native_prototype::route::route;
+        let core = firered_native_prototype::core::Data::source();
+        let mut w = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut state = firered_native_prototype::core::State::new(&core, 1, 2);
+        state.events.var_set(0x4076, 4).unwrap();
+        let at = At { map: "mt_ember_exterior".into(), cell: Cell(42, 41), elevation: w.map("mt_ember_exterior").elevation(Cell(42, 41)) };
+        let shut = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        let i = w.maps.iter().position(|m| m.id == "mt_ember_exterior").unwrap();
+        let mut ext = w.maps[i].clone();
+        as_entered(&mut ext, &state, &core);
+        assert!(ext.warp_taken_at(Cell(42, 39)).is_some(), "the cave's warp fires once the map is loaded with the scene done");
+        w.maps[i] = ext;
+        let open = route(&w, &at, "mt_ember_ruby_path_1f", None);
+        assert!(open.is_some(), "a way to the cave once it is open (shipped: {shut:?})");
+        // The Ruby Path's B2F: the way from its arrival to the stairs down is shut by two Strength boulders ((9, 3) and (12, 5); the way by the 1F's
+        // NE stairs is only a way out: its ledges jump west), so B3F is reached only after `Clear` (P02.6, BUG-919c222c: the beat's first act, a walk
+        // to B3F, found no way and pressed nothing).
+        let floors: Vec<(&str, bool)> = ["mt_ember_ruby_path_b1f", "mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"].iter().map(|m| (*m, route(&w, &at, m, None).is_some())).collect();
+        assert_eq!(floors.iter().map(|f| f.1).collect::<Vec<_>>(), [true, true, false], "{floors:?}");
+        let beat = super::story_smoke_rainbow::BEATS.iter().find(|b| b.name == "The Ruby Path's RUBY").expect("the beat");
+        let clears: Vec<&str> = beat.acts.iter().filter_map(|a| if let Act::Clear(m, _) = a { Some(*m) } else { None }).collect();
+        assert_eq!(clears, ["mt_ember_ruby_path_b2f", "mt_ember_ruby_path_b3f"], "B2F's boulders are cleared before B3F's");
     }
 
     /// K02.2 (12-14): a leg the clock cut while its lead trained after a lost battle plays on training to that level, not to the rule's own level
@@ -3737,6 +4217,27 @@ mod tests {
         written.borrow_mut().push("story-02.png");
         assert!(!super::hold_for_stills(false, &shots, dir, recorded), "every picture is written: the run goes on");
         assert!(!super::hold_for_stills(false, &[], dir, recorded), "no picture asked for: the run goes on");
+    }
+
+    /// P09, BUG-95540380: an EGG has no HP (P06's EGG rides in the party), and a team with one was weak for ever: the walker went back to the nurse after every
+    /// heal and never left the Center. An egg is no fainted Pokemon.
+    #[test]
+    fn an_egg_in_the_party_does_not_make_the_team_weak() {
+        use firered_native_prototype::core::{self, OtId, Pokemon};
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let mut game = firered_native_prototype::Game::new(&world, "cerulean_center");
+        let mut session = persistence::Session::open(Default::default(), false, &mut game, &world);
+        let mut rng = core::Rng { state: 3, calls: 0 };
+        let mewtwo = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_MEWTWO"], 100, 31, Some(0), OtId::Player, 1).unwrap();
+        let mut egg = Pokemon::create(&session.data, &mut rng, session.data.ids["SPECIES_TOGEPI"], 5, 31, Some(0), OtId::Player, 1).unwrap();
+        egg.is_egg = true;
+        egg.hp = 0;
+        session.state.party = vec![mewtwo, egg];
+        session.state.heal_party(&session.data).unwrap();
+        session.state.party[1].hp = 0;
+        assert!(!needs_heal(&session), "a healed team with an EGG (0 HP) is not weak");
+        session.state.party[1].is_egg = false;
+        assert!(needs_heal(&session), "a fainted Pokemon is");
     }
 
     /// BUG-7395570d (K11): the team is whole as the nurse leaves it (script_pokemon_util.c 17 HealPlayerParty: HP, every move's PP with

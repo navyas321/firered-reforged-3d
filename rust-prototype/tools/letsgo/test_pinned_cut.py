@@ -24,13 +24,13 @@ def strip(x0, x1, z0, z1, top):
     return dict(key=(2, 0), kind='building', tris=tris, bbox=(x0, x1, z0, z1))
 
 
-def place(top, pinned=True, width=2.0):
+def place(top, pinned=True, width=2.0, force=None, with_strip=True):
     fm = made_map(ROWS)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='own')
     wall = box_building(0.0, 8.0, 1.0, 4.5)
     # a strip along the door's own row, to its right: scaling about the door's face never takes it off the row
-    parts = [wall, strip(6.0, 6.0 + width, 4.5, 5.5, top)]
+    parts = [wall, strip(6.0, 6.0 + width, 4.5, 5.5, top)] if with_strip else [wall]
 
     class Models:
         def aparts(self, r, trees=True):
@@ -41,7 +41,7 @@ def place(top, pinned=True, width=2.0):
             pass
     entry = dict(at=(3.5, 4.0), kind='gate', map='m', cells=[(3, 4), (4, 4)])
     lines = []
-    chosen = imp.place_building(Models(), [(rec, door, 'own')], entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned)
+    chosen = imp.place_building(Models(), [(rec, door, 'own')], entry, fm, lambda x, z: 0.0, log=lines.append, pinned=pinned, force=force)
     return chosen, lines
 
 
@@ -119,3 +119,20 @@ def test_the_cut_buildings_of_the_import_cover_no_cell_one_walks_on():
             seen[mid] = covered_by(os.path.join(root, f), fm, h['res'], h['grid'], skip=doors)
     print('cells one walks on under the cut buildings:', seen)
     assert set(seen) == {'saffron', 'route16'} and not any(seen.values()), seen
+
+
+def test_force_judges_only_the_one_fit_it_names():
+    """BUG-70e70b97 (G3 of the mirror join): `force` = (scale, axes): that fit only, never another scale, never a cut."""
+    chosen, _ = place(0.5, with_strip=False, force=(0.9, (1.0, 1.0)))
+    assert chosen is not None and chosen['scale'] == 0.9 and chosen['cells'] == [] and not chosen.get('axis'), chosen
+    chosen, _ = place(0.5, with_strip=False, force=(0.85, (0.9, 1.0)))
+    assert chosen is not None and chosen['scale'] == 0.85 and chosen['axis'] == (0.9, 1.0) and chosen['cells'] == [], chosen
+    chosen, _ = place(0.5, with_strip=False)
+    assert chosen['scale'] == 1.0, 'unforced, the largest scale that fits'
+
+
+def test_force_on_a_fit_that_covers_cells_is_no_clean_fit():
+    for force in ((1.0, (1.0, 1.0)), (0.95, (0.95, 1.0))):
+        chosen, lines = place(0.5, force=force)
+        assert chosen is None or chosen['cells'] or chosen.get('cut'), (force, chosen, lines)
+        assert chosen is None or chosen['scale'] in (force[0], 1.0)

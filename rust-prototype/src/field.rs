@@ -3356,6 +3356,43 @@ pub(crate) mod tests {
         assert_eq!(state.events.var_get(scene_var).unwrap(), 0);
     }
 
+    /// The diploma (hall-of-fame-pc-diploma): FireRed's game designer in the Celadon Condominiums asks to see a finished Kanto POKeDEX
+    /// (HasAllKantoMons: every kind but MEW, tested by the script itself, not by the Hall of Fame) and only then congratulates and shows
+    /// the diploma (`special ShowDiploma`). 149 of the 150 kinds he tests: his request and no diploma; all 150: the congratulation, then the diploma.
+    #[test]
+    fn the_designer_shows_the_diploma_only_for_a_finished_kanto_pokedex() {
+        let field = Data::source();
+        let core = crate::core::Data::source();
+        let run = |caught: u16| {
+            let mut state = State::new(&core, 5, 9);
+            for species in 1..=caught {
+                state.pokedex.set_caught(species, 1).unwrap();
+            }
+            let mut vm = Vm::start(&field, "CeladonCity_Condominiums_3F_EventScript_Designer").unwrap();
+            let (mut shown, mut specials) = (Vec::new(), Vec::new());
+            for _ in 0..512 {
+                match vm.run(&field, &core, &mut state, 64).unwrap() {
+                    Step::End => return (shown, specials),
+                    Step::Host(Host::Message(a)) => shown.push(a),
+                    Step::Host(Host::Special { name, destination }) => {
+                        specials.push(name);
+                        state.events.var_set(destination.unwrap_or(0x800d), 0).unwrap();
+                    }
+                    _ => {}
+                }
+            }
+            panic!("the designer's script did not end");
+        };
+        let ask = field.labels["CeladonCity_Condominiums_3F_Text_ImGameDesignerShowMeFinishedPokedex"];
+        let congratulate = field.labels["CeladonCity_Condominiums_3F_Text_CompletedPokedexCongratulations"];
+        let (shown, specials) = run(149);
+        assert_eq!(shown, [ask], "149 kinds: he asks to see a finished POKeDEX");
+        assert!(!specials.iter().any(|s| s == "ShowDiploma"), "no diploma yet");
+        let (shown, specials) = run(150);
+        assert_eq!(shown, [congratulate], "all 150 (no MEW needed): the congratulation");
+        assert_eq!(specials.iter().filter(|s| *s == "ShowDiploma").count(), 1, "and the diploma, once");
+    }
+
     /// AL-4a, AL-4b through the Hall of Fame's own script (EventScript_SetDefeatedEliteFourFlagsVars): under FireRed original and under Modern
     /// the MYSTICTICKET and the AURORATICKET are in the Bag afterwards, once (a second Hall of Fame gives no more), not before.
     #[test]
