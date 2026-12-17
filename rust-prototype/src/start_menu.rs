@@ -326,6 +326,22 @@ pub(super) fn ask_key(key: KeyCode) -> Option<Press> {
     }
 }
 
+/// A field move has begun from the party card and is still running: its chosen object, a technique's line or scene, DIG, TELEPORT, SWEET SCENT, FLY's town map, the
+/// Dotted Hole's CUT, SURF, WATERFALL, FLASH.
+fn field_move_begun(field: &super::field_screen::Field) -> bool {
+    field.hm_use.is_some()
+        || field.fx.is_some()
+        || field.surf_use.is_some()
+        || field.waterfall_use
+        || field.flash_use
+        || field.dotted_door
+        || field.field_move.is_some()
+        || field.dig.is_some()
+        || field.teleport_use.is_some()
+        || field.sweet_use.is_some()
+        || field.town_map != 0
+}
+
 /// The party card closed because a field move began from it: the menu is not handed back (P04, BUG-096401d7).
 fn leaves_every_menu(back: Option<Back>, team_open: bool, field_move_running: bool) -> bool {
     back == Some(Back::Team) && !team_open && field_move_running
@@ -489,8 +505,9 @@ pub(super) fn controls(
     }
     // A field move used from the party card (CUT, SURF, WATERFALL, FLASH...) ends in the field and leaves every menu, as the BICYCLE and RIDE do (forget_back):
     // the menu is not handed back, or it reopens over the move's line and a press opens the party list again (P04, BUG-096401d7: the CUT on the Dotted Hole's
-    // door never ran, the game stayed locked).
-    if leaves_every_menu(menu.back_to, team.open, field.hm_use.is_some() || field.fx.is_some() || field.surf_use.is_some() || field.waterfall_use || field.flash_use) {
+    // door never ran, the game stayed locked). Every way a field move begins from the card is named: the chosen move (STRENGTH, ROCK SMASH, a script's), DIG, TELEPORT,
+    // SWEET SCENT, FLY's town map, the Dotted Hole's CUT, as well as the scenes of CUT, SURF, WATERFALL and FLASH.
+    if leaves_every_menu(menu.back_to, team.open, field_move_begun(&field)) {
         menu.forget_back();
     }
     // Back from a screen the menu opened.
@@ -1106,6 +1123,29 @@ mod tests {
         assert!(!leaves_every_menu(Some(Back::Team), false, false), "B from the card goes back to the menu");
         assert!(!leaves_every_menu(Some(Back::Team), true, true), "the card is still open");
         assert!(!leaves_every_menu(Some(Back::Bag), false, true), "only the party card's way back is dropped");
+    }
+
+    /// Every way a field move begins from the card counts as running (CUT at the Dotted Hole's door, DIG, TELEPORT, SWEET SCENT, FLY, STRENGTH and ROCK SMASH's chosen
+    /// object, SURF, WATERFALL, FLASH): a field with none running counts none.
+    #[test]
+    fn every_field_move_that_begins_from_the_party_card_is_seen_running() {
+        use super::super::field_screen::Field;
+        use super::field_move_begun;
+        assert!(!field_move_begun(&Field::new(0)), "nothing runs");
+        let each: Vec<(&str, Box<dyn Fn(&mut Field)>)> = vec![
+            ("dotted door", Box::new(|f| f.dotted_door = true)),
+            ("chosen object (STRENGTH, ROCK SMASH, CUT)", Box::new(|f| f.field_move = Some((1, 0)))),
+            ("DIG", Box::new(|f| f.dig = Some(firered_native_prototype::escape::Destination { map: "x".into(), cell: firered_native_prototype::Cell(0, 0) }))),
+            ("SWEET SCENT", Box::new(|f| f.sweet_use = Some(firered_native_prototype::field_move::Scent::default()))),
+            ("FLY's town map", Box::new(|f| f.town_map = 1)),
+            ("WATERFALL", Box::new(|f| f.waterfall_use = true)),
+            ("FLASH", Box::new(|f| f.flash_use = true)),
+        ];
+        for (what, set) in each {
+            let mut f = Field::new(0);
+            set(&mut f);
+            assert!(field_move_begun(&f), "{what}");
+        }
     }
     use super::*;
 
