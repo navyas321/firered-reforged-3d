@@ -95,6 +95,9 @@ pub(super) const BEATS: &[Beat] = &[
         acts: &[Act::Go("one_island_harbor", None), Act::Ferry("one_island_harbor", "Sailor", "Vermilion")],
     },
     Beat { name: "Cerulean City, the way to its cave", reached: |w| w.s.game.map == "cerulean", acts: &[Act::Fly("cerulean")] },
+    // The state P08 leaves has the team fainted (MEWTWO 0 HP, the lead at level 54 and the others at 0; P09.3, 12-17): the cave's wild PARASECT (level 55, SPORE) whited the run out and
+    // the way back from One Island's Center failed (BUG-35ff0440). The team is healed at Cerulean's Center first (a healthy lead at level 100 keeps the MAX REPEL's wilds away).
+    Beat { name: "The team healed at Cerulean's Pokémon Center", reached: |w| w.s.game.map == "cerulean_center" && healthy(w.session), acts: &[Act::Heal("cerulean_center")] },
     Beat { name: "Cerulean Cave's 1F", reached: |w| w.s.game.map == "cerulean_cave_1f", acts: &[Act::Sail("cerulean_cave_1f", None)] },
     Beat { name: "Cerulean Cave's 2F", reached: |w| w.s.game.map == "cerulean_cave_2f", acts: &[Act::Sail("cerulean_cave_2f", None)] },
     Beat { name: "Cerulean Cave's B1F", reached: |w| w.s.game.map == "cerulean_cave_b1f", acts: &[Act::Sail("cerulean_cave_b1f", None)] },
