@@ -207,6 +207,12 @@ impl Mon {
         };
         Some(if shiny { format!("{key}{SHINY}") } else { key })
     }
+    /// The key its model is drawn with in a battle, without the shiny suffix: the form's (FireRed's DEOXYS is `deoxys_attack`, an UNOWN's letter
+    /// `unown_c`, a Mega's, CASTFORM's look) else the kind's own. What the Brilliant Diamond kinds check (`--battle-looks-kind`) looks for.
+    pub fn model_key(&self) -> String {
+        let key = self.form_key().unwrap_or_else(|| self.kind_key());
+        key.strip_suffix(SHINY).map_or(key.clone(), str::to_string)
+    }
     /// The key of FireRed's picture this battler stands as when its look has no model (battle_stage::battle_boards, billboard::battle_file;
     /// the shiny colours are the picture's own pair): FireRed's own forms by their keys (CASTFORM's look, an UNOWN's letter, DEOXYS's ATTACK
     /// Forme), as tools/import_battle_art.py's forms_art names their pictures; else its kind's. A Mega Evolution is its kind's: FireRed has no
@@ -632,5 +638,24 @@ mod tests {
         assert_eq!(zard.picture_key(), "charizard");
         zard.mega = Some("charizard_mega_x".into());
         assert_eq!(zard.picture_key(), "charizard");
+    }
+
+    /// D-1170: the kinds check asks for the key the game draws a kind with: DEOXYS is FireRed's ATTACK Forme, an UNOWN has its letter's, any other
+    /// kind its own, and a shiny's key is the plain one (the shiny suffix is a colour, not another model).
+    #[test]
+    fn the_key_a_model_is_looked_up_by_is_the_form_s_never_the_shiny_suffix() {
+        let (d, all) = data();
+        let deoxys = mon(&d, all, "Deoxys", 20, None, &["MOVE_TACKLE"]);
+        assert_eq!(deoxys.kind_key(), "deoxys");
+        assert_eq!(deoxys.model_key(), "deoxys_attack");
+        let mut unown = mon(&d, all, "Unown", 20, None, &["MOVE_HIDDEN_POWER"]);
+        (unown.ot_id, unown.personality) = (0xFFFF_0000, 2);
+        assert_eq!(unown.model_key(), "unown_c");
+        let mut pidgey = mon(&d, all, "Pidgey", 5, None, &["MOVE_TACKLE"]);
+        (pidgey.ot_id, pidgey.personality) = (0xFFFF_0000, 0);
+        assert_eq!(pidgey.model_key(), "pidgey");
+        (pidgey.ot_id, pidgey.personality) = (0, 0);
+        assert!(pidgey.is_shiny());
+        assert_eq!(pidgey.model_key(), "pidgey");
     }
 }

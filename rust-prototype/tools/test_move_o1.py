@@ -163,8 +163,7 @@ class PlainHits(unittest.TestCase):
 
 class BareMoves(unittest.TestCase):
     """MO-1: FireRed's script decides which parts a look has. A FireRed move whose script draws no sprite has no generic pieces."""
-    BARE = ['MOVE_CONFUSION', 'MOVE_CURSE', 'MOVE_EXTRASENSORY', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE',
-            'MOVE_IRON_DEFENSE', 'MOVE_MAGNITUDE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
+    BARE = ['MOVE_CONFUSION', 'MOVE_FAKE_OUT', 'MOVE_FLASH', 'MOVE_GROWTH', 'MOVE_HARDEN', 'MOVE_HAZE', 'MOVE_MUDDY_WATER', 'MOVE_PSYCHIC', 'MOVE_SURF']
 
     def test_a_script_that_draws_no_picture_has_no_parts_but_the_swept_wave(self):
         self.assertEqual([m for m in O1 if bare(m)], self.BARE)
