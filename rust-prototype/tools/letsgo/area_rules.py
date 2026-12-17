@@ -728,6 +728,7 @@ def in_the_sky(kind, top, ground_max, reach=SKY_REACH):
 
 
 SILL_BAND = 0.35      # R-15: the lowest vertices of a building (within this of its lowest point, model units) are its foundation
+EAVE_BAND = 0.3       # BUG-85342e11: an eave this close under head height over a cell one walks on is raised clear of it (sill_dy)
 SILL_LIFT_MAX = 0.6   # R-15: a building is lifted at most this (after scaling) above the ground at its door, so it never floats away from a steep hill
 
 
@@ -741,6 +742,7 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
     their doorstep (Saffron's east gate stand-in, the cave mouths of Mt. Moon, Rock Tunnel, Diglett's Cave and Victory Road)."""
     at_door = ground(dst_face[0], dst_face[1]) - k * low
     top = at_door
+    every = at_door      # R-15's lift (every foundation vertex), the most the eaves below may raise it back to
     for p in parts:
         for n, tri in p['tris']:
             if scenery_kinds.kind(n) == 'walk':
@@ -748,9 +750,28 @@ def sill_dy(parts, src_face, dst_face, k, ground, low, walk=None):
             for v in tri:
                 if v[1] - low <= SILL_BAND:
                     x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
+                    every = max(every, ground(x, z) - k * low)
                     if walk is None or walk(x, z):
                         top = max(top, ground(x, z) - k * low)
-    return min(top, at_door + SILL_LIFT_MAX)
+    top = min(top, at_door + SILL_LIFT_MAX)
+    if walk is not None and top < min(every, at_door + SILL_LIFT_MAX):
+        # BUG-85342e11 (Fuchsia's shop): R-15a's lower lift must not take an eave that overhangs a cell one walks on under head height: a vertex
+        # over such a cell that R-15a's lift leaves within EAVE_BAND under head height raises the lift, only as far as clears it by a hair, and
+        # never past R-15's lift (the ground behind it still does not float the building).
+        need = top
+        for p in parts:
+            for n, tri in p['tris']:
+                if scenery_kinds.kind(n) == 'walk':
+                    continue
+                for v in tri:
+                    x, z = dst_face[0] + k * (v[0] - src_face[0]), dst_face[1] + k * (v[2] - src_face[1])
+                    if not walk(x, z):
+                        continue
+                    h = k * v[1] + top - ground(x, z)
+                    if world_fit.HEAD - EAVE_BAND < h < world_fit.HEAD:
+                        need = max(need, world_fit.HEAD + 0.02 - (k * v[1] - ground(x, z)))
+        top = min(need, every, at_door + SILL_LIFT_MAX)
+    return top
 
 
 def walked(fm):
