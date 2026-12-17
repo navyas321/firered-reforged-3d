@@ -53,11 +53,15 @@ pub(super) const BEATS: &[Beat] = &[
     },
     // ROCK SMASH at a rock of the town (FourIsland map.json: the one at (5, 11)): HM06 and the MARSHBADGE are held since S03 and K15; no earlier beat used the move in the field.
     Beat { name: "Four Island's breakable rock smashed", reached: |w| said(w, "used rock smash"), acts: &[Act::Smash("four_island", (5, 11))] },
+    // The Icefall Cave: FireRed's HM07 is an item ball on the cave's 1F (FourIsland_IcefallCave_1F, (12, 16)), reached through thin ice that drops the player to the B1F
+    // and the B1F's sliding ice; no act walks ice, so the walk's bag is given it (Act::Grant, named). The back room is above the entrance's waterfall: its door is the ladder at the
+    // pond's west end (9, 7), joined to the 1F's pocket (2, 8) that holds the back room's door (3, 6). So the order is: HM07, WATERFALL up the fall, then by sea to the back
+    // (BUG-e63c5df0: the sailing walk went north through the fall without the move and the current pushed it back south, 60000 frames).
+    Beat { name: "The Icefall Cave's waterfall climbed to the pond (HM07 given: the ice is not walked)", reached: |w| said(w, "used waterfall"), acts: &[Act::Grant("ITEM_HM07"), Act::Waterfall("icefall_cave_entrance")] },
     Beat { name: "The Icefall Cave's back room, its Rockets beaten", // FourIsland_IcefallCave_Back scripts.inc 48: the Rockets fight from the scene, trainerbattle_no_intro TRAINER_TEAM_ROCKET_GRUNT_45 (the scene then sets
-    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. The cave is joined to the town by water, so the way in sails
-    // (route.rs, the_icefall_cave_and_four_island_s_harbor_are_joined_by_water_and_not_on_foot).
+    // VAR_MAP_SCENE_ICEFALL_CAVE_BACK to 1, line 86): the win flag is the beat. From the pond the way goes by the ladder and the 1F on foot (Sail walks too).
     reached: |w| won(w.session, "TRAINER_TEAM_ROCKET_GRUNT_45"), acts: &[Act::Sail("icefall_cave_back", None), Act::Spar] },
-    Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| has_item(w.session, "ITEM_HM07"), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
+    Beat { name: "LORELEI's HM07 (WATERFALL)", reached: |w| w.session.state.events.var_get(0x4080) == Ok(1), acts: &[Act::Talk("icefall_cave_back", "Lorelei")] },
     // ---- P04: Six Island: Ruin Valley's braille opened with CUT, the Dotted Hole's ladders to the Sapphire Room, the SAPPHIRE found and snatched.
     // From the Icefall Cave's back room (P03's end) the way out to the harbor is over water, as the way in was: on foot P04 found none and
     // stood in the back room (0.20.2, BUG-fabf2efb).

@@ -77,8 +77,13 @@ fn step_by(world: &World, at: &At, d: Cell, mut balls: Option<&mut Passed>) -> O
 /// water onto land (surf.rs `start_surf` and `stop_surfing`), are steps too: each is the elevation collision between a surfable cell and
 /// a cell that is not (the land is height 3, the water 1). Anything else is `step`'s.
 pub fn step_surfing(world: &World, at: &At, d: Cell) -> Option<At> {
+    // A waterfall is no way for a walker who only sails (BUG-e63c5df0, P03): MB_WATERFALL pushes a surfer back south (surf.rs `current_direction`)
+    // unless he climbs it with the HM's own prompt (`Act::Waterfall`, which walks to the fall's foot and presses A). The Icefall Cave's entrance has
+    // one across its middle; the way to the back room (the Rockets, HM07 behind them) goes beside it.
+    let on_fall = |a: &At| world.map(&a.map).behavior(a.cell) == crate::MB_WATERFALL;
     if let Some(next) = step(world, at, d) {
-        return Some(next);
+        // Down a fall is the current's own way (south); north is the climb.
+        return if on_fall(&next) && d != SOUTH { None } else { Some(next) };
     }
     if collision(world, &at.map, at.cell, stepping(world, &at), d) != Collision::Elevation {
         return None;
@@ -379,6 +384,28 @@ mod tests {
         // Route 1's ledges are jumped one way only: the way back up from Viridian goes round them.
         assert!(route(&w, &at, "pallet", None).is_some());
         assert_eq!(route(&w, &start, "bedroom", Some(Cell(6, 6))), Some(vec![]));
+    }
+    /// P03, BUG-e63c5df0: from the Icefall Cave entrance's water at (17, 21) the sailing way to the back room went north through the waterfall
+    /// (x 15 to 19, y 14 to 20), which pushes the surfer back south: 60000 frames between (17, 20) and (17, 21). A sailor takes no waterfall north:
+    /// from the water below there is no way to the back room (the way is over the fall, with WATERFALL: Act::Waterfall), and from the pond above (where the
+    /// climb ends, 15 to 19, 8 to 13) the way is the ladder at (9, 7), the 1F and its door (3, 6), no waterfall on it.
+    #[test]
+    fn the_sailing_way_to_the_icefall_back_room_takes_no_waterfall() {
+        let w = world();
+        let e = "icefall_cave_entrance";
+        let at = |c: Cell| At { map: e.into(), cell: c, elevation: w.map(e).elevation(c) };
+        assert!(route_surfing(&w, &at(Cell(17, 21)), "icefall_cave_back", None).is_none(), "no way past the fall from the water below it without the climb");
+        let pond = at(Cell(17, 12));
+        let path = route_surfing(&w, &pond, "icefall_cave_back", None).expect("a way from the pond above the fall to the back room");
+        let mut here = pond.clone();
+        for d in &path {
+            here = step_surfing(&w, &here, *d).expect("each step can be taken");
+            assert_ne!(w.map(&here.map).behavior(here.cell), crate::MB_WATERFALL, "the way takes a waterfall at {} {:?}", here.map, here.cell);
+        }
+        assert_eq!(here.map, "icefall_cave_back");
+        // The fall's foot is still a place to sail to (Act::Waterfall climbs it with the HM's prompt), and down the fall is a way (the current's own).
+        assert!(route_surfing(&w, &at(Cell(17, 21)), e, Some(Cell(16, 21))).is_some());
+        assert!(route_surfing(&w, &pond, e, Some(Cell(17, 21))).is_some(), "down the fall to the water below");
     }
     /// The Rocket Hideout's B4F (0.17.0): the stairs side does not join the barrier side (FireRed's map; the LIFT KEY from the grunt by the
     /// stairs and the lift from B1F lead to the side where the two grunts at the barrier stand), so no way leads from the stairs at 11,15
