@@ -107,6 +107,9 @@ pub(super) enum Beat {
     UntilHit,
     /// Waits until the look playing is over: the next line, buttons or look do not begin over it.
     UntilLookEnd,
+    /// ALLY SWITCH: the two allies (battler numbers) slide past each other to the other's place over `SWAP_SECS`, and from then on each place
+    /// holds what the other held (box, ball, state): `Player::slide` moves the models, the swap of the places' own data is at the end.
+    Swap(usize, usize),
     /// The engine's own word that a side is away from the stage (FLY, DIG, DIVE, BOUNCE) or back.
     Away { side: usize, away: bool },
     /// A Mega Evolution (MG-10): the scene between its two lines, a look on the Pokemon of `side` (the stones glow, the sphere of
@@ -724,6 +727,10 @@ pub(super) fn click_shade(after: f32) -> f32 {
 /// A Pokemon goes into its ball (the lid opens on it, then the ball is gone), or comes out of one: the ball flies from
 /// its trainer for the first half, and its lid opens in the second.
 const RECALL_SECS: f32 = 0.45;
+/// ALLY SWITCH: the two allies slide to each other's places in about the time a switch takes (the ball back, the next one out).
+const SWAP_SECS: f32 = 1.0;
+/// How far the two bow aside as they pass (towards the foes for one, away for the other), in metres.
+const SWAP_BOW_M: f32 = 0.6;
 /// A recall's ball takes the Pokemon in for this long, then goes back to its trainer's hand for the rest of RECALL_SECS.
 const RECALL_ABSORB_SECS: f32 = 0.3;
 /// A send-out is the trainer's throw: the ball leaves the hand at the Throw clip's release time (`Player::release`),
@@ -1076,6 +1083,7 @@ fn beats_of(events: &[ShowEvent], over: bool, foe: &str, to_team: Option<bool>) 
                 beats.push(Beat::Gone(usize::from(*side)));
             }
             ShowEvent::ReturnToBall { side, ball } => beats.push(Beat::Recall(usize::from(*side), *ball)),
+            ShowEvent::SwapPlaces { a, b } => beats.push(Beat::Swap(usize::from(*a), usize::from(*b))),
             ShowEvent::SwitchInAnim { side, name, species, level, hp, max, status, ball, form } => {
                 beats.push(Beat::SendOut(BoxMon { side: usize::from(*side), name: name.clone(), species: species.clone(), level: *level, hp: *hp, max: *max, status: *status, form: form.clone() }, *ball));
             }
@@ -1307,6 +1315,8 @@ pub(super) struct Player {
     /// How far each side's Pokemon has stepped (negative: back) toward the other side, in metres: a GHOST dodging a ball.
     /// Apart from `body`, which a move's look owns.
     pub lunge: [f32; 4],
+    /// Where each side's Pokemon is away from its spot while ALLY SWITCH slides the two allies (world metres, added by the models).
+    pub slide: [Vec3; 4],
     /// Each side's Pokemon is walking in (its walking clip plays): the player's own follower coming up to its place.
     pub walking: [bool; 4],
     /// The SILPH SCOPE has unveiled the GHOST of this battle: its box and its picture are the Pokemon's own.
@@ -2210,6 +2220,38 @@ impl Player {
                 self.t >= fx.secs()
             }
             Beat::View(_) | Beat::MoveLook { .. } | Beat::Away { .. } | Beat::Moment(_) => true,
+            Beat::Swap(a, b) => {
+                let (a, b) = (*a, *b);
+                let k = (self.t / SWAP_SECS).min(1.);
+                let layout = super::battle_stage::Layout { double: true, pair: false, frame: super::battle_strip::current() };
+                let way = layout.battler(b) - layout.battler(a);
+                let ease = k * k * (3. - 2. * k);
+                let bow = layout.frame.dir(Vec3::Z * (SWAP_BOW_M * (std::f32::consts::PI * k).sin()));
+                self.slide[a] = way * ease + bow;
+                self.slide[b] = -way * ease - bow;
+                if k >= 1. {
+                    // Each place now holds the other's Pokemon and what goes with it.
+                    self.slide[a] = Vec3::ZERO;
+                    self.slide[b] = Vec3::ZERO;
+                    self.boxes.swap(a, b);
+                    for place in [a, b] {
+                        if let Some(m) = self.boxes[place].as_mut() {
+                            m.side = place;
+                        }
+                    }
+                    self.balls.swap(a, b);
+                    self.inside.swap(a, b);
+                    self.squeezed.swap(a, b);
+                    self.lunge.swap(a, b);
+                    self.walking.swap(a, b);
+                    self.gone.swap(a, b);
+                    self.unsent.swap(a, b);
+                    self.held_gone.swap(a, b);
+                    self.mon_pose.swap(a, b);
+                    self.answer.swap(a, b);
+                }
+                k >= 1.
+            }
             Beat::UntilHit => self.look.as_ref().is_none_or(|l| l.t >= l.hit_secs),
             Beat::UntilLookEnd => self.look.is_none(),
             // MG-10: the Mega Evolution scene is a look on the Pokemon (move_look.rs draws it from `move_looks::mega_scene`'s row, in
@@ -5406,6 +5448,37 @@ RATTATA") } else { name.to_string() };
             assert_eq!(p.inside[usize::from(side)], 0., "side {side}: out of the ball");
             assert!(!p.gone[usize::from(side)]);
         }
+    }
+
+    /// ALLY SWITCH: the two allies slide past each other and end each in the other's place (box, kind and the rest), taking about a switch's time.
+    #[test]
+    fn ally_switch_slides_the_two_allies_into_each_others_places() {
+        let mut p = Player::default();
+        p.double = true;
+        let boxed = |side: usize, name: &str, species: &str| BoxMon { side, name: name.into(), species: species.into(), level: 5, hp: 19, max: 19, status: 0, form: None };
+        p.begin(vec![Beat::Choose]);
+        p.step(0.01, false, false);
+        p.boxes[0] = Some(boxed(0, "BULBASAUR", "Bulbasaur"));
+        p.boxes[2] = Some(boxed(2, "PIKA", "Pikachu"));
+        p.chosen(turn_beats(&[ShowEvent::SwapPlaces { a: 0, b: 2 }], false, "", true));
+        let (mut frames, mut moved, mut kinds_early) = (0, false, Vec::new());
+        for _ in 0..600 {
+            p.step(1. / 60., false, false);
+            if p.choosing() {
+                break;
+            }
+            frames += 1;
+            moved |= p.slide[0] != Vec3::ZERO && p.slide[2] != Vec3::ZERO && p.slide[0] != p.slide[2];
+            if frames == 10 {
+                kinds_early = vec![p.model_kind(0), p.model_kind(2)];
+            }
+        }
+        assert!(p.choosing() && moved, "both slide while it plays");
+        assert_eq!(kinds_early, [Some("bulbasaur".to_string()), Some("pikachu".to_string())], "each is still its own until it arrives");
+        assert!((45..=90).contains(&frames), "about the length of a switch: {frames} frames");
+        assert_eq!((p.model_kind(0).as_deref(), p.model_kind(2).as_deref()), (Some("pikachu"), Some("bulbasaur")), "each ends in the other's place");
+        assert_eq!((p.box_of(0).map(|b| (b.side, b.name.clone())), p.box_of(2).map(|b| (b.side, b.name.clone()))), (Some((0, "PIKA".to_string())), Some((2, "BULBASAUR".to_string()))));
+        assert_eq!(p.slide, [Vec3::ZERO; 4], "nobody is left away from its place");
     }
 
     /// The ball counts as in play from the throw to the click or the break-out, and not after.

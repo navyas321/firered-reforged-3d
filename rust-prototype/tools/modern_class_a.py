@@ -402,6 +402,8 @@ SPECIALS = [
     (r"move\.flags\['failcopycat'\] \|\| move\.isZ", 'EFFECT_MODERN_COPYCAT', ('own', 'copycat')),
     (r"setAbility\('simple'\)", 'EFFECT_MODERN_OWN', (('own', 'simple_beam'), ('line', 'STRINGID_MODERN_SIMPLE_BEAM'))),
     (r"setAbility\(source\.ability, source\)", 'EFFECT_MODERN_OWN', (('own', 'entrainment'), ('line', 'STRINGID_MODERN_ENTRAINMENT'))),
+    # ALLY SWITCH: the two allies trade places after the move (swapPosition; the odds counter of the allyswitch volatile on a repeat use).
+    (r"this\.swapPosition\(pokemon, newPosition", 'EFFECT_MODERN_OWN', (('own', 'ally_switch'), ('line', 'STRINGID_MODERN_ALLY_SWITCH'))),
     # GASTRO ACID: the target's ability suppressed (volatileStatus 'gastroacid'; the engine drops the ability to none, the party's own comes back on leaving).
     (r"volatileStatus: 'gastroacid',", 'EFFECT_MODERN_OWN', (('own', 'gastro_acid'), ('line', 'STRINGID_MODERN_GASTRO_ACID'))),
     # PSYCHO SHIFT: the user's status given to the target (onTryHit: move.status = source.status), the user's cured; FireRed's own line for that.

@@ -75,6 +75,7 @@ pub mod added_items;
 pub mod added_species;
 pub mod master_trainers;
 pub mod added_moves;
+pub mod ally_switch;
 pub mod mega;
 pub mod mega_teams;
 pub mod shiny;
