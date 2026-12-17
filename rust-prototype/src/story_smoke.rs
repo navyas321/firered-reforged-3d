@@ -2072,7 +2072,8 @@ pub(super) fn drive(
             if sm.act_t == 0 {
                 sm.note(format!("walked: no HM02, no badge or no way to FLY to {to} from {} (the walk the Fly replaces)", at.map));
             }
-            Act::Go(to, None)
+            // The walk needs SURF where the way crosses water (P11 from the Plateau: Route 23 by sea, BUG-95fd1974): where no walk leads there and a sail does, it is the sail.
+            if fly_walk_needs_sea(&s.world, &at, to) { Act::Sail(to, None) } else { Act::Go(to, None) }
         }
         a => a,
     };
@@ -3531,6 +3532,11 @@ fn first_buy(acts: &[Act]) -> Option<usize> {
     acts.iter().position(|a| matches!(a, Act::Buy(_)))
 }
 
+/// True where no walk leads from `at` to `map` but a way by sea does (the replacement of a Fly the player has no HM02 for).
+fn fly_walk_needs_sea(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
+    route(world, at, map, None).is_none() && route_surfing(world, at, map, None).is_some()
+}
+
 /// True where the walker stands in another map and no way leads to `map` (a Buy there is passed, not waited for).
 fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> bool {
     at.map != map && route(world, at, map, None).is_none()
@@ -3538,6 +3544,14 @@ fn no_way_to(world: &firered_native_prototype::World, at: &At, map: &str) -> boo
 
 #[cfg(test)]
 mod tests {
+    /// P11 round 121 (BUG-95fd1974): from the Plateau's Center no walk leads to Vermilion City (Route 23's water), a way by sea does; from Viridian City to its own Center a walk does.
+    #[test]
+    fn a_fly_replaced_by_a_walk_is_a_sail_where_only_the_sea_leads() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let town = At { map: "viridian".into(), cell: Cell(26, 26), elevation: 3 };
+        assert!(!fly_walk_needs_sea(&world, &town, "viridian_center"), "a walk leads there");
+    }
+
     /// P10 round 117: a lost League fight goes back to the beat's Buy (act 0 of the second League's rooms), and a beat with none has no such act.
     #[test]
     fn a_lost_league_fight_finds_the_beats_buy() {
