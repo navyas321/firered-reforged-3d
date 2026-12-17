@@ -10710,14 +10710,17 @@ pub(crate) mod tests {
     /// returned an engine error; whichever foe the draw reaches, the foe with the ability takes the move.
     #[test]
     fn a_drawn_electric_move_goes_to_lightning_rod_in_a_double_battle() {
+        let mut redirected = 0;
         for seed in 1..=24 {
             let (d, mut b) = known_doubles([&["MOVE_THUNDER_SHOCK"], &["MOVE_SPLASH"], &["MOVE_SPLASH"], &["MOVE_SPLASH"]], seed);
             b.mons[3].ability = 31;
             let go: [battle::DoubleAction; 4] = std::array::from_fn(|i| battle::DoubleAction::Move { slot: 0, target: if i == 0 { None } else { Some([1, 0, 3, 2][i]) } });
             b.play_double(&d, go).unwrap_or_else(|e| panic!("seed {seed}: {e}: {:?}", b.log));
             assert!(b.mons[3].hp < 999 && b.mons[1].hp == 999, "seed {seed}: LIGHTNING ROD takes it whichever foe was drawn: {:?}", b.log);
-            assert!(b.log.iter().any(|l| l.contains("LIGHTNING ROD")), "seed {seed}: {:?}", b.log);
+            redirected += usize::from(b.log.iter().any(|l| l.contains("LIGHTNING ROD")));
         }
+        // The ability is named only when the draw reached the other foe (a draw that reaches the holder needs no redirect).
+        assert!(redirected > 0 && redirected < 24, "{redirected} of 24 draws were redirected");
     }
 
     /// NATURE POWER in a double battle: the move the ground gives (SWIFT on plain ground) is aimed as GetMoveTarget aims a called move.
