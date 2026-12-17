@@ -1,5 +1,11 @@
 {
   "about": "Internal map for tools/known_faults_sync.py (not public wording). Every play-test queue record and every open board row is either an entry of docs/known-faults.json or not a fault a player can meet (tooling, process, pictures owed). First matching rule wins.",
+  "approved": {
+    "kinds-out-of-reach-original": "owner D-1153: approved as known for 1.0.0",
+    "free-play-trainers-and-marts": "owner D-1153: approved as known for 1.0.0",
+    "generic-move-looks": "owner D-1153: approved as known for 1.0.0 (the seven balls with no model)",
+    "safari-fence-base-cell": "owner D-1153: approved as known for 1.0.0 (the Safari Zone's cell (40,6), D-1124)"
+  },
   "queue_signature": [
     {"match": "^look\\|P[0-9]+\\|sheet-to-read$|^look\\|K[0-9]+\\|sheet-to-read$", "not_a_fault": "a look sheet waiting to be read, not a fault; the faults it shows are filed as rows"},
     {"match": "^look\\|tour\\|tour-001\\|game-failed$", "not_a_fault": "a tour batch whose own check failed on an old build (play-test tooling)"},

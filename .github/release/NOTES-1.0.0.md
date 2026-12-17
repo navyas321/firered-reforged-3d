@@ -52,6 +52,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 - Story: Nothing after the credits has been played through: the National Pokédex, islands 4 to 7, the RUBY and the SAPPHIRE, MEWTWO, the Master Trainers.
 - Free play: In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 - Maps: 26 of 56 borders between outdoor maps have a step in the ground height.
+- Maps: In the Safari Zone you can step slightly into one fence base.
 
 **Not built yet:**
 
