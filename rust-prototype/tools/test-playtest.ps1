@@ -642,7 +642,11 @@ try {
     $legRow = { param($id) @((Get-Content -Raw $tpv | ConvertFrom-Json).rows) | Where-Object { $_.id -eq $id } }
     $otherBuild = '1' * 40
     & $setPartial $otherBuild
-    $vo = Run-Playtest @('-Round', '-Only', 'K01')
+    # Loud void (round 128 lost 11 minutes to a silent one): without -StartFromEarlierState the round stops on its first line and changes nothing.
+    $vstop = Run-Playtest @('-Round', '-Only', 'K01')
+    $k1s = & $legRow 'K01'
+    Check ($vstop -match 'ROUND STOPPED: .*K01' -and (Test-Path $resV) -and -not (Test-Path "$resV.void") -and "$($k1s.state)" -eq 'partial' -and [int]$k1s.runs -eq 1) 'a round whose build would void a resume says ROUND STOPPED, keeps the resume and plays nothing'
+    $vo = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     $k1v = & $legRow 'K01'
     Check ($vo -match 'leg K01: resume state .*K01\.resume\.json was written by build' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "a round on another build marks the resume state void by name ($resV.void)"
     Check ([int]$k1v.runs -eq 2 -and "$($k1v.commit)" -eq $goodStamp) "and plays the leg again from its start on the round's build (runs $($k1v.runs), commit $($k1v.commit))"
@@ -741,7 +745,7 @@ try {
     Check ($vw -match 'differ in play-test files only, kept' -and $vw -notmatch 'was written by build .* void' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume written by another build is kept when the builds differ in play-test files only"
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-game.bin' $gameCommit)
     & $setPartial $routeCommit
-    $vg = Run-Playtest @('-Round', '-Only', 'K01')
+    $vg = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vg -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when a game file (src/field_x.rs) differs too"
     Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
     & git -C $wt reset -q --hard $routeCommit      # (the game change above is not part of this one)
@@ -755,7 +759,7 @@ try {
     $otherCommit = (& git -C $wt rev-parse HEAD).Trim()
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-other.bin' $otherCommit)
     & $setPartial $routeCommit
-    $vo2 = Run-Playtest @('-Round', '-Only', 'K01')
+    $vo2 = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vo2 -match 'differ in play-test files only, kept' -and -not (Test-Path "$resV.void") -and (Test-Path $resV)) "a resume is kept when only .gitattributes and data/provenance.json differ"
     Set-Content -Encoding ascii (Join-Path $wt 'rust-prototype\data\world.json') '{"maps":[]}'
     & git -c user.name=t -c user.email=t@example.com -C $wt add rust-prototype/data/world.json
@@ -763,7 +767,7 @@ try {
     $dataCommit = (& git -C $wt rev-parse HEAD).Trim()
     $env:FR3D_PLAYTEST_STANDIN_STAMP_FILE = (New-StampFile 'stamp-data.bin' $dataCommit)
     & $setPartial $routeCommit
-    $vd = Run-Playtest @('-Round', '-Only', 'K01')
+    $vd = Run-Playtest @('-Round', '-Only', 'K01', '-StartFromEarlierState')
     Check ($vd -match 'was written by build .* void' -and (Test-Path "$resV.void") -and -not (Test-Path $resV)) "and voided when the game's real data (data/world.json) differs"
     Remove-Item -LiteralPath "$resV.void" -Force -ErrorAction SilentlyContinue
     & git -C $wt reset -q --hard $routeCommit
