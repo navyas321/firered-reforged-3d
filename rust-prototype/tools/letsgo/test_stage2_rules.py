@@ -402,21 +402,29 @@ def test_the_models_own_boxes_carry_the_node_a_building_is_told_by():
 def test_c2364d7b_a_house_of_blocked_cells_that_no_entry_carries_is_drawn_where_the_model_has_it():
     """Celadon's rows of houses beside the Gym and the Mansion (0.20.5 drew them with the Gym that touched them; the node rule, 157c9778bd, stopped
     that and SF-4 left them out as buildings with no door): a house of cells that all block, with no entry on them and no door of the model under its
-    node, stays; a building over a cell one walks on, at an entry, under a door's node, already placed, or with no node of its own stays out."""
-    fm = rows_map('town', ['....X.', '..XXX.', '..XXX.', '..XXX.', '......'])
-    def part(key, box, path='town_obj/houseA/wall'):
+    node, stays, walls with roof (judged as one house by its whole box: a wall is thinner than half a cell); a house over a cell one walks on, over
+    water, at an entry, under a door's node, already placed, or with no node of its own stays out, and roofs alone are never a house the rule keeps
+    when their walls are not."""
+    fm = rows_map('town', ['.' * 30 for _ in range(4)] + ['.' + 'X' * 28 + '.' for _ in range(3)] + ['.' * 30 for _ in range(3)])
+    fm['tiles'][5] = fm['tiles'][5][:20] + 'W' * 4 + fm['tiles'][5][24:]
+    def part(key, box, path):
         return dict(key=key, kind='building', bbox=box, path=path, tris=[], centre=((box[0] + box[1]) / 2, (box[2] + box[3]) / 2))
     node_of = imp.building_node
-    on_blocked = part((1, 0), (1.6, 4.4, 0.6, 3.4))             # cells (2..4, 1..3): blocked, and 0.3 of the walkable row above does not count
-    over_walk = part((2, 0), (1.6, 4.4, -0.4, 3.4), 'town_obj/houseB/wall')   # cells of row 0 are walked on
-    at_door = part((3, 0), (1.6, 4.4, 0.6, 3.4), 'town_obj/houseC/wall')
-    no_node = part((4, 0), (1.6, 4.4, 0.6, 3.4), 'town_obj')
-    placed = part((5, 0), (1.6, 4.4, 0.6, 3.4), 'town_obj/houseD/wall')
-    entry = part((6, 0), (1.6, 4.4, 0.6, 3.4), 'town_obj/houseE/wall')
-    parts = [on_blocked, over_walk, at_door, no_node, placed, entry]
-    gone = {p['key'] for p in parts}
-    got = area_rules.decor_buildings(parts[:5], fm, gone, {(5, 0)}, {'town_obj/houseC'}, node_of, set())
-    assert got == {(1, 0)}, got
-    assert area_rules.decor_buildings([entry], fm, gone, set(), set(), node_of, {(3, 2)}) == set()
-    assert area_rules.decor_buildings([on_blocked], fm, set(), set(), set(), node_of, set()) == set(), 'a part SF-4 did not take is not this rule\'s'
+    # house A, cells (2..5, 4..6): a front wall slab thinner than half a cell, side walls, and the roof lid over all
+    A = [part((1, 0), (1.6, 5.4, 6.3, 6.5), 'town_obj/houseA/wall'), part((1, 1), (1.6, 1.8, 3.6, 6.5), 'town_obj/houseA/wall'),
+         part((1, 2), (1.5, 5.5, 3.5, 6.5), 'town_obj/houseA/roof')]
+    walls_only = A[:2]
+    assert area_rules.footprint_cells((1.6, 5.4, 6.3, 6.5)) == [], 'a slab alone stands on no cell: the cluster is what is judged'
+    over_walk = [part((2, 0), (10.6, 13.4, 2.6, 6.4), 'town_obj/houseB/wall')]       # row 3 is walked on
+    over_water = [part((3, 0), (19.6, 22.4, 3.6, 6.4), 'town_obj/houseW/wall')]      # (20..23, 5) is water
+    at_door = [part((4, 0), (25.6, 27.4, 3.6, 6.4), 'town_obj/houseC/wall')]
+    no_node = [part((5, 0), (6.6, 8.4, 3.6, 6.4), 'town_obj')]
+    placed = [part((6, 0), (14.6, 16.4, 3.6, 6.4), 'town_obj/houseD/wall')]
+    entry = [part((7, 0), (16.6, 17.4, 3.6, 6.4), 'town_obj/houseE/wall')]
+    allp = A + over_walk + over_water + at_door + no_node + placed + entry
+    gone = {p['key'] for p in allp}
+    got = area_rules.decor_buildings(allp, fm, gone, {(6, 0)}, {'town_obj/houseC'}, node_of, {(17, 5)})
+    assert got == {(1, 0), (1, 1), (1, 2)}, got
+    assert area_rules.decor_buildings(A, fm, set(), set(), set(), node_of, set()) == set(), 'a part SF-4 did not take is not this rule\'s'
+    assert area_rules.decor_buildings(A, fm, gone, set(), set(), node_of, {(3, 5)}) == set(), 'an entry under the house keeps all of it out'
     assert area_rules.footprint_cells((1.6, 4.4, 0.6, 3.4)) == [(x, z) for z in (1, 2, 3) for x in (2, 3, 4)]

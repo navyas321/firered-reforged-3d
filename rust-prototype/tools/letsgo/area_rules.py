@@ -483,23 +483,33 @@ def footprint_cells(bbox, margin=DECOR_MARGIN):
     return out
 
 
-def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells):
+def decor_buildings(parts, fm, gone, placed, door_nodes, node_of, entry_cells, why=None):
     """BUG-c2364d7b (the node rule, 157c9778bd, stopped the Gym and the Center carrying the houses round them): the keys of the building parts that
-    SF-4 left out ("no door found") and no placed building took, and that are Let's Go's own houses of FireRed's blocked cells: the part hangs under
-    a building node no door of the model hangs under (`door_nodes`; `node_of` reads a part's), and every cell its box stands on is inside the
-    map, blocks, and is no entry. Such a house is scenery on cells nobody walks on and is drawn where the model has it; a building over a cell one
-    walks on, or at an entry, stays out as SF-4 says (the Fighting Dojo's walls over (38, 12))."""
+    SF-4 left out ("no door found") and no placed building took, under a building node no door of the model hangs under (`door_nodes`; `node_of`
+    reads a part's), that are Let's Go's own houses of FireRed's blocked cells. The parts are judged as the houses they make (building_clusters: boxes
+    within a quarter tile), by the cluster's whole box, all or none (a wall is a slab thinner than half a cell, a roof a lid: only together do they
+    stand on cells): every cell the box stands on is inside the map, is a blocking cell (`X`: a house over water does not stay) and is no entry.
+    A building over a cell one walks on, at an entry, or in the water stays out as SF-4 says (the Fighting Dojo's walls over (38, 12))."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    out = set()
+    cand = []
     for p in parts:
         if p['kind'] != 'building' or p['key'] not in gone or p['key'] in placed:
             continue
         node = node_of(p)
         if node is None or node in door_nodes:
+            if why is not None:
+                why.append(('node', node, [round(c, 1) for c in p['bbox']]))
             continue
-        cells = footprint_cells(p['bbox'])
-        if cells and all(0 <= x < w and 0 <= z < h and not walkable(fm, x, z) and (x, z) not in entry_cells for x, z in cells):
-            out.add(p['key'])
+        cand.append(p)
+    out = set()
+    for cl in building_clusters(cand):
+        box = (min(p['bbox'][0] for p in cl), max(p['bbox'][1] for p in cl), min(p['bbox'][2] for p in cl), max(p['bbox'][3] for p in cl))
+        cells = footprint_cells(box)
+        bad = [(x, z) for x, z in cells if not (0 <= x < w and 0 <= z < h and fm['tiles'][z][x] == 'X' and (x, z) not in entry_cells)]
+        if cells and not bad:
+            out |= {p['key'] for p in cl}
+        elif why is not None:
+            why.append(('cluster', len(cl), [round(c, 1) for c in box], len(cells), bad[:4]))
     return out
 
 
