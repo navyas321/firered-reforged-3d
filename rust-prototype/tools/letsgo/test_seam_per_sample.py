@@ -101,3 +101,19 @@ def test_census_every_border_of_world_json_meets_sample_by_sample():
             checked += 1
     assert checked >= 100, checked
     print('census: %d borders (each connection from its own side), first rows meet at every sample' % checked)
+
+
+def test_the_frozen_importer_levels_by_the_live_seam_blend():
+    """BUG-ddda6afb (design SEAM-RELEASED-MAPS-DESIGN): tools/letsgo_released (Pallet Town, Route 1) takes edge_level and blend_edges from
+    tools/letsgo/seam_blend.py, not from its own copies; the `terrain` seam_blend reads is the frozen folder's own."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    released = os.path.join(here, '..', 'letsgo_released')
+    code = ("import sys; sys.path.insert(0, %r); import import_letsgo_field as f, terrain; "
+            "print(f.edge_level.__module__, f.blend_edges.__module__, terrain.__file__)" % released)
+    env = {k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}
+    out = subprocess.run([sys.executable, '-I', '-c', code], capture_output=True, text=True, env=env, cwd=released)
+    assert out.returncode == 0, out.stderr[-600:]
+    mod_a, mod_b, terrain_file = out.stdout.split(None, 2)
+    assert (mod_a, mod_b) == ('seam_blend', 'seam_blend'), out.stdout
+    assert os.path.samefile(os.path.dirname(terrain_file.strip()), released), terrain_file
