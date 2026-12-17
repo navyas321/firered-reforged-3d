@@ -3485,16 +3485,22 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{mid}: entry {e_o["at"]}: a back way in with no building of its own door standing: no opening drawn (BUG-2071c0c1)')
             continue
         opp = {'down': 'up', 'up': 'down', 'left': 'right', 'right': 'left'}[o_['side']]
-        door_o = next(((r_, d_) for r_, d_, *_ in candidates(models, md_list or stand, e_o, None, fm, owned_doors) if d_['opening'] == opp and d_.get('parts')), None)
+        # (Let's Go's houses open to the south only: a back way in takes the kit's doorway frame of the opposite opening and sets its rear face on the wall's:
+        # a frame is the same from either side.)
+        cands_o = [(r_, d_) for r_, d_, *_ in candidates(models, md_list or stand, e_o, None, fm, owned_doors) if d_.get('parts')]
+        door_o = next(((r_, d_) for r_, d_ in cands_o if d_['opening'] == opp), None) or next(((r_, d_) for r_, d_ in cands_o if d_['opening'] == o_['side']), None)
         if door_o is None:
-            log(f'{mid}: entry {e_o["at"]}: no doorway frame of the kit opens {opp}: no opening drawn (BUG-2071c0c1)')
+            log(f'{mid}: entry {e_o["at"]}: no doorway frame of the kit: no opening drawn (BUG-2071c0c1)')
             continue
         rec_o, d_o = door_o
         keys_o = {tuple(k_) for k_ in d_o['parts']}
         parts_o = [p_ for p_ in building_parts(models, rec_o, d_o) if p_['key'] in keys_o]
         if not parts_o:
             continue
-        src_o, dst_o = world_fit.door_face(d_o), o_['face']
+        x0_, x1_, z0_, z1_ = d_o['bbox']
+        cx_, cz_ = d_o['centre']
+        src_o = world_fit.door_face(d_o) if d_o['opening'] == opp else {'down': (cx_, z0_), 'up': (cx_, z1_), 'left': (x1_, cz_), 'right': (x0_, cz_)}[d_o['opening']]
+        dst_o = o_['face']
         low_o = min(v_[1] for p_ in parts_o for _, tri_ in p_['tris'] for v_ in tri_)
         dy_o = area_rules.sill_dy(parts_o, src_o, dst_o, 1.0, ground_final, low_o, area_rules.walked(fm))
         pl_o = dict(rec=rec_o, door=d_o, keep=keys_o, scale=1.0, dy=dy_o, src=src_o, dst=dst_o, axis=None)
