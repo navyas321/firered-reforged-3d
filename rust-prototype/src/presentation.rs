@@ -1756,9 +1756,9 @@ fn water_material(materials: &mut Assets<StandardMaterial>, server: &AssetServer
         })
     };
     materials.add(StandardMaterial {
-        base_color: Color::srgba_u8(28, 128, 196, 230),
+        base_color: Color::srgba_u8(20, 96, 172, 235),
         normal_map_texture: kit_has("sea01_com_n.png").then(|| server.load_with_settings("letsgo/kit/sea01_com_n.png".to_owned(), repeat)),
-        perceptual_roughness: 0.05,
+        perceptual_roughness: 0.12,
         reflectance: 0.9,
         alpha_mode: AlphaMode::Blend,
         uv_transform: bevy::math::Affine2::from_scale(Vec2::splat(WATER_TILE)),

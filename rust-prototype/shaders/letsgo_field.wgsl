@@ -432,7 +432,9 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     let fres = pow(1.0 - ndv, 2.5);
     let b1 = sin(dot(wp.xz, vec2<f32>(1.3, 0.7)) + t * 0.9 + 1.6 * sin(dot(wp.xz, vec2<f32>(-0.6, 1.1)) + t * 0.5));
     let b2 = sin(dot(wp.xz, vec2<f32>(-0.8, 1.5)) * 1.7 - t * 0.7);
-    let bands = 0.5 + 0.25 * b1 + 0.25 * b2;
+    // Far water is smooth (the bands alias into thin stripes toward the horizon): their strength fades out with the distance from the eye.
+    let calm = 1.0 - smoothstep(12.0, 40.0, length(view_bindings::view.world_position - wp));
+    let bands = 0.5 + calm * (0.25 * b1 + 0.25 * b2);
     let deep = vec3<f32>(0.03, 0.18, 0.46);
     let shallow = mix(vec3<f32>(0.14, 0.42, 0.72), tone * vec3<f32>(0.7, 0.9, 1.0), 0.3);
     let lift = clamp(0.15 + 0.7 * fres + 0.35 * (smoothstep(0.25, 0.75, w) - 0.5), 0.0, 1.0);
@@ -442,12 +444,21 @@ fn water_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
     (*pbr_input).material.base_color = vec4<f32>(col, vc.a);
     if ((lg.flags & F_T4) != 0u) {
         let n = textureSample(t4_tex, t4_smp, uv * 2.0 + s1 * t).xy * 2.0 - 1.0;
-        let nb = vec2<f32>(b1 - b2, b1 + b2) * 0.12;
-        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x * 0.35 + nb.x, 0.0, n.y * 0.35 + nb.y));
+        let nb = vec2<f32>(b1 - b2, b1 + b2) * 0.12 * calm;
+        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(n.x * 0.16 * calm + nb.x, 0.0, n.y * 0.16 * calm + nb.y));
     } else {
-        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(b1 - b2, 0.0, b1 + b2) * 0.12);
+        (*pbr_input).N = normalize((*pbr_input).N + vec3<f32>(b1 - b2, 0.0, b1 + b2) * 0.12 * calm);
     }
     (*pbr_input).material.perceptual_roughness = 0.18;
+}
+
+// S2c: the foam (Let's Go's wave kind) reads as white foam on the new water: its picture's light and dark kept, pulled toward white, its edge breathing
+// slowly with the swell (the importer already keeps it to the shore half of a shore cell and around things standing in the water).
+fn foam_surface(in: VertexOutput, pbr_input: ptr<function, PbrInput>) {
+    let wp = in.world_position.xyz;
+    let breathe = 0.8 + 0.2 * sin(globals.time * 1.1 + dot(wp.xz, vec2<f32>(1.7, 1.3)));
+    let c = (*pbr_input).material.base_color;
+    (*pbr_input).material.base_color = vec4<f32>(mix(c.rgb, vec3<f32>(1.0), 0.65), c.a * breathe);
 }
 
 fn gas(in: VertexOutput, pbr_input: PbrInput, is_front: bool) -> vec4<f32> {
@@ -556,6 +567,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
     let on = (lg.flags & F_ON) != 0u;
     if (lg.kind == KIND_WATER) {
         water_surface(in, &pbr_input);
+    }
+    if (lg.kind == KIND_WAVE) {
+        foam_surface(in, &pbr_input);
     }
     let toon = lg.kind == KIND_CHAR && on && (lg.flags & F_LETSGO_CHAR) != 0u;
     if (lg.kind == KIND_CHAR && (lg.flags & F_LOOK_ALBEDO) != 0u) {
