@@ -71,10 +71,10 @@ class Wet(unittest.TestCase):
 
     def test_a_water_cell_with_dry_ground_is_drawn_in_the_files_own_water_at_its_level_and_one_under_water_is_not(self):
         tiles = ['..WW.']
-        _, files, grid = self.made(range(5), [3], tiles, level=0.5)
+        _, files, grid = self.made(range(5), [3], tiles, level=-0.5)
         got = wet_rules.plan(fm_of(tiles), files, grid, 1)
         self.assertEqual(got['dry'], {(2, 0)}, "cell 3 has Let's Go water over it, cell 2 has ground")
-        self.assertEqual(got['water'], [((2, 0), 0.5, 'sea_com')], "the nearest water sample's own level and material")
+        self.assertEqual(got['water'], [((2, 0), -0.5, 'sea_com')], "the nearest water sample's own level and material")
         self.assertEqual(got['raised'], [])
 
     def test_a_map_with_no_water_of_the_shader_draws_no_water(self):
