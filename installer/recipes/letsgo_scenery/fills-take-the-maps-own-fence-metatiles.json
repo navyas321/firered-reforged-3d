@@ -1,10 +1,14 @@
 {
   "id": "fills-take-the-maps-own-fence-metatiles",
   "areas": [
+    "bond_bridge",
     "celadon",
     "cerulean",
+    "four_island",
     "fuchsia",
+    "green_path",
     "pewter",
+    "resort_gorgeous",
     "route10",
     "route11",
     "route12",
@@ -31,10 +35,17 @@
     "safari_zone_west",
     "saffron",
     "saffron_connection",
+    "sevault_canyon_entrance",
+    "seven_island_trainer_tower",
+    "six_island",
+    "three_island",
+    "three_isle_port",
+    "two_island",
     "vermilion",
-    "viridian"
+    "viridian",
+    "water_path"
   ],
-  "changes": "A blocked cell whose FireRed metatile is one of the map's own post or railing pieces (its fence_metatiles, not only the few of the general tileset's short list) now gets Let's Go's fence as its fill, not a boulder. Route 18's picket rail along Cycling Road (metatile 244) was filled with boulders standing 0.4 high that reached into the road beside it, the grass hump at the Route 17 and 18 border. 985 boulder fills on 32 maps become fence fills (largest: Route 5 118, Cerulean City 110, Fuchsia City 93, Route 14 69, Safari Zone North 55).",
-  "gains": "a rail is a rail, not a row of boulders, and nothing of it stands on the walkable cell beside it",
-  "at": "1.0.0"
+  "changes": "A blocked cell whose FireRed metatile is one of the map's own post or railing pieces (its fence_metatiles, not only the few of the general tileset's short list) now gets Let's Go's fence as its fill, not a boulder. Route 18's picket rail along Cycling Road (metatile 244) was filled with boulders standing 0.4 high that reached into the road beside it, the grass hump at the Route 17 and 18 border. 985 boulder fills on 32 Kanto maps become fence fills (largest: Route 5 118, Cerulean City 110, Fuchsia City 93, Route 14 69, Safari Zone North 55). On the Sevii maps the same cells were drawn as a cliff wall; they now stand on ground with a fence fill: Three Island 81, Bond Bridge 35, Four Island 31, Six Island 21, Green Path 19, Three Isle Port 17, Seven Island Trainer Tower 15, Water Path 6, Sevault Canyon Entrance 5, Resort Gorgeous 3, Two Island 2.",
+  "gains": "a post or railing of the map's own is drawn as a fence, not as boulders (or, on the Sevii islands, a cliff wall)",
+  "at": "1.0.1"
 }
