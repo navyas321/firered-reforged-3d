@@ -107,7 +107,7 @@ class Wet(unittest.TestCase):
         before = len(hr.triangles_uv(files[0]))
         self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
         scenes = json.load(open(os.path.join(folder, 'scenery.json')))['t']['scenes']
-        self.assertEqual([os.path.basename(e['path']) for e in scenes], ['ground.glb', 'water.glb', 't_water.glb'])
+        self.assertEqual([os.path.basename(e['path']) for e in scenes], ['ground.glb', 'water.glb', 't_water.glb', 't_bed.glb'])
         j, _ = glb_merge.read(os.path.join(folder, 't_water.glb'))
         self.assertEqual(j['materials'][0]['name'], 'sea_com')
         self.assertEqual(j['materials'][0]['extras']['lg']['shader'], 'FieldOceanShader07')
@@ -136,6 +136,22 @@ class Wet(unittest.TestCase):
         self.assertEqual(len(hr.triangles_uv(shelf)), 2, "a ground 0.3 under the water stays")
         self.assertEqual(len(hr.triangles_uv(dry)), 6, "the dry cells' ground is not touched")
         self.assertTrue(os.path.exists(os.path.join(folder, 't_water.glb')), "the water cell with no ground is still drawn as water")
+
+    def test_every_cell_of_a_pond_has_a_flat_bed_under_its_water_for_the_cut_out_water_to_show(self):
+        # Pallet's pit: Let's Go's water is alpha-tested, so what lies under it shows through its holes. The cut bed left the void (black walls, no floor).
+        tiles = ['..WWW.']
+        folder = tempfile.mkdtemp()
+        dry = ground_scene(folder, [0, 1, 5], [[0.0] * 8])
+        bed = os.path.join(folder, 'bed.glb')
+        hr.write_walk(bed, [((2, 0), 'grass01_com')], {}, [], [[-2.0] * 8], 1)
+        water = water_scene(folder, [2, 3], -0.5)
+        json.dump(dict(res=1, width=6, height=1, grid=[[0.0] * 8], ponds=[], buildings=[]), open(os.path.join(folder, 't_height.json'), 'w'))
+        json.dump({'t': dict(scenes=[dict(path='letsgo/' + os.path.basename(p)) for p in (dry, bed, water)])}, open(os.path.join(folder, 'scenery.json'), 'w'))
+        self.assertTrue(wet_rules.apply(folder, 't', fm_of(tiles), log=lambda s: None))
+        floor = os.path.join(folder, 't_bed.glb')
+        self.assertTrue(os.path.exists(floor), "a pond with a cut bed gets a bed of its own")
+        ys = {round(v[1], 2) for _, tri, _ in hr.triangles_uv(floor) for v in tri}
+        self.assertEqual(ys, {-1.0}, "flat, 0.5 under the water at -0.5")
 
     def test_ground_over_the_water_on_a_cell_the_sheet_covers_is_cut_in_a_pond_with_added_water(self):
         # v3 (count 2, Pallet cells (9,19) and (10,19)): the sheet covers cells 2 and 3, the added quad is cell 4. A ground triangle over the
