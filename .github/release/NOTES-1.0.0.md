@@ -45,7 +45,7 @@ Pokémon FireRed, remade from scratch as a 3D game for your PC. 1.0 is the whole
 
 **Faults we know of:**
 
-- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, and Lavender has a tan block beside its south exit.
+- Maps: Here and there a place is drawn wrong: Pallet Town's pond water shows a darker patch beside a lighter strip, Route 18 has a grass hump on its east edge, Lavender has a tan block beside its south exit, Celadon City is missing the row of houses beside its Gym, and Cerulean City a house beside its Mart.
 - Game: In play-test runs, two long checks did not finish in time: the one that plays every move's look in battle, and the controller check through the team screen and the boxes.
 - Game: The game can pause for a moment as you cross from one map into the next.
 - Story: The Icefall Cave's ice puzzle has not been walked through by a test run.
