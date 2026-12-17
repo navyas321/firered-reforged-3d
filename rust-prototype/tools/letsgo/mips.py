@@ -211,11 +211,12 @@ def rewrite_glb(path):
     return len(new)
 
 
-def rehash_manifest(manifest_path, assets):
+def rehash_manifest(manifest_path, assets, known=None):
     """Puts each file's sha256 in a manifest (scenery.json) in place again after `rewrite_glb` wrote files of it: every entry with a
     `path` (from the assets folder `assets`, e.g. letsgo/pallet_0.glb) and a `sha256` whose file now hashes otherwise gets the file's
     hash. Written as the released importer writes it (json.dump, indent=1) and only when a hash changed. Returns the paths changed. A
-    path the manifest names whose file is not there stops with its name."""
+    path the manifest names whose file is not there stops with its name. `known` (developers' trial imports: import_cache.HashMemory) answers
+    the hash of a file whose size and time are those it saw when it hashed it, so only a file that changed is read; None hashes every file."""
     manifest = json.load(open(manifest_path, encoding='utf-8'))
     changed = []
 
@@ -225,7 +226,7 @@ def rehash_manifest(manifest_path, assets):
                 f = os.path.join(assets, node['path'])
                 if not os.path.exists(f):
                     raise FileNotFoundError('%s names %s, which is not in %s' % (manifest_path, node['path'], assets))
-                h = hashlib.sha256(open(f, 'rb').read()).hexdigest()
+                h = known.sha256(f) if known is not None else hashlib.sha256(open(f, 'rb').read()).hexdigest()
                 if h != node['sha256']:
                     node['sha256'] = h
                     changed.append(node['path'])
@@ -235,6 +236,8 @@ def rehash_manifest(manifest_path, assets):
             for v in node:
                 walk(v)
     walk(manifest)
+    if known is not None:
+        known.save()
     if changed:
         tmp = manifest_path + '.part'
         with open(tmp, 'w') as f:

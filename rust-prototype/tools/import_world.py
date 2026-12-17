@@ -582,12 +582,12 @@ KIND_ANCHORS={
                                 50,56,94,438,64,321,322,323,137,145],
              'secondary/celadon_city':[8,9,10,13,14,15,16,17,18,21,22,23,25,26,27,28,29,30,31,80,81,82,83,84,85,96,97,98,99,100,104,105,106,107,
                                        108,111,112,113,114,115,116,119,120,121,122,123,124,128,129,130,131,136,137,138,139,144],
-             'secondary/cerulean_city':[17,18,19,20,40,41,42,48,49,50,54,55,56,62,69,77,87,95,110,111,120,133],
+             'secondary/cerulean_city':[17,18,19,20,40,41,42,48,49,50,54,55,56,62,69,77,87,95,110,111,120,133,32,34,38,51,53],
              'secondary/indigo_plateau':[12,13,14,20,21,23,24,25,28,29,31,32,33,45,53,56,71,73,74,111,60,88],
              'secondary/lavender_town':[40,48,49,50,53,54,55,56,57,62,63,64,65,70,71,72,73,74,77,78,79,81,82,83,86,89,135,157,180,205,216,217,
                                         29,87,95,98,106,175],
              'secondary/vermilion_city':[17,18,19,36,40,41,42,63,84,86,92,94,124,85],
-             'secondary/fuchsia_city':[5,6,32,33,60,61,62],
+             'secondary/fuchsia_city':[5,6,32,33,60,61,62,52,53,54,96,97,98,103,108,111,112,114,168,170,171,172],
              'secondary/viridian_city':[53,54,55],
              'secondary/pewter_city':[9,14],
              'secondary/saffron_city':[8,9,14,16,20,24,28,29,36,162,165,39,156,157,182],
@@ -608,22 +608,35 @@ KIND_ANCHORS={
             'secondary/sevii_islands_67':[137,138],
             'secondary/indigo_plateau':[65]},
 }
+# BUG-1ca8260a (the #1240 review, 12-17): a roof's edge strip (Fuchsia's and the Safari Zone's yellow roof edge, Cerulean's roof edge tag) is one upper layer
+# drawn over many different lower layers, and these anchors name the cell that also draws their own lower layer (the Safari's log posts under the
+# strip; Cerulean's bollards on the wall): only that cell is the fence. A cell with the same strip over a cliff, a tree crown, grass or a wall
+# (Safari West's roof edge, Fuchsia's 743, 748, 751, 808, 810 to 812, Cerulean's 672, 674, 678, 691, 693) is a roof edge, not a fence. Numbers from 0.
+EXACT_LOWER_ANCHORS={'fence':{'secondary/fuchsia_city':[90,94,178],'secondary/cerulean_city':[43,45]}}
 _kinds={}
 # A primary anchor's layer draws primary tiles only (numbers under 640), so the same numbers are the same picture in every secondary tileset
 # of a map with that primary tileset (and in no other primary: building's tile 130 is not general's); a secondary anchor's layer uses the
 # secondary's own tiles, so it is matched in its own tileset alone.
 assert all(t&0x3ff<640 for kind in KIND_ANCHORS.values() for name,anchors in kind.items() if name.startswith('primary/')
            for i in anchors for t in tree_layer(metatile_layers(name)[i]))
+def lower_layer(refs): return tuple(r&0xfff for r in refs[0:4])
 def kind_metatiles(kind,primary,secondary):
     """Every metatile number of a map with these two tilesets that draws `kind` (a KIND_ANCHORS key; secondary numbers from 640)."""
     key=(kind,primary,secondary)
     if key not in _kinds:
         anchors=KIND_ANCHORS[kind]
-        shared={tree_layer(metatile_layers(n)[i]) for n in anchors if n==primary for i in anchors[n]}
+        exact=EXACT_LOWER_ANCHORS.get(kind,{})
+        def keys(name):   # a layer match, or for an exact-lower anchor the layer and the lower layer together
+            return {(tree_layer(metatile_layers(name)[i]),lower_layer(metatile_layers(name)[i]) if i in exact.get(name,()) else None) for i in anchors.get(name,[])}
+        shared=keys(primary)
         out=[]
         for base,name in ((0,primary),(640,secondary)):
-            own={tree_layer(metatile_layers(name)[i]) for i in anchors.get(name,[])}
-            out+=[base+i for i,refs in enumerate(metatile_layers(name)) if tree_layer(refs) in (shared|own)]
+            own=keys(name)
+            out+=[base+i for i,refs in enumerate(metatile_layers(name))
+                  if (tree_layer(refs),None) in (shared|own) or (tree_layer(refs),lower_layer(refs)) in (shared|own)]
+        if kind=='stone':   # a cell that is a fence (by its own lower layer) under a stone anchor's strip is the fence
+            fence=set(kind_metatiles('fence',primary,secondary))
+            out=[m for m in out if m not in fence]
         _kinds[key]=out
     return _kinds[key]
 

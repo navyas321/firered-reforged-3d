@@ -52,6 +52,7 @@ import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
+import import_cache  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
@@ -5028,6 +5029,9 @@ class Cascade:
         self.wet = {}               # map -> its entry before the run names <map>_wet.glb
         self.released_made = set()  # the released maps, when the released importer makes them in this run
         self.made_again, self.kept = [], []
+        cache = import_cache.folder()      # developers' trial imports only: Setup has none, and a wet map's readers are always made again
+        self.signatures = import_cache.ReadSignatures(cache) if cache else None
+        self.pending = {}           # (map made, reader) -> the view the reader took of it, before the wet rules
 
     def reads(self, mid):
         """The maps `mid` reads files of (with_dependents' rule: the maps of neighbours_of made before it; a released map always is)."""
@@ -5060,7 +5064,10 @@ class Cascade:
         for kind in reads_of(reader, nb, self.maps):
             if kind == 'height':
                 if self.wet.get(nb):
-                    return True      # cells raised after its readers read it: what they read is not in the folder
+                    # cells raised after its readers read it: what they read is not in the folder; unless a run with the cache kept the view they took
+                    if self.signatures is None or not self.same_signature(reader, nb):
+                        return True
+                    continue
                 old = read_json_or_none(os.path.join(self.before, nb + '_height.json'))
                 new = read_json_or_none(os.path.join(self.out, nb + '_height.json'))
                 if height_view(reader, nb, self.maps, old) != height_view(reader, nb, self.maps, new):
@@ -5068,6 +5075,39 @@ class Cascade:
             elif read_json_or_none(os.path.join(self.before, nb + '_kept.json')) != read_json_or_none(os.path.join(self.out, nb + '_kept.json')):
                 return True
         return False
+
+    def view_signature(self, reader, nb, heights):
+        return hashlib.sha256(json.dumps(height_view(reader, nb, self.maps, heights), sort_keys=True, default=repr).encode()).hexdigest()
+
+    def same_signature(self, reader, nb):
+        """Whether the view `reader` takes of `nb` now (its file in `out`, before the wet rules) is the one recorded for the file the folder held."""
+        before = os.path.join(self.before, nb + '_height.json')
+        if not os.path.exists(before):
+            return False
+        recorded = self.signatures.get(_file_digest(before), reader)
+        return recorded is not None and recorded == self.view_signature(reader, nb, read_json_or_none(os.path.join(self.out, nb + '_height.json')))
+
+    def remember(self, made):
+        """At the end of the parts, before the wet rules: the view each reader (made or kept) took of each map `made` in this run."""
+        if self.signatures is None:
+            return
+        for r in self.made_again + self.kept:
+            for nb in self.reads(r):
+                if nb in made and 'height' in reads_of(r, nb, self.maps):
+                    path = os.path.join(self.out, nb + '_height.json')
+                    if os.path.exists(path):
+                        self.pending[(nb, r)] = self.view_signature(r, nb, read_json_or_none(path))
+
+    def record(self):
+        """After the wet rules: each view remembered goes under the sha256 of the height file as the folder now holds it."""
+        if self.signatures is None or not self.pending:
+            return
+        for (nb, r), sig in sorted(self.pending.items()):
+            path = os.path.join(self.out, nb + '_height.json')
+            if os.path.exists(path):
+                self.signatures.put(_file_digest(path), r, sig)
+        self.signatures.save()
+        self.pending = {}
 
     def keep(self, part, made):
         """run_parts' `keep`: None when the part is made (a named map, or a reader whose reads changed), else why it is kept."""
@@ -5092,6 +5132,7 @@ class Cascade:
 
     def finish(self):
         """The count, and the copies let go. A reader neither made nor kept (never asked) would lose its files: that stops the run."""
+        self.remember(set(self.named) | set(self.made_again))
         left = sorted(os.listdir(self.held)) if os.path.isdir(self.held) else []
         if left:
             raise SystemExit(f'field: the readers {left} were neither made nor kept: their files are in {self.held}')
@@ -5245,20 +5286,109 @@ def hand_over_doors(romfs, work, log=print):
     part processes (which inherit this environment) read it from there. Each part used to read every model of the table for it
     (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
     process's environment: no part reads a file an earlier run left."""
-    table = door_table(Models(romfs, work))
     path = os.path.join(work, 'door-table.bin')
+    cache = import_cache.folder()      # developers' trial imports only (FR3D_LETSGO_CACHE); Setup has none: it computes the table as ever
+    k = None
+    if cache:
+        keys = sorted((r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows)
+        k = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(romfs), keys)
+        if import_cache.get_file(cache, 'door-table', k, path):
+            os.environ[DOOR_TABLE_ENV] = path
+            log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
+            log(step_clock.startup_line())
+            return path
+    table = door_table(Models(romfs, work))
     door_table_file.write(path, table)
+    if cache:
+        import_cache.put_file(cache, 'door-table', k, path)
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
     log(step_clock.startup_line())
     return path
 
 
+def _file_digest(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def released_cache_key(romfs, named):
+    """The key of the released importer's cached result: the importer's code (this folder's and the released importer's), the game's model files,
+    the world table both read, the maps that are released, and whether the run is an update (a manifest held) or a whole one."""
+    tree_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')      # the released importer reads its own tree's world table
+    worlds = sorted({os.path.abspath(register_areas.world_path()), os.path.abspath(os.path.join(tree_data, 'world' + '.json'))})
+    return import_cache.key('released', import_cache.code_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
+                            sorted(m for m, v in MAPS.items() if v.get('released')), bool(named))
+
+
+def released_cache_snapshot(out):
+    """What `out` holds now: file -> (size, modified time), and its folders."""
+    files, dirs = {}, []
+    for e in os.scandir(out):
+        if e.is_dir():
+            dirs.append(e.name)
+        else:
+            st = e.stat()
+            files[e.name] = (st.st_size, st.st_mtime_ns)
+    return files, sorted(dirs)
+
+
+def released_cache_store(cache, k, out, before, named):
+    """After the released importer and its rewrites: the files that are new or written since `before` (scenery.json apart) and the released
+    maps' entries of the manifest. A run that made a folder or removed a file is not cached (it is made again next time)."""
+    files0, dirs0 = before
+    files1, dirs1 = released_cache_snapshot(out)
+    if dirs1 != dirs0 or set(files0) - set(files1):
+        return
+    changed = sorted(n for n, v in files1.items() if files0.get(n) != v and n != 'scenery.json')
+    dest = import_cache.entry_path(cache, 'released', k)
+    tmp = dest + '.part%d' % os.getpid()
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for n in changed:
+        shutil.copyfile(os.path.join(out, n), os.path.join(tmp, 'f_' + n))
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    released = sorted(m for m, v in MAPS.items() if v.get('released'))
+    with open(os.path.join(tmp, 'entries.json'), 'w', encoding='utf-8') as f:
+        json.dump({'files': changed, 'entries': {m: manifest[m] for m in released if m in manifest}, 'order': list(manifest)}, f)
+    if named:
+        pass
+    else:
+        shutil.copyfile(os.path.join(out, 'scenery.json'), os.path.join(tmp, 'scenery.json'))
+    try:
+        os.rename(tmp, dest)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)      # another run stored it first: the same bytes
+
+
+def released_cache_restore(cache, k, out, named):
+    """Puts the cached released maps into `out` as the released importer and its rewrites leave them; False when the cache holds none under this key."""
+    src = import_cache.entry_path(cache, 'released', k)
+    if not os.path.isfile(os.path.join(src, 'entries.json')):
+        return False
+    info = json.load(open(os.path.join(src, 'entries.json'), encoding='utf-8'))
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8')) if named and os.path.exists(path) else {}
+    for n in info['files']:
+        shutil.copyfile(os.path.join(src, 'f_' + n), os.path.join(out, n))
+    if named:
+        json.dump(keep_entries(held, info['entries']), open(path, 'w', encoding='utf-8'), indent=1)
+    else:
+        shutil.copyfile(os.path.join(src, 'scenery.json'), path)
+    return True
+
+
 def main(romfs, out, work, only=None, log=print):
     os.makedirs(out, exist_ok=True)
     os.makedirs(work, exist_ok=True)
+    timeline = step_clock.Timeline(lambda line: print(line, flush=True))      # `field clock:` lines: when each phase of the run began and ended
     # find-building-doors-black-holes: the door models' pictures, exported once here (the maps are made in processes of their own)
+    timeline.to('door pictures')
     export_door_pictures(romfs, work, log)
+    timeline.to('update plan')
     if only is None:
         # What a player's Setup runs: the maps already released (MAPS with released=True) are made by the importer that
         # made them (tools/letsgo_released, the release's own file and helpers), so their files stay byte for byte what
@@ -5303,31 +5433,43 @@ def main(romfs, out, work, only=None, log=print):
         print(f'field: the released areas (0 of {len(order)})', flush=True)
         released = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'letsgo_released', 'import_letsgo_field.py')
         released_ran = bool(not named or released_named)
+        timeline.to('released importer and its rewrites')
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
-            if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
-                path_ = os.path.join(out, 'scenery.json')
-                held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
-                subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
-                if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
-                    json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
-            # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
-            # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
-            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-                for f in sorted(os.listdir(out)):
-                    if f.startswith(mid + '_') and f.endswith('.glb'):
-                        print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
-            # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
-            # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
-            # the released importer wrote.
-            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-                add_roof_heights(out, mid)
-            # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
-            released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
-            # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
-            # entries kept the released bytes' hashes).
-            for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
-                print(f'scenery.json: {p} hashed again', flush=True)
+            # Developers' trial imports (FR3D_LETSGO_CACHE): what this block makes of the released maps is a pure function of the importer's code, the
+            # game's files and the world table: made once, copied back after (import_cache). Setup sets no cache: the block runs as ever.
+            cache = None if os.environ.get('FR3D_LETSGO_RELEASED_DONE') else import_cache.folder()
+            cache_key = released_cache_key(romfs, bool(named)) if cache else None
+            if cache and released_cache_restore(cache, cache_key, out, bool(named)):
+                print(f'field: the released maps are copied from the cache (key {cache_key[:12]}), not made again', flush=True)
+            else:
+                before = released_cache_snapshot(out) if cache else None
+                if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+                    path_ = os.path.join(out, 'scenery.json')
+                    held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                    subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+                    if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
+                        json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+                # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
+                # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
+                for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                    for f in sorted(os.listdir(out)):
+                        if f.startswith(mid + '_') and f.endswith('.glb'):
+                            print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+                # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
+                # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
+                # the released importer wrote.
+                for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                    add_roof_heights(out, mid)
+                # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
+                released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
+                # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
+                # entries kept the released bytes' hashes).
+                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out)), import_cache.HashMemory(cache) if cache else None):
+                    print(f'scenery.json: {p} hashed again', flush=True)
+                if cache:
+                    released_cache_store(cache, cache_key, out, before, bool(named))
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
+        timeline.to('clear the maps to be made')
         if named:
             # The maps made here start empty as in a whole run, after the released importer's hashing (which reads every file the manifest names).
             # A reader's files are held instead (Cascade.hold) and cleared only when it is made.
@@ -5339,7 +5481,9 @@ def main(romfs, out, work, only=None, log=print):
         # S45: the maps after V-1's were in parts of four (a part's memory grows with each map it makes); now every map is a part of its own.
         parts = field_parts.partition(order, V1_MAPS, int(os.environ.get('FR3D_LETSGO_FIELD_PART_SIZE') or 1))      # one map a part: setup-areas-stage-chain
         count = par.workers(len(parts))      # the cores; how many run at once within it is measured as they run (field_parts, par.MemoryGate)
+        timeline.to('door table')
         hand_over_doors(romfs, work, log=log)
+        timeline.to('the parts')
         if count <= 1:
             done = 0
             made_now = set()
@@ -5360,16 +5504,24 @@ def main(romfs, out, work, only=None, log=print):
                 cascade.finish()
             field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
             made = made_maps(named, cascade, released_ran)
+            timeline.to('walls')
             write_walls(out, made, log=log)      # the maps made here: the others' walls are the folder's (made_maps)
+            timeline.to('water pass')
             water_pass(out, log=print, mids=made)
+            if cascade:
+                cascade.record()
+            timeline.to('whole order')
             if whole:
                 in_whole_order(out, whole)
+            timeline.end()
             return
         # Several parts at once (0.17.2): see field_parts.py. The released maps' walls first; each part writes the walls of its own maps.
         # The readers' files are held first, as a run that makes them clears them; a kept reader comes back with the files (walls too) the folder held, as one worker does.
         if cascade:
             cascade.hold()
-        write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)      # a named run's other maps keep the walls the folder holds
+        timeline.to('walls of the released maps')
+        write_walls(out, (sorted(m for m, v in MAPS.items() if v.get('released')) if released_ran else []) if named else None, log=log)
+        timeline.to('the parts')      # a named run's other maps keep the walls the folder holds
 
         def launch(index, part, part_out, part_work, base):
             env = dict(os.environ, FR3D_LETSGO_FIELD_BASE=str(base), FR3D_LETSGO_FIELD_TOTAL=str(len(order)), FR3D_LETSGO_WORK=part_work)
@@ -5385,9 +5537,14 @@ def main(romfs, out, work, only=None, log=print):
         if cascade:
             cascade.finish()
         field_parts.finish_collecting()      # FR3D_FIELD_COLLECT=1: the maps that stopped, listed together, exit 4
+        timeline.to('water pass')
         water_pass(out, log=print, mids=made_maps(named, cascade, released_ran))
+        if cascade:
+            cascade.record()
+        timeline.to('whole order')
         if whole:
             in_whole_order(out, whole)
+        timeline.end()
         return
     maps = world()
     models = Models(romfs, work)
