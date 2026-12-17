@@ -847,6 +847,15 @@ impl Field {
             if self.actors.map != map || !self.actors.fixture || warped {
                 self.actors.send_home(&mut simulation.world);
                 self.actors.load_fixture(&self.actor_data, &map, &mut simulation.world);
+                // A person whose script starts a trainer's battle (`trainerbattle`) still runs it when talked to with MAP SCENES off.
+                simulation.game.trainer_scripts = simulation
+                    .world
+                    .map(&map)
+                    .npcs
+                    .iter()
+                    .filter(|n| Vm::start(&self.data, &n.script).ok().and_then(|vm| vm.peek_trainer(&self.data)).is_some())
+                    .map(|n| n.script.clone())
+                    .collect();
                 simulation.dirty = true;
             }
             self.taken_in = map;
@@ -2575,10 +2584,6 @@ fn send_now(
         .count() as u32;
 }
 
-/// How many Poke Balls a shop clerk tops the bag up to, for free, until the shop arrives (D-41).
-pub(super) const FREE_BALLS: u16 = 10;
-
-/// Tops the bag's Poke Balls up to FREE_BALLS and returns the clerk's lines (D-41 wording).
 /// The player's badges as the battle reads them (S-8): bit n set when FLAG_BADGE0{n+1}_GET is set (the flags the
 /// TRAINER CARD reads, from trainer_card::FIRST_BADGE_FLAG).
 pub(super) fn badge_bits(state: &firered_native_prototype::core::State) -> u8 {
@@ -2609,26 +2614,6 @@ pub(super) fn set_ai(battle: &mut firered_native_prototype::battle::Battle, stat
 pub(super) fn set_mega(battle: &mut firered_native_prototype::battle::Battle, data: &firered_native_prototype::core::Data, state: &firered_native_prototype::core::State, modern: bool) {
     battle.set_mega_rule(state.rules().mega_evolution() && modern);
     battle.set_key_stone(0, state.bag.has(data, firered_native_prototype::mega::KEY_STONE_ITEM, 1));
-}
-
-pub(super) fn top_up_balls(session: &mut Session) -> Vec<String> {
-    let Session { data, state, .. } = session;
-    let Some(&ball) = data.ids.get("ITEM_POKE_BALL") else {
-        return vec!["Please come see us if you need\nPOKé BALLS for catching POKéMON.".into()];
-    };
-    let have = data
-        .pocket(ball)
-        .and_then(|p| state.bag.pockets[p].iter().find(|s| s.item == ball))
-        .map_or(0, |s| s.quantity);
-    if have >= FREE_BALLS {
-        return vec!["You have plenty of POKé BALLS.\nCome back when you run low.".into()];
-    }
-    let firered_native_prototype::core::State { bag, events, .. } = state;
-    if bag.add(data, events, ball, FREE_BALLS - have) {
-        vec![format!("Here, take some POKé BALLS.\nYou have {FREE_BALLS} now.")]
-    } else {
-        vec!["Your BAG has no room for POKé BALLS.".into()]
-    }
 }
 
 /// A map cell's encounter type for water (TILE_ENCOUNTER_WATER): the player surfing on it meets the map's water table.
@@ -3906,11 +3891,6 @@ pub(super) fn update(
         }
     }
     note_text_song(&mut field, &simulation, &mut script_music);
-    // A shop clerk with story scripts off (BL-2861 T6, D-41): Poke Balls topped up to 10, free.
-    if let Some(name) = simulation.game.pending_clerk.take() {
-        let lines = top_up_balls(&mut session);
-        simulation.game.dialogue = Some((name, lines, 0));
-    }
     // FLASH is a technique (field_move.rs FH-6, FH-15): in a dark cave, once it is on, its Pokemon comes out and lights the cave by itself;
     // nothing is chosen. The same scene a card's FLASH starts (below, `flash_use`), with FH-17's Pokemon.
     if field.vm.is_none()
@@ -5040,24 +5020,16 @@ pub(super) fn update(
                             }
                         }
                     }
-                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): a Story game opens FireRed's shop on the list the command
-                    // names, whichever mart it is, and the script goes on when the shop closes. Free play keeps the clerk's
-                    // free top-up (Service::Balls) as it was, said and waited for as the shop would be.
+                    // The clerk's shop (S-6, BL-2964 E3, E-3, E-4): FireRed's shop opens on the list the command names, whichever mart it is,
+                    // Story or Free play, and the script goes on when the shop closes (the Free play top-up of Poke Balls is gone).
                     Host::Pokemart(address) => {
-                        if session.state.play() == firered_native_prototype::core::Play::Story {
-                            let label = shop
-                                .shops
-                                .mart_at(&field.data, address)
-                                .map(str::to_string)
-                                .ok_or_else(|| format!("No mart's list at script address {address}"))?;
-                            shop.open(&session, &label)?;
-                            field.waiting = Some(Host::Pokemart(address));
-                            return Ok(());
-                        }
-                        let lines = top_up_balls(&mut session);
-                        simulation.game.dialogue = Some((field.name.clone(), lines, 0));
-                        field.message_ack = false;
-                        field.waiting = Some(Host::WaitButton);
+                        let label = shop
+                            .shops
+                            .mart_at(&field.data, address)
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("No mart's list at script address {address}"))?;
+                        shop.open(&session, &label)?;
+                        field.waiting = Some(Host::Pokemart(address));
                         return Ok(());
                     }
                     Host::WaitState => {

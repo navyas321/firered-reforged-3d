@@ -33,7 +33,7 @@ Other ways to play FireRed on a PC are mostly one of two things: the original ga
 - **Riding.** Ride the Pokémon Let's Go lets you ride, with Let's Go's own riding motions, from their card or with the ride button: tap it to ride your Pokémon (or to get off). The BICYCLE is used from the BAG, or from SELECT (N, or a tap of View) once you have registered it.
 - **Shops, items and TMs.** FireRed's Marts with their own lists and prices, items lying on the ground and hidden ones, medicine from the BAG in and out of battle, and the TM CASE to teach TMs and HMs.
 - **FireRed's sounds.** FireRed's own sound effects, fanfares and Pokémon cries, made from your own copy of the game, in the menus, the story's scenes and battles.
-- **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave. In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
+- **A start screen and three save files.** NEW GAME starts the story and FREE PLAY the open game; CONTINUE plays on from your newest save, and LOAD GAME shows your three saves and the autosave.
 - **FireRed's menu in a modern look.** The start menu shows your team with their pictures and opens each Pokémon's summary, the Bag, the Pokédex, your Trainer Card and OPTION, in FireRed's own words.
 - **Made for a controller, sharp on any screen.** Xbox and PlayStation controllers work without any setup and every prompt shows the button in your hands. Borderless fullscreen draws the world at your screen's own resolution, up to 4K.
 - **An automatic play test.** A play test walks the whole story from the start, photographs the maps it reaches and writes down the bugs it hits, so faults are found by playing and not only by people reporting them. If the game ever closes by itself, the next start says so and offers to report it.
@@ -181,7 +181,6 @@ Battle music and the fixed Let's Go models are made from your own files during s
 **What doesn't work yet?**
 
 - Where [the table](#how-far-you-can-go-today) says *Not played through yet*, the story is in the game and the automatic play test has not played it through, so expect faults there. Saffron City's gates open when you hand a guard the TEA.
-- In FREE PLAY, trainers battle you only with MAP SCENES on (OPTION, ADVANCED), and the Mart clerks give you Poké Balls instead of a shop.
 
 The [release notes](https://github.com/navyas321/firered-reforged-3d/releases/latest) list the rest.
 
