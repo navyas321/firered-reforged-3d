@@ -575,6 +575,19 @@ mod tests {
         assert!(route_surfing(&w, &harbor, "icefall_cave_back", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the harbor's door to the back room");
     }
 
+    /// P02 (story_smoke_rainbow.rs): Kindle Road joins One Island and Mt. Ember by water. From CELIO's Pokemon Center (15, 7), where P02.2 stood on
+    /// fdb9bac (BUG-af16cc7a, "no way from one_island_center to mt_ember_exterior"), a walk finds no way; with SURF there is one, and one back.
+    #[test]
+    fn one_island_and_mt_ember_are_joined_by_water_and_not_on_foot() {
+        let w = world();
+        let center = At { map: "one_island_center".into(), cell: Cell(15, 7), elevation: w.map("one_island_center").elevation(Cell(15, 7)) };
+        assert!(route(&w, &center, "mt_ember_exterior", None).is_none(), "no way on foot from the Pokemon Center to Mt. Ember");
+        assert!(route_surfing(&w, &center, "mt_ember_exterior", None).is_some_and(|p| !p.is_empty()), "a way with SURF from the Pokemon Center to Mt. Ember");
+        let sp = w.map("mt_ember_exterior").spawn;
+        let ember = At { map: "mt_ember_exterior".into(), cell: sp, elevation: w.map("mt_ember_exterior").elevation(sp) };
+        assert!(route_surfing(&w, &ember, "one_island_center", None).is_some_and(|p| !p.is_empty()), "a way with SURF from Mt. Ember back to the Pokemon Center");
+    }
+
     /// P06 and P07 (story_smoke_rainbow.rs): FireRed's Water Labyrinth is a sea route (FiveIsland_WaterLabyrinth map.json: Five Island to
     /// its south, Resort Gorgeous to its north), the EGG's man stands in it (FiveIsland_WaterLabyrinth scripts.inc). From the Rocket
     /// Warehouse, where P05 ends, a walk finds no way to it: P06 stood at (4, 6) on 0.20.2 (BUG-f0f40519), its first act a Go. With SURF
