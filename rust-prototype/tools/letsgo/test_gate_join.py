@@ -45,16 +45,34 @@ def test_g2_a_component_that_leaves_the_box_is_not_sealed():
     assert not [c for c in J.sealed_cells(fm_of(rows), [(0, 2)], [(13, 2)]) if c[1] == 2]
 
 
-def test_g3_one_fit_only_when_scale_axes_and_lift_agree_and_nothing_is_covered():
+def test_g3_one_fit_only_when_scale_and_axes_agree_nothing_is_covered_and_the_floor_is_no_steeper_than_the_ground():
     pa = dict(scale=0.85, axis=(1.0, 0.9), dy=0.274, cells=[])
     pb = dict(pa, dy=0.275)
-    both = J.common_fit(pa, pb)
-    assert both[0]['dy'] == both[1]['dy'] == 0.274, 'both take the lower lift'
-    assert J.common_fit(dict(pa, dy=0.29), pb)[1]['dy'] == 0.275
-    assert J.common_fit(dict(pa, dy=-0.154), dict(pb, dy=-0.127))[0]['dy'] == -0.154, 'a lift 0.027 apart is one fit (the upper gate at 0.95)'
-    assert J.common_fit(pa, dict(pb, cut=((20, 12),))) is None, 'a copy cut by pieces is no clean fit'
-    assert J.common_fit(pa, dict(pb, scale=0.8)) is None and J.common_fit(pa, dict(pb, axis=(0.9, 1.0))) is None
-    assert J.common_fit(pa, dict(pb, dy=0.31)) is None and J.common_fit(pa, dict(pb, cells=[(20, 12)])) is None and J.common_fit(pa, None) is None
+    fit = J.common_fit(pa, pb, (20.5, 13.0), (26.5, 13.0), 0)
+    assert abs(fit['mid'] - 0.2745) < 1e-9 and abs(fit['slope'] - 0.001 / 6) < 1e-9, fit
+    # the upper gate: lifts 0.027 apart
+    assert abs(J.common_fit(dict(pa, dy=-0.154), dict(pb, dy=-0.127), (20.5, 6.0), (26.5, 6.0), 0)['slope'] - 0.027 / 6) < 1e-9
+    # Route 18's two gates: lifts 0.745 apart over 6 tiles, a slope of 0.124 per tile: one floor that follows the ground
+    r18 = J.common_fit(dict(pa, dy=-0.6), dict(pb, dy=0.145), (41.5, 9.0), (47.5, 9.0), 0)
+    assert abs(r18['slope'] - 0.745 / 6) < 1e-9 and abs(r18['mid'] - (-0.2275)) < 1e-9, r18
+    assert J.common_fit(dict(pa, dy=-1.0), dict(pb, dy=0.145), (41.5, 9.0), (47.5, 9.0), 0) is None, 'a floor steeper than 0.15 a tile is no fit'
+    # the other way round along the axis: the slope keeps its sign along the axis
+    assert J.common_fit(dict(pb, dy=0.145), dict(pa, dy=-0.6), (47.5, 9.0), (41.5, 9.0), 0)['slope'] == r18['slope']
+    assert J.common_fit(pa, dict(pb, scale=0.8), (0, 0), (6, 0), 0) is None and J.common_fit(pa, dict(pb, axis=(0.9, 1.0)), (0, 0), (6, 0), 0) is None
+    assert J.common_fit(pa, dict(pb, cells=[(20, 12)]), (0, 0), (6, 0), 0) is None and J.common_fit(pa, None, (0, 0), (6, 0), 0) is None
+    assert J.common_fit(pa, dict(pb, cut=((20, 12),)), (0, 0), (6, 0), 0) is None, 'a copy cut by pieces is no clean fit'
+    assert J.common_fit(pa, pb, (3, 0), (3, 5), 0) is None, 'two faces on one line along the axis: no run'
+
+
+def test_g1_two_models_that_are_one_building_are_twins_too():
+    ra, rb = object(), object()
+    ext_a, ext_b = ((39.24, 44.76), (7.51, 12.49)), ((45.74, 51.26), (6.51, 11.49))      # Route 18's two gates: same size, each in its own area model
+    a, b = (ra, door('left', 40.77, 10.0)), (rb, door('right', 49.73, 9.0))
+    assert J.twin_doors(a, b, ext_a, ext_b)
+    assert not J.twin_doors(a, b), 'two models and no extents: not twins'
+    assert not J.twin_doors(a, b, ext_a, ((45.74, 52.0), (6.51, 11.49))), 'another size'
+    assert not J.twin_doors(a, (rb, door('right', 49.73, 9.5)), ext_a, ext_b), 'the centres are not at the same place of their buildings'
+    assert J.extent([dict(tris=[('m', ((1.0, 0.0, 2.0), (3.0, 1.0, 5.0), (2.0, 0.0, 4.0)))])]) == ((1.0, 3.0), (2.0, 5.0))
 
 
 def test_g4_the_plane_is_half_way_between_the_door_faces_and_each_half_keeps_its_own_side():
@@ -104,3 +122,21 @@ def test_a_part_with_nothing_left_keeps_a_triangle_without_area_and_the_file_rea
     assert before == after
     G.clip_at_plane(a, 0, -10.0, 'low')      # nothing on the low side: one degenerate triangle per part
     assert all(G.scene_fit._area([list(v) for v in t]) < 1e-9 for t in G.world_tris(a))
+
+
+def test_a_slope_shears_a_half_about_the_plane_and_leaves_the_plane_where_it_is():
+    a = gate((0.0, 0.0))
+    before = G.world_tris(a)
+    G.shear_y(a, 0, 3.0, 0.1)
+    after = G.world_tris(a)
+    for tb, ta in zip(before, after):
+        for vb, va in zip(tb, ta):
+            assert abs(va[1] - (vb[1] + 0.1 * (vb[0] - 3.0))) < 1e-4 and abs(va[0] - vb[0]) < 1e-5
+    G.shear_y(a, 0, 3.0, 0.0)      # no slope: the file is left as it is
+    b = gate((2.0, 0.0))
+    G.shear_y(b, 0, 3.0, 0.1)
+    G.shear_y(a, 0, 3.0, -0.1)      # (a was sheared +0.1 above: back to flat)
+    G.clip_at_plane(a, 0, 3.0, 'low')
+    G.clip_at_plane(b, 0, 3.0, 'high')
+    ok, n = G.seam_matches(G.open_edges_on_plane(G.world_tris(a), 0, 3.0), G.open_edges_on_plane(G.world_tris(b), 0, 3.0), J.SEAM_TOL)
+    assert n > 0 and ok == n, 'both halves have their plane edge at the plane lift: the seam meets whatever the slope'

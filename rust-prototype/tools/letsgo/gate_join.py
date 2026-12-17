@@ -12,13 +12,31 @@ MIRROR_SHARE = 0.95      # G6 (a)
 PORCH_SCALE = 0.81      # under it the join runs through the porch zone: logged, the still decides
 
 
-def twin_doors(own_a, own_b):
-    """G1: two own doors (model record, door) of ONE model whose openings are opposite along one axis and whose centres agree across it."""
+def extent(parts):
+    """((x0, x1), (z0, z1)): the box of a building's parts in the model's own units."""
+    xs = [v[0] for p in parts for _, tri in p['tris'] for v in tri]
+    zs = [v[2] for p in parts for _, tri in p['tris'] for v in tri]
+    return (min(xs), max(xs)), (min(zs), max(zs))
+
+
+def same_building(ext_a, ext_b, tol=0.02):
+    """Two models that are the same building (Route 18's two gates, one in each of two area models): the same length and depth."""
+    return all(abs((a[1] - a[0]) - (b[1] - b[0])) <= tol for a, b in zip(ext_a, ext_b))
+
+
+def twin_doors(own_a, own_b, ext_a=None, ext_b=None):
+    """G1: two own doors (model record, door) whose openings are opposite along one axis and whose centres agree across it: of ONE model (the centres are
+    the model's own), or of two models that are the same building (`ext_a`, `ext_b`: their extents; the centres are then read from each building's middle)."""
     (ra, da), (rb, db) = own_a, own_b
-    if ra is not rb or da is db or da.get('opening') not in OPPOSITE or OPPOSITE[da['opening']] != db.get('opening'):
+    if da is db or da.get('opening') not in OPPOSITE or OPPOSITE[da['opening']] != db.get('opening'):
         return False
     across = 1 - (AXIS[da['opening']] // 2)      # centre index across the door axis: 0 = x, 1 = z (a centre is (x, z))
-    return abs(da['centre'][across] - db['centre'][across]) <= CENTRE_TOL
+    if ra is rb:
+        return abs(da['centre'][across] - db['centre'][across]) <= CENTRE_TOL
+    if ext_a is None or ext_b is None or not same_building(ext_a, ext_b):
+        return False
+    mid = lambda ext: (ext[across][0] + ext[across][1]) / 2.0
+    return abs((da['centre'][across] - mid(ext_a)) - (db['centre'][across] - mid(ext_b))) <= CENTRE_TOL
 
 
 def sealed_cells(fm, cells_a, cells_b, behaviours=()):
@@ -68,12 +86,22 @@ def cell_kept(cell, axis, plane, keep):
     return c - 0.5 < plane - 1e-6 if keep == 'low' else c + 0.5 > plane + 1e-6
 
 
-def common_fit(pa, pb, dy_tol=0.03):
+MAX_SLOPE = 0.15      # the floor of a joined building may rise or fall this much per tile between its doors (the ground does)
+
+
+def common_fit(pa, pb, face_a, face_b, axis, max_slope=MAX_SLOPE):
     """G3: whether the two copies' fits (place_building's, forced to one scale and axes) are ONE fit: both fit, neither covers a cell or is cut by pieces, the same
-    scale and axes, lifts within `dy_tol` = 0.03 (a sink that small at a door is not seen; else one copy would float or sink more). Returns the pair with the LOWER lift shared, or None."""
+    scale and axes. Their lifts may differ: the building's floor then follows the ground between its doors, a slope of (lift b - lift a) over the distance between
+    the door faces along the door axis, no steeper than `max_slope` per tile. Returns dict(mid, slope): the lift at the middle plane and the slope (per tile
+    along the axis), or None."""
     if pa is None or pb is None or pa['cells'] or pb['cells'] or pa.get('cut') or pb.get('cut'):
         return None
-    if pa['scale'] != pb['scale'] or tuple(pa.get('axis') or (1.0, 1.0)) != tuple(pb.get('axis') or (1.0, 1.0)) or abs(pa['dy'] - pb['dy']) > dy_tol:
+    if pa['scale'] != pb['scale'] or tuple(pa.get('axis') or (1.0, 1.0)) != tuple(pb.get('axis') or (1.0, 1.0)):
         return None
-    dy = min(pa['dy'], pb['dy'])
-    return dict(pa, dy=dy), dict(pb, dy=dy)
+    run = face_b[axis] - face_a[axis]
+    if run == 0:
+        return None
+    slope = (pb['dy'] - pa['dy']) / run
+    if abs(slope) > max_slope:
+        return None
+    return dict(mid=(pa['dy'] + pb['dy']) / 2.0, slope=slope)

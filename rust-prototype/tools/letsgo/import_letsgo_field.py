@@ -3261,17 +3261,18 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 pl_x = place_building(models, c_x, e_f, fm, ground_final, quiet, pinned=north, taken=occupied, force=opt) if c_x else None
                 pls.append(pl_x if pl_x is not None and pl_x['rec'] is own_x[0] and pl_x['door'] is own_x[1] else None)
             tried += 1
-            both = gate_join.common_fit(*pls)
-            if both is not None:
+            fit = gate_join.common_fit(pls[0], pls[1], world_fit.entry_face(e, opening), world_fit.entry_face(e2, own2[1]['opening']), axis)
+            if fit is not None:
+                both = pls
                 break
         if both is None:
-            log(f'{where}: the mirror join has no common fit (none of {tried} scales and axes fits both copies clean with one lift): as before')
+            log(f'{where}: the mirror join has no common fit (none of {tried} scales and axes fits both copies clean, with a floor no steeper than {gate_join.MAX_SLOPE} per tile): as before')
             return None
         tmp = tempfile.mkdtemp()
         paths = []
         for i_, (pl_x, own_x) in enumerate(zip(both, (own, own2))):
             paths.append(os.path.join(tmp, f'half{i_}.glb'))
-            convert_pl(pl_x, own_x[0], paths[-1])
+            convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
         tris = [scene_ground.world_tris(p_) for p_ in paths]
         share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)      # G6 (a)
         if keeps[0] == 'low':
@@ -3282,7 +3283,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{where}: the mirror join is refused: the model is not symmetric about its middle ({share:.3f} of its cells mirror, '
                 f'need {gate_join.MIRROR_SHARE}) or a half stops short of the plane {plane} {reach}: as before')
             return None
-        for p_, keep_ in zip(paths, keeps):      # G4
+        for p_, keep_ in zip(paths, keeps):      # the floor follows the ground between the doors, then G4
+            scene_ground.shear_y(p_, axis, plane, fit['slope'])
             scene_ground.clip_at_plane(p_, axis, plane, keep_)
         edges = [scene_ground.open_edges_on_plane(scene_ground.world_tris(p_), axis, plane) for p_ in paths]
         ok, n = scene_ground.seam_matches(edges[0], edges[1], gate_join.SEAM_TOL)      # G6 (b)
@@ -3290,9 +3292,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
             log(f'{where}: the mirror join is refused: the seam does not close ({ok} of {n} ends meet): as before')
             return None
         log(f'{where}: MIRROR JOIN (BUG-70e70b97): the building drawn from each door at scale {both[0]["scale"]} axes {both[0].get("axis")}, '
-            f'clipped at {"xz"[axis // 2]} = {plane}; mirror {share:.3f}, seam {ok} of {n}' + (f'; sealed cells free {sealed}' if sealed else '')
+            f'clipped at {"xz"[axis // 2]} = {plane}, floor slope {fit["slope"]:.3f} per tile; mirror {share:.3f}, seam {ok} of {n}' + (f'; sealed cells free {sealed}' if sealed else '')
             + (f'; the scale is under {gate_join.PORCH_SCALE}: the seam runs through the porch zone, the still decides' if both[0]['scale'] < gate_join.PORCH_SCALE else ''))
-        return [dict(pl=pl_x, axis=axis, plane=plane, keep=keep_, seam=(ok, n)) for pl_x, keep_ in zip(both, keeps)]
+        return [dict(pl=pl_x, mid=fit['mid'], slope=fit['slope'], axis=axis, plane=plane, keep=keep_, seam=(ok, n)) for pl_x, keep_ in zip(both, keeps)]
 
     def join_plan(e):
         t = tuple(e['at'])
@@ -3303,7 +3305,11 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         own = own_tiles[t]
         for e2 in all_entries:
             t2 = tuple(e2['at'])
-            if t2 == t or t2 in join_tried or t2 not in own_tiles or not gate_join.twin_doors(own, own_tiles[t2]):
+            if t2 == t or t2 in join_tried or t2 not in own_tiles:
+                continue
+            o2 = own_tiles[t2]
+            ext = (lambda o: gate_join.extent(building_parts(models, o[0], o[1]))) if o2[0] is not own[0] else (lambda o: None)
+            if not gate_join.twin_doors(own, o2, ext(own), ext(o2)):
                 continue
             if not (one_building(fm, e, e2) and usable_door(fm, e) and usable_door(fm, e2)):
                 continue
@@ -3412,8 +3418,9 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                     f'({len(left)} part(s): {sorted({building_node(p) or p["path"] for p in building_parts(models, rec, d) if p["key"] in left})}) (BUG-dd23d64c)')
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
-        info = convert_pl(pl, rec, dst)
-        if jp:      # G4: this half ends at the plane; its twin is the closure
+        info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
+        if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
+            scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
             scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])
         entries_out.append(dict(path='letsgo/%s' % os.path.basename(dst), source='bin/archive/field/%s/%s.gfpak' % (rec['area'], rec['name']),
                                 sha256=hashlib.sha256(open(dst, 'rb').read()).hexdigest(), building=True, **info,
