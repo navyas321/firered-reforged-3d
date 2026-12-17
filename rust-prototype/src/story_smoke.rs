@@ -119,9 +119,10 @@ pub(super) enum Act {
     /// WATERFALL on the map: surfing, to the water at the foot of the nearest waterfall (`waterfall_feet`), face north and press A; done when the game has said
     /// the move was used and the climb is over (the controls free).
     Waterfall(&'static str),
-    /// An item put in the bag with no walk (P03, BUG-e63c5df0): for a stretch of FireRed the walker cannot play and a beat names (the Icefall Cave's
-    /// 1F holds HM07 behind thin ice and sliding ice, which no act walks). Done at once; the run's log says what was given.
-    Grant(&'static str),
+    /// The Icefall Cave's thin ice (P03, replacing the Grant of HM07): walk to the thin-ice cell of the map, step off it and onto it again, as the cave's own
+    /// callback wants (the first step cracks it, the second breaks it and the player falls, `specials_rest::ice_step`). Done when the player is on the floor below
+    /// (the map is not the one named). From there `Go` walks the B1F's sliding ice (route.rs `spin`) to the ladder.
+    ThinIce(&'static str, (i32, i32)),
     /// FLY to a town the player has stood in (owner D-1156): START, the TOWN MAP entry (Modern: the map opens as a FLY map where the technique is on and FireRed allows
     /// FLY here), the cursor to the town's section on the map, A. The flyer is the game's own pick (a team Pokemon that knows FLY, else the lent PIDGEOT). Where the game
     /// would not let the player fly (no HM02 or badge, a cave, an unvisited town) the act is the `Go` it replaced. Done when the player stands on the map the town's fly
@@ -2658,16 +2659,29 @@ pub(super) fn drive(
                 }
             }
         }
-        Act::Grant(item) => {
-            let sess = &mut *session;
-            match sess.data.ids.get(item).copied() {
-                Some(id) => {
-                    sess.state.bag.add(&sess.data, &mut sess.state.events, id, 1);
-                    sm.note(format!("GRANT: {item} put in the bag (a stretch of the game the walker does not play)"));
+        Act::ThinIce(map, (x, y)) => {
+            let target = Cell(x, y);
+            if at.map != map {
+                next(sm);
+            } else if at.cell == target {
+                // On the cracked ice: off it to a cell that is not thin ice, then back on.
+                let off = [firered_native_prototype::NORTH, firered_native_prototype::SOUTH, firered_native_prototype::WEST, firered_native_prototype::EAST]
+                    .into_iter()
+                    .find(|d| step(&s.world, &at, *d).is_some_and(|n| n.map == at.map && !firered_native_prototype::specials_rest::ICE_COORDS.contains(&(n.cell.0, n.cell.1))));
+                if let Some(d) = off {
+                    keys.press(arrow(d, &p));
                 }
-                None => sm.note(format!("GRANT: the game's data has no {item}")),
+            } else {
+                match route(&s.world, &at, map, Some(target)) {
+                    Some(path) if !path.is_empty() => keys.press(arrow(path[0], &p)),
+                    Some(_) => {}
+                    None => {
+                        if sm.act_t % 600 == 1 {
+                            sm.note(format!("no way from {} {:?} to the thin ice {:?} of {map}", at.map, at.cell, target));
+                        }
+                    }
+                }
             }
-            next(sm);
         }
         Act::Ferry(map, script, row) => {
             sm.pick = Some(row);
