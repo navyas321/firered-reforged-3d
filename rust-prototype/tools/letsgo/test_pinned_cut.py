@@ -1,6 +1,6 @@
-"""BUG-268a6413 (D-1141, S-24 on a pinned map): the entry's own building at its best pinned fit that still covers a cell one walks on is kept without the
-low part (a step, a strip, wholly under head height) that alone covers it; a part that reaches head height is a wall and the building stays a stand-in
-(D-595 / D-617, unchanged). Made maps and parts: no game file is read."""
+"""BUG-268a6413 (D-1152, replacing D-1141): the entry's own building at its best pinned fit that still covers one or two edge cells one walks on is kept and
+marked to be cut by pieces over them (`scene_ground.cut_over_cells`, the deck's cut): at most 2 cells, none a door cell or in front of a door, each with a
+walkable cell beside it that the building does not cover; else it stays a stand-in as D-595 has it. Made maps, parts and scene: no game file is read."""
 import os
 import sys
 
@@ -24,13 +24,13 @@ def strip(x0, x1, z0, z1, top):
     return dict(key=(2, 0), kind='building', tris=tris, bbox=(x0, x1, z0, z1))
 
 
-def place(top, pinned=True):
+def place(top, pinned=True, width=2.0):
     fm = made_map(ROWS)
     door = dict(opening='down', bbox=(3.0, 5.0, 3.875, 4.0), centre=(4.0, 3.9375), node='door', parts=[(1, 0)], kind='gate')
     rec = dict(doors=[door], name='own')
     wall = box_building(0.0, 8.0, 1.0, 4.5)
     # a strip along the door's own row, to its right: scaling about the door's face never takes it off the row
-    parts = [wall, strip(6.0, 8.0, 4.5, 5.5, top)]
+    parts = [wall, strip(6.0, 6.0 + width, 4.5, 5.5, top)]
 
     class Models:
         def aparts(self, r, trees=True):
@@ -45,16 +45,30 @@ def place(top, pinned=True):
     return chosen, lines
 
 
-def test_a_low_strip_over_the_one_cell_left_is_taken_off_and_the_building_is_kept():
+def test_one_or_two_edge_cells_are_cut_by_pieces_and_the_building_is_kept():
     chosen, lines = place(0.5)
     assert chosen is not None and chosen['cells'] == [], lines
-    assert (2, 0) not in chosen['keep'] and (1, 0) in chosen['keep'], 'the strip is off, the walls stay'
-    assert any('D-1141' in l for l in lines), lines
+    assert chosen['cut'] == ((6, 4), (7, 4)), chosen
+    assert (2, 0) in chosen['keep'] and (1, 0) in chosen['keep'], 'no whole part is taken off: the cut is by pieces'
+    assert any('D-1152' in l for l in lines), lines
 
 
-def test_a_part_that_reaches_head_height_is_a_wall_and_the_fit_is_as_it_was():
+def test_the_cut_holds_for_a_wall_that_reaches_head_height_too():
     chosen, lines = place(2.0)
-    # D-595 / D-617, unchanged: the building is kept at its best pinned fit with the cells it still covers listed, and the log says so
-    assert chosen is not None and chosen['cells'] == [(6, 4), (7, 4)] and (2, 0) in chosen['keep'], lines
+    assert chosen is not None and chosen['cut'] == ((6, 4), (7, 4)) and (2, 0) in chosen['keep'], lines
+
+
+def test_more_than_two_cells_stay_a_stand_in():
+    chosen, lines = place(0.5, width=3.0)
+    assert chosen is not None and 'cut' not in chosen and len(chosen['cells']) == 3, (chosen, lines)
     assert any('STAND-IN for this building (D-595)' in l for l in lines), lines
-    assert not any('D-1141' in l for l in lines), lines
+
+
+def test_the_bounds_of_the_cut():
+    fm = made_map(ROWS)
+    free = lambda cells, door=(), cover=(): imp.cut_cells_ok(cells, door, set(cover), fm)
+    assert free([(6, 4)]) and free([(6, 4), (7, 4)])
+    assert not free([]) and not free([(5, 4), (6, 4), (7, 4)]), 'one or two'
+    assert not free([(6, 4)], door=[(6, 4)]), 'never a door cell or the cell in front of a door'
+    assert not free([(6, 4)], cover=[(6, 5), (5, 4), (7, 4), (6, 3)]), 'no walkable neighbour the building leaves free: a tunnel into the building'
+    assert free([(6, 4)], cover=[(5, 4), (7, 4), (6, 3)]), 'one free neighbour is enough (a notch at the edge)'
