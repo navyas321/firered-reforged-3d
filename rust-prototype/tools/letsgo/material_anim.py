@@ -24,11 +24,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gfbanm  # noqa: E402
 from gfbmdl import T  # noqa: E402
 
-# Track names the game plays: the UV translate of texture slot 1 only (LOOK-scenery-animations rule 3 also listed the alpha and the emissive
-# strength; the game plays neither). Every other track (other slots, rotate, scale, colour, alpha, emissive) is decoded and listed when it
-# moves, but the game plays none of them.
+# Track names the game plays: the UV translate of texture slot 1, the alpha (`Transparent`) and the emissive strength (`Emissive_Intensity`)
+# (LOOK-scenery-animations rule 3; scene_anim.rs, BUG-96368d14). Every other track (other slots, rotate, scale, colour) is decoded and listed
+# when it moves, but the game plays none of them.
 UV_TRANSLATE = re.compile(r'^[Tt]ex0*([1-9])_(?:Translate_)?([UV])$')
-PLAYED = (re.compile(r'^[Tt]ex0*1_(?:Translate_)?[UV]$'),)
+PLAYED = (re.compile(r'^[Tt]ex0*1_(?:Translate_)?[UV]$'), re.compile(r'^(?:Transparent|Emissive_Intensity)$'))
 
 
 def f32(x):
@@ -229,8 +229,8 @@ def piece_decoded(glb_path, sources, log=print, label=''):
     `sources` is a list of (anm_path or None, names): the animation file of each source model the piece was cut from, and the material
     names OF THAT MODEL the piece took. A track belongs to the piece only if its material is in the piece's glb AND came from the model
     whose file holds it (names are unique only within one model); a piece from two models takes each model's tracks for that model's
-    materials; a material both models give different tracks gets none, and the log names the piece. A clip that is not seamless
-    gives none (named in the log), the same test as a whole scene's. A source animation file that cannot be decoded stops with an error
+    materials; a material both models give different tracks gets none, and the log names the piece. A track that is not seamless
+    at the wrap is left out (named in the log), the same test as a whole scene's, and the clip's other tracks are kept. A source animation file that cannot be decoded stops with an error
     that names the piece."""
     names = glb_material_names(glb_path)
     merged, clash, clocks = {}, set(), set()
@@ -264,10 +264,16 @@ def piece_decoded(glb_path, sources, log=print, label=''):
     d = {'frames': frames, 'fps': fps, 'materials': merged}
     for m, t in unplayed(d):
         log(f'animation: {label}: {m} {t} moves and the game plays no such track')
+    # Each track is judged on its own: a track that is not seamless at the wrap is left out (named in the log), the seamless ones of the same
+    # clip are kept (BUG-96368d14: the Trainer Tower lobby monitor lost its UV scroll with one track that does not wrap).
     bad = failing(d)
     if bad:
         log(f'animation: {label}: not seamless at the wrap, not played: {bad}')
-        return None
+        for m, t in bad:
+            del d['materials'][m][t]
+        d['materials'] = {m: t for m, t in d['materials'].items() if t}
+        if not d['materials']:
+            return None
     return d
 
 

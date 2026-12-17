@@ -31,7 +31,7 @@ fn geo() -> (Geometry, MapPiece) {
 }
 /// The player's emote marks (a script's "!" over the player), beside its PlayerPart offset.
 #[derive(Component)]
-pub(super) struct PlayerEmote;
+pub(super) struct PlayerEmote(u8, f32);
 
 #[derive(Component)]
 pub(super) struct NpcPart {
@@ -1205,10 +1205,13 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
     if player {
         c.entity(shadow)
             .insert(PlayerPart(Vec3::new(0., 0.008, 0.)));
-        // The same "!" the people have, over the player (shown while Actors::player_emote runs).
-        emote_marks(c, a, pos, &EMOTE_BANG, |c, e, offset, _| {
-            c.entity(e).insert((PlayerPart(offset), PlayerEmote, Visibility::Hidden));
-        });
+        // The same marks the people have, over the player (shown while Actors::player_emote runs and is of the part's kind): the "!" of a
+        // script's movement, the slot machines' smiley.
+        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
+            emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
+                c.entity(e).insert((PlayerPart(offset), PlayerEmote(kind, tilt), Visibility::Hidden));
+            });
+        }
     } else {
         c.entity(shadow).insert(NpcPart {
             id: npc,
@@ -1222,7 +1225,7 @@ fn character(c: &mut Commands, a: &Art, pos: Vec3, player: bool, npc: u16, model
         });
         // The three marks a person shows: "!" (a script, a trainer who saw the player, the VS SEEKER's "not fought yet"), and the
         // VS SEEKER's "!!" and "X" (vs_seeker.c 572-586). Each is its own parts, shown while the person's mark is its kind.
-        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..])] {
+        for (kind, marks) in [(firered_native_prototype::actors::EMOTE_EXCLAMATION, &EMOTE_BANG[..]), (firered_native_prototype::actors::EMOTE_DOUBLE_EXCLAMATION, &EMOTE_BANGS[..]), (firered_native_prototype::actors::EMOTE_X, &EMOTE_CROSS[..]), (firered_native_prototype::actors::EMOTE_SMILEY, &EMOTE_SMILE[..])] {
             emote_marks(c, a, pos, marks, |c, e, offset, tilt| {
                 c.entity(e).insert((
                     NpcPart {
@@ -1304,6 +1307,16 @@ const EMOTE_BANGS: [(Vec3, Vec3, f32); 4] = [
 const EMOTE_CROSS: [(Vec3, Vec3, f32); 2] = [
     (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), std::f32::consts::FRAC_PI_4),
     (Vec3::new(0., 1.62, 0.), Vec3::new(0.1, 0.46, 0.1), -std::f32::consts::FRAC_PI_4),
+];
+/// The smiley over a head (FLDEFF_SMILEY_FACE_ICON): two eyes and a smile of five blocks that turns up at its ends, turned to the camera.
+const EMOTE_SMILE: [(Vec3, Vec3, f32); 7] = [
+    (Vec3::new(-0.13, 1.74, 0.), Vec3::splat(0.1), 0.),
+    (Vec3::new(0.13, 1.74, 0.), Vec3::splat(0.1), 0.),
+    (Vec3::new(0., 1.46, 0.), Vec3::new(0.2, 0.08, 0.1), 0.),
+    (Vec3::new(-0.2, 1.52, 0.), Vec3::new(0.14, 0.08, 0.1), -0.6),
+    (Vec3::new(0.2, 1.52, 0.), Vec3::new(0.14, 0.08, 0.1), 0.6),
+    (Vec3::new(-0.3, 1.6, 0.), Vec3::splat(0.08), 0.),
+    (Vec3::new(0.3, 1.6, 0.), Vec3::splat(0.08), 0.),
 ];
 /// Whether a point is inside the third-person camera's picture (its 60-degree view at the window's 16:9).
 pub(super) fn in_picture(camera: &Transform, point: Vec3) -> bool {
@@ -4619,8 +4632,10 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
     // D-861 (owner: "keep orbit everywhere"): in a room the game builds in Let's Go's things the wall rows between the eye and RED are cut
     // away (`CutWall`, `cut_walls`), so the back wall stops no boom: the camera keeps its pitch and orbit and the wall fades instead.
     let cut_back = letsgo && m.indoor && firered_native_prototype::rooms::built(m);
-    // D-862: the Let's Go building the player himself stands under (its eaves over a door) is not one the boom is kept out of.
+    // D-862: the Let's Go building the player himself stands under (its eaves over a door): the boom passes over its open cells (D-1145: its blocked
+    // cells below the roof stop it, as any building's do).
     let own = if letsgo && !m.indoor { building_over(world, &around, scenery, target.x, target.z).map(|b| (b.0, b.1)) } else { None };
+    let came_out = scenery.came_out.lock().map(|g| g.clone()).unwrap_or(None);
     // Where the run of points under a building's eaves the boom is passing began (None out of it).
     let mut eaves_from: Option<f32> = None;
     let last = (longest * 10.).ceil() as i32;
@@ -4680,9 +4695,15 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         // `Heights::tops`): the boom ends before it, and clear_view lifts the eye until it stands over the roof. Trees and low things keep fading.
         // BUG-99f3e107: over a cell the building does not stand on, the box is its eaves or porch, open air the boom passes under
         // (`under_eaves`). The eye never stops there (it would stand in the eaves): a boom that ends under them ends before them, as before.
-        let boxed = letsgo && !m.indoor
-            && building_over(world, &around, scenery, point.x, point.z).is_some_and(|(id, i, top)| Some((id, i)) != own && point.y < top);
-        let eaves = boxed && under_eaves(m, cell);
+        // D-1145 (BUG-5f1eae2c): the player's own building stops the boom over its blocked (X) cells below its roof like any other; over its open
+        // cells, the door cell included, the boom passes and never ends there (the eye of Route 23's south gate stood under its roof).
+        let over = if letsgo && !m.indoor { building_over(world, &around, scenery, point.x, point.z).filter(|(_, _, top)| point.y < *top) } else { None };
+        // D-1146 (owner: "Keep it behind RED"): the building whose door the player last came out of is no wall for the boom (the X cells FireRed
+        // blocks still are).
+        let came = over.as_ref().is_some_and(|(id, i, _)| came_out.as_ref().is_some_and(|(cm, ci)| cm == id && ci == i));
+        let boxed = over.is_some() && !came;
+        let own_open = over.as_ref().is_some_and(|(id, i, _)| Some((id.clone(), *i)) == own) && m.in_bounds(cell) && (m.tiles[cell.1 as usize].as_bytes()[cell.0 as usize] != b'X' || m.warps.iter().any(|w| w.at == cell));
+        let eaves = boxed && (under_eaves(m, cell) || own_open);
         let lg_building = boxed && !eaves;
         if hull || lg_building || ((building || solid) && !faded) {
             distance = (eaves_from.unwrap_or(t) - 0.25).max(0.25);
@@ -4694,6 +4715,40 @@ pub(super) fn clear_boom_up_to(world: &firered_native_prototype::World, map: &st
         }
     }
     distance
+}
+
+/// D-1146: the building the player has just come out of (`Scenery::came_out`) holds the camera's eye, under its roof: the fade then clears its
+/// pieces near the eye (letsgo_material::fade).
+pub(super) fn eye_inside_came_out(scenery: &models::Scenery, map: &str, eye: Vec3) -> bool {
+    let Some((cm, ci)) = scenery.came_out.lock().ok().and_then(|g| g.clone()) else { return false };
+    if cm != map {
+        return false;
+    }
+    let Some(h) = scenery.heights.get(map) else { return false };
+    let Some(b) = h.buildings.get(ci) else { return false };
+    eye.x >= b[0] && eye.x <= b[1] && eye.z >= b[2] && eye.z <= b[3] && eye.y < scenery.building_top(map, ci, eye.x, eye.z)
+}
+
+/// D-1146: the building whose door a player arriving at `cell` of `map` (a warp's cell) has just come out of: the one whose box, grown by a cell,
+/// holds the cell. None for an arrival that is not at a warp, an indoor map, or a map with no measured buildings.
+pub(super) fn came_out_of(world: &firered_native_prototype::World, scenery: &models::Scenery, map: &str, cell: Cell) -> Option<(String, usize)> {
+    let m = world.map(map);
+    if m.indoor || !m.warps.iter().any(|w| w.at == cell) {
+        return None;
+    }
+    let h = scenery.heights.get(map)?;
+    let (x, z) = (cell.0 as f32, cell.1 as f32);
+    h.buildings.iter().position(|b| x >= b[0] - 1. && x <= b[1] + 1. && z >= b[2] - 1. && z <= b[3] + 1.).map(|i| (map.to_string(), i))
+}
+
+/// D-1146: whether the boom at `direction` from `target` meets the building (its box below its roof) on its way: while it does the building
+/// stays the one he has come out of; once it does not, that ends (the building is an ordinary one again).
+pub(super) fn boom_meets(world: &firered_native_prototype::World, map: &str, scenery: &models::Scenery, target: Vec3, direction: Vec3, longest: f32, building: &(String, usize)) -> bool {
+    let around = neighbourhood(world, map, 1);
+    (3..=(longest * 10.).ceil() as i32).any(|step| {
+        let point = target + direction * (step as f32 * 0.1);
+        building_over(world, &around, scenery, point.x, point.z).is_some_and(|(id, i, top)| id == building.0 && i == building.1 && point.y < top)
+    })
 }
 
 /// Whether a Let's Go building's box over the cell `c` is open air under its eaves or a porch roof, not its body (D-862 keeps the boom out of
@@ -5303,9 +5358,9 @@ pub(super) fn animate(
     let rotation = Quat::from_rotation_y(yaw);
     for (part, mut t, mut visibility, emote) in &mut actors {
         t.translation = s.displayed + rotation * part.0;
-        t.rotation = rotation;
+        t.rotation = rotation * Quat::from_rotation_z(emote.map_or(0., |e| e.1));
         *visibility = if emote.is_some() {
-            if field.actors.player_emote > 0 { Visibility::Inherited } else { Visibility::Hidden }
+            if field.actors.player_emote > 0 && field.actors.player_emote_kind == emote.map_or(0, |e| e.0) { Visibility::Inherited } else { Visibility::Hidden }
         } else if close.0 || (p.red_model && models::player_ready(&models)) {
             Visibility::Hidden
         } else {
@@ -5358,6 +5413,13 @@ pub(super) fn animate(
         let rate = if look.1 { 4. } else { 14. };
         let target = if reset { goal } else { rig.0.unwrap().lerp(goal, 1. - (-rate * dt).exp()) };
         rig.0 = Some(target);
+        // D-1146: arriving at a warp's cell in or touching a building's box, the building he has come out of is no wall for the boom; any other
+        // arrival (or the next warp) ends it.
+        if rig.2 != s.game.map {
+            if let Ok(mut came) = scenery.came_out.lock() {
+                *came = came_out_of(&s.world, &scenery, &s.game.map, s.game.position);
+            }
+        }
         rig.2 = s.game.map.clone();
         // Keep the camera out of solid scenery and RED whole in the frame (clear_view): the boom shortened, the camera lifted.
         // Without a Let's Go import nothing takes the fade, whatever the setting says.
@@ -5366,6 +5428,13 @@ pub(super) fn animate(
         let lift = lifted - pitch;
         rig.3 = if reset { lift } else { rig.3 + (lift - rig.3) * (1. - (-(if lift > rig.3 { 6. } else { 3.5 }) * dt).exp()) };
         let direction = boom_direction(p.angle, pitch + rig.3);
+        // D-1146: it ends when the boom at his pitch no longer meets that building.
+        let came = scenery.came_out.lock().ok().and_then(|g| g.clone());
+        if came.as_ref().is_some_and(|b| !boom_meets(&s.world, &s.game.map, &scenery, target, direction, frame_boom, b)) {
+            if let Ok(mut g) = scenery.came_out.lock() {
+                *g = None;
+            }
+        }
         // While it is still being lifted the boom is what that way gives.
         let distance = distance.min(clear_boom_up_to(&s.world, &s.game.map, &scenery, letsgo, target, direction, frame_boom).max(MIN_BOOM));
         // A picture's own boom (world_shots, test runs only): as asked, whatever stands in the way.
@@ -5863,12 +5932,91 @@ mod tests {
             clear_view(&world, "viridian", &scenery, true, target, 0., 0.42, longest),
             clear_view(&world, "viridian", &bare, true, target, 0., 0.42, longest)
         );
-        // The building he stands under (eaves over the door) is never the boom's wall.
-        let under = Vec3::new(26., 1.15, 25.);
+        // The building he stands under, at its door cell (an open cell: the boom passes over it, and never ends there), with the camera
+        // behind him (south, the way out of the door): the same view as with no building (D-1145; the cell (26, 25) the old assertion used
+        // is a blocked cell of the Center nobody stands on).
+        let door_at = Vec3::new(26., 1.15, 26.);
         assert_eq!(
-            clear_view(&world, "viridian", &scenery, true, under, north, 0.42, longest),
-            clear_view(&world, "viridian", &bare, true, under, north, 0.42, longest)
+            clear_view(&world, "viridian", &scenery, true, door_at, 0., 0.42, longest),
+            clear_view(&world, "viridian", &bare, true, door_at, 0., 0.42, longest)
         );
+    }
+
+    /// D-1145 (BUG-5f1eae2c): Route 23's south gate (route23_height.json of 0.20.5: its box x 4.325 to 11.675, z 152.616 to 158.375, the roof
+    /// 7.124 over the ground 3.32 there) stands over the player's own cell (8, 153) at the way in from Route 22. The own building was no wall for
+    /// the boom, so the boom ran 3.95 south through the gate, and the eye stood at (8, 2.7, 156.6) over the ground, under the roof, in the
+    /// shell of the building: the dark green blur. The own building's blocked cells stop the boom as any building's do, below its roof; its open
+    /// cells let it pass. The numbers here are the file's over a flat ground at 0 (the roof 3.754 over it).
+    #[test]
+    fn the_players_own_building_stops_the_boom_over_its_blocked_cells_below_its_roof() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("route23");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let gate = [4.325, 11.675, 152.616, 158.375];
+        let top = 3.754;
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![gate];
+        heights.tops = vec![top];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("route23".into(), vec!["letsgo/route23_0.glb".into()]);
+        scenery.heights.insert("route23".into(), heights);
+        let bare = {
+            let mut s = models::Scenery::default();
+            s.scenes.insert("route23".into(), vec!["letsgo/route23_0.glb".into()]);
+            s.heights.insert("route23".into(), models::Heights::new(1, w, h, vec![0.; w * h]));
+            s
+        };
+        let inside = |e: Vec3| e.x >= gate[0] && e.x <= gate[1] && e.z >= gate[2] && e.z <= gate[3] && e.y < top;
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        let head = Vec3::new(8., 1.15, 153.);
+        let (pitch, boom) = clear_view(&world, "route23", &scenery, true, head, 0., 0.42, longest);
+        let eye = head + boom_direction(0., pitch) * boom;
+        assert!(boom >= MIN_BOOM && !inside(eye), "the eye {eye:?} (pitch {pitch}, boom {boom}) is inside the gate under its roof {top}");
+        // With no building known the view is his own (the old rule's, what the eye did at the gate).
+        assert_eq!(clear_view(&world, "route23", &bare, true, head, 0., 0.42, longest).0, 0.42);
+        // Not the building he came out of: (8, 152), a step out, is lifted over the roof as D-862 has it.
+        let out = |z: f32| Vec3::new(8., 1.15, z);
+        assert!(clear_view(&world, "route23", &scenery, true, out(152.), 0., 0.42, longest).0 > 0.42, "D-862's lift stays for a building he has not come out of");
+        // D-1146 (owner: "Keep it behind RED"): the gate he has just come out of is no wall for the boom, from the door cell out five cells:
+        // his own pitch, and the boom never steps by more than a cell's worth from one cell to the next.
+        assert_eq!(came_out_of(&world, &scenery, "route23", Cell(8, 152)), None, "(8, 152) is no warp");
+        assert_eq!(came_out_of(&world, &scenery, "route23", Cell(8, 153)), Some(("route23".to_string(), 0)), "arriving at the gate's door cell");
+        *scenery.came_out.lock().unwrap() = Some(("route23".to_string(), 0));
+        let mut last: Option<f32> = None;
+        for z in (148..=153).rev() {
+            let (pitch, boom) = eased_view(&world, "route23", &scenery, true, out(z as f32), 0., 0.42, longest);
+            assert_eq!(pitch, 0.42, "(8, {z}) keeps his pitch behind him");
+            assert!(last.is_none_or(|l| (l - boom).abs() <= 1.0), "the boom steps from {last:?} to {boom} at (8, {z})");
+            last = Some(boom);
+        }
+        // The fade: with the eye inside the gate below its roof the flag is on; outside it, or for another map, off.
+        assert!(eye_inside_came_out(&scenery, "route23", Vec3::new(8., 2.7, 156.6)));
+        assert!(!eye_inside_came_out(&scenery, "route23", Vec3::new(8., 2.7, 150.)) && !eye_inside_came_out(&scenery, "route23", Vec3::new(8., 4., 156.6)));
+        assert!(!eye_inside_came_out(&scenery, "pallet", Vec3::new(8., 2.7, 156.6)));
+    }
+
+    /// D-1146: the building he came out of ends when the boom at his pitch no longer meets it (turned the other way), and `came_out_of` takes
+    /// a warp's cell in or touching a box only (Viridian City's Center door (26, 26), and a cell out of the box's reach is none).
+    #[test]
+    fn the_building_he_came_out_of_is_found_at_a_door_and_ends_when_the_boom_leaves_it() {
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let m = world.map("viridian");
+        let (w, h) = (m.width() as usize, m.height() as usize);
+        let mut heights = models::Heights::new(1, w, h, vec![0.; w * h]);
+        heights.cover = vec![1.; w * h];
+        heights.buildings = vec![[23.5, 28.5, 22.5, 26.5]];
+        heights.tops = vec![3.0];
+        let mut scenery = models::Scenery::default();
+        scenery.scenes.insert("viridian".into(), vec!["viridian.glb".into()]);
+        scenery.heights.insert("viridian".into(), heights);
+        assert_eq!(came_out_of(&world, &scenery, "viridian", Cell(26, 26)), Some(("viridian".to_string(), 0)));
+        assert_eq!(came_out_of(&world, &scenery, "viridian", Cell(26, 27)), None, "a cell that is no warp");
+        let target = Vec3::new(26., 1.15, 27.);
+        let building = ("viridian".to_string(), 0);
+        let longest = firered_native_prototype::riding::CAMERA_BOOM;
+        assert!(boom_meets(&world, "viridian", &scenery, target, boom_direction(std::f32::consts::PI, 0.42), longest, &building), "camera north: into the Center");
+        assert!(!boom_meets(&world, "viridian", &scenery, target, boom_direction(0., 0.42), longest, &building), "camera south: out of it");
     }
 
     /// BUG-99f3e107: Route 7's east gate as 0.20.5 draws it (route7_height.json: the gate's box, overhangs included, x 14.765 to 20.779, z 8.4 to
@@ -7096,7 +7244,7 @@ mod keep_scenes_tests {
         let (into_home, into_bedroom, down_to_home, out_to_pallet) = (door("pallet", "home"), door("home", "bedroom"), door("bedroom", "home"), door("home", "pallet"));
         let viridian_spawn = world.map("viridian").spawn;
 
-        let dir = std::env::temp_dir().join("fr3d-keep-scenes-test");
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-keep-scenes-test-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin { file_path: dir.to_string_lossy().into(), ..default() }, ScenePlugin))

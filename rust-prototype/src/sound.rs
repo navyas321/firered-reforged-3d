@@ -1101,9 +1101,9 @@ mod tests {
         assert!(none.missing_sounds().is_empty(), "no set installed: no gap to count");
     }
 
-    fn sounds_with(files: &[(&str, Vec<i16>, u32)]) -> (Sounds, PathBuf) {
+    fn sounds_with(files: &[(&str, Vec<i16>, u32)]) -> (Sounds, crate::TestPath) {
         static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("fr3d-sound-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        let dir = crate::TestPath::new(format!("fr3d-sound-{}-{}", crate::test_run_id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for (name, samples, rate) in files {
@@ -1125,7 +1125,7 @@ mod tests {
             }
             std::fs::write(dir.join(name), b).unwrap();
         }
-        (Sounds::new(Some(dir.clone())), dir)
+        (Sounds::new(Some(dir.to_path_buf())), dir)
     }
 
     /// Z-3: the music is held, the fanfare plays, "wait for the fanfare" waits exactly the table's length, and the

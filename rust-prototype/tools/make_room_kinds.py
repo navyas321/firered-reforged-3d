@@ -86,7 +86,8 @@ PLAIN = {"table": ["house"]}
 # rooms-kanto-rest: a rock too (the Power Plant's boulders, one Strength boulder a cell). A tree does not: Let's Go's own gym
 # hedge (t007gym01 tree05) gives no one-cell bush (its lumps are about 1.25 by 1.64 cells), so a repeating tree took another
 # building's potted plant on its shelf and laid rows of shelves (the 12-09 read).
-REPEAT = {"bookshelf", "counter", "display case", "shelf", "table", "gravestone", "rock"}
+# A cupboard too (BUG-66a5e4aa): it wears the shelf's Let's Go parts, so a run of up to eight cells is laid as whole pieces as a shelf is.
+REPEAT = {"bookshelf", "counter", "cupboard", "display case", "shelf", "table", "gravestone", "rock"}
 # rooms-kanto-rest: a kind's piece in the field kit's own models (bin/archive/field/buildmodel.gfpak), offered right after the
 # room's own model: the rock is the Strength boulder.
 KIT = {"rock": ["buildmodel/kairiki_rock"]}

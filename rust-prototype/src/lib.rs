@@ -81,6 +81,7 @@ pub mod shiny;
 pub mod crash_log;
 pub mod size;
 pub mod ai_smart;
+pub mod foe_ai;
 pub mod sleep_look;
 pub mod league;
 pub mod battle;
@@ -90,6 +91,59 @@ pub mod door_anim;
 pub mod doors;
 pub mod engine;
 pub mod engine_items;
+/// A test's own folder or file in the temp folder, deleted when the test ends (when the guard is dropped; kept when the test panics, so a failure
+/// can be looked at). `new` takes the whole name, which carries `test_run_id()`: the pid and a counter, one name per call, so tests run side by
+/// side in one process, and suites run at once on one PC, never share a path. It reads as the path (`Deref`), so `dir.join(..)`, `&dir` and
+/// `dir.display()` work as they did; a place that wants an owned `PathBuf` takes `dir.to_path_buf()`.
+pub struct TestPath(std::path::PathBuf);
+
+impl TestPath {
+    pub fn new(name: impl AsRef<str>) -> Self {
+        Self(std::env::temp_dir().join(name.as_ref()))
+    }
+}
+
+impl std::ops::Deref for TestPath {
+    type Target = std::path::PathBuf;
+    fn deref(&self) -> &std::path::PathBuf {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TestPath {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestPath {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.0);
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+}
+
+/// A name part for a test's own folder or file in the temp folder: the process id and a number that counts up in the process. Tests run side
+/// by side in one process, so a name made from the pid alone is one folder for every test that picks it (two tests of one map made one, and
+/// create_dir_all failed now and then); this is one per call. Call it once per test and keep the path.
+pub fn test_run_id() -> String {
+    static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    format!("{}-{}", std::process::id(), RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+#[cfg(test)]
+mod test_run_id_tests {
+    /// Two calls (two tests of one process) never name the same folder, and each name still carries the pid (a leftover is traced to its run).
+    #[test]
+    fn every_call_names_its_own_folder() {
+        let (a, b) = (super::test_run_id(), super::test_run_id());
+        assert_ne!(a, b);
+        assert!(a.starts_with(&format!("{}-", std::process::id())) && b.starts_with(&format!("{}-", std::process::id())));
+    }
+}
+
 #[cfg(test)]
 mod hm_census;
 #[cfg(test)]
@@ -123,6 +177,7 @@ pub mod game_flags;
 pub mod gym_beams;
 pub mod gym_gates;
 pub mod held_items;
+pub mod mail;
 pub mod item_picture;
 pub mod intro;
 pub mod item_use;
@@ -5234,7 +5289,7 @@ mod data_file_tests {
     /// there; unset (a player's game) it reads the copy beside its exe, else the working folder's.
     #[test]
     fn the_running_game_reads_the_one_data_set_when_it_is_named() {
-        let dir = std::env::temp_dir().join(format!("fr3d-data-file-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-data-file-{}", crate::test_run_id()));
         std::fs::create_dir_all(dir.join("data")).unwrap();
         std::fs::write(dir.join("data").join("world.json"), "{}").unwrap();
         let made = Path::new("made-folder");

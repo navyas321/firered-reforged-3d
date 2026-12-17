@@ -698,7 +698,8 @@ mod tests {
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut app = App::new();
         let mut launcher = Launcher::default();
-        launcher.open_on(std::env::temp_dir().join(format!("fr3d-title-gate-{}", std::process::id())), &world);
+        let _folder = firered_native_prototype::TestPath::new(format!("fr3d-title-gate-{}", firered_native_prototype::test_run_id()));
+        launcher.open_on(_folder.to_path_buf(), &world);
         app.insert_resource(launcher)
             .insert_resource(TitleGate::holding())
             .init_resource::<super::super::gamepad::Pad>()

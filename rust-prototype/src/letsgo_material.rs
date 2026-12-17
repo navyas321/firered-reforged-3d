@@ -444,6 +444,11 @@ pub(super) struct GlbInfos {
     failed: HashMap<String, (GlbStamp, String)>,
     /// How many reads were started (each file once, unless it changed or its read failed).
     pub reads: usize,
+    /// BUG-26f13216: the question to the file system, "is the file still as it was?", asked off the main thread for a file whose facts (or
+    /// failure) are kept: the task takes the stamp, `get` compares it with the kept one when it is ready.
+    checking: HashMap<String, bevy::tasks::Task<GlbStamp>>,
+    /// What asks the file system for a file's length and time (the real one; a test's slow one).
+    stat: Option<fn(&std::path::Path) -> GlbStamp>,
 }
 /// A file's length and modified time; a missing file has none.
 type GlbStamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -470,25 +475,40 @@ impl GlbInfos {
                 }
             };
         }
-        let now = glb_stamp(path);
-        if let Some((s, info)) = self.known.get(key) {
-            if *s == now {
-                return Some(info.clone());
+        let stat = self.stat.unwrap_or(glb_stamp);
+        // BUG-26f13216 (K20: `hold_textures` 28,473 ms with `counting 0 new files`, the PC 7% busy; the League's 15 to 47 new files a room, each
+        // asked of the file system on this thread while the machine's disk was busy): the main thread asks the file system for nothing. A file
+        // whose facts or failure are kept is answered from them at once and checked off the thread; a changed file is noticed when the check
+        // ends (the kept facts go, and the next ask reads it again), a new file is read by the task, which takes its stamp first.
+        if let Some(task) = self.checking.get_mut(key) {
+            if let Some(now) = bevy::tasks::futures::check_ready(task) {
+                self.checking.remove(key);
+                let kept = self.known.get(key).map(|(s, _)| *s).or_else(|| self.failed.get(key).map(|(s, _)| *s));
+                if kept.is_some_and(|s| s != now) {
+                    self.known.remove(key);
+                    self.failed.remove(key);
+                }
             }
         }
-        if self.failed.get(key).is_some_and(|(s, _)| *s == now) {
-            return None;
+        let kept = self.known.get(key).map(|(s, i)| (*s, Some(i.clone()))).or_else(|| self.failed.get(key).map(|(s, _)| (*s, None)));
+        if let Some((_, facts)) = kept {
+            if !self.checking.contains_key(key) {
+                let p = path.to_path_buf();
+                self.checking.insert(key.to_string(), bevy::tasks::IoTaskPool::get().spawn(async move { stat(&p) }));
+            }
+            return facts;
         }
         let p = path.to_path_buf();
         self.reads += 1;
-        self.failed.remove(key);
         // The length and time first, then the facts: a file that changes after them is read again when next held.
-        self.reading.insert(key.to_string(), bevy::tasks::IoTaskPool::get().spawn(async move { (glb_stamp(&p), glb_info(&p)) }));
+        self.reading.insert(key.to_string(), bevy::tasks::IoTaskPool::get().spawn(async move { (stat(&p), glb_info(&p)) }));
         None
     }
     /// Lets the failed reads of files no scene holds be tried again when they are held anew.
     pub fn forget_failed(&mut self, live: &HashSet<String>) {
         self.failed.retain(|f, _| live.contains(f));
+        let (known, failed) = (&self.known, &self.failed);
+        self.checking.retain(|k, _| known.contains_key(k) || failed.contains_key(k));
     }
 }
 
@@ -938,6 +958,7 @@ pub(super) fn fade(
     s: Res<Simulation>,
     camera: Query<&GlobalTransform, With<SceneCamera>>,
     battle: Res<battle_screen::Screen>,
+    scenery: Res<super::models::Scenery>,
     mut line: ResMut<FadeLine>,
     mut strength: Local<f32>,
     mut last: Local<Option<FadeParams>>,
@@ -974,7 +995,9 @@ pub(super) fn fade(
     };
     // (The weather's shade is `weather_screen::step`'s, SWEET SCENT's red `field_screen::sweet_tint`'s: kept as they are.)
     let most = fade_most(s.world.map(&s.game.map).closed_over());
-    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, 0., 0., 0.) };
+    // D-1146: the eye is inside the building the player has just come out of, below its roof: its pieces near the eye are cleared as leaves are.
+    let inside = super::presentation::eye_inside_came_out(&scenery, &s.game.map, eye);
+    let want = FadeParams { a: eye.extend(*strength), b: head.extend(FADE_RADIUS), c, d, e: line.0.e, shade: line.0.shade, f: Vec4::new(most, if inside { 1. } else { 0. }, 0., 0.) };
     if last.is_some_and(|l| l.a == want.a && l.b == want.b && l.c == want.c && l.d == want.d && l.f == want.f) {
         return;
     }
@@ -1636,6 +1659,7 @@ mod tests {
             .init_resource::<super::FadeLine>()
             .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
             .init_resource::<super::FadeBuffer>()
+            .init_resource::<crate::models::Scenery>()
             .add_systems(Update, super::fade);
             app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(at.0, 3.2, at.1 + 4.))));
             app.world_mut().resource_mut::<Time<Real>>().advance_by(std::time::Duration::from_millis(200));
@@ -1683,6 +1707,7 @@ mod tests {
         .init_resource::<super::FadeLine>()
         .init_resource::<Assets<bevy::render::storage::ShaderStorageBuffer>>()
         .init_resource::<super::FadeBuffer>()
+        .init_resource::<crate::models::Scenery>()
         .add_systems(Update, (super::fade, super::clear_near_eye).chain());
         // The camera behind and above RED; a tree between them; another tree far to the side.
         app.world_mut().spawn((crate::SceneCamera, GlobalTransform::from_translation(Vec3::new(10., 3.2, 14.))));
@@ -1768,7 +1793,7 @@ mod texture_count_tests {
     #[test]
     fn a_file_held_again_is_not_read_again_and_a_changed_file_is() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let path = std::env::temp_dir().join(format!("fr3d_glb_infos_test_{}.glb", std::process::id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d_glb_infos_test_{}.glb", firered_native_prototype::test_run_id()));
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
         let mut infos = super::GlbInfos::default();
         assert_eq!(infos.get("letsgo/a.glb", &path), None, "the first ask starts the read");
@@ -1781,14 +1806,21 @@ mod texture_count_tests {
         }
         assert_eq!(infos.reads, 1, "a file held again is not read again");
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{},{}]}   "#, &path);
-        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a changed file is read again");
-        assert_eq!(infos.reads, 2);
+        // The file system is asked off the main thread (BUG-26f13216): the kept facts answer while the check runs, and the file is read again
+        // once it has ended and found the file changed.
+        assert_eq!(infos.get("letsgo/a.glb", &path), Some(first.clone()), "the kept facts answer while the check runs");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while infos.get("letsgo/a.glb", &path).is_some() {
+            assert!(std::time::Instant::now() < until, "the check did not find the changed file in 10 s");
+            std::thread::yield_now();
+        }
+        assert_eq!(infos.reads, 2, "a changed file is read again, once");
         read_done(&infos, "letsgo/a.glb");
         assert_eq!(infos.get("letsgo/a.glb", &path).expect("the second read is done").count, 5);
         let _ = std::fs::remove_file(&path);
         // A file that does not read (no glb header) is not taken and not read again while it stays as it is; let go and held anew
         // (`forget_failed`, the live sweep), it is read again.
-        let bad = std::env::temp_dir().join(format!("fr3d_glb_infos_bad_{}.glb", std::process::id()));
+        let bad = firered_native_prototype::TestPath::new(format!("fr3d_glb_infos_bad_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&bad, b"not a glb file at all").unwrap();
         assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
         assert_eq!(infos.reads, 3);
@@ -1822,7 +1854,7 @@ mod texture_count_tests {
         use super::Tex;
         use std::collections::HashSet;
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let dir = std::env::temp_dir().join(format!("fr3d_hold_new_test_{}", std::process::id()));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d_hold_new_test_{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{}],"materials":[{"extras":{"lg":{"kind":8,"tex":[0,1,-1,-1,-1,-1]}}}]}  "#, &dir.join("geodude.glb"));
         let mut held = super::GlbTextures::default();
@@ -1853,7 +1885,7 @@ mod texture_count_tests {
     #[test]
     fn a_read_under_way_is_polled_without_asking_the_file_system() {
         bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
-        let path = std::env::temp_dir().join(format!("fr3d_glb_poll_test_{}.glb", std::process::id()));
+        let path = firered_native_prototype::TestPath::new(format!("fr3d_glb_poll_test_{}.glb", firered_native_prototype::test_run_id()));
         glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{},{},{}]}"#, &path);
         let mut infos = super::GlbInfos::default();
         assert_eq!(infos.get("models/a.glb", &path), None, "the first ask starts the read");
@@ -1861,6 +1893,46 @@ mod texture_count_tests {
         std::fs::remove_file(&path).unwrap();
         assert_eq!(infos.get("models/a.glb", &path).map(|i| i.count), Some(4), "the read's facts, with no question to the file system");
         assert_eq!(infos.reads, 1);
+    }
+    /// BUG-26f13216 (K20: `hold_textures` 28,473 ms in a frame with `counting 0 new files`, the PC 7% busy, 14 frames of 1.5 to 28 s in the League,
+    /// all in that one call): the main thread asks the file system for nothing. A slow answer from the file system (a disk the imports and the
+    /// builds keep busy: here 400 ms) is waited for by the IoTaskPool's thread alone, for a new file, a file whose facts are kept, and a
+    /// failed one; none of the asks takes long, and none asks on the thread that asks.
+    #[test]
+    fn the_main_thread_never_waits_on_the_file_system_for_a_files_facts() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static ASKS: AtomicUsize = AtomicUsize::new(0);
+        static MAIN: AtomicUsize = AtomicUsize::new(0);
+        thread_local!(static ME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+        fn slow(path: &std::path::Path) -> super::GlbStamp {
+            ASKS.fetch_add(1, Ordering::SeqCst);
+            if ME.with(|m| m.get()) {
+                MAIN.fetch_add(1, Ordering::SeqCst);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok()))
+        }
+        bevy::tasks::IoTaskPool::get_or_init(bevy::tasks::TaskPool::new);
+        ME.with(|m| m.set(true));
+        let path = std::env::temp_dir().join(format!("fr3d_glb_slow_stat_{}.glb", std::process::id()));
+        glb_with(br#"{"asset":{"version":"2.0"},"textures":[{},{}]}   "#, &path);
+        let bad = std::env::temp_dir().join(format!("fr3d_glb_slow_bad_{}.glb", std::process::id()));
+        std::fs::write(&bad, b"not a glb file at all").unwrap();
+        let mut infos = super::GlbInfos { stat: Some(slow), ..Default::default() };
+        let started = std::time::Instant::now();
+        assert_eq!(infos.get("letsgo/a.glb", &path), None, "a new file: its read starts");
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert!(started.elapsed() < std::time::Duration::from_millis(200), "starting the reads took {:?}: the file system was asked on this thread", started.elapsed());
+        read_done(&infos, "letsgo/a.glb");
+        read_done(&infos, "letsgo/bad.glb");
+        let started = std::time::Instant::now();
+        let first = infos.get("letsgo/a.glb", &path).expect("the read is done");
+        assert_eq!(infos.get("letsgo/bad.glb", &bad), None);
+        assert_eq!(infos.get("letsgo/a.glb", &path), Some(first), "a file whose facts are kept answers at once");
+        assert!(started.elapsed() < std::time::Duration::from_millis(200), "the kept facts took {:?} to answer", started.elapsed());
+        assert_eq!(MAIN.load(Ordering::SeqCst), 0, "the file system was asked on the main thread {} time(s) of {}", MAIN.load(Ordering::SeqCst), ASKS.load(Ordering::SeqCst));
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&bad);
     }
     #[test]
     fn a_glb_s_texture_count_comes_from_its_json_chunk_alone() {
@@ -1871,7 +1943,7 @@ mod texture_count_tests {
         glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
         glb.extend_from_slice(b"JSON");
         glb.extend_from_slice(json);
-        let path = std::env::temp_dir().join("fr3d_texture_count_test.glb");
+        let path = firered_native_prototype::TestPath::new(format!("fr3d_texture_count_test_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&path, &glb).unwrap();
         assert_eq!(super::glb_texture_count(&path), 3);
         assert_eq!(super::glb_texture_count(&path.with_extension("missing")), 0);
@@ -1890,7 +1962,7 @@ mod texture_count_tests {
         glb.extend_from_slice(&(json.len() as u32).to_le_bytes());
         glb.extend_from_slice(b"JSON");
         glb.extend_from_slice(json);
-        let path = std::env::temp_dir().join("fr3d_texture_info_test.glb");
+        let path = firered_native_prototype::TestPath::new(format!("fr3d_texture_info_test_{}.glb", firered_native_prototype::test_run_id()));
         std::fs::write(&path, &glb).unwrap();
         let info = super::glb_info(&path).expect("the file reads");
         let (mut named, mut ramps) = (info.named.clone(), info.ramps.clone());
@@ -2054,10 +2126,10 @@ mod chain_tests {
     /// once, as the game asks for a model's (two labels asked for before the first read lands would read it twice, bevy_asset 0.17.3
     /// server/mod.rs:750-763), through `KeepingGltfLoader`, which holds both pictures from inside that read, and the test looks in the
     /// frame it lands. Returns the app, its folder, the file (held: Bevy reloads only a file that is loaded) and the leaf and the ramp.
-    fn tree_app(how: &str, images_on: bool) -> (App, std::path::PathBuf, Handle<Gltf>, Handle<Image>, Handle<Image>) {
+    fn tree_app(how: &str, images_on: bool) -> (App, firered_native_prototype::TestPath, Handle<Gltf>, Handle<Image>, Handle<Image>) {
         // One folder for each test (two tests read the same kind of file at once and each removes its folder at its end).
         let who: String = std::thread::current().name().unwrap_or("main").chars().filter(|c| c.is_ascii_alphanumeric()).rev().take(40).collect();
-        let dir = std::env::temp_dir().join(format!("fr3d-mips-pictures-{}-{}-{}", std::process::id(), how.trim_start_matches('-'), who));
+        let dir = firered_native_prototype::TestPath::new(format!("fr3d-mips-pictures-{}-{}-{}", firered_native_prototype::test_run_id(), how.trim_start_matches('-'), who));
         std::fs::create_dir_all(&dir).expect("the test makes its own folder");
         // The importer's Python (CI installs numpy and pillow for tools/letsgo's tests before the game's).
         let made = std::process::Command::new("python")

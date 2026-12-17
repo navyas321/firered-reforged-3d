@@ -547,7 +547,7 @@ pub(crate) mod tests {
     #[test]
     fn a_save_round_trips_an_added_move() {
         let d = Data::source();
-        let dir = std::env::temp_dir().join(format!("fr3d-added-moves-{}", std::process::id()));
+        let dir = crate::TestPath::new(format!("fr3d-added-moves-{}", crate::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut state = crate::core::State::new(&d, 5, 5);
         let old = mon(&d, "SPECIES_PIDGEY", 30);

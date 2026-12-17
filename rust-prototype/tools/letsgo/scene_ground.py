@@ -99,3 +99,336 @@ def fill(path, parts, runs, turn, slide):
         j["nodes"][root].setdefault("children", []).append(len(j["nodes"]) - 1)
     _write(path, j, blob)
     return sorted(listing)
+
+import math
+
+
+def cut_walk_band(path, walk, blocked, turn, slide, floor_y, head, clearance):
+    """BUG-53dbaa31, deck rule 4: nothing of the scene stands in the walk band over a walkable cell. FireRed's grid says where the player walks; a part of
+    the scene that stands lower than the player's clearance there (the hull's bulwark along the bow, the cabin wall on the east walkway, a lamp, the wall
+    over a door cell) is a wall he would walk through (SF-5, D-375: what Let's Go stands on a walkable cell is taken away). Every triangle of every drawn
+    part is split on the cell borders and at `head` and `clearance` over the floor (`floor_y`); the pieces that lie in the band over a walkable cell are
+    dropped, the rest stay as they were (what is above the clearance stays: a doorway). Where a part is cut away from a walkable cell and still stands in the band
+    over a blocked cell (`blocked`: FireRed's rock, wall and railing cells) beside it, the cut is closed with a quad on the border from the floor up to the part's
+    height there (at most the clearance), in the part's own material (SF-6). The scene is laid on the map as the fit laid it (`turn`, `slide`).
+    Returns ({part name: pieces dropped}, {part name: closing quads made})."""
+    j, blob = _read(path)
+    ax, az = slide
+    low, high = floor_y + head * UNIT, floor_y + clearance * UNIT
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    dropped, closed = {}, {}
+    body = bytes(blob)
+
+    def map_cell(sx, sz):
+        (qx, qz), = scene_fit.turned({(sx, sz)}, turn)
+        return qx + ax, qz + az
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        name = mesh.get("name") or f"mesh{mi}"
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            keys = ["POSITION"] + [k for k in sorted(attrs) if k != "POSITION"]
+            cols = {}
+            for k in keys:
+                acc = j["accessors"][attrs[k]]
+                if acc["componentType"] != 5126:
+                    raise SystemExit(f"scene_ground: the part {name} has {k} that is not floats ({acc['componentType']}): not cut")
+                cols[k] = scene_fit._accessor(j, body, attrs[k])
+            widths = [len(cols[k][0]) for k in keys]
+            n_old = len(cols["POSITION"])
+            flat = [[c for k in keys for c in cols[k][i]] for i in range(n_old)]
+            idx = [i[0] for i in scene_fit._accessor(j, body, prim["indices"])] if "indices" in prim else list(range(n_old))
+            out_idx, extra = [], []
+            cut_cells, held = {}, set()
+            changed = False
+
+            def add(pc):
+                base = n_old + len(extra)
+                extra.extend(pc)
+                return [base + k for k in range(len(pc))]
+            for t in range(0, len(idx) - 2, 3):
+                tri = [flat[idx[t]], flat[idx[t + 1]], flat[idx[t + 2]]]
+                ys = [v[1] for v in tri]
+                if not (min(ys) < high - 1e-3 and max(ys) > low + 1e-3):
+                    out_idx += idx[t:t + 3]
+                    continue
+                kept, dropped_here = [], []
+                for pc in scene_fit._pieces(tri, low, high):
+                    if scene_fit._area(pc) < 1e-4:
+                        continue
+                    cx = sum(v[0] for v in pc) / len(pc)
+                    cy = sum(v[1] for v in pc) / len(pc)
+                    cz = sum(v[2] for v in pc) / len(pc)
+                    s = (math.floor(cx / UNIT + 0.5), math.floor(cz / UNIT + 0.5))
+                    inband = low <= cy < high
+                    m = map_cell(*s)
+                    if inband and m in walk:
+                        dropped_here.append((s, pc))
+                    else:
+                        kept.append(pc)
+                        if inband:
+                            held.add(m)
+                if not dropped_here:
+                    out_idx += idx[t:t + 3]
+                    continue
+                changed = True
+                dropped[name] = dropped.get(name, 0) + len(dropped_here)
+                for s, pc in dropped_here:
+                    top = max(v[1] for v in pc)
+                    uv_at = keys.index("TEXCOORD_0") if "TEXCOORD_0" in keys else None
+                    off = sum(widths[:uv_at]) if uv_at is not None else None
+                    rec = cut_cells.setdefault(s, [0.0, [], []])
+                    rec[0] = max(rec[0], top)
+                    if off is not None:
+                        rec[1] += [v[off:off + 2] for v in pc]
+                    rec[2] += [v[3:] for v in pc]
+                for pc in kept:
+                    ids = add(pc)
+                    for k in range(1, len(ids) - 1):
+                        out_idx += [ids[0], ids[k], ids[k + 1]]
+            # close each cut against the blocked cell it leaves a wall standing in
+            for s, (top, uvs, rests) in sorted(cut_cells.items()):
+                top = min(top, high)
+                if top <= floor_y + 1e-3:
+                    continue
+                for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nb = map_cell(s[0] + d[0], s[1] + d[1])
+                    if nb not in blocked or nb not in held:
+                        continue
+                    xs = (s[0] + 0.5 * d[0]) * UNIT, (s[0] + 0.5 * d[0]) * UNIT
+                    zs = (s[1] + 0.5 * d[1]) * UNIT, (s[1] + 0.5 * d[1]) * UNIT
+                    if d[0]:
+                        zs = ((s[1] - 0.5) * UNIT, (s[1] + 0.5) * UNIT)
+                    else:
+                        xs = ((s[0] - 0.5) * UNIT, (s[0] + 0.5) * UNIT)
+                    corners = [(xs[0], floor_y, zs[0]), (xs[1], floor_y, zs[1]), (xs[1], top, zs[1]), (xs[0], top, zs[0])]
+                    u = [corners[1][i] - corners[0][i] for i in range(3)]
+                    w = [corners[2][i] - corners[0][i] for i in range(3)]
+                    nrm = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+                    if nrm[0] * -d[0] + nrm[2] * -d[1] < 0:
+                        corners.reverse()
+                    verts = []
+                    for cpos in corners:
+                        v = []
+                        for k, wd in zip(keys, widths):
+                            if k == "POSITION":
+                                v += list(cpos)
+                            elif k == "NORMAL":
+                                v += [float(-d[0]), 0.0, float(-d[1])]
+                            elif k == "TEXCOORD_0" and uvs:
+                                v += [sum(q[0] for q in uvs) / len(uvs), sum(q[1] for q in uvs) / len(uvs)]
+                            elif k.startswith("COLOR") and wd:
+                                v += [1.0] * wd
+                            else:
+                                v += [0.0] * wd
+                        verts.append(v)
+                    ids = add(verts)
+                    out_idx += [ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]]
+                    closed[name] = closed.get(name, 0) + 1
+                    changed = True
+            if not changed:
+                continue
+            allv = flat + extra
+            pos_i = 0
+            for k, wd in zip(keys, widths):
+                raw = b"".join(struct.pack("<%df" % wd, *v[pos_i:pos_i + wd]) for v in allv)
+                kind = {2: "VEC2", 3: "VEC3", 4: "VEC4"}[wd]
+                mm = None
+                if k == "POSITION":
+                    mm = ([min(v[c] for v in allv) for c in range(3)], [max(v[c] for v in allv) for c in range(3)])
+                attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(allv), mm)
+                pos_i += wd
+            prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(out_idx), *out_idx), "SCALAR", 5125, 34963, len(out_idx))
+    if dropped:
+        _write(path, j, blob)
+    return dropped, closed
+
+
+MARGIN = 0.04      # D-1152: the cut reaches this far past a cell's border into the cells beside it, so what is left has its edge in them, not on the border
+
+
+def _world_pieces(tri, low, high, extra=((), ())):
+    """`scene_fit._pieces` for a triangle in tile coordinates (a cell's border at k + 0.5): cut on the cell borders and at heights `low` and `high`."""
+    pieces = [list(tri)]
+    for axis in (0, 2, 1):
+        vs = [v[axis] for v in tri]
+        lo, hi = min(vs), max(vs)
+        if axis == 1:
+            planes = [y for y in (low, high) if lo < y < hi]
+        else:
+            planes = [k + 0.5 for k in range(math.floor(lo + 0.5), math.floor(hi + 0.5))] + list(extra[0 if axis == 0 else 1])
+            planes = sorted({round(v, 6) for v in planes if lo < v < hi})
+        for v in planes:
+            nxt = []
+            for pc in pieces:
+                for part in scene_fit._split(pc, axis, v):
+                    if part:
+                        nxt.append(part)
+            pieces = nxt
+    return pieces
+
+
+def _on_cell_border(pc):
+    """Whether a polygon in tile coordinates stands wholly on one cell border (x or z = k + 0.5): a wall exactly between two cells, such as the quad that closes a
+    cut, is the edge of the cells beside it and in none of them (as `scene_fit._on_border` has it for a scene)."""
+    for axis in (0, 2):
+        v = pc[0][axis]
+        if all(abs(p[axis] - v) < 1e-4 for p in pc) and abs((v - 0.5) - round(v - 0.5)) < 1e-4:
+            return True
+    return False
+
+
+def cut_over_cells(path, cells, blocked, ground, low=0.25, high=2.0):
+    """BUG-268a6413 (D-1152, the cut of the deck, #1185, for a building): a placed building's glb (the scene of one building under its `letsgo_root` node,
+    which puts model units on FireRed's tile coordinates) is cut over the cells `cells` that it covers and FireRed lets one walk on: every triangle of every
+    drawn part is split on the cell borders and at `low` and `high` over the ground (`ground(x, z)`, tiles, read at the triangle's middle as the placement's
+    measure reads it); the pieces that lie in that band over `cells` are dropped, the rest stay as they were (what stands above `high` stays: eaves, D-617; what
+    is under `low` stays: the foot). Where a part is cut away from a cell and still stands in the band over a cell FireRed blocks (`blocked`, a set of cells)
+    beside it, the cut is closed with a quad on the border from the ground up to the height of what was cut (at most `high`), in the part's own material
+    (SF-6). A cell is (round(x), round(z)): its border at k + 0.5. Returns ({part name: pieces dropped}, {part name: closing quads made})."""
+    j, blob = _read(path)
+    root = next((n for n in j["nodes"] if n.get("name") == "letsgo_root"), None)
+    if root is None:
+        raise SystemExit(f"scene_ground: {path} has no letsgo_root node: the building is not cut")
+    tx, _, tz = root.get("translation", [0.0, 0.0, 0.0])
+    sc = root.get("scale", [1.0])[0]
+    for nd in j["nodes"]:
+        if nd is not root and ("mesh" in nd) and any(k in nd for k in ("translation", "rotation", "scale", "matrix")):
+            raise SystemExit(f"scene_ground: the node {nd.get('name')} of {path} has a transform of its own: the building is not cut")
+    cells = {tuple(c) for c in cells}
+    margins = (sorted({c[0] + d * (0.5 + MARGIN) for c in cells for d in (-1, 1)}), sorted({c[1] + d * (0.5 + MARGIN) for c in cells for d in (-1, 1)}))
+    inside = lambda cx, cz: next((c for c in sorted(cells) if abs(cx - c[0]) < 0.5 + MARGIN - 1e-6 and abs(cz - c[1]) < 0.5 + MARGIN - 1e-6), None)
+    drawn = {nd["mesh"] for nd in j["nodes"] if "mesh" in nd}
+    body = bytes(blob)
+    to_world = lambda v: [tx + sc * v[0], sc * v[1], tz + sc * v[2]] + list(v[3:])
+    to_local = lambda v: [(v[0] - tx) / sc, v[1] / sc, (v[2] - tz) / sc] + list(v[3:])
+    dropped, closed = {}, {}
+    for mi, mesh in enumerate(j["meshes"]):
+        if mi not in drawn:
+            continue
+        name = mesh.get("name") or f"mesh{mi}"
+        for prim in mesh["primitives"]:
+            attrs = prim["attributes"]
+            keys = ["POSITION"] + [k for k in sorted(attrs) if k != "POSITION"]
+            cols = {}
+            for k in keys:
+                acc = j["accessors"][attrs[k]]
+                if acc["componentType"] != 5126:
+                    raise SystemExit(f"scene_ground: the part {name} has {k} that is not floats ({acc['componentType']}): not cut")
+                cols[k] = scene_fit._accessor(j, body, attrs[k])
+            widths = [len(cols[k][0]) for k in keys]
+            n_old = len(cols["POSITION"])
+            flat = [[c for k in keys for c in cols[k][i]] for i in range(n_old)]
+            idx = [i[0] for i in scene_fit._accessor(j, body, prim["indices"])] if "indices" in prim else list(range(n_old))
+            out_idx, extra = [], []
+            cut_cells, held = {}, set()
+            changed = False
+
+            def add(pc):
+                base = n_old + len(extra)
+                extra.extend(to_local(v) for v in pc)
+                return [base + k for k in range(len(pc))]
+            for t in range(0, len(idx) - 2, 3):
+                tri = [to_world(flat[idx[t]]), to_world(flat[idx[t + 1]]), to_world(flat[idx[t + 2]])]
+                g = ground(sum(v[0] for v in tri) / 3, sum(v[2] for v in tri) / 3)
+                lo_y, hi_y = g + low, g + high
+                ys = [v[1] for v in tri]
+                if not (min(ys) < hi_y - 1e-3 and max(ys) > lo_y + 1e-3):
+                    out_idx += idx[t:t + 3]
+                    continue
+                xs, zs = [v[0] for v in tri], [v[2] for v in tri]
+                near = any(min(xs) < c[0] + 0.5 + MARGIN and max(xs) > c[0] - 0.5 - MARGIN and min(zs) < c[1] + 0.5 + MARGIN and max(zs) > c[1] - 0.5 - MARGIN for c in cells)
+                if not near:
+                    out_idx += idx[t:t + 3]
+                    if (cx0 := (math.floor(sum(xs) / 3 + 0.5), math.floor(sum(zs) / 3 + 0.5))) and lo_y <= sum(ys) / 3 < hi_y:
+                        held.add(cx0)
+                    continue
+                kept, gone = [], []
+                for pc in _world_pieces(tri, lo_y, hi_y, margins):
+                    if scene_fit._area(pc) < 1e-6:
+                        continue
+                    cx = sum(v[0] for v in pc) / len(pc)
+                    cy = sum(v[1] for v in pc) / len(pc)
+                    cz = sum(v[2] for v in pc) / len(pc)
+                    s = (math.floor(cx + 0.5), math.floor(cz + 0.5))
+                    inband = lo_y <= cy < hi_y
+                    cut_s = inside(cx, cz) if inband else None
+                    if cut_s is not None:
+                        gone.append((cut_s, pc))
+                    else:
+                        kept.append(pc)
+                        if inband:
+                            held.add(s)
+                if not gone:
+                    out_idx += idx[t:t + 3]
+                    continue
+                changed = True
+                dropped[name] = dropped.get(name, 0) + len(gone)
+                for s, pc in gone:
+                    rec = cut_cells.setdefault(s, [0.0, [], g])
+                    rec[0] = max(rec[0], min(max(v[1] for v in pc), hi_y))
+                    uv_at = keys.index("TEXCOORD_0") if "TEXCOORD_0" in keys else None
+                    if uv_at is not None:
+                        off = sum(widths[:uv_at])
+                        rec[1] += [v[off:off + 2] for v in pc]
+                for pc in kept:
+                    ids = add(pc)
+                    for k in range(1, len(ids) - 1):
+                        out_idx += [ids[0], ids[k], ids[k + 1]]
+            for s, (top, uvs, g) in sorted(cut_cells.items()):
+                floor = ground(*s)
+                if top <= floor + 1e-3:
+                    continue
+                for d in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    nb = (s[0] + d[0], s[1] + d[1])
+                    if nb not in blocked or nb not in held:
+                        continue
+                    reach = 0.5 + MARGIN
+                    x0 = x1 = s[0] + reach * d[0]
+                    z0 = z1 = s[1] + reach * d[1]
+                    if d[0]:
+                        z0, z1 = s[1] - reach, s[1] + reach
+                    else:
+                        x0, x1 = s[0] - reach, s[0] + reach
+                    corners = [(x0, floor, z0), (x1, floor, z1), (x1, top, z1), (x0, top, z0)]
+                    u = [corners[1][i] - corners[0][i] for i in range(3)]
+                    w = [corners[2][i] - corners[0][i] for i in range(3)]
+                    nrm = (u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0])
+                    if nrm[0] * -d[0] + nrm[2] * -d[1] < 0:
+                        corners.reverse()
+                    verts = []
+                    for cpos in corners:
+                        v = []
+                        for k, wd in zip(keys, widths):
+                            if k == "POSITION":
+                                v += list(cpos)
+                            elif k == "NORMAL":
+                                v += [float(-d[0]), 0.0, float(-d[1])]
+                            elif k == "TEXCOORD_0" and uvs:
+                                v += [sum(q[0] for q in uvs) / len(uvs), sum(q[1] for q in uvs) / len(uvs)]
+                            elif k.startswith("COLOR") and wd:
+                                v += [1.0] * wd
+                            else:
+                                v += [0.0] * wd
+                        verts.append(v)
+                    ids = add(verts)
+                    out_idx += [ids[0], ids[1], ids[2], ids[0], ids[2], ids[3]]
+                    closed[name] = closed.get(name, 0) + 1
+                    changed = True
+            if not changed:
+                continue
+            allv = flat + extra
+            pos_i = 0
+            for k, wd in zip(keys, widths):
+                raw = b"".join(struct.pack("<%df" % wd, *v[pos_i:pos_i + wd]) for v in allv)
+                kind = {2: "VEC2", 3: "VEC3", 4: "VEC4"}[wd]
+                mm = None
+                if k == "POSITION":
+                    mm = ([min(v[c] for v in allv) for c in range(3)], [max(v[c] for v in allv) for c in range(3)])
+                attrs[k] = _add(j, blob, raw, kind, 5126, 34962, len(allv), mm)
+                pos_i += wd
+            prim["indices"] = _add(j, blob, struct.pack("<%dI" % len(out_idx), *out_idx), "SCALAR", 5125, 34963, len(out_idx))
+    if dropped:
+        _write(path, j, blob)
+    return dropped, closed

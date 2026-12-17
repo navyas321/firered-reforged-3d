@@ -15,7 +15,7 @@ const FLAG_RESCUED_MR_FUJI: u16 = 0x23C;
 
 /// The game on `map` with a level 60 CHARMANDER in the team, the SILPH SCOPE in the bag when `scope`, every trainer of the map
 /// already fought but those in `leave` (by script label); the entry is over and the player stands on `at`.
-pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
+pub(super) fn rig(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, firered_native_prototype::TestPath) {
     let (mut app, dir) = rig_unentered(map, at, scope, leave);
     // The map's entry is over before anything else: the game's own signal (`quiet`), not a count of frames.
     // A scene the entry starts (the player lands on a trigger tile) that stops at a message goes on when the player presses A, as in play.
@@ -38,7 +38,7 @@ pub(super) fn quiet(app: &App) -> bool {
 }
 
 /// `rig` before any frame has run: the map's entry has not begun (a caller waits for it by the game's own signals).
-pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, std::path::PathBuf) {
+pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) -> (App, firered_native_prototype::TestPath) {
     let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
     let intro = firered_native_prototype::intro::Intro::load(&firered_native_prototype::game_data("intro.json")).unwrap();
     let mut game = Game::new(&world, map);
@@ -66,7 +66,8 @@ pub(super) fn rig_unentered(map: &str, at: Cell, scope: bool, leave: &[&str]) ->
     prefs.actor_scenes = true;
     prefs.battle_slice = true;
     prefs.music = false;
-    let dir = std::env::temp_dir().join(format!("fr3d-tower-{}-{}-{}", map, scope, std::process::id()));
+    // One folder per rig: tests that share a map and a scope run side by side in one process (test_run_id tells them apart).
+    let dir = firered_native_prototype::TestPath::new(format!("fr3d-tower-{}-{}-{}", map, scope, firered_native_prototype::test_run_id()));
     std::fs::create_dir_all(dir.join("music")).unwrap();
     game.position = at;
     // The Tower's floors are at height 3 (its coordinate events and its people say so).

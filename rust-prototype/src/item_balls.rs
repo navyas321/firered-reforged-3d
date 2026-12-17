@@ -204,7 +204,7 @@ mod tests {
     /// A listed ball is missing when the model list has no row for it or its row's file is gone; nothing listed, nothing missing.
     #[test]
     fn a_listed_ball_without_its_model_file_is_named() {
-        let root = std::env::temp_dir().join(format!("fr3d-item-balls-{}", std::process::id()));
+        let root = firered_native_prototype::TestPath::new(format!("fr3d-item-balls-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("models/ball_poke")).unwrap();
         assert!(missing_models(&root, &BTreeMap::new()).is_empty());
@@ -230,7 +230,7 @@ mod tests {
     /// blank (every pixel clear), never either icon; the missing model is named.
     #[test]
     fn a_ball_without_its_model_is_blank_never_an_icon() {
-        let root = std::env::temp_dir().join(format!("fr3d-item-balls-blank-{}", std::process::id()));
+        let root = firered_native_prototype::TestPath::new(format!("fr3d-item-balls-blank-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&root);
         for d in ["letsgo_items", "items/icons", "models"] {
             std::fs::create_dir_all(root.join(d)).unwrap();

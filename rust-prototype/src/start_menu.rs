@@ -1169,7 +1169,7 @@ mod tests {
     fn f5_saves_this_game_s_own_save_or_opens_the_menu() {
         use super::super::files::{Slot, path};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let base = std::env::temp_dir().join(format!("fr3d-f5-{}", std::process::id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-f5-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
@@ -1192,7 +1192,7 @@ mod tests {
     fn the_autosave_s_save_is_its_own_only_while_it_holds_that_game() {
         use super::super::files::{Card, Slot, card, path};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
-        let base = std::env::temp_dir().join(format!("fr3d-autosave-own-{}", std::process::id()));
+        let base = firered_native_prototype::TestPath::new(format!("fr3d-autosave-own-{}", firered_native_prototype::test_run_id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(&base).unwrap();
         // Game A: saved in SAVE 1 and SAVE 2 (one playthrough), then an autosave that remembers SAVE 1.

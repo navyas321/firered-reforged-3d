@@ -43,6 +43,11 @@ DONORS_BY_MAP = {
     # Tanoby Key (digletts_cave tileset) has a way out at [7, 14]. The tileset's donor, Diglett's Cave B1F r011d0101_00, has no
     # light card; the entrance room r011d0102_00 has the same cave look and is lit at its way out.
     'tanoby_key': ('r011d01', 'r011d0102_00'),
+    # BUG-273812b1 (D-1136): Seafoam B4F and Cerulean Cave B1F have no row (D-899, D-1010: Let's Go redrew both floors, so its floor would not match
+    # the cells one walks), and are made by the Sevii caves' rule on FireRed's layout. Their donor is the model of their own cave's sibling floor, so
+    # they wear what the rest of their cave wears: Seafoam B3F's (the row above B4F) and Cerulean Cave 1F's.
+    'seafoam_islands_b4f': ('r020d01', 'r020d0104_1_00'),
+    'cerulean_cave_b1f': ('t004d01', 't004d0101_00'),
 }
 
 # SV-8: a Sevii island map lies on its donor area's sea, except a map named here, which lies on the sea this row names (data, never
@@ -170,13 +175,15 @@ def layouts(fm):
 
 # SV-11: the behaviours FireRed draws a cave's water with beside its water tiles (include/constants/metatile_behaviors.h:18, 34).
 MB_WATERFALL, MB_HOT_SPRINGS = 0x13, 0x28
+MB_CURRENTS = range(0x50, 0x54)     # the four sea currents (MB_EASTWARD_CURRENT .. MB_SOUTHWARD_CURRENT): water FireRed draws on a floor tile (Seafoam B4F, D-1136)
 POND_RIM = 0.12      # a pond lies one rim under the lowest ground beside it (area_rules.ponds, S-17)
 
 
 def cave_water(fm):
     """SV-11: the cells of a Sevii cave FireRed draws water on: its water tiles ('W': pond, fast, deep and ocean water), its hot springs
     (MB_HOT_SPRINGS, the pools one walks into and the ones one cannot: the Ember Spa's), and a waterfall's foot where no wall stands
-    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool).
+    (MB_WATERFALL on a cell one is not blocked on: the spa's falls end in their pools there, Icefall Cave's is climbed from its pool), and a
+    sea current (MB_CURRENTS: Seafoam B4F's, on tiles that read as floor; no Sevii cave has one).
     A waterfall's cells in a wall stay wall. A cell of a warp is never water (its way is drawn, SV-6)."""
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
     behaviours = fm.get('behaviors') or []
@@ -189,7 +196,7 @@ def cave_water(fm):
             ch, b = fm['tiles'][z][x], behaviours[z * w + x]
             if (x, z) in warps:
                 continue
-            if ch == 'W' or b == MB_HOT_SPRINGS or (b == MB_WATERFALL and ch != 'X'):
+            if ch == 'W' or b == MB_HOT_SPRINGS or b in MB_CURRENTS or (b == MB_WATERFALL and ch != 'X'):
                 out.add((x, z))
     return out
 
@@ -427,24 +434,34 @@ def _normal_y(t):
     return abs(ny) / n if n else 0.0
 
 
-def donor_looks(mat_tris):
+def donor_looks(mat_tris, cliffs=False):
     """SV-3, SV-4: from the donor's triangles [(material, triangle)] (tiles): its floor material (the one covering the most
     up-facing area), its wall material (the most steep area) and its wall height (the median, over the cells its steep faces
-    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed."""
-    floor, wall, cells = {}, {}, {}
+    stand on, of how high they reach above the lowest of them in that cell). No height or name is typed.
+    `cliffs` (a Sevii cave, D-1136, BUG-9880a27e): the wall is the largest steep material that is a cliff (SV-4: the donor's largest
+    rock/cliff material; cliff followed by a digit, as area_rules.is_cliff_face reads it), the height is measured on the faces of cliff
+    materials only, and `top` is the largest up-facing cliff material (the wall's own when the donor has none): the donor's columns and
+    ground pictures are no rock wall. A donor with no cliff material stops the import (SeviiError). The outdoor caller keeps today's reading."""
+    floor, wall, cells, top = {}, {}, {}, {}
     for mat, t in mat_tris:
         ny, a = _normal_y(t), _area(t)
+        is_cliff = bool(re.match(r'cliff\d', mat or ''))
         if ny >= FLOOR_NORMAL:
             floor[mat] = floor.get(mat, 0.0) + a
-        elif ny < 1.0 - FLOOR_NORMAL:
+            if is_cliff:
+                top[mat] = top.get(mat, 0.0) + a
+        elif ny < 1.0 - FLOOR_NORMAL and (is_cliff or not cliffs):
             wall[mat] = wall.get(mat, 0.0) + a
             c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
             lo, hi = cells.get(c, (math.inf, -math.inf))
             cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
     if not floor or not wall:
-        raise SeviiError(f"the donor has no {'floor' if not floor else 'wall'} faces")
-    return dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
-                wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+        raise SeviiError(f"the donor has no {'floor' if not floor else 'cliff wall' if cliffs else 'wall'} faces")
+    looks = dict(floor=max(floor, key=floor.get), wall=max(wall, key=wall.get),
+                 wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+    if cliffs:
+        looks['top'] = max(top, key=top.get) if top else looks['wall']
+    return looks
 
 
 def wall_runs(fm, is_wall):
@@ -551,7 +568,7 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     names a quad from the ground up to its top. A cell of `holes` (MB_FALL_WARP) has no floor: one falls through it. A cell of
     `beds` (SV-11: a cave's water, under its pond) has its floor on the ground, which the importer lowered to the pond's bed."""
     h, w = len(fm['tiles']), len(fm['tiles'][0])
-    floor, wall = [], []
+    floor, wall, tops = [], [], []
     for z in range(h):
         for x in range(w):
             if is_wall(x, z) or (fm['tiles'][z][x] == 'W' and (x, z) not in beds) or (x, z) in holes:
@@ -560,14 +577,75 @@ def made_faces(fm, ground, looks, is_wall, holes=(), beds=()):
     for x, z, side in wall_runs(fm, is_wall):
         top = ground(x, z) + looks['wall_height']
         if side is None:
-            wall.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+            (tops if 'top' in looks else wall).append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
             continue
         sx, sz = side
         # the side's two corners, seen from the cell it meets (counter-clockwise from outside)
         a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
         b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
         wall.append([(a[0], ground(*a), a[1]), (b[0], ground(*b), b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
-    return dict(floor=floor, wall=wall)
+    return dict(floor=floor, wall=wall, **(dict(top=tops) if 'top' in looks else {}))
+
+
+# BUG-eb1fffef: a Kanto cave's own cliff picture. Let's Go names the cliff pictures of its caves cliffNNN_..._<area>
+# (cliff002_01_r020d01_grd003 in Mt. Moon and the Seafoam Islands, cliff001_03_r011d01_grd004_03 in Diglett's Cave); its gate
+# models (cavegate01_*_com), floors (grd*) and crystals are no cliff, whatever they cover steeply.
+CAVE_CLIFF = re.compile(r'^cliff\d+_')
+
+
+def cave_cliff_looks(mat_tris):
+    """BUG-eb1fffef: a cave's own rock, from its scenes' faces [(material, triangle)] (tiles): of the materials in a cave cliff's
+    picture (CAVE_CLIFF), the one on the most steep area, and how high its steep faces stand over their cells (the median of
+    each cell's reach, as donor_looks measures a donor's walls). Returns dict(wall=material, wall_height=tiles); a cave that
+    draws no cliff stops the import by name (SeviiError)."""
+    area, cells = {}, {}
+    for mat, t in mat_tris:
+        if CAVE_CLIFF.match(mat) and _normal_y(t) < 1.0 - FLOOR_NORMAL:
+            area[mat] = area.get(mat, 0.0) + _area(t)
+    if not area:
+        raise SeviiError('the cave draws no cliff (no steep face in a cliffNNN_ picture)')
+    wall = max(sorted(area), key=area.get)
+    for mat, t in mat_tris:
+        if mat == wall and _normal_y(t) < 1.0 - FLOOR_NORMAL:
+            c = (math.floor(sum(v[0] for v in t) / 3 + 0.5), math.floor(sum(v[2] for v in t) / 3 + 0.5))
+            lo, hi = cells.get(c, (math.inf, -math.inf))
+            cells[c] = (min(lo, min(v[1] for v in t)), max(hi, max(v[1] for v in t)))
+    return dict(wall=wall, wall_height=statistics.median(hi - lo for lo, hi in cells.values()))
+
+
+def rock_least(ground, x, z):
+    """BUG-eb1fffef: how high cell (x, z)'s rock top must stand to count as drawn: the highest ground over the cell plus twice the
+    importer's cover threshold (world_fit.HIGH). The cover count takes each triangle's ground at its centroid
+    (wall_faces.drawn_samples), so the cell is sampled finely (an eighth of a tile) and at the centroids of either way of cutting its
+    top into two triangles: a spike of ground between coarser samples left a triangle of the top under the threshold."""
+    import world_fit
+    pts = [(i / 8 - .5, j / 8 - .5) for i in range(9) for j in range(9)] + [(a / 6, b / 6) for a in (-1, 1) for b in (-1, 1)]
+    return max(ground(x + dx, z + dz) for dx, dz in pts) + 2 * world_fit.HIGH
+
+
+def rock_faces(cells, open_sides, ground, height, least):
+    """BUG-eb1fffef: the cave's own rock on the blocked cells its scenes leave bare, as the Sevii caves' rock walls are made
+    (SV-4: a top and the sides one meets, in the cave's cliff picture). `cells`: the cells; `open_sides`: {cell: [(dx, dz)]}, the
+    sides of each that meet a cell one walks on and show nothing. Each side stands on the ground of the cell it faces
+    (`ground(x, z)`, sampled a quarter of a tile into that cell, so a cell whose own ground is the rock's top never lifts it) up to
+    the cell's top; the top covers the whole cell, `height` over the highest ground its sides stand on (its own ground when it has
+    no such side), and never under `least(x, z)` (how high the cell must be drawn to show: its own ground's highest sample plus the
+    importer's cover threshold, so what is made counts as drawn). Returns {'wall': [quad]} as made_faces does."""
+    quads = []
+    for x, z in sorted(cells):
+        sides = sorted(open_sides.get((x, z), ()))
+        feet = {}
+        for sx, sz in sides:
+            # the side's two corners, seen from the cell it meets (counter-clockwise from outside), as made_faces lays them
+            a = (x + sx * .5 - sz * .5, z + sz * .5 + sx * .5)
+            b = (x + sx * .5 + sz * .5, z + sz * .5 - sx * .5)
+            feet[(sx, sz)] = [(p, ground(p[0] + sx * .25, p[1] + sz * .25)) for p in (a, b)]
+        base = max((y for f in feet.values() for _, y in f), default=ground(x, z))
+        top = max(base + height, least(x, z))
+        quads.append([(x + dx, top, z + dz) for dx, dz in ((-.5, -.5), (-.5, .5), (.5, .5), (.5, -.5))])     # facing up
+        for (sx, sz), ((a, ya), (b, yb)) in sorted(feet.items()):
+            quads.append([(a[0], ya, a[1]), (b[0], yb, b[1]), (b[0], top, b[1]), (a[0], top, a[1])])
+    return dict(wall=quads)
 
 
 def write_faces(path, faces, pictures, rates):
@@ -586,7 +664,7 @@ def write_faces(path, faces, pictures, rates):
             ux, uy, uz, vx, vy, vz = bx - ax, by - ay, bz - az, cx - ax, cy - ay, cz - az
             nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
             ln = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
-            if kind == 'wall' and ny / ln >= FLOOR_NORMAL:
+            if kind in ('wall', 'top') and ny / ln >= FLOOR_NORMAL:
                 n = (nx / ln, ny / ln, nz / ln)
                 tex = [(p[0] * r, p[2] * r) for p in q]           # a wall's top is mapped as ground is, by x and z
             elif kind.startswith('floor'):
