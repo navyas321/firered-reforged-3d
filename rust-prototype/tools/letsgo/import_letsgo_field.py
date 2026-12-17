@@ -2712,6 +2712,23 @@ def door_panel_entry(mid, jobs, models, out, log, fm):
                 sha256=hashlib.sha256(open(path, 'rb').read()).hexdigest(), doors=True), rep
 
 
+def mirrored_parts(parts, pl, axis, plane):
+    """The parts of a placed building as they stand when the placement is mirrored in the plane `axis` (0 = x, 2 = z) = `plane` (the half of a one-door mirror
+    join): the vertices are reflected in the model's own units so that the placement's transform (dst + k * (v - src), per axis) lands on the reflected world
+    point. The winding turns (vertex 1 and 2 swap)."""
+    i = axis // 2      # 0 = x, 1 = z: the index in the (x, z) pairs; the vertex's own index is `axis`
+    k = pl['scale'] * (pl.get('axis') or (1.0, 1.0))[i]
+    off = 2 * pl['src'][i] + (2 * plane - 2 * pl['dst'][i]) / k
+    out = []
+    for p in parts:
+        tris = []
+        for n, tri in p['tris']:
+            m = [tuple(off - c if j == axis else c for j, c in enumerate(v)) for v in tri]
+            tris.append((n, (m[0], m[2], m[1])))
+        out.append(dict(p, tris=tris))
+    return out
+
+
 def shared_panel_job(meet_jobs, own, keep, mid, entry):
     """The panel job of an entry whose own door `own` (model record, door) is on a building already placed for another entry: that building's
     placement (the entry's own door on it). The building was put in `placed_buildings` and `meet_jobs` by the same two statements, so it always has
@@ -3196,6 +3213,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     placed_buildings = []
     shared_panel_jobs = []      # find-building-doors-black-holes: an entry whose own door is on a building drawn for another entry
     meet_jobs = []      # R2/R3: every building placed, for the ground to meet and the census of its sunk parts
+    mirror_jobs = []      # (the same for the half of a one-door mirror join drawn mirrored: (pl, rec, e, d, (axis, plane)); it has no door panel of its own)
     cut_jobs = []      # D-1152: [(its entries_out record, the glb, the cells to cut over)]: a building cut by pieces, once the ground has met it
     footprints = dict(buildings=[], clusters=[], hidden=[])
     standin_tiles = []
@@ -3249,13 +3267,37 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         return scene_convert(rec['tmp'], rec['texdir'], dst, root=groot, skip_parts=skip,
                              lift=lambda x, z, dy=pl['dy'], sk=sk: dy / sk, building=True, **({'shift': pin} if pin else {}))
 
+    def mirror_fit(pa, e2, sealed, opening, opening2, axis, plane, keep2, e):
+        """G3 for ONE door used from both ends: the copy at `e` fits clean (place_building), and its mirror image over the plane covers no cell one walks on on
+        the side `e2` keeps (the cells of the entries and the sealed row are free). The floor follows the ground between the two door faces."""
+        if pa is None or pa['cells'] or pa.get('cut'):
+            return None
+        parts = [p_ for p_ in building_parts(models, pa['rec'], pa['door']) if p_['key'] in pa['keep']]
+        kx_, kz_ = pa.get('axis') or (1.0, 1.0)
+        cover = area_rules.covered_cells(parts, pa['src'], pa['dst'], pa['scale'], ground_final, kx=kx_, kz=kz_, tall=True, fm=fm)
+        free = {tuple(c_) for c_ in e2['cells']} | {tuple(c_) for c_ in sealed}
+        for c_ in cover:
+            m_ = gate_join.mirror_cell(c_, axis, plane)
+            if m_ not in free and gate_join.cell_kept(m_, axis, plane, keep2) and 0 <= m_[0] < w and 0 <= m_[1] < h and area_rules.walkable(fm, m_[0], m_[1]):
+                return None
+        fa, fb = world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2)
+        run = fb[axis // 2] - fa[axis // 2]
+        if run == 0:
+            return None
+        slope = (ground_final(*fb) - ground_final(*fa)) / run
+        if abs(slope) > gate_join.MAX_SLOPE:
+            return None
+        return dict(mid=pa['dy'] + slope * (plane - fa[axis // 2]), slope=slope)
+
     def make_join(e, own, e2, own2):
         """G1-G6 of the mirror join for the two entries `e`, `e2` (own doors `own`, `own2`): [the plan of e, the plan of e2] or None (today's outcome stays)."""
         import tempfile
         quiet = lambda *a_, **k_: None
         opening = own[1]['opening']
         axis = gate_join.AXIS[opening]
-        plane, keeps = gate_join.plane_of(world_fit.entry_face(e, opening), world_fit.entry_face(e2, own2[1]['opening']), axis)
+        mirror = own2[1] is own[1]      # ONE door of its own for both entries (Route 16's lower gate): drawn from `e`, and again mirrored for `e2`
+        opening2 = gate_join.OPPOSITE[opening] if mirror else own2[1]['opening']
+        plane, keeps = gate_join.plane_of(world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2), axis)
         where = f'{mid}: entries {e["at"]} and {e2["at"]} (one building, doors {own[1]["node"]} and {own2[1]["node"]})'
         cands = candidates(models, md_list, e, own, fm, owned_doors)
         single = place_building(models, cands, e, fm, ground_final, quiet, pinned=north, taken=occupied) if cands else None
@@ -3272,13 +3314,17 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         both, tried = None, 0
         for opt in options:      # G3: the largest scale (and axes) at which BOTH copies fit clean, forced equal, in place_building's own order
             pls = []
-            for e_x, own_x in ((e, own), (e2, own2)):
+            for e_x, own_x in (((e, own),) if mirror else ((e, own), (e2, own2))):
                 e_f = dict(e_x, cells=list(e_x['cells']) + sealed)
                 c_x = candidates(models, md_list, e_f, own_x, fm, owned_doors)
                 pl_x = place_building(models, c_x, e_f, fm, ground_final, quiet, pinned=north, taken=occupied, force=opt) if c_x else None
                 pls.append(pl_x if pl_x is not None and pl_x['rec'] is own_x[0] and pl_x['door'] is own_x[1] else None)
             tried += 1
-            fit = gate_join.common_fit(pls[0], pls[1], world_fit.entry_face(e, opening), world_fit.entry_face(e2, own2[1]['opening']), axis)
+            if mirror:
+                fit = mirror_fit(pls[0], e2, sealed, opening, opening2, axis, plane, keeps[1], e)
+                pls = [pls[0], pls[0]] if fit is not None else pls
+            else:
+                fit = gate_join.common_fit(pls[0], pls[1], world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2), axis)
             if fit is not None:
                 both = pls
                 break
@@ -3290,6 +3336,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         for i_, (pl_x, own_x) in enumerate(zip(both, (own, own2))):
             paths.append(os.path.join(tmp, f'half{i_}.glb'))
             convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
+        if mirror:
+            scene_ground.mirror_glb(paths[1], axis, plane)
         tris = [scene_ground.world_tris(p_) for p_ in paths]
         share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)      # G6 (a)
         if keeps[0] == 'low':
@@ -3299,7 +3347,7 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if share >= gate_join.MIRROR_SHARE and not all(reach):
             # BUG-70e70b97 (Route 16's lower gate, whose model is shorter between its doors than FireRed's gate): each half is stretched along the door
             # axis, about its own door, by what it needs to reach the plane (never over D-595's 15%), then proved again like any other join
-            faces_ = [world_fit.entry_face(e, opening), world_fit.entry_face(e2, own2[1]['opening'])]
+            faces_ = [world_fit.entry_face(e, opening), world_fit.entry_face(e2, opening2)]
             ends_ = [(max if keeps[i_] == 'low' else min)(v[axis] for t in tris[i_] for v in t) for i_ in (0, 1)]
             s_ = [gate_join.stretch_needed(faces_[i_][axis // 2], ends_[i_], plane, keeps[i_]) for i_ in (0, 1)]
             if None not in s_:
@@ -3313,6 +3361,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 for i_, (pl_x, own_x) in enumerate(zip(stretched, (own, own2))):
                     paths.append(os.path.join(tmp, f'stretched{i_}.glb'))
                     convert_pl(dict(pl_x, dy=fit['mid']), own_x[0], paths[-1])
+                if mirror:
+                    scene_ground.mirror_glb(paths[1], axis, plane)
                 tris = [scene_ground.world_tris(p_) for p_ in paths]
                 share = scene_ground.mirror_match(tris[0], tris[1], axis, plane)
                 if keeps[0] == 'low':
@@ -3337,7 +3387,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         log(f'{where}: MIRROR JOIN (BUG-70e70b97): the building drawn from each door at scale {both[0]["scale"]} axes {both[0].get("axis")}, '
             f'clipped at {"xz"[axis // 2]} = {plane}, floor slope {fit["slope"]:.3f} per tile; mirror {share:.3f}, seam {ok} of {n}' + (f'; sealed cells free {sealed}' if sealed else '')
             + (f'; the scale is under {gate_join.PORCH_SCALE}: the seam runs through the porch zone, the still decides' if both[0]['scale'] < gate_join.PORCH_SCALE else ''))
-        return [dict(pl=pl_x, mid=fit['mid'], slope=fit['slope'], axis=axis, plane=plane, keep=keep_, seam=(ok, n)) for pl_x, keep_ in zip(both, keeps)]
+        return [dict(pl=pl_x, mid=fit['mid'], slope=fit['slope'], axis=axis, plane=plane, keep=keep_, seam=(ok, n), mirror=mirror and i_ == 1)
+                for i_, (pl_x, keep_) in enumerate(zip(both, keeps))]
 
     def join_plan(e):
         t = tuple(e['at'])
@@ -3352,18 +3403,25 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
                 continue
             o2 = own_tiles[t2]
             ext = (lambda o: gate_join.extent(building_parts(models, o[0], o[1]))) if o2[0] is not own[0] else (lambda o: None)
-            if not gate_join.gate_pair(e, e2) or not gate_join.twin_doors(own, o2, ext(own), ext(o2)):
+            if not gate_join.gate_pair(e, e2) or not gate_join.twin_doors(own, o2, ext(own), ext(o2), one_door_both_ends=True):
                 continue
             if not (one_building(fm, e, e2) and usable_door(fm, e) and usable_door(fm, e2)):
                 continue
+            a_, b_, oa_, ob_, ta_, tb_ = e, e2, own, o2, t, t2
+            if o2[1] is own[1]:
+                # ONE door for both entries (Route 16's lower gate): the building is drawn from the entry whose door faces away from the other
+                # (the building stands behind its door), and mirrored for the other
+                ox_, oz_ = OUTWARD[own[1]['opening']]
+                if (t2[0] - t[0]) * ox_ + (t2[1] - t[1]) * oz_ > 0:
+                    a_, b_, oa_, ob_, ta_, tb_ = e2, e, o2, own, t2, t
             join_tried.update((t, t2))
             try:
-                built = make_join(e, own, e2, own_tiles[t2])
+                built = make_join(a_, oa_, b_, ob_)
             except Exception as err:      # a join that cannot be made leaves today's outcome (never a lost import)
                 log(f'{mid}: entries {e["at"]} and {e2["at"]}: the mirror join failed ({type(err).__name__}: {err}): as before')
                 built = None
             if built:
-                join_plans[t], join_plans[t2] = built
+                join_plans[ta_], join_plans[tb_] = built
             return join_plans.get(t)
         join_tried.add(t)
         return None
@@ -3466,6 +3524,8 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         sk = SCALE * k
         dst = os.path.join(out, '%s_%d.glb' % (mid, len(entries_out)))
         info = convert_pl(dict(pl, dy=jp['mid']) if jp else pl, rec, dst)
+        if jp and jp.get('mirror'):      # the same door used from its other end: the building of the first entry, mirrored in the plane
+            scene_ground.mirror_glb(dst, jp['axis'], jp['plane'])
         if jp:      # the floor follows the ground between the doors; G4: this half ends at the plane, its twin is the closure
             scene_ground.shear_y(dst, jp['axis'], jp['plane'], jp['slope'])
             scene_ground.clip_at_plane(dst, jp['axis'], jp['plane'], jp['keep'])
@@ -3483,23 +3543,28 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         if b['door_off'] > DOOR_OFF:
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): its door stands {b["door_off"]} cell off its warp')
         face, front = world_fit.door_face(d), world_fit.entry_face(e, d['opening'])
-        if pl['src'] != face or pl['dst'] != front:
+        if (pl['src'] != face or pl['dst'] != front) and not (jp and jp.get('mirror')):
             log(f'{mid}: entry {e["at"]} ({e["kind"]}): R1 its door is set back {math.hypot(pl["src"][0] - face[0], pl["src"][1] - face[1]):.2f} in its walls, '
                 f'FireRed\'s alcove {math.hypot(pl["dst"][0] - front[0], pl["dst"][1] - front[1]):.0f} row(s): placed by the front of the walls')
         report['buildings'].append(b)
         fp_parts = [p for p in building_parts(models, rec, d) if p['key'] in pl['keep']]
         fp_axis = pl.get('axis') or (1.0, 1.0)
         fm_lift = None if pl.get('r15') else fm      # (covered_cells: the map for R-15a's lift; the bound's building keeps R-15's)
-        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in area_rules.covered_cells(
-            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift) if not jp or gate_join.cell_kept(c, jp['axis'], jp['plane'], jp['keep'])]))
-        cover = set(area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift))
+        mir = (jp['axis'], jp['plane']) if jp and jp.get('mirror') else None
+        mir_cell = (lambda c: gate_join.mirror_cell(c, *mir)) if mir else (lambda c: tuple(c))
+        footprints['buildings'].append(dict(entry=list(e['at']), model=rec['name'], door=d['node'], cells=[list(c) for c in map(mir_cell, area_rules.covered_cells(
+            fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], fm=fm_lift)) if not jp or gate_join.cell_kept(c, jp['axis'], jp['plane'], jp['keep'])]))
+        cover = set(map(mir_cell, area_rules.covered_cells(fp_parts, pl['src'], pl['dst'], k, ground_final, kx=fp_axis[0], kz=fp_axis[1], tall=True, fm=fm_lift)))
         if jp:
             cover = {c_ for c_ in cover if gate_join.cell_kept(c_, jp['axis'], jp['plane'], jp['keep'])}      # the half stands on its side of the plane only
         covers[tuple(e['at'])] = cover
         occupied.update(cover)
         placed_buildings.append((rec, set(pl['keep']), tuple(e['at'])))
         drawn.append((e, rec['name'], d['node'], not mine, cover))
-        meet_jobs.append((pl, rec, e, d))
+        if mir:
+            mirror_jobs.append((pl, rec, e, d, mir))
+        else:
+            meet_jobs.append((pl, rec, e, d))
         if not mine:
             report['standins'].append(b)
             standin_tiles.append((tuple(e['at']), e['kind']))
@@ -3522,10 +3587,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     report['sunk_parts'] = []
     changed_by_buildings = set()
     r2_met = set()      # BUG-10a0a278: the blocked cells whose ground R2 set down; its quads lay them as the walkable ones (harbour_rules.plan_walk)
-    for pl, rec_m, e_m, d_m in meet_jobs:
+    for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in meet_jobs + mirror_jobs]:
         if pl.get('cells') is None or e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: the hill is not ground over a floor)
             continue
         parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
+        if mir_m[0]:
+            parts_m = mirrored_parts(parts_m, pl, *mir_m[0])
         if not parts_m:
             continue
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
@@ -3544,10 +3611,12 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
         reshaped = near_b if reshaped is None else [[a_ or b_ for a_, b_ in zip(ra_, rb_)] for ra_, rb_ in zip(reshaped, near_b)]
         log(f'{mid}: R2 the ground meets the buildings: {len(changed_by_buildings)} height sample(s) set down')
         r2_met = harbour_rules.met_cells(fm, near_b, res)
-    for pl, rec_m, e_m, d_m in meet_jobs:
+    for pl, rec_m, e_m, d_m, *mir_m in [j_ + (None,) if len(j_) == 4 else j_ for j_ in meet_jobs + mirror_jobs]:
         if e_m['kind'] == 'cave':      # (a cave's mouth is cut into its hill: its parts are below the hill's ground by design)
             continue
         parts_m = [p_ for p_ in building_parts(models, rec_m, d_m) if p_['key'] in pl['keep']]
+        if mir_m[0]:
+            parts_m = mirrored_parts(parts_m, pl, *mir_m[0])
         kx_m, kz_m = pl.get('axis') or (1.0, 1.0)
         for node_m, depth_m in area_rules.sunk_parts(parts_m, pl['src'], pl['dst'], pl['scale'], pl['dy'], lambda x, z: terrain.sample_lerp(res, grid, x, z), kx_m, kz_m):
             report['sunk_parts'].append(dict(tile=list(e_m['at']), kind=e_m['kind'], model=rec_m['name'], node=node_m, depth=round(depth_m, 3)))

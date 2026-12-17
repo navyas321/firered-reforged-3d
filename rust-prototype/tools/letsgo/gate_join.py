@@ -25,10 +25,14 @@ def same_building(ext_a, ext_b, tol=0.02):
     return all(abs((a[1] - a[0]) - (b[1] - b[0])) <= tol for a, b in zip(ext_a, ext_b))
 
 
-def twin_doors(own_a, own_b, ext_a=None, ext_b=None):
+def twin_doors(own_a, own_b, ext_a=None, ext_b=None, one_door_both_ends=False):
     """G1: two own doors (model record, door) whose openings are opposite along one axis and whose centres agree across it: of ONE model (the centres are
     the model's own), or of two models that are the same building (`ext_a`, `ext_b`: their extents; the centres are then read from each building's middle)."""
     (ra, da), (rb, db) = own_a, own_b
+    if da is db and one_door_both_ends:
+        # a gatehouse of Let's Go with ONE door (Route 16's lower gate) where FireRed's has one at each end: the same door is used from both ends
+        # (the entries face opposite ways: the caller reads the second one's opening as the opposite of the door's), the building drawn again mirrored
+        return da.get('opening') in OPPOSITE
     if da is db or da.get('opening') not in OPPOSITE or OPPOSITE[da['opening']] != db.get('opening'):
         return False
     across = 1 - (AXIS[da['opening']] // 2)      # centre index across the door axis: 0 = x, 1 = z (a centre is (x, z))
@@ -100,6 +104,11 @@ def plane_of(face_a, face_b, axis):
     i = axis // 2      # `axis` is the 3D axis (0 = x, 2 = z); a face is an (x, z) pair
     lo, hi = (0, 1) if face_a[i] <= face_b[i] else (1, 0)
     return (face_a[i] + face_b[i]) / 2.0, ('low', 'high') if lo == 0 else ('high', 'low')
+
+
+def mirror_cell(cell, axis, plane):
+    """The cell a cell becomes when the plane `axis` (0 = x, 2 = z) = `plane` is a mirror (cells are centred on whole numbers)."""
+    return (int(round(2 * plane - cell[0])), cell[1]) if axis == 0 else (cell[0], int(round(2 * plane - cell[1])))
 
 
 def cell_kept(cell, axis, plane, keep):

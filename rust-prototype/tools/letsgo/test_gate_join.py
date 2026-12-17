@@ -173,3 +173,37 @@ def test_route16_lower_gate_halves_that_stop_short_are_stretched_to_the_plane_bu
     assert J.stretch_needed(20.5, 22.5, plane, 'low') is None, 'needs 1.5: over the 15% bound: not joined'
     assert J.stretch_needed(20.5, 24.0, plane, 'low') == 1.0, 'a half that reaches the plane is not stretched'
     assert J.STRETCH_MAX == 1.15
+
+
+def test_mirror_reflects_a_building_in_the_plane_and_keeps_its_faces_outward():
+    a = gate((0.0, 0.0))
+    before = G.world_tris(a)
+    G.mirror_glb(a, 0, 3.0)
+    after = G.world_tris(a)
+    assert len(before) == len(after)
+    for tb, ta in zip(before, after):
+        # each triangle's vertices are the reflected ones, the winding reversed (vertex 1 and 2 swap)
+        want = [(6.0 - v[0], v[1], v[2]) for v in (tb[0], tb[2], tb[1])]
+        for vw, va in zip(want, ta):
+            assert all(abs(p - q) < 1e-4 for p, q in zip(vw, va)), (vw, va)
+    G.mirror_glb(a, 0, 3.0)      # twice: back where it was
+    for tb, ta in zip(before, G.world_tris(a)):
+        assert all(abs(p - q) < 1e-4 for vb, va in zip(tb, ta) for p, q in zip(vb, va))
+
+
+def test_g1_one_door_used_from_both_ends_joins_only_when_asked_and_cells_mirror_in_the_plane():
+    d = door('left', 20.98, 13.0)
+    assert not J.twin_doors((REC, d), (REC, d)), 'one door is not two doors, as before'
+    assert J.twin_doors((REC, d), (REC, d), one_door_both_ends=True)
+    assert J.mirror_cell((20, 13), 0, 23.5) == (27, 13) and J.mirror_cell((20, 13), 2, 13.5) == (20, 14)
+
+
+def test_the_parts_of_a_mirrored_placement_land_on_the_reflected_world_points():
+    import import_letsgo_field as F
+    tri = ('wall', ((0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.0, 3.0, 1.0)))
+    pl = dict(scale=0.75, src=(1.0, 2.0), dst=(20.0, 13.0), axis=(0.9, 1.0))
+    plane = 23.5
+    world = lambda v, k=pl['scale']: (pl['dst'][0] + k * 0.9 * (v[0] - pl['src'][0]), pl['dst'][1] + k * (v[2] - pl['src'][1]))
+    out = F.mirrored_parts([dict(tris=[tri])], pl, 0, plane)[0]['tris'][0][1]
+    for v, m in zip((tri[1][0], tri[1][2], tri[1][1]), out):
+        assert abs(world(m)[0] - (2 * plane - world(v)[0])) < 1e-9 and abs(world(m)[1] - world(v)[1]) < 1e-9 and m[1] == v[1]
