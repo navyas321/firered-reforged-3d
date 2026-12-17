@@ -4314,6 +4314,11 @@ def sevii_sea(mid, fm, models, area):
     return (area, name), (float(-off[0]), float(-off[1]), SCALE)
 
 
+def sevii_wall_cell(fm, x, z, built=()):
+    """SV-3: a blocked cell of a Sevii map that is a cliff wall: one area_rules.fill_kind calls rock (a tree, a sign, a fence, a building's cell is ground)."""
+    return fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+
+
 def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     """SV-3, SV-4 outdoors: the ground of a Sevii island map, one glb. Every cell one walks on stands on FireRed's ground (`ground`)
     in the donor's picture of the cell's class (stand_in.cell_class, stand_in.class_pictures) at the donor's own rate for it, a mesh
@@ -4325,7 +4330,7 @@ def sevii_ground(mid, fm, models, rec, ground, out, built=(), log=print):
     names = sorted(f[:-4] for f in os.listdir(rec['texdir']) if f.endswith('.png'))
     picture_of = lambda m_: stand_in.pictures_in(m_, names)
     w, h = len(fm['tiles'][0]), len(fm['tiles'])
-    rock = lambda x, z: fm['tiles'][z][x] == 'X' and (x, z) not in built and area_rules.fill_kind(fm, x, z) == 'rock'
+    rock = lambda x, z: sevii_wall_cell(fm, x, z, built)
     quads = stand_in.class_quads(fm, ground)
     for z in range(h):
         for x in range(w):
