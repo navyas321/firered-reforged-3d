@@ -52,6 +52,7 @@ import gate_join  # noqa: E402
 import tile_clip  # noqa: E402
 import door_table_file  # noqa: E402
 import step_clock  # noqa: E402
+import import_cache  # noqa: E402
 from ledge_rule import LEDGE_DROPS, ledge_stepped, model_steps, town  # noqa: E402  (R24: the one ledge rule, shared with tools/world_gaps_report.py)
 
 def scene_convert(*args, **kwargs):
@@ -5227,13 +5228,99 @@ def hand_over_doors(romfs, work, log=print):
     part processes (which inherit this environment) read it from there. Each part used to read every model of the table for it
     (2407 s over the 58 parts that call `candidates` in the 12-09 full import). The file is made by this call and named only in this
     process's environment: no part reads a file an earlier run left."""
-    table = door_table(Models(romfs, work))
     path = os.path.join(work, 'door-table.bin')
+    cache = import_cache.folder()      # developers' trial imports only (FR3D_LETSGO_CACHE); Setup has none: it computes the table as ever
+    k = None
+    if cache:
+        keys = sorted((r['area'], r['model'], (r['root'][0], r['root'][1], SCALE)) for rows in plan().values() for r in rows)
+        k = import_cache.key('door-table', import_cache.code_digest(), import_cache.romfs_identity(romfs), keys)
+        if import_cache.get_file(cache, 'door-table', k, path):
+            os.environ[DOOR_TABLE_ENV] = path
+            log(f'door table: the doors of {len(door_table_file.read(path))} models of the table, from the cache (key {k[:12]})')
+            log(step_clock.startup_line())
+            return path
+    table = door_table(Models(romfs, work))
     door_table_file.write(path, table)
+    if cache:
+        import_cache.put_file(cache, 'door-table', k, path)
     os.environ[DOOR_TABLE_ENV] = path
     log(f'door table: the doors of {len(table)} models of the table, made once and handed to the parts')
     log(step_clock.startup_line())
     return path
+
+
+def _file_digest(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def released_cache_key(romfs, named):
+    """The key of the released importer's cached result: the importer's code (this folder's and the released importer's), the game's model files,
+    the world table both read, the maps that are released, and whether the run is an update (a manifest held) or a whole one."""
+    tree_data = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'data')      # the released importer reads its own tree's world table
+    worlds = sorted({os.path.abspath(register_areas.world_path()), os.path.abspath(os.path.join(tree_data, 'world' + '.json'))})
+    return import_cache.key('released', import_cache.code_digest(), import_cache.romfs_identity(romfs), [_file_digest(w) for w in worlds],
+                            sorted(m for m, v in MAPS.items() if v.get('released')), bool(named))
+
+
+def released_cache_snapshot(out):
+    """What `out` holds now: file -> (size, modified time), and its folders."""
+    files, dirs = {}, []
+    for e in os.scandir(out):
+        if e.is_dir():
+            dirs.append(e.name)
+        else:
+            st = e.stat()
+            files[e.name] = (st.st_size, st.st_mtime_ns)
+    return files, sorted(dirs)
+
+
+def released_cache_store(cache, k, out, before, named):
+    """After the released importer and its rewrites: the files that are new or written since `before` (scenery.json apart) and the released
+    maps' entries of the manifest. A run that made a folder or removed a file is not cached (it is made again next time)."""
+    files0, dirs0 = before
+    files1, dirs1 = released_cache_snapshot(out)
+    if dirs1 != dirs0 or set(files0) - set(files1):
+        return
+    changed = sorted(n for n, v in files1.items() if files0.get(n) != v and n != 'scenery.json')
+    dest = import_cache.entry_path(cache, 'released', k)
+    tmp = dest + '.part%d' % os.getpid()
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for n in changed:
+        shutil.copyfile(os.path.join(out, n), os.path.join(tmp, 'f_' + n))
+    manifest = json.load(open(os.path.join(out, 'scenery.json'), encoding='utf-8'))
+    released = sorted(m for m, v in MAPS.items() if v.get('released'))
+    with open(os.path.join(tmp, 'entries.json'), 'w', encoding='utf-8') as f:
+        json.dump({'files': changed, 'entries': {m: manifest[m] for m in released if m in manifest}, 'order': list(manifest)}, f)
+    if named:
+        pass
+    else:
+        shutil.copyfile(os.path.join(out, 'scenery.json'), os.path.join(tmp, 'scenery.json'))
+    try:
+        os.rename(tmp, dest)
+    except OSError:
+        shutil.rmtree(tmp, ignore_errors=True)      # another run stored it first: the same bytes
+
+
+def released_cache_restore(cache, k, out, named):
+    """Puts the cached released maps into `out` as the released importer and its rewrites leave them; False when the cache holds none under this key."""
+    src = import_cache.entry_path(cache, 'released', k)
+    if not os.path.isfile(os.path.join(src, 'entries.json')):
+        return False
+    info = json.load(open(os.path.join(src, 'entries.json'), encoding='utf-8'))
+    path = os.path.join(out, 'scenery.json')
+    held = json.load(open(path, encoding='utf-8')) if named and os.path.exists(path) else {}
+    for n in info['files']:
+        shutil.copyfile(os.path.join(src, 'f_' + n), os.path.join(out, n))
+    if named:
+        json.dump(keep_entries(held, info['entries']), open(path, 'w', encoding='utf-8'), indent=1)
+    else:
+        shutil.copyfile(os.path.join(src, 'scenery.json'), path)
+    return True
 
 
 def main(romfs, out, work, only=None, log=print):
@@ -5290,29 +5377,39 @@ def main(romfs, out, work, only=None, log=print):
         released_ran = bool(not named or released_named)
         timeline.to('released importer and its rewrites')
         if not named or released_named:      # a run of other maps makes no released map: their files, hashes and roof heights stay as they are
-            if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
-                path_ = os.path.join(out, 'scenery.json')
-                held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
-                subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
-                if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
-                    json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
-            # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
-            # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
-            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-                for f in sorted(os.listdir(out)):
-                    if f.startswith(mid + '_') and f.endswith('.glb'):
-                        print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
-            # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
-            # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
-            # the released importer wrote.
-            for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
-                add_roof_heights(out, mid)
-            # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
-            released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
-            # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
-            # entries kept the released bytes' hashes).
-            for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
-                print(f'scenery.json: {p} hashed again', flush=True)
+            # Developers' trial imports (FR3D_LETSGO_CACHE): what this block makes of the released maps is a pure function of the importer's code, the
+            # game's files and the world table: made once, copied back after (import_cache). Setup sets no cache: the block runs as ever.
+            cache = None if os.environ.get('FR3D_LETSGO_RELEASED_DONE') else import_cache.folder()
+            cache_key = released_cache_key(romfs, bool(named)) if cache else None
+            if cache and released_cache_restore(cache, cache_key, out, bool(named)):
+                print(f'field: the released maps are copied from the cache (key {cache_key[:12]}), not made again', flush=True)
+            else:
+                before = released_cache_snapshot(out) if cache else None
+                if not os.environ.get('FR3D_LETSGO_RELEASED_DONE'):      # developers: `out` already holds what the released importer makes (a comparison of two runs)
+                    path_ = os.path.join(out, 'scenery.json')
+                    held = json.load(open(path_, encoding='utf-8')) if named and os.path.exists(path_) else {}
+                    subprocess.run([sys.executable, '-I', '-u', released, romfs, out], check=True)
+                    if held:      # the released importer starts its manifest empty: the entries of the maps this run does not make stay
+                        json.dump(keep_entries(held, json.load(open(path_, encoding='utf-8'))), open(path_, 'w', encoding='utf-8'), indent=1)
+                # The released importer writes its pictures as PNG with no chain: they are written again with their chains and ramps clamped, as
+                # every other picture of the game (mips.py, row scenery-textures-decoded); nothing else of the released files changes.
+                for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                    for f in sorted(os.listdir(out)):
+                        if f.startswith(mid + '_') and f.endswith('.glb'):
+                            print(f'{f}: {mips.rewrite_glb(os.path.join(out, f))} pictures written with their chains', flush=True)
+                # D-862 (#828): the released importer wrote each building's box with its footprint only; the roof height the game's camera takes is
+                # read from the same written models, by the same rule as every other map's (world_fit.building_boxes), and the footprint must be the one
+                # the released importer wrote.
+                for mid in sorted(m for m, v in MAPS.items() if v.get('released')):
+                    add_roof_heights(out, mid)
+                # find-building-doors-black-holes: the released maps' doors (their files stay byte for byte; the doors are one more scene of each)
+                released_door_panels(out, Models(romfs, work), world(), log=lambda *a: print(*a, flush=True))
+                # scenery.json names each file's sha256: the files written again get theirs (found by rule 19: Pallet Town's and Route 1's
+                # entries kept the released bytes' hashes).
+                for p in mips.rehash_manifest(os.path.join(out, 'scenery.json'), os.path.dirname(os.path.abspath(out))):
+                    print(f'scenery.json: {p} hashed again', flush=True)
+                if cache:
+                    released_cache_store(cache, cache_key, out, before, bool(named))
             open(os.path.join(work, 'field-released.done'), 'w').close()      # import_all.py: the textures the kit reads are exported
         timeline.to('clear the maps to be made')
         if named:
