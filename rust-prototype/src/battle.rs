@@ -5653,8 +5653,8 @@ impl Battle {
                     let mut t = found.ok_or_else(|| format!("{id}: no target to draw"))?;
                     if electric && self.mons[t].ability != 31 && self.battlers().any(|i| side_of(i) == foes && self.mons[i].ability == 31) {
                         t ^= 2;
-                        if t == 0 {
-                            self.ability_record = self.mons[t].ability;      // RecordAbilityBattle: the player's slot only (engine.rs record_ability)
+                        if side_of(t) == 0 {
+                            self.ability_record = self.mons[t].ability;      // RecordAbilityBattle (battle_ai_script_commands.c 481): the player's side only
                         }
                         self.lightning_rod_redirected[t] = true;
                     }
