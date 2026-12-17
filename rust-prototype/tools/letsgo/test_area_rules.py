@@ -400,3 +400,25 @@ def test_r15a_does_not_lower_an_eave_under_head_height_over_a_cell_one_walks_on(
     got, r15 = lift(1.6)
     assert 0.0 < got < r15 and abs((1.6 + got - 0.12) - (area_rules.world_fit.HEAD + 0.02)) < 1e-9, 'the eave is raised only as far as clears head height'
     assert lift(1.45)[0] == 0.12, 'never past R-15\'s lift'
+
+
+def test_a_fence_cell_nothing_touches_is_not_covered():
+    # BUG-6e58efa6: three blocked cells with a FireRed fence metatile (231, the general list) and cover 1.0 (set by a building's box): the one no triangle touches is named;
+    # the one a triangle lies on and the one a triangle's box only reaches the edge of keep their cover.
+    fm = made_map(['XXX'])
+    fm['cells'] = [231, 231, 231]
+    cover = [[1.0, 1.0, 1.0]]
+    boxes = [(-0.4, 0.4, -0.4, 0.4)]            # a triangle over cell 0
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, boxes + [(0.5, 1.5, 0, 0.2)]) == [(2, 0)], 'a triangle over cell 1 touches it'
+    # a box that only reaches the cell's edge (x 0.5) does not touch cell 1 ... but one that reaches 0.51 does
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.5, 0, 0)]) == [(1, 0), (2, 0)]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.51, 0, 0)]) == [(2, 0)]
+
+
+def test_a_cell_with_a_real_triangle_or_no_cover_or_another_kind_is_left_alone():
+    fm = made_map(['XXX'], tree_metatiles=[5])
+    fm['cells'] = [231, 5, 231]
+    # cell 1 is a tree cell (not a fence); cell 2 has cover under half already; cell 0 is covered and touched
+    cover = [[1.0, 1.0, 0.3]]
+    assert area_rules.fence_cells_nothing_touches(fm, cover, [(-0.4, 0.4, -0.4, 0.4)]) == []

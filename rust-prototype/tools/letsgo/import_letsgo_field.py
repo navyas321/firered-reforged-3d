@@ -4055,6 +4055,14 @@ def import_map(mid, rows, maps, models, out, made, log=print, later=(), donor=No
     # are rock cells as any other, covered by what the mouth's own triangles cover and filled where it leaves them under half covered.
     for x, z in world_fit.line_pieces(fm, node_tris, cave) | world_fit.building_cells(fm, world_fit.body_boxes(mats_by_scene)):
         heights['cover'][z][x] = 1.0
+    # BUG-6e58efa6: a cell FireRed gives a fence that nothing the scenes draw touches is not covered, whatever a box above said: the fill plans its
+    # fence there (the planner skips a cell under cover only when something stands on it).
+    bare_fence = area_rules.fence_cells_nothing_touches(
+        fm, heights['cover'], [(min(v[0] for v in t), max(v[0] for v in t), min(v[2] for v in t), max(v[2] for v in t)) for _, t in node_tris])
+    for x, z in bare_fence:
+        heights['cover'][z][x] = 0.0
+    if bare_fence:
+        log(f'{mid}: {len(bare_fence)} fence cell(s) FireRed blocks that nothing drawn touches were held covered by a box: uncovered so the fence fill is planned')
     # D-260: a blocked cell whose side one meets it from shows nothing there is under half covered, whatever the rest of the cell holds:
     # it gets a thing of the area's own below, like a cell the models leave bare. Cells that are fully covered by what they are (fence,
     # sign, building, bridge rail: cover 1.0 above) count whole.

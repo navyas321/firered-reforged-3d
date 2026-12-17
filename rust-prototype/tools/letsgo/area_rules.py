@@ -1355,6 +1355,25 @@ def harbour(fm):
     return fm.get('id') in HARBOUR_IDS
 
 
+def fence_cells_nothing_touches(fm, cover, tri_boxes):
+    """BUG-6e58efa6: the blocked cells FireRed gives a fence (fill_kind) whose cover is 0.5 or more but that no triangle of the map's scenes
+    touches (a triangle's xz box overlapping the cell's square), as [(x, z)]. The cover there was set by hand (a building's or a cave mouth's
+    box, a bridge), not by anything drawn, so the fill planner skipped the cell and neither a Let's Go piece nor the game's own filler
+    (which stands only under cover 0.5) drew its fence: Route 8 (21..25,13), Saffron Connection (45..47,22) stood bare, the same in 1.0.0.
+    `tri_boxes`: [(x0, x1, z0, z1)] of every triangle. A big triangle's box touches many cells: such a cell counts as touched (the safe way:
+    its cover stays)."""
+    h, w = len(fm['tiles']), len(fm['tiles'][0])
+    touched = [[False] * w for _ in range(h)]
+    for x0, x1, z0, z1 in tri_boxes:
+        # a cell c is touched when x0 < c + 0.5 and x1 > c - 0.5 (likewise z)
+        for z in range(max(0, math.floor(z0 - 0.5) + 1), min(h - 1, math.ceil(z1 + 0.5) - 1) + 1):
+            row = touched[z]
+            for x in range(max(0, math.floor(x0 - 0.5) + 1), min(w - 1, math.ceil(x1 + 0.5) - 1) + 1):
+                row[x] = True
+    return [(x, z) for z, row in enumerate(fm['tiles']) for x, c in enumerate(row)
+            if c == 'X' and cover[z][x] >= 0.5 and not touched[z][x] and fill_kind(fm, x, z) == 'fence']
+
+
 def fill_kind(fm, x, z):
     """The kind of thing a blocking cell shows by FireRed's own tile (SF-6): a tree, a sign, a fence, else rock;
     a building's bare cells take a tree. R6: a blocked cell on a water's edge (a quay, a pier's side) takes a fence, never a boulder."""
