@@ -8,6 +8,7 @@
 //!   through, never opened, and a house beside him (off the line) is not touched at all;
 //! - the camera-lens clearing of a bush or a crown (level with the eye) does not apply to a building: a house is never cleared whole.
 //! Indoors the fade is off (letsgo_material::fade: strength 0), so a house RED is inside is never opened by it.
+//! - BUG-3d7a0fff: a person or Pokemon, the sky, and water and its waves are never faded (`fades`).
 
 /// The scenery's strip round the line from the eye to the head (letsgo_material.rs FADE_RADIUS).
 pub const FADE_RADIUS: f32 = 1.7;
@@ -17,6 +18,18 @@ pub const BUILDING_STRIP: f32 = 0.45;
 pub const SCENERY_MOST: f32 = 0.85;
 pub const BUILDING_MOST: f32 = 0.6;
 
+/// The kinds of piece the fade never takes (the importer's material kinds, gf2glb.KIND_*; the shader's KIND_WATER, KIND_WAVE, KIND_SKY and
+/// KIND_CHAR): water (5) and its waves (6), the sky (7), and a person or Pokemon (8). BUG-3d7a0fff: RED surfs on the water and is drawn on
+/// the ground under it, with his carrier, so the water lay in the band above his waist (`amount`'s `above`): the dither cut a soft-edged
+/// square hole round him in it, about three tiles wide (the strip round the line to his head), down to the dark bed under it: at Route
+/// 23 (10, 95), where that ground is 1.38 under the water. FireRed's surf blob shows nothing of the kind.
+pub const UNFADED_KINDS: [u32; 4] = [5, 6, 7, 8];
+
+/// Whether a piece of this material kind can be faded at all.
+pub fn fades(kind: u32) -> bool {
+    !UNFADED_KINDS.contains(&kind)
+}
+
 fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0., 1.);
     t * t * (3. - 2. * t)
@@ -25,6 +38,13 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 /// What share of a piece at `p` the fade takes (0 to 1, the shader's `amount` before the dither), for the camera at `eye`, RED's head
 /// at `head` and the fade's `strength` (0 indoors); `building`: the piece belongs to a building; `leaves`: it is a tree, hedge or plant (the importer's `foliage` mark, D-862).
 pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool) -> f32 {
+    amount_with(eye, head, p, strength, building, leaves, false)
+}
+
+/// `amount`, with D-1146 (BUG-5f1eae2c): `lens_building` is set only while the eye is inside the building the player has just come out of
+/// (below its roof): that building's pieces near the eye are then cleared as leaves are (whole within 1.6 of the eye, none from 3.2), so the
+/// camera behind him is not inside its roof. A house he walks past never has it (C41).
+pub fn amount_with(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, building: bool, leaves: bool, lens_building: bool) -> f32 {
     let line = [head[0] - eye[0], head[1] - eye[1], head[2] - eye[2]];
     let rel = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -39,7 +59,7 @@ pub fn amount(eye: [f32; 3], head: [f32; 3], p: [f32; 3], strength: f32, buildin
     let mut amount = strength * above * near * between * most;
     // Level with or above the camera and close to it (a bush over the lens, the camera in a crown): cleared whole, never a building.
     // D-862 (#828): leaves are cleared so at any height, a hedge row below the eye included.
-    if (p[1] > eye[1] - 0.5 || leaves) && !building {
+    if (p[1] > eye[1] - 0.5 || leaves) && (!building || lens_building) {
         let from_eye = (rel[0] * rel[0] + rel[1] * rel[1] + rel[2] * rel[2]).sqrt();
         amount = amount.max(strength * (1. - smoothstep(1.6, 3.2, from_eye)));
     }
@@ -53,6 +73,29 @@ mod tests {
     // RED's head at the origin of the street, the camera behind and above him (south, looking north).
     const HEAD: [f32; 3] = [10., 1.15, 10.];
     const EYE: [f32; 3] = [10., 3.2, 14.];
+
+    /// BUG-3d7a0fff: RED surfing at Route 23 (10, 95) is drawn on the ground 1.38 under the water (1.37; the water's surface 2.75). The water
+    /// between the camera and him lies in the band the fade takes (a full share of it, by `amount`), so only its kind keeps it whole: water
+    /// and waves are never faded, nor the sky or a person; ground, trees and buildings still are. The shader names the same kinds.
+    #[test]
+    fn water_is_never_faded_so_a_surfer_has_no_hole_round_him() {
+        let (eye, head) = ([10., 4.3436, 99.2], [10., 1.37 + 1.15, 95.]);
+        let water = [10., 2.75, 97.];
+        assert!(amount(eye, head, water, 1., false, false) > 0.8, "the rule by place alone would take the water: {}", amount(eye, head, water, 1., false, false));
+        for kind in [5, 6, 7, 8] {
+            assert!(!fades(kind), "kind {kind} is never faded");
+        }
+        for kind in [0, 1, 2, 3, 4, 9, 10] {
+            assert!(fades(kind), "kind {kind} is faded as before");
+        }
+        let shader = include_str!("../shaders/letsgo_field.wgsl").replace("\r\n", "\n");
+        let line = shader.lines().skip_while(|l| !l.contains("// S-12: scenery on the line")).find(|l| l.trim_start().starts_with("if (fade_data.a.w > 0.0")).expect("the S-12 test");
+        for (name, kind) in [("KIND_WATER", 5), ("KIND_WAVE", 6), ("KIND_SKY", 7), ("KIND_CHAR", 8)] {
+            assert!(line.contains(&format!("lg.kind != {name}")), "the shader leaves {name} unfaded: {line}");
+            assert!(shader.contains(&format!("const {name}: u32 = {kind}u;")), "{name} is {kind}");
+        }
+        assert_eq!(line.matches("lg.kind != ").count(), UNFADED_KINDS.len(), "and no other kind: {line}");
+    }
 
     /// A point of a house roof/wall a given way along and off the line.
     fn on_line(t: f32, side: f32, y: f32) -> [f32; 3] {
@@ -87,6 +130,11 @@ mod tests {
         let near_eye = [EYE[0] + 1.5, EYE[1], EYE[2]];
         assert!(amount(EYE, HEAD, near_eye, 1., false, false) > 0.9);
         assert_eq!(amount(EYE, HEAD, near_eye, 1., true, false), 0., "a building is never cleared whole");
+        // D-1146: the building he has just come out of, with the eye inside it, is cleared near the eye as leaves are; a leaf's answer is the same.
+        assert!(amount_with(EYE, HEAD, near_eye, 1., true, false, true) > 0.99, "the came-out building's piece at the lens is cleared whole");
+        assert!(amount_with(EYE, HEAD, on_line(0.5, 0., 2.6), 1., true, false, false) <= BUILDING_MOST, "without the flag a building thins at most 0.6");
+        assert!(amount_with(EYE, HEAD, [EYE[0], EYE[1], EYE[2] - 4.], 1., true, false, true) < 0.01, "4 m from the eye it stays");
+        assert_eq!(amount_with(EYE, HEAD, near_eye, 1., false, true, true), amount(EYE, HEAD, near_eye, 1., false, true), "leaves are unchanged by the flag");
         // Indoors the fade is off.
         assert_eq!(amount(EYE, HEAD, on_line(0.5, 0., 2.6), 0., true, false), 0.);
     }

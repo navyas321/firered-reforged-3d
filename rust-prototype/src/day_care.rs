@@ -8,7 +8,7 @@
 //! first one out, with no question). What is left out of FireRed's code, and why:
 //! - eggs: FireRed's Day Care at Four Island makes and hatches them (breeding.rs); Route 5's never does, so its man's one Pokemon
 //!   is all this file keeps. Every "is it an egg" question the scripts ask reads the Pokemon's `is_egg` (BR-2);
-//! - mail: FireRed's daycare mon keeps the mail a Pokemon holds (`DaycareMon.mail`); this game has no mail.
+//! - mail: FireRed's daycare mon keeps the mail a Pokemon holds (`DaycareMon.mail`, mail.rs): it is left in the Day Care and given back.
 use crate::core::{BoxPokemon, Data, DayCareMon, Pokemon, State};
 use crate::learn;
 
@@ -54,16 +54,31 @@ pub(crate) fn kept_name(data: &Data, b: &BoxPokemon) -> String {
     b.nickname.clone().unwrap_or_else(|| data.species_label(b.species))
 }
 
+/// StorePokemonInDaycare's mail (daycare.c 427-438): a Pokemon holding a MAIL leaves it in the Day Care's own slot (the message copied, then TakeMailFromMon:
+/// the Pokemon holds nothing, the mail's slot is free); it comes back with the Pokemon (`bring_out`).
+pub(crate) fn mail_to_keep(data: &Data, state: &mut State, slot: usize) -> Option<crate::mail::Mail> {
+    if !crate::mail::mon_has_mail(data, state, slot) {
+        return None;
+    }
+    let mail = crate::mail::at(state, usize::from(state.party[slot].mail?));
+    crate::mail::take_mail_from_mon(data, state, slot);
+    Some(mail)
+}
+
 /// StorePokemonInDaycare (daycare.c 425) for the Route 5 slot (PutMonInRoute5Daycare): the Pokemon of party slot `slot` leaves the
 /// team (ZeroMonData, CompactPartySlots) with its PP restored (BoxMonRestorePP) and its steps at 0.
 pub fn put(data: &Data, state: &mut State, slot: usize) -> Result<(), String> {
     if state.route5_day_care.is_some() {
         return Err("The Day Care keeps one Pokemon".into());
     }
+    if state.party.get(slot).is_none() {
+        return Err(format!("No Pokemon in slot {slot} to leave"));
+    }
+    let mail = mail_to_keep(data, state, slot);
     let mut mon = state.party.get(slot).cloned().ok_or_else(|| format!("No Pokemon in slot {slot} to leave"))?;
     mon.restore_pp(data)?;
     state.party.remove(slot);
-    state.route5_day_care = Some(DayCareMon { mon: BoxPokemon::from(mon), steps: 0 });
+    state.route5_day_care = Some(DayCareMon { mon: BoxPokemon::from(mon), steps: 0, mail });
     Ok(())
 }
 
@@ -137,6 +152,11 @@ pub(crate) fn bring_out(data: &Data, state: &mut State, kept: DayCareMon, runnab
         apply_experience(data, &mut mon, runnable)?;
     }
     state.party.push(mon);
+    // TakeSelectedPokemonFromDaycare (daycare.c 526): the mail it was left with is given back to it (GiveMailToMon2).
+    if let Some(mail) = &kept.mail {
+        let last = state.party.len() - 1;
+        crate::mail::give_mail_to_mon2(data, state, last, mail);
+    }
     Ok(species)
 }
 

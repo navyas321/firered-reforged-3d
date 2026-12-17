@@ -608,7 +608,7 @@ mod tests {
             app.world_mut().spawn((Camera::default(), projection, GlobalTransform::from(Transform::from_translation(at).looking_at(toward, Vec3::Y)), SceneCamera));
         };
         let dir = |name: &str| {
-            let d = std::env::temp_dir().join(format!("fr3d-sky-band-test-{name}"));
+            let d = std::env::temp_dir().join(format!("fr3d-sky-band-test-{name}-{}", firered_native_prototype::test_run_id()));
             std::fs::create_dir_all(&d).unwrap();
             d
         };

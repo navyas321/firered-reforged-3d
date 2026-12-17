@@ -166,6 +166,8 @@ const F_LEAVES: u32 = 8388608u;
 // the colour-pop rule below is theirs.
 const F_POKEMON: u32 = 262144u;
 const KIND_TREE: u32 = 3u;
+const KIND_WATER: u32 = 5u;
+const KIND_WAVE: u32 = 6u;
 const KIND_SKY: u32 = 7u;
 const KIND_CHAR: u32 = 8u;
 const KIND_GAS: u32 = 10u;
@@ -452,7 +454,9 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // bounds: a piece cut here by a distance would show a hard face.)
     }
     // S-12: scenery on the line from the camera to the player (above his waist) is thinned to about 15 percent by a dither.
-    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY) {
+    // BUG-3d7a0fff (cutaway::fades): never water or its waves: RED surfs on it, his carrier standing on the ground under it, so the water
+    // lay in the band above his waist and the dither cut a square hole round him in it, about three tiles wide, down to the dark bed.
+    if (fade_data.a.w > 0.0 && lg.kind != KIND_CHAR && lg.kind != KIND_SKY && lg.kind != KIND_WATER && lg.kind != KIND_WAVE) {
         let eye = fade_data.a.xyz;
         let head = fade_data.b.xyz;
         let line = head - eye;
@@ -471,7 +475,8 @@ fn fragment(in: VertexOutput, @builtin(front_facing) is_front: bool) -> Fragment
         // wherever it is on the line: the picture never becomes a wall of leaves. Its edge fades over 1.6 to 3.2 metres from the eye.
         // D-862 (#828): leaves (F_LEAVES) are cleared so at any height: a hedge row or plant below the eye still fills the lens as the camera nears it.
         let leaves = (lg.flags & F_LEAVES) != 0u;
-        if ((in.world_position.y > eye.y - 0.5 || leaves) && !building) {
+        // D-1146: with the eye inside the building the player has just come out of (letsgo_material::fade sets f.y), its pieces here clear as leaves do.
+        if ((in.world_position.y > eye.y - 0.5 || leaves) && (!building || fade_data.f.y > 0.5)) {
             let from_eye = length(in.world_position.xyz - eye);
             amount = max(amount, fade_data.a.w * (1.0 - smoothstep(1.6, 3.2, from_eye)));
         }

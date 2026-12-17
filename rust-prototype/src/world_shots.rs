@@ -21,6 +21,10 @@
 //! - `surf`: optional, a kind's name (LAPRAS): the party is that one Pokemon and the player rides it on the water at the shot's place, as a
 //!   player who comes into a map standing on surfable water is surfing (overworld.c GetAdjustedInitialTransitionFlags, surf.rs `keep`); the
 //!   place must be surfable water;
+//! - `ride`: optional, a kind's name (ARCANINE): the party is that one Pokemon and the player rides it on land at the shot's place, as a player
+//!   who got on it there (`Game::get_on`); the place must allow riding (the map allows cycling, the tile does not forbid it);
+//! - `hour`: optional, the game's hour for this picture, 0 up to 24 (20 is eight at night): the hidden `--hour` switch (`HourPin`) for this shot
+//!   alone; a shot without one takes the run's own `--hour`, else the game's clock (a night picture does not carry into the next);
 //! - `door`: optional, `{"cell": [x, z], "step": 0 to 3}`: the panel of the door at that cell of the shot's map is held at that drawn step of
 //!   its opening (`door_anim::Door::step`: 0 shut, 3 open), as the picture of a door mid-way through its animation needs;
 //! - `face`: optional, a compass direction in degrees like `look`: the player faces it instead of the way the camera looks (a picture of him
@@ -65,6 +69,10 @@ pub(super) struct Shot {
     pub follower: Option<String>,
     /// The kind the player rides on the water in this picture (`SPECIES_` name without the prefix).
     pub surf: Option<String>,
+    /// The kind the player rides on land in this picture (`SPECIES_` name without the prefix).
+    pub ride: Option<String>,
+    /// The hour the picture is taken at (0 up to 24), as `--hour` holds it for a whole run.
+    pub hour: Option<f32>,
     /// A door held at one drawn step of its opening (0 shut to 3 open, `door_anim::Door::step`): the cell of the door and the step.
     pub door: Option<(Cell, u32)>,
     /// The compass direction the player faces, when it is not the camera's (`look`).
@@ -104,6 +112,8 @@ pub(super) struct WorldShots {
     /// What the placed shot last said it waits for (`waiting_for`): a change of it is written once, so a picture that never comes names the
     /// signal it stands on (the 12-10 run stood on route15 for five minutes and said nothing).
     last_waiting: Vec<String>,
+    /// The hour the run's own `--hour` held (None: the game's clock) when the first shot was placed; a shot with no `hour` of its own goes back to it.
+    base_hour: Option<Option<f32>>,
 }
 
 /// Everything a placed shot's picture waits on, as `drive` reads it.
@@ -188,6 +198,11 @@ pub(super) fn parse(text: &str) -> Result<Vec<Shot>, String> {
                 ship: s["ship"].as_bool().unwrap_or(false),
                 follower: s["follower"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
                 surf: s["surf"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                ride: s["ride"].as_str().map(|v| v.to_ascii_uppercase().replace(' ', "_")),
+                hour: match s.get("hour").filter(|h| !h.is_null()) {
+                    None => None,
+                    Some(h) => Some(h.as_f64().filter(|h| (0.0..24.0).contains(h)).ok_or(format!("shot hour is not 0 up to 24: {s}"))? as f32),
+                },
                 door: match s.get("door").filter(|d| !d.is_null()) {
                     None => None,
                     Some(d) => {
@@ -306,6 +321,38 @@ pub(super) fn on_water(
     Ok(())
 }
 
+/// A shot's `ride`: `kind` is the party's one Pokemon and the player rides it on the land he stands on (`Game::get_on`, as a player who got on it
+/// there). An error, and nothing changed, where riding is not allowed (a map that does not allow cycling, a tile that forbids it).
+pub(super) fn on_land(
+    session: &mut super::persistence::Session,
+    kind: &str,
+    game: &mut firered_native_prototype::Game,
+    world: &firered_native_prototype::World,
+) -> Result<(), String> {
+    use firered_native_prototype::core::{OtId, Pokemon};
+    use firered_native_prototype::riding::Mount;
+    if !game.can_ride_here(world) {
+        return Err(format!("{} {:?} is no place to ride", game.map, game.position));
+    }
+    let super::persistence::Session { data, state, .. } = session;
+    let species = *data.ids.get(&format!("SPECIES_{kind}")).ok_or(format!("no kind {kind}"))?;
+    if state.party.len() != 1 || state.party[0].species != species {
+        let mon = Pokemon::create(data, &mut state.rng, species, 40, 31, None, OtId::Player, state.trainer_id)?;
+        state.party.clear();
+        state.party.push(mon);
+    }
+    // No ride speed is known to the picture: the mount moves at the run's pace, which is how it stands (the Mount's `fast` is only a pace).
+    let mount = Mount::new(species, f32::NAN, 0, state.party[0].personality);
+    game.get_on(world, mount);
+    Ok(())
+}
+
+/// A shot's `hour` holds the game's clock at that hour for this picture (the hidden `--hour` switch's `HourPin`); a shot with none takes the run's own
+/// (`base`, what the pin held before the first shot: the `--hour` of the run, or none), so a night picture never carries into the next shot.
+pub(super) fn pin_hour(pin: &mut super::daynight_scene::HourPin, base: Option<f32>, shot: &Shot) {
+    pin.0 = shot.hour.or(base);
+}
+
 /// Places the player and the camera for each shot in turn and takes the pictures (PreUpdate).
 pub(super) fn drive(
     mut c: Commands,
@@ -313,6 +360,7 @@ pub(super) fn drive(
     mut s: ResMut<Simulation>,
     mut p: ResMut<Preferences>,
     mut session: ResMut<super::persistence::Session>,
+    mut hour: ResMut<super::daynight_scene::HourPin>,
     mut view: ResMut<ViewOverride>,
     mut follow: ResMut<super::follow_field::Follow>,
     target: Res<display::SceneTarget>,
@@ -395,6 +443,17 @@ pub(super) fn drive(
                 return;
             }
         }
+        if let Some(kind) = &shot.ride {
+            let Simulation { game, world, .. } = &mut *s;
+            if let Err(e) = on_land(&mut session, kind, game, world) {
+                eprintln!("world shots: {}: {e}", shot.name);
+                w.failed = true;
+                exit.write(AppExit::error());
+                return;
+            }
+        }
+        let base = *w.base_hour.get_or_insert(hour.0);
+        pin_hour(&mut hour, base, &shot);
         match shot.lit {
             Some(true) => firered_native_prototype::flash::light(&mut session.state),
             Some(false) => firered_native_prototype::flash::reset(&mut session.state),
@@ -593,7 +652,7 @@ mod tests {
         assert_eq!(shots[0].follower.as_deref(), Some("PIKACHU"));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "cerulean");
-        let path = std::env::temp_dir().join(format!("fr3d-shot-follower-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d-shot-follower-{}.json", firered_native_prototype::test_run_id()));
         let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
         let mut trail = Trail::default();
         let head = [22., 20.];
@@ -626,7 +685,7 @@ mod tests {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let dir = std::env::temp_dir().join(format!("fr3d-shot-drawn-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-shot-drawn-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
@@ -652,6 +711,7 @@ mod tests {
         .insert_resource(Preferences::load(Default::default()))
         .insert_resource(WorldShots { dir: Some(dir.clone()), shots, ..default() })
         .init_resource::<ViewOverride>()
+        .init_resource::<super::super::daynight_scene::HourPin>()
         .init_resource::<super::super::follow_field::Follow>()
         .insert_resource(display::SceneTarget(Handle::default()))
         .init_resource::<Time<Real>>()
@@ -744,7 +804,7 @@ mod tests {
         use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let dir = std::env::temp_dir().join(format!("fr3d-shot-same-map-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("fr3d-shot-same-map-{}", firered_native_prototype::test_run_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let session = super::super::persistence::Session::open_with_seed(dir.join("save.json"), false, &mut game, &world, 7);
         let shots = parse(r#"[{"name": "a", "map": "pallet", "x": 12, "z": 8, "look": 0, "pitch": 0.42},
@@ -771,6 +831,7 @@ mod tests {
         .insert_resource(Preferences::load(Default::default()))
         .insert_resource(WorldShots { dir: Some(dir.clone()), shots, ..default() })
         .init_resource::<ViewOverride>()
+        .init_resource::<super::super::daynight_scene::HourPin>()
         .init_resource::<super::super::follow_field::Follow>()
         .insert_resource(display::SceneTarget(Handle::default()))
         .init_resource::<Time<Real>>()
@@ -841,7 +902,7 @@ mod tests {
         assert_eq!(shots[0].surf.as_deref(), Some("LAPRAS"));
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "route19");
-        let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d-shot-surf-{}.json", firered_native_prototype::test_run_id()));
         let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
         // Route 19's first rows are Fuchsia's beach (land); row 20 is open sea.
         game.position = Cell(10, 1);
@@ -855,6 +916,51 @@ mod tests {
         let surf = game.surf.expect("he rides on the water");
         assert_eq!((surf.species, surf.slot), (party[0].species, 0));
         assert!(surf.still(party), "the game keeps him on it: the Pokemon in that slot is the one he rides");
+    }
+
+    /// A shot with `ride` puts the player on that Pokemon on land; where riding is not allowed it is refused and nothing changes. The kind is the
+    /// party's one Pokemon and the mount the game's own (`Game::get_on`).
+    #[test]
+    fn a_shot_with_ride_has_the_player_on_that_pokemon_on_land() {
+        let shots = parse(r#"[{"name": "r", "map": "route4", "x": 20, "z": 10, "look": 0, "pitch": 0.3, "ride": "arcanine"}]"#).unwrap();
+        assert_eq!(shots[0].ride.as_deref(), Some("ARCANINE"));
+        let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
+        let path = std::env::temp_dir().join(format!("fr3d-shot-ride-{}.json", std::process::id()));
+        // A map that does not allow cycling refuses (a gate's room).
+        let room = world.maps.iter().find(|m| !m.allow_cycling).expect("a map that forbids riding").id.clone();
+        let mut game = firered_native_prototype::Game::new(&world, &room);
+        let mut session = super::super::persistence::Session::open_with_seed(path.clone(), false, &mut game, &world, 7);
+        assert!(on_land(&mut session, "ARCANINE", &mut game, &world).is_err(), "no riding in {room}");
+        assert!(game.mount.is_none());
+        // Route 1 allows it, on a path cell.
+        let mut game = firered_native_prototype::Game::new(&world, "route1");
+        let mut session = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
+        on_land(&mut session, "ARCANINE", &mut game, &world).unwrap();
+        let party = &session.state.party;
+        assert_eq!(party.len(), 1);
+        assert_eq!(session.data.species_id_name(party[0].species), "ARCANINE");
+        let mount = game.mount.expect("he rides on land");
+        assert_eq!((mount.species, mount.slot, mount.pid), (party[0].species, 0, party[0].personality));
+    }
+
+    /// A shot's `hour` is a number from 0 up to 24, and holds the game's clock at it for that picture; a shot without one leaves the run's pin.
+    #[test]
+    fn a_shot_may_hold_the_game_s_hour() {
+        let shot = |hour: &str| format!(r#"[{{"name": "h", "map": "route4", "x": 6, "z": 8, "look": 0, "pitch": 0.3{hour}}}]"#);
+        let day = parse(&shot("")).unwrap();
+        let night = parse(&shot(r#", "hour": 20"#)).unwrap();
+        assert_eq!((day[0].hour, night[0].hour), (None, Some(20.0)));
+        assert!(parse(&shot(r#", "hour": 24"#)).unwrap_err().contains("0 up to 24"));
+        assert!(parse(&shot(r#", "hour": "night""#)).unwrap_err().contains("0 up to 24"));
+        let mut pin = super::super::daynight_scene::HourPin(Some(6.5));
+        pin_hour(&mut pin, Some(6.5), &day[0]);
+        assert_eq!(pin.0, Some(6.5), "a shot with no hour takes the run's own");
+        pin_hour(&mut pin, Some(6.5), &night[0]);
+        assert_eq!(pin.0, Some(20.0));
+        pin_hour(&mut pin, Some(6.5), &day[0]);
+        assert_eq!(pin.0, Some(6.5), "and the next shot with none is back at it: a night picture does not carry on");
+        pin_hour(&mut pin, None, &day[0]);
+        assert_eq!(pin.0, None, "with no `--hour` it is the game's own clock again");
     }
 
     /// A shot's `door` is the door's cell and a drawn step 0 to 3; a step past the open one, or no cell, is named and ends the run.

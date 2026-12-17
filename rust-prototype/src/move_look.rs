@@ -1254,6 +1254,9 @@ mod spawn_tests {
         for id in move_looks::looks().moves.keys() {
             serial += 1;
             let made = entities_of(&move_looks::looks().row(id).unwrap().parts, false);
+            if made == 0 {
+                continue; // a bare move (its script draws no picture): its screen tasks draw it, and the parts test lets no other row through
+            }
             let mut shown = false;
             for t in [0.1_f32, 0.3, 0.5, 0.7, 0.9] {
                 world.resource_mut::<battle_director::Director>().player.look = Some(look(serial, id, t));

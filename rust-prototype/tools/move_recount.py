@@ -16,15 +16,22 @@ import move_facts as mf
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def look_key(row, with_colour=True):
-    """What a viewer sees of a row: its parts (colours in), body motion and view; the recipe's NAME is not seen."""
+def screen_tasks_of(mid):
+    """The move's screen tasks as they tell it from another move's (MO-4): the task, its kind, mode, arguments and frames, from data/move-screen-tasks.json."""
+    doc = json.loads((ROOT / 'data' / 'move-screen-tasks.json').read_text(encoding='utf-8'))
+    turns = doc.get('moves', doc).get(mid, {}).get('turns', [])
+    return [{k: t.get(k) for k in ('task', 'kind', 'mode', 'args', 'frames')} for t in (turns[0].get('tasks', []) if turns else [])]
+
+
+def look_key(row, with_colour=True, tasks=None):
+    """What a viewer sees of a row: its parts (colours in), body motion, view and (MO-4) the screen tasks its script plays; the recipe's NAME is not seen."""
     parts = row['parts'] if with_colour else [{k: v for k, v in p.items() if k not in ('ramp',)} for p in row['parts']]
-    return json.dumps([parts, row['body'], row['view'], row['motion']], sort_keys=True)
+    return json.dumps([parts, row['body'], row['view'], row['motion']] + ([tasks] if tasks is not None else []), sort_keys=True)
 
 
 def section_1a(looks, shipped):
     rows = {mid: looks['moves'][mid] for mid in shipped}
-    groups = Counter(look_key(r) for r in rows.values())
+    groups = Counter(look_key(r, tasks=screen_tasks_of(mid)) for mid, r in rows.items())
     shared = sum(n for n in groups.values() if n > 1)
     recipes = Counter(r['recipe'] for r in rows.values())
     parts = [len(r['parts']) for r in rows.values()]

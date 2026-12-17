@@ -565,6 +565,8 @@ pub struct Actors {
     player: Option<Task>,
     /// The player's emote, frames left (a script's emote_exclamation_mark on LOCALID_PLAYER, as for anyone).
     pub player_emote: u16,
+    /// Which mark the player's emote shows (EMOTE_EXCLAMATION for a script's movement; EMOTE_SMILEY for the slot machines' effect).
+    pub player_emote_kind: u8,
     last_moving: u16,
     /// Loaded from the exploration fixture (MAP SCENES off): the people move by their types, but no
     /// script moves, adds or removes them.
@@ -775,6 +777,11 @@ impl Actors {
     /// The "!" over a person, for trainer_see.c's 60 frames (a trainer that has seen the player).
     pub fn exclaim(&mut self, id: u16) {
         self.mark(id, EMOTE_EXCLAMATION);
+    }
+    /// A mark over the player for the same 60 frames (a field effect's icon, FLDEFF_SMILEY_FACE_ICON with LOCALID_PLAYER).
+    pub fn player_mark(&mut self, kind: u8) {
+        self.player_emote = EMOTE_FRAMES;
+        self.player_emote_kind = kind;
     }
     /// A mark over a person for the same 60 frames: MOVEMENT_ACTION_EMOTE_EXCLAMATION_MARK, _DOUBLE_EXCL_MARK or _X (the VS SEEKER's
     /// three answers, vs_seeker.c 572-586).
@@ -1107,6 +1114,7 @@ impl Actors {
         if let Some(task) = &mut self.player {
             if emote_starts(task, data)? {
                 self.player_emote = EMOTE_FRAMES;
+                self.player_emote_kind = EMOTE_EXCLAMATION;
             }
             let facing = game.facing;
             let position = game.position;
@@ -1179,6 +1187,8 @@ impl Actors {
 pub const EMOTE_EXCLAMATION: u8 = 0;
 pub const EMOTE_DOUBLE_EXCLAMATION: u8 = 1;
 pub const EMOTE_X: u8 = 2;
+/// The smiley face (FLDEFF_SMILEY_FACE_ICON, trainer_see.c: the Game Corner's slot machines show it over RED before they play).
+pub const EMOTE_SMILEY: u8 = 3;
 /// How long an emote shows: trainer_see.c's 4 + 4 + 52-frame animation.
 const EMOTE_FRAMES: u16 = 60;
 
@@ -1851,6 +1861,32 @@ mod tests {
         }
         assert_eq!(actors.bows_of(lady), 1, "one bow for one Movement_Bow");
         assert!((i32::from(BOW_FRAMES)..=i32::from(BOW_FRAMES) + 8).contains(&frames), "the movement waits {frames} frames: the bow's 48 and the delay");
+    }
+
+    /// BUG-ab167c6f: the slot machines' smiley (FLDEFF_SMILEY_FACE_ICON, dofieldeffect then waitfieldeffect) shows over the player for the
+    /// emote's 60 frames, as its own kind; a script's "!" afterwards is a "!" again.
+    #[test]
+    fn the_slot_machines_smiley_shows_over_the_player_for_sixty_frames() {
+        let data = Data::source();
+        let scripts = Scripts::source();
+        let mut world = World::load(&crate::game_data("world.json")).unwrap();
+        let mut actors = Actors::default();
+        actors.load_fixture(&data, "pallet", &mut world);
+        let mut game = Game::new(&world, "pallet");
+        let around = Around { world: &world, frozen: true, selected: 0 };
+        assert_eq!(actors.player_emote, 0);
+        actors.player_mark(EMOTE_SMILEY);
+        assert_eq!((actors.player_emote, actors.player_emote_kind), (EMOTE_FRAMES, EMOTE_SMILEY));
+        let mut frames = 0;
+        while actors.player_emote > 0 {
+            actors.tick(&scripts, &mut game, &around).unwrap();
+            frames += 1;
+        }
+        assert_eq!(frames, EMOTE_FRAMES, "the smiley's 4 + 4 + 52 frames");
+        let pc = scripts.labels["Common_Movement_ExclamationMark"];
+        actors.apply(0xff, pc, &game);
+        actors.tick(&scripts, &mut game, &around).unwrap();
+        assert_eq!(actors.player_emote_kind, EMOTE_EXCLAMATION);
     }
 
     /// S-4 (Oak at the grass, PalletTown_EventScript_OakTrigger): a script's emote_exclamation_mark on the player

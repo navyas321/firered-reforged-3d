@@ -96,7 +96,7 @@ mod tests {
         use bevy::prelude::*;
         let world = firered_native_prototype::World::load(&firered_native_prototype::game_data("world.json")).unwrap();
         let mut game = firered_native_prototype::Game::new(&world, "pallet");
-        let path = std::env::temp_dir().join(format!("fr3d-heal-act-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("fr3d-heal-act-{}.json", firered_native_prototype::test_run_id()));
         let mut s = super::super::persistence::Session::open_with_seed(path, false, &mut game, &world, 7);
         super::super::slice_start::give(&mut s, 0).unwrap();
         let super_potion = s.data.ids["ITEM_SUPER_POTION"];
